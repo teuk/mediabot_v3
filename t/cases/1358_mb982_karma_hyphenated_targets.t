@@ -133,6 +133,28 @@ sub invoke_1358 {
 sub score_1358 {$_[0]->selectrow_array('SELECT score FROM KARMA WHERE id_channel=1 AND nick=?',undef,lc $_[1])}
 sub notices_1358 {[map {$_->[2]} grep {$_->[0] eq 'notice'} @wire]}
 
+for my $channel ('&LocalVotes', '!ABCDEVotes', '+ModeFreeVotes') {
+    my ($bot, $peer) = setup_1358();
+    $bot->{channels}{lc $channel} = bless {id => 2}, 'MB982::Channel';
+    for my $vote (['+', 'Bob', 91], ['-', 'Carol', 89]) {
+        my ($op, $target, $score) = @$vote;
+        my $error = invoke_1358('registry', $bot, 'Voter', $op, $target, undef, $channel);
+        is($error, '', "$channel: the explicit $op command returns normally");
+        is($peer->selectrow_array('SELECT score FROM KARMA WHERE id_channel=2 AND nick=?',
+            undef, lc $target), $score, "$channel: explicit $op changes its registered channel score");
+        like(join(' ', map { $_->[2] } grep { $_->[0] eq 'public' && $_->[1] eq $channel } @wire),
+            qr/karma: \+$score\b/, "$channel: the updated score is announced to the same channel");
+    }
+    invoke_1358('registry', $bot, 'Bob', '+', 'Bob', undef, $channel);
+    is_deeply(\@wire, [['public', $channel, "Bob: you can't change your own karma."]],
+        "$channel: a self-vote is still rejected in the channel");
+    is_deeply($peer->selectall_arrayref(
+        'SELECT id_channel,nick,delta,score FROM KARMA_LOG ORDER BY rowid'),
+        [[2,'bob',1,91],[2,'carol',-1,89]], "$channel: only the two accepted votes are recorded");
+    is($peer->selectrow_array('SELECT COUNT(*) FROM KARMA WHERE id_channel=1 AND score != 10'),
+        0, "$channel: votes leave the other channel's scores alone");
+}
+
 for my $entry (qw(Mediabot::Karma registry)) {
     for my $op ($entry eq 'registry' ? ('+','-','++','--') : ('++','--')) {
         for my $target ($entry eq 'registry' ? ('Alice-Bob') : @targets) {

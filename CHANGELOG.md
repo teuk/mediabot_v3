@@ -1,3 +1,8 @@
+## MB1440 — Enable explicit karma votes and graphs on all IRC channel types
+
+- Use the shared IRC channel check for explicit votes and the seven-day graph.
+- Verify channel-scoped scores, stored vote history and graph output for `&`, `!` and `+` channels.
+
 ## MB1439 — Identify RSS and Atom feeds from their XML root
 
 - Keep RSS articles readable when comments or article descriptions quote an Atom tag.

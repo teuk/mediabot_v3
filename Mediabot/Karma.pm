@@ -91,14 +91,15 @@ sub mbKarma_ctx {
     if (@args >= 2 && ($args[0] eq '+' || $args[0] eq '-' || $args[0] eq '++' || $args[0] eq '--')) {
         my $op     = ($args[0] eq '+' || $args[0] eq '++') ? '++' : '--';
         my $ktarget = lc($args[1]);
+        my $in_channel = is_channel($channel);
         # Reject self-karma
         if ($ktarget eq lc($nick) || $ktarget eq lc(do { (my $t=$nick)=~s/\[.*?\]//g;$t })) {
-            my $dest = (defined $channel && $channel =~ /^#/) ? $channel : $nick;
+            my $dest = $in_channel ? $channel : $nick;
             botPrivmsg($self, $dest, "$nick: you can't change your own karma.");
             return 1;
         }
         # MB75-R3: explicit karma votes require a registered public channel.
-        unless (defined $channel && $channel =~ /^#/) {
+        unless ($in_channel) {
             botNotice($self, $nick, "$nick: use !karma + <nick> or !karma - <nick> in a registered channel.");
             return 1;
         }
@@ -747,7 +748,7 @@ sub mbKarmaGraph_ctx {
     my $nick    = $ctx->nick;
     my $channel = $ctx->channel;
     # KG1/fix: sparkline requires a public channel context
-    unless (defined $channel && $channel =~ /^#/) {
+    unless (is_channel($channel)) {
         botNotice($self, $nick, '!karmgraph requires a channel context. Use it in a channel.');
         return 1;
     }

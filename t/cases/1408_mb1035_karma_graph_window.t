@@ -20,11 +20,12 @@ my $now = 1_900_000_000;
 sub vote_1408 { +{ nick => 'Alice', ts => $now - $_[0], delta => $_[1] } }
 sub graph_1408 {
     my ($entries, $args, $channel) = @_;
-    $bot->{_karma_log} = { '#test' => $entries,
+    $channel //= '#test';
+    $bot->{_karma_log} = { lc($channel) => $entries,
         '#other' => [vote_1408(0, '-1')] };
     @wire = ();
     my $ctx = Mediabot::Context->new(bot => $bot, nick => 'Alice',
-        channel => $channel // '#test', command => 'karmgraph', args => $args // ['ALICE']);
+        channel => $channel, command => 'karmgraph', args => $args // ['ALICE']);
     $ctx->{_user_fetched} = 1;
     my $before = dclone($bot->{_karma_log});
     $bot->command_registry->handler_for('karmgraph', 'public')->($ctx);
@@ -57,6 +58,11 @@ is_deeply(graph_1408([vote_1408(0, '+1'), vote_1408(1, undef),
     [public_1408('······█', '+1')], 'incomplete cached records cannot change the graph or its net');
 is_deeply(graph_1408([vote_1408(0, '+1')], ['graph', 'Alice']),
     [public_1408('······█', '+1')], 'the historical optional graph keyword remains accepted');
+for my $channel ('&LocalVotes', '!ABCDEVotes', '+ModeFreeVotes') {
+    is_deeply(graph_1408([vote_1408(0, '+1')], [], $channel),
+        [['public', $channel, 'karma graph alice (7d) ······█  net: +1']],
+        "$channel: graph shows only its own votes in the issuing channel");
+}
 is_deeply(graph_1408([vote_1408(0, '+1')], [], 'Alice'),
     [['notice', 'Alice', '!karmgraph requires a channel context. Use it in a channel.']],
     'the public-channel requirement remains unchanged');
