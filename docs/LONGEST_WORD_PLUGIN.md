@@ -188,7 +188,8 @@ save cannot double points. The week is captured from the round's deadline for a
 timeout or actual winning-word acceptance for an early top, in `score_timezone`
 (default Europe/Paris), not the eventual save or retry tick. ISO
 week-years handle New Year and daylight-saving boundaries. All-time totals do
-not expire; queries expose the current and previous 51 calendar weeks. Scores
+not expire; queries expose the current and previous 51 calendar weeks. The
+retention cutoff uses the local date independently of the time of day. Scores
 are isolated by channel and gameplay rules, and keep players below the displayed
 top five. Pagination and tied ranks are handled in the package.
 

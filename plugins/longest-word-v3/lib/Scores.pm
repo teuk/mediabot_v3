@@ -15,7 +15,10 @@ sub week {
 }
 sub oldest_week {
     my ($epoch, $zone) = @_;
-    my $date = DateTime->from_epoch(epoch => $epoch, time_zone => $zone)->subtract(weeks => 51);
+    my $date = DateTime->from_epoch(epoch => $epoch, time_zone => $zone);
+    # Keep the local calendar date, then shift weeks without resolving a local
+    # clock time that may not exist on the older date.
+    $date->set_time_zone('floating')->subtract(weeks => 51);
     return sprintf('%04d-W%02d', $date->week_year, $date->week_number);
 }
 sub valid_week {

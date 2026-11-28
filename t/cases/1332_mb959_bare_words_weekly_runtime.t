@@ -186,5 +186,37 @@ is($entry->{object}{games}{'#test'}{engine}{round_best_length},0,'announcing the
 $manager->set_v3_channel_policy('longest-word-v3','#test',mode=>'observe',config=>{rounds=>1});
 $wire=@{$bot->{wire}};$clock=2000;$word->('Alice','ORIENTATES',1);$call->('Alice',1,'start');
 is(scalar @{$bot->{wire}},$wire,'observe mode remains silent and never starts games');
+
+for my $case (
+    ['#paris', 'Europe/Paris', 2027, 3, 21, '2027-W11', '2026-W13', '2026-W12'],
+    ['#newyork', 'America/New_York', 2026, 3, 1, '2026-W09', '2025-W10', '2025-W09'],
+) {
+    my ($channel, $zone, $year, $month, $day, $week, $oldest, $expired) = @$case;
+    # At 02:30 today, the same wall time 51 weeks earlier is in a DST gap.
+    $wall = DateTime->new(year => $year, month => $month, day => $day,
+        hour => 2, minute => 30, time_zone => $zone)->epoch;
+    my $handler = $bot->{registry}->handler_for('motlong', 'public');
+    $manager->set_v3_channel_policy('longest-word-v3', $channel, mode => 'on',
+        config => { rounds => 1, score_timezone => $zone });
+    $clock += 100;
+    $handler->($ctx->('Alice', $channel, 1, 'start'));
+    $clock++;
+    $word->('Alice', 'NOTAIRES', 1, $channel);
+    $clock += 49;
+    $wall += 50;
+    $tick->();
+    ok(!exists($entry->{object}{games}{$channel}),
+        "$zone: round completes when the retention cutoff lands in a DST gap");
+    $handler->($ctx->('Alice', $channel, 1, 'score'));
+    like($bot->{wire}[-1][2], qr/Total : 8 pts.*\Q$week\E.*: 8 pts/,
+        "$zone: points are saved to the current local ISO week");
+    $handler->($ctx->('Alice', $channel, 1, 'top', 'semaine', $oldest));
+    like($bot->{wire}[-1][2], qr/Semaine \Q$oldest\E.*aucun point marqué/,
+        "$zone: the 51st previous week remains selectable");
+    $handler->($ctx->('Alice', $channel, 1, 'top', 'semaine', $expired));
+    like($bot->{wire}[-1][2], qr/Semaine invalide ou hors des 52 semaines/,
+        "$zone: the preceding week is outside the retention window");
+}
+
 $manager->unregister_plugin('longest-word-v3');
 done_testing;

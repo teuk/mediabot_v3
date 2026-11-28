@@ -1,3 +1,8 @@
+## MB1438 — Keep Longest Word weekly scores available across DST gaps
+
+- Calculate the 52-week window with local calendar dates so nonexistent clock times cannot block score saves or weekly rankings.
+- Verify round completion and both sides of the retention boundary for Paris and New York.
+
 ## MB1437 — Start Longest Word games on Unicode IRC channels
 
 - Encode the game identifier as UTF-8 before hashing it.
