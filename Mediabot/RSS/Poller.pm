@@ -5,6 +5,7 @@ use warnings;
 use utf8;
 
 use Mediabot::RSS qw(rss_publication_epoch);
+use Mediabot::RSS::Exclusions qw(exclusion_matcher exclusion_signature);
 use Mediabot::RSS::Fetcher;
 
 sub new {
@@ -74,6 +75,22 @@ sub poll_feed {
         return { %$res, ok => 0, error_recorded => $recorded ? 1 : 0 };
     }
 
+    my ($exclude, %exclusions);
+    if (defined $feed->{id_channel}) {
+        my $ok = eval {
+            my $rules = $self->repo->exclusion_rules($feed->{id_channel}) // [];
+            $exclude = exclusion_matcher($rules);
+            $exclusions{exclusion_signature} = exclusion_signature($rules);
+            1;
+        };
+        return { ok => 0, error => 'exclusion_policy', detail => $@ } unless $ok;
+    }
+    my @filter = $exclude ? ($exclude) : ();
+    my $pending_items = sub {
+        return $paced ? $self->repo->paced_pending_items($id, @filter)
+            : $self->repo->pending_items($id, $limit, @filter);
+    };
+
     if ($res->{not_modified}) {
         my $ok = eval {
             $self->repo->record_not_modified(
@@ -84,7 +101,7 @@ sub poll_feed {
             1;
         };
         return { ok => 0, error => 'repository_error', detail => $@ } unless $ok;
-        my $pending = eval { $paced ? $self->repo->paced_pending_items($id) : $self->repo->pending_items($id, $limit) };
+        my $pending = eval { $pending_items->() };
         return { ok => 0, error => 'repository_error', detail => $@ } if $@;
         return {
             ok           => 1,
@@ -92,6 +109,7 @@ sub poll_feed {
             baseline     => 0,
             inserted     => 0,
             pending      => $pending || [],
+            %exclusions,
         };
     }
 
@@ -117,7 +135,8 @@ sub poll_feed {
             # Keep linkless items for deduplication without using a delivery slot.
             my $url = $item->{url};
             my $suppress = $baseline || $new >= $limit
-                || !defined($url) || ref($url) || !length($url);
+                || !defined($url) || ref($url) || !length($url)
+                || ($exclude && $exclude->($item));
             my $inserted = $self->repo->insert_item(
                 $id, $item, announced => ($suppress ? 1 : 0)
             );
@@ -135,7 +154,7 @@ sub poll_feed {
     return { ok => 0, error => 'repository_error', detail => $@ }
         unless $persist_ok;
 
-    my $pending = $baseline ? [] : eval { $paced ? $self->repo->paced_pending_items($id) : $self->repo->pending_items($id, $limit) };
+    my $pending = $baseline ? [] : eval { $pending_items->() };
     return { ok => 0, error => 'repository_error', detail => $@ } if $@;
 
     return {
@@ -146,6 +165,7 @@ sub poll_feed {
         pending      => $pending || [],
         etag         => $res->{etag},
         last_modified => $res->{last_modified},
+        %exclusions,
     };
 }
 

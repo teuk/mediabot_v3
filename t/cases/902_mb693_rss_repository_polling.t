@@ -5,6 +5,7 @@ use utf8;
 BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
 
 use Mediabot::RSS qw(parse_feed_document);
+use Mediabot::RSS::Exclusions qw(compile_exclusion MAX_RULES);
 use Mediabot::RSS::Fetcher;
 use Mediabot::RSS::Repository;
 use Mediabot::RSS::Poller;
@@ -27,6 +28,17 @@ use Time::Local ();
     our @ISA=('DBI::db');
     sub prepare {
         my ($db,$sql,@rest)=@_;
+        if ($sql =~ /\bSELECT id_rss_exclusion, pattern FROM RSS_EXCLUSION\b/) {
+            return $db->set_err(1142, 'fixture permission denied', '42000')
+                if $db->{private_exclusion_denied};
+            return $db->set_err(1054, 'fixture column absent', '42S22')
+                if $db->{private_exclusion_bad_schema};
+            # Model the production driver's missing-table SQLSTATE. SQLite
+            # uses a generic syntax/error state for absent tables.
+            return $db->set_err(1146, 'fixture table absent', '42S02')
+                unless $db->{private_exclusion_schema};
+        }
+        $sql =~ s/\s+FOR UPDATE\s*\z//;
         $sql =~ s/\bSECOND\b/'SECOND'/g;
         if ($sql =~ s/\bINSERT IGNORE INTO RSS_ITEM\b/INSERT OR IGNORE INTO RSS_ITEM/) {
             # SQLite does not coerce the bound announcement flag to a number.
@@ -72,6 +84,11 @@ use Time::Local ();
             if $sth->{private_read} && $sth->{Database}{private_cleanup_throw};
         return $rv;
     }
+}
+
+{
+    package MB1441::Pacing;
+    sub status { return {active => ${$_[0]{active}}} }
 }
 
 my $json902=JSON::PP->new->canonical;
@@ -309,6 +326,92 @@ return sub {
         $assert->is($json902->encode(\@requests),
             $json902->encode([{}, {}, {'If-None-Match' => '"first-body"'}]),
             'MB1388: only an accepted body supplies a conditional validator');
+        _clean1080($db);
+    }
+
+    {
+        my ($repo, $db) = _fixture1080(1);
+        my $pattern = '\b(?:GTA[\s-]*(?:6|VI)|Grand Theft Auto[\s-]*(?:6|VI))\b';
+        $assert->ok(!defined $repo->exclusion_rules(1), 'legacy schema has no exclusion configuration');
+        $assert->is($repo->add_exclusion(1, $pattern)->{status}, 'unavailable',
+            'adding a rule on the old schema requires migration');
+        $assert->ok($db->{AutoCommit}, 'missing optional table leaves the connection reusable');
+        $db->{private_exclusion_denied} = 1;
+        my $legacy_poll = Mediabot::RSS::Poller->new(repo => $repo,
+            fetcher => sub { {ok => 1, not_modified => 1} });
+        $assert->ok($legacy_poll->poll_feed($repo->get_feed('#one', 'Alpha'))->{ok},
+            'table-level grants on a legacy database still allow RSS polling');
+        $assert->is($repo->add_exclusion(1, $pattern)->{status}, 'unavailable',
+            'managing rules requires access to the optional table');
+        $db->{private_exclusion_denied} = 0;
+        $db->do(q{CREATE TABLE RSS_EXCLUSION (
+            id_rss_exclusion INTEGER PRIMARY KEY AUTOINCREMENT, id_channel INTEGER NOT NULL, pattern TEXT NOT NULL
+        )});
+        $db->{private_exclusion_schema} = 1;
+        $db->do('DELETE FROM RSS_ITEM');
+        $db->do('CREATE UNIQUE INDEX rss_item_fixture_key ON RSS_ITEM(id_rss_feed,item_key)');
+
+        my $rule = $repo->add_exclusion(1, $pattern);
+        $assert->is($rule->{status}, 'added', 'rule becomes available after online migration');
+        $assert->is($repo->add_exclusion(1, $pattern)->{id}, $rule->{id}, 'duplicate rule keeps its original ID');
+        $assert->is($repo->delete_exclusion(2, $rule->{id}), 0, 'another channel cannot remove the rule by ID');
+        $assert->is(scalar @{$repo->exclusion_rules(2)}, 0, 'other channel has independent rules');
+        $assert->ok(compile_exclusion('Été') && !compile_exclusion('(')
+            && !compile_exclusion('é' x 101) && !compile_exclusion("line\nbreak"),
+            'regexp validation checks syntax, UTF-8 size and controls');
+
+        my $items = [
+            {item_key => '1' x 64, title => 'Gta-VI: sortie', url => 'https://example.org/one'},
+            {item_key => '2' x 64, title => 'Another headline', url => 'https://example.org/gta6/review'},
+            {item_key => '3' x 64, title => 'GTA 60 museum', url => 'https://example.org/three'},
+        ];
+        my $response = {ok => 1, feed => {items => $items}};
+        my $paced = 0;
+        my $pacing = bless { active => \$paced }, 'MB1441::Pacing';
+        my $poller = Mediabot::RSS::Poller->new(repo => $repo, pacing => $pacing,
+            fetcher => sub { $response });
+        for my $active (0, 1) {
+            $paced = $active;
+            $db->do('DELETE FROM RSS_ITEM');
+            my $feed = $repo->get_feed('#one', 'Alpha');
+            $feed->{announce_limit} = 1;
+            my $polled = $poller->poll_feed($feed);
+            $assert->is($json902->encode([
+                $polled->{ok}, [map { $_->{title} } @{$polled->{pending} // []}],
+                $db->selectall_arrayref(
+                    'SELECT substr(item_key,1,1), announced_at IS NOT NULL FROM RSS_ITEM ORDER BY item_key'),
+            ]), $json902->encode([1, ['GTA 60 museum'], [['1',1],['2',1],['3',0]]]),
+                "paced=$active: title and original URL matches are stored silently before the announcement limit");
+            my $next = $poller->poll_feed($feed);
+            $assert->is($next->{inserted}, 0, "paced=$active: excluded articles still deduplicate");
+
+            # The newest pending article was prepared before this channel had rules.
+            $db->do('DELETE FROM RSS_ITEM WHERE id_rss_feed = 1');
+            for my $item ($active ? reverse(@$items) : @$items) {
+                $repo->insert_item(1, $item, announced => 0);
+            }
+            $response = {ok => 1, status => 304, not_modified => 1};
+            my $retry = $poller->poll_feed($feed);
+            $assert->is($json902->encode([$retry->{ok},
+                [map { $_->{title} } @{$retry->{pending} // []}],
+                $db->selectrow_array('SELECT COUNT(*) FROM RSS_ITEM WHERE announced_at IS NOT NULL'),
+            ]), $json902->encode([1, ['GTA 60 museum'], 2]),
+                "paced=$active: 304 filters stale pending rows before choosing a candidate");
+            $response = {ok => 1, feed => {items => $items}};
+        }
+        my $unfiltered = $repo->get_feed('#two', 'Charlie');
+        $paced = 0;
+        my $other = $poller->poll_feed($unfiltered);
+        $assert->is($other->{pending}[0]{title}, $items->[0]{title},
+            'the same article remains eligible on another channel');
+        $db->{private_exclusion_bad_schema} = 1;
+        my $broken = $poller->poll_feed($unfiltered);
+        $assert->is($broken->{error}, 'exclusion_policy', 'a malformed exclusion table does not bypass filtering');
+        $db->{private_exclusion_bad_schema} = 0;
+        $assert->is($repo->delete_exclusion(1, $rule->{id}), 1, 'delete removes the rule in its channel');
+        $assert->is(scalar @{$repo->exclusion_rules(1)}, 0, 'list confirms removal');
+        $repo->add_exclusion(1, "rule $_") for 1 .. MAX_RULES;
+        $assert->is($repo->add_exclusion(1, 'another')->{status}, 'full', 'per-channel quota holds');
         _clean1080($db);
     }
 

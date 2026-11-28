@@ -5,6 +5,7 @@ use File::Temp qw(tempdir);
 use IO::Async::Loop;
 use Encode qw(encode);
 use Mediabot::RSS qw(format_rss_announcement);
+use Mediabot::RSS::Exclusions qw(exclusion_signature);
 use Mediabot::RSS::Pacing;
 use Mediabot::RSS::Poller;
 use Mediabot::RSS::Runtime;
@@ -33,6 +34,7 @@ use Mediabot::RSS::Runtime;
         return @items ? [$items[0]] : [];
     }
     sub is_feed_enabled {$_[0]{enabled}}
+    sub exclusion_rules {$_[0]{rules} // []}
     sub mark_announced {
         my ($s,$feed,$keys)=@_;
         return 0 if $s->{fail_mark};
@@ -150,4 +152,32 @@ return sub {
     open my $fh,'>',$p->{path} or die $!;print {$fh} 'broken';close $fh;
     $enqueue->($runtime,1,item809(8));
     $a->is(scalar @sent,3,'mb809: corrupted pacing state blocks actual IRC output');
+    {
+        my $pacer = Mediabot::RSS::Pacing->new(path => "$dir/exclusion-pacing.json", now => sub { $now });
+        $pacer->configure('#quiet', gap => 180, daily => 3);
+        my $runtime = Mediabot::RSS::Runtime->new(bot => $bot, loop => IO::Async::Loop->new, pacing => $pacer);
+        my $item = item809(60);
+        $repo->{fail_mark} = 0;
+        $repo->insert_item(9, $item, announced => 0);
+        my $sent_before = @sent;
+        {
+            local $runtime->{dispatching} = 1;
+            $runtime->_worker_done({id_rss_feed => 9, id_channel => 8, channel => '#quiet'},
+                {ok => 1, value => {ok => 1, exclusion_signature => '',
+                    announcements => [{item_key => $item->{item_key}, line => 'Article 60'}]}});
+        }
+        $a->is($runtime->queued_count, 1, 'worker result is prepared before the exclusion is added');
+        $repo->{rules} = [{id_rss_exclusion => 7, pattern => 'Article 60'}];
+        $runtime->_drain_ready_channels;
+        $a->is(scalar @sent, $sent_before, 'a rule edit prevents publication of a prepared result');
+        $a->is($pacer->status('#quiet')->{used}, 0, 'the stale preparation takes no pacing quota');
+        $a->is($runtime->queued_count, 0, 'the obsolete copy is dropped from the delivery queue');
+        $a->is(scalar @{$repo->pending_items(9, 10)}, 1, 'the SQL item is left for re-evaluation');
+        my $newer = item809(61);
+        $repo->insert_item(9, $newer, announced => 0);
+        $runtime->_worker_done({id_rss_feed => 9, id_channel => 8, channel => '#quiet'},
+            {ok => 1, value => {ok => 1, exclusion_signature => exclusion_signature($repo->{rules}),
+                announcements => [{item_key => $newer->{item_key}, line => 'Article 61'}]}});
+        $a->is(scalar @sent, $sent_before + 1, 'a fresh eligible article is delivered');
+    }
 };

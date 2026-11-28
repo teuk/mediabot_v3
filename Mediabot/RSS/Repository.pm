@@ -7,6 +7,7 @@ use utf8;
 
 use Digest::SHA qw(sha256_hex);
 use Mediabot::RSS qw(canonical_feed_url normalize_feed_label);
+use Mediabot::RSS::Exclusions qw(MAX_RULES);
 
 sub new {
     my ($class, %args) = @_;
@@ -43,6 +44,80 @@ sub channel_id {
     my $rows = $self->_read_rows('channel lookup',
         'SELECT id_channel FROM CHANNEL WHERE name = ? LIMIT 1', $channel);
     return @$rows ? $rows->[0]{id_channel} : undef;
+}
+
+# An account with table-level grants can get 1142 before MariaDB checks if
+# the optional table exists. Both cases leave the feature unavailable.
+sub exclusion_rules {
+    my ($self, $id_channel) = @_;
+    die "Invalid RSS exclusion channel id\n"
+        unless defined($id_channel) && $id_channel =~ /\A[0-9]+\z/;
+    my $dbh = $self->dbh;
+    local $dbh->{RaiseError} = 1;
+    local $dbh->{PrintError} = 0;
+    my $rows = eval {
+        $dbh->selectall_arrayref(q{
+            SELECT id_rss_exclusion, pattern FROM RSS_EXCLUSION
+             WHERE id_channel = ? ORDER BY id_rss_exclusion LIMIT ?
+        }, { Slice => {} }, $id_channel, MAX_RULES + 1);
+    };
+    unless ($rows) {
+        my $state = $dbh->state // '';
+        return undef if $state eq '42S02' || ($state eq '42000' && ($dbh->err // 0) == 1142);
+        die "RSS exclusion read failed\n";
+    }
+    die "RSS exclusion limit exceeded in database\n" if @$rows > MAX_RULES;
+    return $rows;
+}
+
+sub add_exclusion {
+    my ($self, $id_channel, $pattern) = @_;
+    my $dbh = $self->dbh;
+    local $dbh->{RaiseError} = 1;
+    local $dbh->{PrintError} = 0;
+    $dbh->begin_work or die "RSS exclusion transaction failed\n";
+    my $result = eval {
+        # Serialize rule additions for this channel, including its first rule.
+        my ($locked) = $dbh->selectrow_array(
+            'SELECT id_channel FROM CHANNEL WHERE id_channel = ? FOR UPDATE',
+            undef, $id_channel);
+        die "RSS exclusion channel unavailable\n" unless defined $locked;
+        my $rows = $self->exclusion_rules($id_channel);
+        my $outcome;
+        if (!defined $rows) {
+            $outcome = { status => 'unavailable' };
+        }
+        elsif (my ($existing) = grep { $_->{pattern} eq $pattern } @$rows) {
+            $outcome = { status => 'exists', id => $existing->{id_rss_exclusion} };
+        }
+        elsif (@$rows >= MAX_RULES) {
+            $outcome = { status => 'full' };
+        }
+        else {
+            $dbh->do('INSERT INTO RSS_EXCLUSION (id_channel, pattern) VALUES (?, ?)',
+                undef, $id_channel, $pattern) or die "RSS exclusion insert failed\n";
+            my $id = $dbh->last_insert_id(undef, undef, 'RSS_EXCLUSION', 'id_rss_exclusion');
+            die "RSS exclusion ID unavailable\n" unless defined $id && $id > 0;
+            $outcome = { status => 'added', id => $id };
+        }
+        $dbh->commit or die "RSS exclusion commit failed\n";
+        $outcome;
+    };
+    unless ($result) {
+        eval { $dbh->rollback };
+        die "RSS exclusion insert failed\n";
+    }
+    return $result;
+}
+
+sub delete_exclusion {
+    my ($self, $id_channel, $id) = @_;
+    return undef unless defined $self->exclusion_rules($id_channel);
+    my $affected = $self->dbh->do(q{
+        DELETE FROM RSS_EXCLUSION WHERE id_channel = ? AND id_rss_exclusion = ?
+    }, undef, $id_channel, $id);
+    die "RSS exclusion delete failed\n" unless defined $affected;
+    return $affected > 0 ? 1 : 0;
 }
 
 sub list_feeds {
@@ -237,32 +312,46 @@ sub insert_item {
 }
 
 sub pending_items {
-    my ($self, $id_feed, $limit) = @_;
+    my ($self, $id_feed, $limit, $exclude) = @_;
     die "invalid RSS feed id" unless defined($id_feed) && $id_feed =~ /^\d+$/;
     $limit = 5 unless defined($limit) && $limit =~ /^\d+$/;
     $limit = 1 if $limit < 1;
     $limit = 10 if $limit > 10;
 
-    return $self->_read_rows('pending', q{
+    return $self->_eligible_pending($id_feed, $exclude, sub { $self->_read_rows('pending', q{
         SELECT id_rss_item, item_key, title, url, published_raw, seen_at
           FROM RSS_ITEM
          WHERE id_rss_feed = ? AND announced_at IS NULL AND url <> ''
          ORDER BY id_rss_item ASC
          LIMIT ?
-    }, $id_feed, $limit);
+    }, $id_feed, $limit) });
+}
+
+# Suppress existing excluded rows before selecting a delivery candidate. On
+# paced channels this must precede the step that discards older candidates.
+sub _eligible_pending {
+    my ($self, $id_feed, $exclude, $read) = @_;
+    for (1 .. 100) {
+        my $rows = $read->();
+        return $rows unless $exclude;
+        my @muted = map { $_->{item_key} } grep { $exclude->($_) } @$rows;
+        return $rows unless @muted;
+        $self->mark_announced($id_feed, \@muted);
+    }
+    die "RSS pending exclusions exceeded the scan budget\n";
 }
 
 # Paced salons retain only the newest pending candidate for each feed. Older
 # candidates are suppressed durably, rather than queued for a later catch-up.
 sub paced_pending_items {
-    my ($self, $id_feed) = @_;
+    my ($self, $id_feed, $exclude) = @_;
     die "invalid RSS feed id" unless defined($id_feed) && $id_feed =~ /^\d+$/;
-    my $rows = $self->_read_rows('latest-pending', q{
+    my $rows = $self->_eligible_pending($id_feed, $exclude, sub { $self->_read_rows('latest-pending', q{
         SELECT id_rss_item, item_key, title, url, published_raw, seen_at
           FROM RSS_ITEM
          WHERE id_rss_feed = ? AND announced_at IS NULL AND url <> ''
          ORDER BY id_rss_item DESC LIMIT 1
-    }, $id_feed);
+    }, $id_feed) });
     my $copy = $rows->[0];
     return [] unless $copy;
     my $sth = $self->dbh->prepare(q{

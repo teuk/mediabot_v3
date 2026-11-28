@@ -96,6 +96,8 @@ SOURCE /home/mediabot/mediabot_v3/install/migrations/20260916_channel_timezone.s
 SOURCE /home/mediabot/mediabot_v3/install/migrations/20260921_quotes_anonymous_author.sql;
 -- For an existing MetaAI pilot, use tools/meta_ai_channels.pl --adopt-legacy --apply instead.
 SOURCE /home/mediabot/mediabot_v3/install/migrations/20261018_metaai_chanset.sql;
+-- Optional for configuring RSS exclusions.
+SOURCE /home/mediabot/mediabot_v3/install/migrations/20261128_rss_exclusions.sql;
 ```
 
 Then run the checker again:
@@ -146,6 +148,7 @@ mediabot_fun_commands_migration_20260512.sql
 20260916_channel_timezone.sql
 20260921_quotes_anonymous_author.sql
 20261018_metaai_chanset.sql
+20261128_rss_exclusions.sql
 ```
 
 A fresh install uses `install/mediabot.sql` directly and must NOT apply this
@@ -215,6 +218,12 @@ For an existing installation, back up the configured database before applying
 the migration, then validate the RSS schema delta with the normal drift checker.
 Historical unrelated drift must be reviewed separately rather than silently
 rewritten as part of the RSS rollout.
+
+To enable per-channel regexp rules for automatic RSS announcements on an
+existing database, apply `20261128_rss_exclusions.sql`. It creates the optional
+`RSS_EXCLUSION` table. Existing subscriptions and item history carry over,
+and RSS keeps working before this migration. See [RSS operations](RSS_LIMITS.md)
+for command examples and grants for table-scoped SQL accounts.
 
 ## Long-lived schema reconciliation (20260823)
 

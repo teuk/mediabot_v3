@@ -38,6 +38,12 @@ Work now follows [the operational baseline](OPERATIONS_BASELINE.md): MB1255 fixe
 a specific lost worker diagnosis, not another structural extraction.
 Earlier “Next” paragraphs are historical decisions, superseded by this point.
 
+MB1441 adds optional per-channel RSS exclusions. The RSS repository owns rule
+persistence, the polling worker evaluates expressions before selecting news,
+and the IRC runtime rechecks the rule revision before sending a queued item.
+Legacy databases can keep polling and delivering RSS until the additive
+migration is applied. See [RSS operations](RSS_LIMITS.md).
+
 ## Phase A / MB1208
 
 `Mediabot::Partyline::PluginAdmin` owns parsing, operator permission checks and

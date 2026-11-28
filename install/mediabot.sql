@@ -710,6 +710,15 @@ CREATE TABLE `RSS_ITEM` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='Durable RSS item baseline/dedup state (mb692)';
 
+CREATE TABLE `RSS_EXCLUSION` (
+  `id_rss_exclusion`  INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id_channel`        BIGINT UNSIGNED NOT NULL,
+  `pattern`           VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  PRIMARY KEY (`id_rss_exclusion`),
+  KEY `idx_rss_exclusion_channel_id` (`id_channel`, `id_rss_exclusion`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='Per-channel RSS announcement exclusion regexps (MB1441)';
+
 -- ===========================================================================
 -- FOREIGN KEYS
 -- ===========================================================================
@@ -744,6 +753,9 @@ ALTER TABLE `RSS_FEED`
 
 ALTER TABLE `RSS_ITEM`
   ADD CONSTRAINT `fk_rss_item_feed` FOREIGN KEY (`id_rss_feed`) REFERENCES `RSS_FEED` (`id_rss_feed`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+ALTER TABLE `RSS_EXCLUSION`
+  ADD CONSTRAINT `fk_rss_exclusion_channel` FOREIGN KEY (`id_channel`) REFERENCES `CHANNEL` (`id_channel`) ON DELETE CASCADE ON UPDATE CASCADE;
 
 ALTER TABLE `CHANNEL_LOG`
   ADD CONSTRAINT `fk_channel_log_channel` FOREIGN KEY (`id_channel`) REFERENCES `CHANNEL` (`id_channel`) ON DELETE SET NULL ON UPDATE CASCADE;

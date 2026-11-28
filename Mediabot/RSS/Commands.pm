@@ -12,6 +12,7 @@ use Mediabot::RSS qw(
     format_rss_feed_overview format_rss_feed_info_lines
 );
 use Mediabot::RSS::Fetcher;
+use Mediabot::RSS::Exclusions qw(compile_exclusion MAX_RULES);
 use Mediabot::RSS::Repository;
 use Mediabot::RSS::Pacing;
 use Mediabot::URLShortener qw(make_bot_shortener format_event);
@@ -44,10 +45,11 @@ sub _syntax {
     botNotice($bot, $nick, 'rss del [#channel] <feed name>');
     botNotice($bot, $nick, 'rss set [#channel] <feed name> <interval|max|enabled> <value>');
     botNotice($bot, $nick, 'rss limit [#channel] [gap=180] [daily=3] (minutes / rolling 24h; 0 = off)');
+    botNotice($bot, $nick, 'rss [#channel] exclude add <regexp> | exclude list | exclude del <id>');
     botNotice($bot, $nick, 'rss probe <https://...>');
     botNotice($bot, $nick, 'rss show [#channel] <feed name>');
     botNotice($bot, $nick, 'rss latest [#channel] <feed name> (one recent article; reply where requested)');
-    botNotice($bot, $nick, 'Management: add/set/del/limit require channel level 400+ or Administrator.');
+    botNotice($bot, $nick, 'Management: add/set/del/limit/exclude require channel level 400+ or Administrator.');
     botNotice($bot, $nick, 'Automatic polling: the first successful poll is silent; only later new items are announced.');
     return;
 }
@@ -105,6 +107,52 @@ sub _pacing_error {
 }
 
 sub _pacing { Mediabot::RSS::Pacing->new(bot => $_[0]->bot) }
+
+sub _exclude {
+    my ($ctx, @args) = @_;
+    my $channel = _target_channel($ctx, \@args);
+    my $action = lc(shift(@args) // 'list');
+    my $syntax = 'Syntax: rss [#channel] exclude add <regexp> | exclude list | exclude del <id>';
+    return $ctx->reply_private($syntax) unless defined($channel)
+        && (($action eq 'list' && !@args) || ($action eq 'add' && @args)
+            || ($action eq 'del' && @args == 1 && $args[0] =~ /\A[1-9][0-9]{0,9}\z/
+                && $args[0] <= 4294967295));
+    return unless _can_manage($ctx, $channel);
+    my $id_channel = _registered_channel_id($ctx, $channel);
+    return $ctx->reply_private("Channel $channel is not registered to Mediabot.")
+        unless defined $id_channel;
+    my $pattern = join ' ', @args;
+    return $ctx->reply_private('Invalid RSS regexp. Enter a Perl expression without delimiters (1–200 UTF-8 bytes).')
+        if $action eq 'add' && !compile_exclusion($pattern);
+    my $result = eval {
+        my $repo = _repo($ctx);
+        $action eq 'add' ? $repo->add_exclusion($id_channel, $pattern)
+          : $action eq 'del' ? $repo->delete_exclusion($id_channel, $args[0])
+          : $repo->exclusion_rules($id_channel);
+    };
+    return _db_error($ctx, 'managing exclusions', $@) if $@;
+    return $ctx->reply_private('RSS exclusions require migration 20261128_rss_exclusions.sql and SQL access to RSS_EXCLUSION.')
+        if !defined($result) || ($action eq 'add' && $result->{status} eq 'unavailable');
+    if ($action eq 'list') {
+        return $ctx->reply_private("No RSS exclusions on $channel.") unless @$result;
+        $ctx->reply_private("RSS exclusions on $channel:");
+        for my $rule (@$result) {
+            $ctx->reply_private("#$rule->{id_rss_exclusion} $rule->{pattern}");
+        }
+        return 1;
+    }
+    if ($action eq 'del') {
+        return $ctx->reply_private("RSS exclusion #$args[0] not found on $channel.") unless $result;
+        logBot($ctx->bot, $ctx->message, $channel, 'rss', 'exclude', 'del', $args[0]);
+        return $ctx->reply_private("RSS exclusion #$args[0] removed on $channel.");
+    }
+    return $ctx->reply_private("RSS exclusion #$result->{id} already exists on $channel.")
+        if $result->{status} eq 'exists';
+    return $ctx->reply_private("RSS exclusions on $channel are limited to " . MAX_RULES . ' rules.')
+        if $result->{status} eq 'full';
+    logBot($ctx->bot, $ctx->message, $channel, 'rss', 'exclude', 'add', $result->{id});
+    return $ctx->reply_private("RSS exclusion #$result->{id} added on $channel.");
+}
 
 sub _limit {
     my ($ctx, @args) = @_;
@@ -456,6 +504,7 @@ sub mbRss_ctx {
     }
     return _syntax($ctx) if $sub =~ /^(?:help|syntax)$/;
     return _limit($ctx, @args) if $sub eq 'limit';
+    return _exclude($ctx, @args) if $sub eq 'exclude';
     return _list($ctx, @args)  if $sub eq 'list';
     return _info($ctx, @args)  if $sub eq 'info';
     return _add($ctx, @args)   if $sub eq 'add';

@@ -10,6 +10,7 @@ use IO::Async::Timer::Countdown;
 use Mediabot::AsyncWorker;
 use Mediabot::Helpers ();
 use Mediabot::RSS qw(format_rss_announcement);
+use Mediabot::RSS::Exclusions qw(exclusion_signature);
 use Mediabot::RSS::Poller;
 use Mediabot::RSS::Pacing;
 use Mediabot::RSS::Repository;
@@ -315,6 +316,8 @@ sub _worker_done {
             channel => $feed->{channel},
             label   => $feed->{label},
             items   => $ann,
+            id_channel => $feed->{id_channel},
+            exclusion_signature => $value->{exclusion_signature},
         );
     }
 
@@ -390,6 +393,7 @@ sub _enqueue_announcements {
         push @{ $q->{items} }, {
             qid => $qid, feed_id => 0 + $feed_id, item_key => lc($key),
             line => $line, label => ($args{label} // ''),
+            id_channel => $args{id_channel}, exclusion_signature => $args{exclusion_signature},
         };
         $added++;
         last if $paced;
@@ -494,6 +498,29 @@ sub _drain_channel {
             delete $self->{outq}{$ckey};
         }
         return 0;
+    }
+    if (my ($checked) = grep { defined $_->{exclusion_signature} } @{$q->{items}}) {
+        # A worker may have prepared the line before a rule was added. Drop
+        # only the volatile copy and let a later poll re-evaluate the SQL row.
+        my $current = eval {
+            exclusion_signature($repo->exclusion_rules($checked->{id_channel}) // []);
+        };
+        $self->_log(1, 'rss_poll_dispatch: exclusion rules unavailable; output held') unless defined $current;
+        my @ready;
+        for my $item (@{$q->{items}}) {
+            if (!defined($item->{exclusion_signature})
+                || (defined($current) && $current eq $item->{exclusion_signature})) {
+                push @ready, $item;
+            }
+            else {
+                delete $self->{queued}{$item->{qid}};
+            }
+        }
+        $q->{items} = \@ready;
+        unless (@ready) {
+            delete $self->{outq}{$ckey};
+            return 0;
+        }
     }
     if ($paced) {
         return 0 if $policy->{wait} || $self->_channel_busy($ckey);

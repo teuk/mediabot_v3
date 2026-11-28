@@ -63,6 +63,7 @@ mediabot_fun_commands_migration_20260512.sql
 20260916_channel_timezone.sql
 20260921_quotes_anonymous_author.sql
 20261018_metaai_chanset.sql
+20261128_rss_exclusions.sql
 ```
 
 The migration set adds channel-ban tracking, user seen/activity tracking, Claude chanset reference data, schema support for newer fun/user commands, and persistent trivia scores and user notes, including:
@@ -80,6 +81,7 @@ CHANSET_LIST entries: AchievementAnnounce, Games, Wit, Spark, VDM, DansTonChat, 
 Optional conversational capability: Quip (registered only; no channel is enabled).
 ACHIEVEMENT_PROFILE / ACHIEVEMENT_IDENTITY / ACHIEVEMENT_UNLOCK / ACHIEVEMENT_PROGRESS
 RSS_FEED / RSS_ITEM
+RSS_EXCLUSION (optional per-channel filters for automatic announcements)
 MBWEB_SESSION (optional persistent mbweb sessions; no account or grant is created)
 ```
 
@@ -179,6 +181,8 @@ SOURCE /home/mediabot/mediabot_v3/install/migrations/20260916_channel_timezone.s
 SOURCE /home/mediabot/mediabot_v3/install/migrations/20260921_quotes_anonymous_author.sql;
 -- For an existing MetaAI pilot, use tools/meta_ai_channels.pl --adopt-legacy --apply instead.
 SOURCE /home/mediabot/mediabot_v3/install/migrations/20261018_metaai_chanset.sql;
+-- Optional for configuring RSS exclusions.
+SOURCE /home/mediabot/mediabot_v3/install/migrations/20261128_rss_exclusions.sql;
 ```
 
 Afterwards:

@@ -18,6 +18,22 @@ use MockUser;
     sub get_feed {push @{$_[0]{get}},[$_[1],$_[2]];return {label=>$_[2],channel=>$_[1],url=>'https://example.org/rss',enabled=>1,poll_interval=>1800,announce_limit=>1}}
     sub update_feed_setting {push @{$_[0]{set}},[@_[1..$#_]];1}
     sub delete_feed {push @{$_[0]{del}},[$_[1],$_[2]];1}
+    sub exclusion_rules {
+        my ($self, $id) = @_;
+        return undef unless $self->{migrated};
+        return $self->{rules}{$id} // [];
+    }
+    sub add_exclusion {
+        my ($self, $id, $pattern) = @_;
+        return {status => 'unavailable'} unless $self->{migrated};
+        push @{$self->{rules}{$id}}, {id_rss_exclusion => 7, pattern => $pattern};
+        return {status => 'added', id => 7};
+    }
+    sub delete_exclusion {
+        my ($self, $channel, $id) = @_;
+        return 0 unless $id == 7 && delete $self->{rules}{$channel};
+        return 1;
+    }
 }
 return sub {
     my ($a)=@_;
@@ -65,7 +81,24 @@ return sub {
     $a->is(join('|',@{$repo->{set}[-1]}),'#35+ans|Le Monde|enabled|off','mb809: console set keeps target and full label');
     $run->('#35+ans','del','Le','Monde');
     $a->is(join('|',@{$repo->{del}[-1]}),'#35+ans|Le Monde','mb809: console delete normalized');
+    $run->('#35+ans','exclude','list');
+    $a->like($bot->{replies}[-1]{text}, qr/require migration/,
+        'unmigrated channel gets an explicit migration hint');
+    $repo->{migrated} = 1;
+    $run->('#35+ans','exclude','add','Grand','Theft','Auto');
+    $a->is(join('|', @{$acl[-1]}), '#35+ans|400', 'exclusion rights are checked on the destination');
+    $a->is($repo->{rules}{35}[0]{pattern}, 'Grand Theft Auto', 'regexp captures the rest of the command');
+    $a->is(join('|', @{$bot->{replies}[-1]}{qw(type to)}), 'notice|Teuk', 'rule confirmation stays private');
+    $run->('exclude','#35+ans','list');
+    $a->like($bot->{replies}[-1]{text}, qr/#7 Grand Theft Auto/, 'list shows the rule and its stable ID');
+    $run->('#35+ans','exclude','add','(');
+    $a->like($bot->{replies}[-1]{text}, qr/Invalid RSS regexp/, 'invalid pattern is rejected before storage');
+    $a->is(scalar @{$repo->{rules}{35}}, 1, 'invalid regexp leaves previous rules intact');
+    $run->('#35+ans','exclude','del','7');
+    $a->ok(!exists $repo->{rules}{35}, 'delete uses the requested rule ID and destination');
     $permission=0;
+    $run->('#35+ans','exclude','add','denied');
+    $a->ok(!exists $repo->{rules}{35}, 'unauthorized caller does not write exclusion rules');
     $run->('#35+ans','limit','gap=60','daily=5');
     $a->is($p->status('#35+ans')->{gap},180,'mb809: console rights cannot bypass destination denial');
     my $adds=@{$repo->{add}};

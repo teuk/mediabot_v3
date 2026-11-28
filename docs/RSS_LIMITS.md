@@ -53,6 +53,47 @@ AntiFlood queue. Missing/corrupt/busy initialized pacing state holds RSS output.
 Manual `show` and `probe` previews on protected channels are private, so they do
 not bypass the public news cap.
 
+## Exclude a topic from automatic announcements
+
+Identify to Mediabot with level 400+ on the destination channel or global
+Administrator privileges. Run the commands in a channel and specify the
+destination when using a console channel. Responses are private notices.
+
+```text
+!rss #i/o exclude add \b(?:GTA[ -]*|Grand[ -]+Theft[ -]+Auto[ -]*)(?:6|VI)\b
+!rss #i/o exclude list
+!rss #i/o exclude del 7
+```
+
+Copy the first line as written. Mediabot applies the Perl regexp to each
+article's title and original URL separately, before URL shortening. The
+example matches `GTA 6`, `GTA6`, `gta-vi` and `Grand Theft Auto VI`
+without matching `GTA 60`. Use Perl regexp syntax without surrounding
+slashes. Matching is Unicode case-insensitive. Any one matching rule is
+enough to skip an article. Each channel can keep up to 16 rules of 200 UTF-8
+bytes each. Adding the same expression again returns its existing ID.
+Use the actual ID shown by `exclude list` when deleting a rule.
+For exact spaces, use `\x20` since IRC command arguments normalize whitespace.
+
+Rules cover all RSS and Atom subscriptions for the destination channel.
+Filtered articles use neither a feed's announcement slots nor the channel's
+gap or daily quota. The next successful poll reevaluates pending articles
+even when the publisher replies HTTP 304. Articles already recorded as
+excluded stay deduplicated after the rule is deleted. The next matching
+article can be announced if no remaining rule excludes it.
+`show`, `latest` and `probe` remain direct previews of the source.
+
+On an existing database, apply
+[`20261128_rss_exclusions.sql`](../install/migrations/20261128_rss_exclusions.sql)
+to the Mediabot database before managing exclusions. See the
+[migration instructions](../install/migrations/README.md). The migration adds
+one table and can be reapplied. RSS polling and existing commands still work
+before the migration, and `exclude` gives the operator the migration filename.
+Fresh installations include the table. If your bot's SQL account uses per-table
+grants, give it `SELECT`, `INSERT` and `DELETE` on `RSS_EXCLUSION` to use
+exclusions. When this table is unreadable to the account, ordinary RSS still
+works with exclusions unavailable.
+
 ## Preview the latest article
 
 ```text
@@ -114,7 +155,7 @@ Both command orders work:
 !rss limit #35+ans gap=180 daily=3
 ```
 
-`list`, `info`, `add`, `del`, `set`, `show`, `latest` and `limit` accept the channel-first
+`list`, `info`, `add`, `del`, `set`, `show`, `latest`, `limit` and `exclude` accept the channel-first
 form. `probe` remains URL-only. Without a channel, channel commands use the
 issuing channel. An explicit destination uses that channel's access rules,
 not the console's: identify to Mediabot and have destination channel level
@@ -127,7 +168,8 @@ The core keeps `.rss-pacing.json` and its lock in `plugins.DATA_DIR` (default:
 `plugin-data`, relative to the bot's working directory). They are private
 instance data, not Git source or a plugin. The existing updater already keeps
 this directory during `m update now`. Limits and history survive a restart or
-an update of the same instance. No SQL migration is required.
+an update of the same instance. Pacing needs no SQL migration. Exclusion rules
+are saved in the Mediabot database.
 
 Dev and production keep their own data. Testing a limit on dev does not set
 production limits. After promoting code with `m update now`, issue the desired
@@ -145,7 +187,7 @@ intended `gap=180 daily=3` on the real destination after validation.
 Targeted automated checks:
 
 ```bash
-perl t/test_commands.pl --filter '1171|1172|1173' --progress
+perl t/test_commands.pl --filter 'rss|mb1014' --progress
 ```
 
 Before committing, run the full suite visibly:

@@ -1,3 +1,9 @@
+## MB1441 — Exclude RSS stories by channel regexp
+
+- Add `rss exclude add/list/del` to filter automatic RSS and Atom announcements by title or source URL.
+- Evaluate exclusions before selecting articles or using pacing slots, including pending articles on HTTP 304.
+- Add the optional RSS_EXCLUSION migration. Existing feeds keep working before the migration is applied.
+
 ## MB1440 — Enable explicit karma votes and graphs on all IRC channel types
 
 - Use the shared IRC channel check for explicit votes and the seven-day graph.
