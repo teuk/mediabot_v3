@@ -142,6 +142,33 @@ XML
         'mb692-893: non-feed rejected',
     );
 
+    my $rss_with_atom_example = <<'XML';
+<?xml version="1.0"?>
+<!-- This source also has an Atom <feed>. -->
+<?xml-stylesheet type="text/xsl" href="feed.xsl"?>
+<rss version="2.0"><channel><title>Feed tutorials</title>
+<item><title>Reading Atom</title><link>https://example.org/atom-tutorial</link>
+<description><![CDATA[An Atom document starts with <feed>.]]></description>
+</item></channel></rss>
+XML
+    my $mixed = parse_feed_document("\x{FEFF}" . $rss_with_atom_example);
+    $assert->is($mixed->{format}, 'rss',
+        'the root identifies RSS even when the prolog or an article mentions Atom');
+    $assert->is(join(',', map { $_->{url} } @{$mixed->{items} || []}),
+        'https://example.org/atom-tutorial', 'RSS articles remain readable');
+    $assert->is(
+        parse_feed_document('<html><body><feed></feed></body></html>')->{error},
+        'unsupported_feed', 'a nested feed does not turn an HTML page into an Atom document');
+
+    my $qualified_atom = parse_feed_document(
+        '<!-- Atom feed --><a:feed xmlns:a="http://www.w3.org/2005/Atom">'
+        . '<a:title>Qualified Atom</a:title></a:feed>');
+    $assert->is($qualified_atom->{format}, 'atom', 'a qualified Atom root is accepted');
+    my $rdf = parse_feed_document(
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        . '<channel><title>RDF feed</title></channel></rdf:RDF>');
+    $assert->is($rdf->{format}, 'rss', 'an RDF root is still recognized as RSS');
+
     my $k1 = rss_item_key({ guid => 'same-guid', title => 'A' });
     my $k2 = rss_item_key({ guid => 'same-guid', title => 'B' });
     $assert->is($k1, $k2,

@@ -352,16 +352,24 @@ sub parse_feed_document {
     $limit = 1         if $limit < 1;
     $limit = MAX_ITEMS if $limit > MAX_ITEMS;
 
-    my ($format, $title, $items);
+    # Read the first element after the XML prolog. Markup quoted by an
+    # article or mentioned in a comment cannot select the feed format.
+    my ($root) = $xml =~ m{
+        \A \x{FEFF}?
+        (?> (?: [\x20\t\r\n]+ | <\? .*? \?> | <!-- .*? --> )* )
+        < ((?:[A-Za-z_][\w.-]*:)?[A-Za-z_][\w.-]*) (?=[\s/>])
+    }sx;
+    $root //= '';
 
-    if ($xml =~ /<(?:[A-Za-z_][\w.-]*:)?feed\b/i) {
+    my ($format, $title, $items);
+    if ($root =~ /\A(?:[A-Za-z_][\w.-]*:)?feed\z/i) {
         $format = 'atom';
 
         my ($head) = $xml =~ m{\A(.*?)(?=<(?:[A-Za-z_][\w.-]*:)?entry\b)}si;
         $title = _xml_tag_text($head // $xml, 'title');
         $items = _parse_atom_items($xml, $limit);
     }
-    elsif ($xml =~ /<(?:rss|(?:[A-Za-z_][\w.-]*:)?RDF)\b/i) {
+    elsif ($root =~ /\A(?:rss|(?:[A-Za-z_][\w.-]*:)?RDF)\z/i) {
         $format = 'rss';
 
         my (undef, $channel) =

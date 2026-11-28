@@ -1,3 +1,8 @@
+## MB1439 — Identify RSS and Atom feeds from their XML root
+
+- Keep RSS articles readable when comments or article descriptions quote an Atom tag.
+- Preserve namespaced Atom and RDF roots and reject feeds nested inside HTML pages.
+
 ## MB1438 — Keep Longest Word weekly scores available across DST gaps
 
 - Calculate the 52-week window with local calendar dates so nonexistent clock times cannot block score saves or weekly rankings.

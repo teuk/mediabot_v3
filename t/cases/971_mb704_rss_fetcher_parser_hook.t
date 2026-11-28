@@ -60,12 +60,15 @@ return sub {
         requester => sub {
             return {
                 success => 1, status => 200, headers => {},
-                content => '<rss><channel><title>T</title><item><title>Hello</title><link>https://example.com/x</link></item></channel></rss>',
+                content => '<rss><channel><title>T</title><item><title>Hello</title>'
+                    . '<link>https://example.com/x</link>'
+                    . '<description><![CDATA[An Atom <feed> example.]]></description>'
+                    . '</item></channel></rss>',
             };
         },
     );
     $assert->ok($default->{ok},
         'mb704-971: existing RSS callers keep the default parser');
     $assert->is($default->{feed}{items}[0]{title}, 'Hello',
-        'mb704-971: default RSS parser behavior is preserved');
+        'the default fetch path returns RSS entries even if their descriptions mention Atom');
 };
