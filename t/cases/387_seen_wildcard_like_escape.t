@@ -4,6 +4,50 @@ use warnings;
 use FindBin qw($Bin);
 use File::Spec;
 
+{
+    package MB1442::SeenDB;
+    sub prepare {
+        my ($db, $sql) = @_;
+        return $db->failure if $db->{fault} eq 'prepare';
+        my @rows = @{ $db->{rows} };
+        splice @rows, 1 if $sql =~ /WHERE nick = \?/ && @rows > 1;
+        return $db->{cursor} = bless { db => $db, rows => \@rows, fetched => 0 }, 'MB1442::SeenCursor';
+    }
+    sub failure {
+        my ($db) = @_;
+        die "private database diagnostic\n" if $db->{raise};
+        return undef;
+    }
+    sub ensure_connected { die "database unavailable\n" if $_[0]{fault} eq 'connect'; return $_[0] }
+
+    package MB1442::SeenCursor;
+    sub execute { return $_[0]{db}->failure if $_[0]{db}{fault} eq 'execute'; return 1 }
+    sub fetchrow_hashref {
+        my ($cursor) = @_;
+        my $fault = $cursor->{db}{fault};
+        if ($fault eq 'first_fetch' || ($fault eq 'later_fetch' && $cursor->{fetched})) {
+            $cursor->{error} = 1;
+            return $cursor->{db}->failure;
+        }
+        $cursor->{fetched}++;
+        return shift @{ $cursor->{rows} };
+    }
+    sub err { return $_[0]{error} }
+    sub finish { $_[0]{finished}++; delete $_[0]{error}; return 1 }
+
+    package MB1442::SeenOutput;
+    sub write { push @{ $_[0] }, $_[1]; return 1 }
+}
+
+sub _partyline_seen_for_test {
+    my ($target, $fault, $raise, @rows) = @_;
+    my $db = bless { fault => $fault, raise => $raise, rows => \@rows }, 'MB1442::SeenDB';
+    my $partyline = bless { bot => { db => $db } }, 'Mediabot::Partyline';
+    my $stream = bless [], 'MB1442::SeenOutput';
+    my $ok = eval { $partyline->_cmd_seen($stream, 'session', $target); 1 };
+    return ($ok, join('', @$stream), ($db->{cursor} // {})->{finished} // 0);
+}
+
 sub _seen_glob_to_like_for_test {
     my ($input) = @_;
     my $out = '';
@@ -65,6 +109,32 @@ my $case = sub {
 
     $assert->($pl =~ /mb94-B1 \/ mb127-B3: support wildcard/, 'Partyline .seen contains mb127-B3 escaping comment');
     $assert->($pl =~ /FROM USER_SEEN WHERE nick LIKE \? ESCAPE '!'/, 'Partyline .seen wildcard query uses ESCAPE');
+
+    require Mediabot::Partyline;
+    my $first = { nick => 'alice', channel => '#example', event_type => 'message',
+        seen_at => '2026-11-28 23:15:00', last_msg => 'hello' };
+    my $second = { nick => 'alicia', channel => '#other', event_type => 'join',
+        seen_at => '2026-11-28 23:10:00' };
+    for my $target ('Alice', 'ali*') {
+        my $wildcard = $target =~ /\*/;
+        for my $raise (0, 1) {
+            my @faults = qw(connect prepare execute first_fetch);
+            push @faults, 'later_fetch' if $wildcard;
+            for my $fault (@faults) {
+                my ($ok, $output, $finished) = _partyline_seen_for_test($target, $fault, $raise, $first, $second);
+                $assert->($ok && $output eq "DB error.\r\n"
+                    && $finished == ($fault =~ /\A(?:connect|prepare)\z/ ? 0 : 1),
+                    "Partyline .seen $target handles $fault with RaiseError=$raise");
+            }
+        }
+        my ($ok, $output, $finished) = _partyline_seen_for_test($target, '', 1);
+        my $empty = $wildcard ? "No nicks matching 'ali*'.\r\n" : "Alice: not found in seen log.\r\n";
+        $assert->($ok && $output eq $empty && $finished == 1, "Partyline .seen $target reports a confirmed empty read");
+        ($ok, $output, $finished) = _partyline_seen_for_test($target, '', 1, $first, $second);
+        my $found = $wildcard ? $output =~ /alice.*#example.*alicia.*#other/s
+            : $output eq "Alice last seen 2026-11-28 23:15:00 on #example (message) saying: \"hello\"\r\n";
+        $assert->($ok && $found && $finished == 1, "Partyline .seen $target returns the complete result");
+    }
 };
 
 if (caller) {

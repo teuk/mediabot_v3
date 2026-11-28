@@ -20,6 +20,7 @@ use Mediabot::Helpers ();
 use Mediabot::Partyline::PluginAdmin qw(_plugin_info_text _plugin_config_display_value);
 use Mediabot::IRC::CommandThrottle ();
 use Mediabot::External ();
+use Mediabot::Users::Seen qw(read_seen_rows);
 
 our @EXPORT_OK = qw(
     _cmd_scriptdryrun
@@ -2027,16 +2028,21 @@ sub _cmd_remind {
 sub _cmd_seen {
     my ($self, $stream, $id, $target) = @_;
 
-    my $bot = $self->{bot};
-    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
-
     unless (defined $target && $target =~ /\S/) {
         $stream->write("Usage: .seen <nick>  (wildcard: .seen teu*)\r\n"); return;
     }
 
+    my $bot = $self->{bot};
+    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    unless ($dbh) {
+        $stream->write("DB error.\r\n"); return;
+    }
+
+    my $wildcard = $target =~ /[*?]/;
+    my ($sql, $value);
     # mb94-B1 / mb127-B3: support wildcard (* -> %, ? -> _) while escaping
     # literal SQL LIKE metacharacters from the user input.
-    if ($target =~ /[*?]/) {
+    if ($wildcard) {
         my $like = '';
         for my $ch (split //, lc($target)) {
             if    ($ch eq '*') { $like .= '%';  }
@@ -2046,36 +2052,36 @@ sub _cmd_seen {
             elsif ($ch eq '_') { $like .= '!_'; }
             else               { $like .= $ch;  }
         }
-        my $sth = $dbh->prepare(q{
+        $sql = q{
             SELECT nick, channel, event_type, seen_at
             FROM USER_SEEN WHERE nick LIKE ? ESCAPE '!'
             ORDER BY seen_at DESC LIMIT 5
-        });
-        unless ($sth && $sth->execute($like)) {
-            $stream->write("DB error.\r\n"); $sth->finish if $sth; return;
-        }
-        my @rows;
-        while (my $r = $sth->fetchrow_hashref) { push @rows, $r; }
-        $sth->finish;
-        unless (@rows) {
+        };
+        $value = $like;
+    } else {
+        $sql = q{
+            SELECT nick, channel, event_type, seen_at, last_msg
+            FROM USER_SEEN WHERE nick = ? ORDER BY seen_at DESC LIMIT 1
+        };
+        $value = lc($target);
+    }
+
+    my $rows = eval { read_seen_rows($dbh, $sql, $value) };
+    unless ($rows) {
+        $stream->write("DB error.\r\n"); return;
+    }
+    if ($wildcard) {
+        unless (@$rows) {
             $stream->write("No nicks matching '$target'.\r\n"); return;
         }
-        for my $r (@rows) {
+        for my $r (@$rows) {
             $stream->write(sprintf("  %-20s  %s  on %s  (%s)\r\n",
                 $r->{nick}, $r->{seen_at}, $r->{channel}, $r->{event_type}));
         }
         return;
     }
 
-    my $sth = $dbh->prepare(q{
-        SELECT nick, channel, event_type, seen_at, last_msg
-        FROM USER_SEEN WHERE nick = ? ORDER BY seen_at DESC LIMIT 1
-    });
-    # mb100-B1: USER_SEEN stocke les nicks en lc() — normaliser $target
-    unless ($sth && $sth->execute(lc($target))) {
-        $stream->write("DB error.\r\n"); $sth->finish if $sth; return;
-    }
-    my $row = $sth->fetchrow_hashref; $sth->finish;
+    my $row = $rows->[0];
     unless ($row) {
         $stream->write("$target: not found in seen log.\r\n"); return;
     }

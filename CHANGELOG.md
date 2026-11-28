@@ -1,3 +1,8 @@
+## MB1442 — Report failed Partyline .seen reads accurately
+
+- Show a database error if an exact-nick or wildcard lookup fails.
+- Display results only after the full SQL cursor is read, including when DBI raises an exception.
+
 ## MB1441 — Exclude RSS stories by channel regexp
 
 - Add `rss exclude add/list/del` to filter automatic RSS and Atom announcements by title or source URL.

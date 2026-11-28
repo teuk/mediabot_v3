@@ -7,7 +7,7 @@ use Exporter 'import';
 use Mediabot::Helpers ();
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 
-our @EXPORT_OK = qw(mbSeen_ctx);
+our @EXPORT_OK = qw(mbSeen_ctx read_seen_rows);
 
 # Preserve the historical facade's call-time transport hooks.
 sub botPrivmsg { goto &Mediabot::UserCommands::botPrivmsg }
@@ -16,7 +16,7 @@ sub logBot     { goto &Mediabot::UserCommands::logBot }
 
 # A successful empty result and a failed read must never share the same path.
 # Finish even when RaiseError throws, and withhold partially fetched matches.
-sub _seen_rows {
+sub read_seen_rows {
     my ($dbh, $sql, @bind) = @_;
     my ($sth, @rows);
     my $ok = eval {
@@ -97,7 +97,7 @@ sub mbSeen_ctx {
             };
             @bind_wc = ($like_pat);
         }
-        my $rows = eval { _seen_rows($self->{dbh}, $sql_wc, @bind_wc) };
+        my $rows = eval { read_seen_rows($self->{dbh}, $sql_wc, @bind_wc) };
         unless ($rows) {
             botNotice($self, $nick, 'Database error.'); return;
         }
@@ -225,7 +225,7 @@ sub mbSeen_ctx {
             @bind = ($targetNick);
         }
 
-        my $rows = eval { _seen_rows($self->{dbh}, $sql, @bind) };
+        my $rows = eval { read_seen_rows($self->{dbh}, $sql, @bind) };
         unless ($rows) {
             botNotice($self, $nick, 'Database error.');
             return;
