@@ -1,3 +1,8 @@
+## MB1453 — Report failed random quote reads accurately
+
+- Report count and draw failures privately instead of treating them as an empty quote database.
+- Ask for a fresh draw if the selected row disappears. Preserve recall counters and the last successful draw until a quote is read.
+
 ## MB1452 — Reject extra arguments when deleting a personal note
 
 - Reject commands such as `notes del 2 1` before loading or deleting notes.

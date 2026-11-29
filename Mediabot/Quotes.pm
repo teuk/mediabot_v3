@@ -655,27 +655,25 @@ sub mbQuoteRand {
          JOIN CHANNEL c ON c.id_channel = q.id_channel
          WHERE c.name = ?";
 
-    my $sth_count = $self->{dbh}->prepare($sql_count);
-
-    unless ($sth_count) {
-        $self->{logger}->log(1, "mbQuoteRand count SQL prepare error: $DBI::errstr Query: $sql_count")
+    my ($sth_count, $count, $last_count);
+    my $count_ok = eval {
+        $sth_count = $self->{dbh}->prepare($sql_count) or die "quote random count prepare failed\n";
+        $sth_count->execute($last_id, $sChannel) or die "quote random count execute failed\n";
+        ($count, $last_count) = $sth_count->fetchrow_array;
+        die "quote random count fetch failed\n" if $sth_count->can('err') && $sth_count->err;
+        die "quote random count unavailable\n"
+            if grep { !defined($_) || $_ !~ /\A[0-9]+\z/ } ($count, $last_count);
+        1;
+    };
+    eval { $sth_count->finish } if $sth_count;
+    unless ($count_ok) {
+        $self->{logger}->log(1, "mbQuoteRand() SQL error while counting quotes")
             if $self->{logger};
         botNotice($self, $sNick, "Database error while reading quotes.");
         return;
     }
 
-    unless ($sth_count->execute($last_id, $sChannel)) {
-        $self->{logger}->log(1, "mbQuoteRand count SQL execute error: $DBI::errstr Query: $sql_count")
-            if $self->{logger};
-        $sth_count->finish;
-        botNotice($self, $sNick, "Database error while reading quotes.");
-        return;
-    }
-
-    my ($count, $last_count) = $sth_count->fetchrow_array;
-    $sth_count->finish;
-
-    unless ($count && $count > 0) {
+    if ($count == 0) {
         botPrivmsg($self, $sChannel, "Quote database is empty for $sChannel");
         logBot($self, $message, $sChannel, "q random", @tArgs);
         return;
@@ -704,38 +702,35 @@ sub mbQuoteRand {
         ? ($sChannel, $last_id, $offset)
         : ($sChannel, $offset);
 
-    my $sth = $self->{dbh}->prepare($sql);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "mbQuoteRand SQL prepare error: $DBI::errstr Query: $sql")
+    my ($sth, $ref);
+    my $read_ok = eval {
+        $sth = $self->{dbh}->prepare($sql) or die "quote random draw prepare failed\n";
+        $sth->execute(@bind) or die "quote random draw execute failed\n";
+        $ref = $sth->fetchrow_hashref;
+        die "quote random draw fetch failed\n" if $sth->can('err') && $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($read_ok) {
+        $self->{logger}->log(1, "mbQuoteRand() SQL error while reading the selected quote")
             if $self->{logger};
         botNotice($self, $sNick, "Database error while reading quote.");
         return;
     }
 
-    unless ($sth && $sth->execute(@bind)) {
-        $self->{logger}->log(1, "mbQuoteRand SQL execute error: $DBI::errstr Query: $sql")
-            if $self->{logger};
-        $sth->finish if $sth;
-        botNotice($self, $sNick, "Database error while reading quote.");
+    # A concurrent deletion can move the selected offset between the queries.
+    unless ($ref) {
+        botNotice($self, $sNick, 'No quote was available for this draw. Try !q random again.');
         return;
     }
 
-    if (my $ref = $sth->fetchrow_hashref) {
-        $self->{_quote_last_rand}{$channel_key} = $ref->{id_quotes};
-        my $id_q   = String::IRC->new($ref->{id_quotes})->bold;
-        my $handle = getUserhandle($self, $ref->{id_user}) || 'Unknown';
-        # mb93: extrait tronqué cohérent avec mbQuoteView (max 300 chars)
-        my $text = $ref->{quotetext} // '';
-        $text = _quote_excerpt($text, 300);  # mb428-B1
-        botPrivmsg($self, $sChannel, "($handle) [id: $id_q] $text");
-        _quote_bump_hits($self, $ref->{id_quotes});   # mb501
-    }
-    else {
-        botPrivmsg($self, $sChannel, "Quote database is empty for $sChannel");
-    }
-
-    $sth->finish;
+    $self->{_quote_last_rand}{$channel_key} = $ref->{id_quotes};
+    my $id_q   = String::IRC->new($ref->{id_quotes})->bold;
+    my $handle = getUserhandle($self, $ref->{id_user}) || 'Unknown';
+    my $text   = $ref->{quotetext} // '';
+    $text = _quote_excerpt($text, 300);
+    botPrivmsg($self, $sChannel, "($handle) [id: $id_q] $text");
+    _quote_bump_hits($self, $ref->{id_quotes});
     logBot($self, $message, $sChannel, "q random", @tArgs);
     return 1;
 }

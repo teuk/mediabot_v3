@@ -15,14 +15,22 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
     sub prepare {
         my ($db,$sql,@rest) = @_;
         my $view=$sql =~ /SELECT QUOTES\.id_quotes, QUOTES\.quotetext/;
+        my $random = $sql =~ /SELECT COUNT\(\*\), COUNT\(CASE WHEN q\.id_quotes/ ? 'count'
+            : $sql =~ /SELECT q\.id_quotes, q\.quotetext, q\.id_user.*LIMIT 1 OFFSET/s ? 'draw' : '';
         my $bump=$sql =~ /UPDATE QUOTES SET hits/;
         if ($view) {
             $db->{private_reads}++;
             $sql='SELECT * FROM mb981_missing_table' if ($db->{private_fault}//'') eq 'prepare';
         }
+        if ($random) {
+            push @{$db->{private_random_reads}}, $random;
+            $sql = 'SELECT * FROM mb981_missing_table'
+                if ($db->{private_fault} // '') eq "$random.prepare";
+        }
         $db->{private_bumps}++ if $bump;
         my $sth=$db->SUPER::prepare($sql,@rest);
         if ($sth) {$sth->{private_view}=$view?1:0;$sth->{private_bump}=$bump?1:0}
+        $sth->{private_random} = $random if $sth && $random;
         return $sth;
     }
     package MB981::DBI::st; our @ISA = ('DBI::st');
@@ -33,11 +41,18 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
             if $sth->{private_view} && $fault eq 'execute';
         return $sth->set_err(1,'private optional counter detail')
             if $sth->{private_bump} && $fault eq 'counter_error';
+        my $random = $sth->{private_random};
+        return $sth->set_err(1, 'private random execution detail')
+            if $random && $fault eq "$random.execute";
         return $sth->SUPER::execute(@bind);
     }
     sub fetchrow_hashref {
         my ($sth) = @_;
         my $fault=$sth->{Database}{private_fault}//'';
+        if (($sth->{private_random} // '') eq 'draw') {
+            return $sth->set_err(1, 'private random draw detail') if $fault eq 'draw.fetch';
+            return undef if $fault eq 'draw.absent';
+        }
         if ($sth->{private_view}) {
             return $sth->set_err(1,'private missing view read') if $fault eq 'fetch';
             die "private view fetch exception\n" if $fault eq 'fetch_die';
@@ -49,11 +64,22 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
         }
         return $row;
     }
+    sub fetchrow_array {
+        my ($sth) = @_;
+        my $fault = $sth->{Database}{private_fault} // '';
+        if (($sth->{private_random} // '') eq 'count') {
+            return $sth->set_err(1, 'private random count detail') if $fault eq 'count.fetch';
+            return () if $fault eq 'count.absent';
+        }
+        return $sth->SUPER::fetchrow_array;
+    }
     sub finish {
         my ($sth) = @_;
         my $view=$sth->{private_view};
         my $fault=$sth->{Database}{private_fault}//'';
         $sth->{Database}{private_finished}++ if $view;
+        push @{$sth->{Database}{private_random_finished}}, $sth->{private_random}
+            if $sth->{private_random};
         my $ok=$sth->SUPER::finish;
         $sth->set_err(undef,undef);
         die "private view cleanup detail\n" if $view && $fault eq 'finish_die';
@@ -105,7 +131,7 @@ sub invoke_1357 {
     my $ok=eval {
         if ($entry =~ /^registry:q:(\w+)$/) {
             my $ctx=Mediabot::Context->new(bot=>$bot,nick=>'Reader',channel=>'#test',
-                command=>'q',args=>[$1,$id]);
+                command=>'q',args=>[defined($id) ? ($1,$id) : ($1)]);
             $ctx->{_user_fetched}=1;
             $result=$bot->command_registry->handler_for('q','public')->($ctx);
         } else {
@@ -181,6 +207,34 @@ for my $entry (@entries) {
                 is($bot->{_quote_last_rand}{'#test'},20,"$label: view does not replace random memory");
             }
         }
+    }
+}
+for my $raise (0, 1) {
+    for my $fault (qw(count.prepare count.execute count.fetch count.absent draw.prepare draw.execute draw.fetch draw.absent)) {
+        my ($bot, $db, $peer) = setup_1357($raise, $fault);
+        $bot->{_quote_last_rand}{'#test'} = 2;
+        my ($error, $result) = invoke_1357('registry:q:random', $bot);
+        my $notice = $fault eq 'draw.absent' ? 'No quote was available for this draw. Try !q random again.'
+            : $fault =~ /^count/ ? 'Database error while reading quotes.'
+            : 'Database error while reading quote.';
+        my @reads = $fault =~ /^draw/ ? qw(count draw) : ('count');
+        my @finished = @reads;
+        pop @finished if $fault =~ /\.prepare$/;
+        my $label = "q random RaiseError=$raise $fault";
+        is_deeply([$error, $result, \@wire, \@logs, \@warnings],
+            ['', undef, [['notice', 'Reader', $notice]], [], []],
+            "$label: the actual command replies privately without a false empty result");
+        is_deeply([$db->{private_random_reads}, $db->{private_random_finished} // [],
+                $db->{private_bumps}, $bot->{_quote_last_rand}{'#test'},
+                $peer->selectrow_array('SELECT SUM(hits) FROM QUOTES')],
+            [\@reads, \@finished, 0, 2, 14],
+            "$label: closes allocated readers without a retry or recall");
+
+        $db->{private_fault} = '';
+        ($error, $result) = invoke_1357('registry:q:r', $bot);
+        is_deeply([$error, $result, $bot->{_quote_last_rand}{'#test'},
+                $peer->selectrow_array('SELECT SUM(hits) FROM QUOTES')],
+            ['', 1, 1, 15], "$label: an explicit retry still excludes the last confirmed quote");
     }
 }
 1;
