@@ -1,3 +1,8 @@
+## MB1451 — Reuse weather data for spaced country qualifiers
+
+- Normalize `City, CC` and `City CC` to the same lookup and cache key.
+- Use the same cache entry in `weather compare` and `meteo compare`.
+
 ## MB1450 — Accept uppercase French separators in choose
 
 - Match `ou` regardless of case in the native `choose` command, as Playful already does.

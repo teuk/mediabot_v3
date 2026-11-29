@@ -13,8 +13,13 @@ our @EXPORT_OK = qw(displayWeather_ctx _weather_location);
 sub _weather_location {
     my ($location) = @_;
     $location =~ s/^\s+|\s+$//g;
-    # Allow "Paris FR" as shorthand for "Paris,FR"; keep comma forms literal.
-    $location =~ s/\s+([A-Za-z]{2})$/,$1/ if $location !~ /,/;
+    # Normalize both country qualifier spellings to "Paris,FR".
+    # Leave other comma forms, including coordinates, as written.
+    if ($location =~ /,/) {
+        $location =~ s/\A([^,]+?)\s*,\s*([A-Za-z]{2})\z/$1,$2/;
+    } else {
+        $location =~ s/\s+([A-Za-z]{2})\z/,$1/;
+    }
     return $location;
 }
 

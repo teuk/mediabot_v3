@@ -141,5 +141,31 @@ my $compare_syntax = 'Syntax: weather compare <city1> <city2> (use | between mul
             "ambiguous or invalid syntax receives a private notice ($line)");
     }
 }
+for my $seed ('New York, US', 'New York US') {
+    my $bot = setup_1376();
+    my @seed_args = split /\s+/, $seed;
+    my $first = invoke_1376($bot, 'weather', \@seed_args, '#seed');
+    is_deeply([$first, $http->{calls}[-1] =~ m{\Ahttps://wttr[.]in/New%20York%2CUS\?} ? 1 : 0],
+        [[['public','#seed','New%20York%2CUS weather #3']], 1],
+        "$seed uses the normalized country qualifier in the HTTP request");
+    my $before = dclone($bot->{_weather_cache});
+    my $alias = $seed =~ /,/ ? 'new york US' : 'new york , US';
+    my @alias_args = split /\s+/, $alias;
+    my $cached = invoke_1376($bot, 'meteo', \@alias_args, '#other');
+    is_deeply([$cached, scalar @{$http->{calls}}, $bot->{_weather_cache}],
+        [[['public','#other','New%20York%2CUS weather #3']], 3, $before],
+        "$alias reuses the same cache entry");
+    my @compare_args = split /\s+/, 'compare New York , us | Lyon';
+    my $compared = invoke_1376($bot, 'weather', \@compare_args, '#compare');
+    is_deeply([$compared, scalar @{$http->{calls}}, $bot->{_weather_cache}],
+        [[['public','#compare','New%20York%2CUS weather #3  ||  Lyon weather #2']], 3, $before],
+        "the comparison reads the same country-qualified entry after seeding $seed");
+}
+{
+    my $bot = setup_1376();
+    invoke_1376($bot, 'weather', ['New,', 'York'], '#seed');
+    like($http->{calls}[-1], qr{\Ahttps://wttr[.]in/New%2C%20York\?},
+        'a comma followed by a longer location name keeps its original spelling');
+}
 is_deeply(\@warnings,[],'meteo alias emits no warnings');
 done_testing;
