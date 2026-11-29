@@ -82,6 +82,10 @@ for my $case (
     [['history','|','geography'], 0, 'history', 2],
     [['HiStOrY','|','geography'], .999, 'geography', 2],
     [['last','ou','first'], 0, 'last', 2],
+    [['pizza','OU','sushi'], .999, 'sushi', 2],
+    [['café:2','Ou','thé'], 0, 'café', 3],
+    [['pizza','oU','sushi','OU','salade'], .999, 'salade', 3],
+    [['pizza','OU','sushi','|','salade'], 0, 'pizza OU sushi', 2],
     [['last','train','|','bus'], 0, 'last train', 2],
     [['history','of','magic','ou','math'], 0, 'history of magic', 2],
     [['0:2','|','café'], 0, '0', 3],
@@ -98,7 +102,7 @@ for my $case (
     is_deeply([\@actual,state_1371()], [[$expected,$expected],
         [$last,$history,$last,$history,
          [['#test','choose','café'],['#other','choose','water'],['#test','choose',$choice]]]],
-        'valid alternatives retain weighted pool positions, labels, histories and channel scope');
+        'valid alternatives retain weighted pool positions, labels, histories and channel scope: ' . join(' ', @$args));
 }
 # MB1342: standalone read commands still avoid draws and state changes.
 for my $command ('HiStOrY','LAST') {

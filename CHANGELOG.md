@@ -1,3 +1,8 @@
+## MB1450 — Accept uppercase French separators in choose
+
+- Match `ou` regardless of case in the native `choose` command, as Playful already does.
+- Keep pipe-delimited labels intact and preserve weighted draws and recall.
+
 ## MB1449 — Report channel registry read failures accurately
 
 - Show a database error when `chanlist` cannot read the complete channel registry.

@@ -345,9 +345,9 @@ sub mbChoose_ctx {
         return 1;
     }
 
-    # J2: accept both | and ' ou ' (French) as separator
-    my $sep = $raw =~ /\|/ ? '\|' : '\s+ou\s+';
-    my @raw_opts = map { my $o = $_; $o =~ s/^\s+|\s+$//g; $o } split /$sep/, $raw;
+    # An explicit pipe takes precedence over the French separator, as in Playful.
+    my $sep = $raw =~ /\|/ ? qr/\|/ : qr/\s+ou\s+/i;
+    my @raw_opts = map { my $o = $_; $o =~ s/^\s+|\s+$//g; $o } split $sep, $raw;
     @raw_opts = grep { $_ ne '' } @raw_opts;
     # DD8: deduplicate options (case-insensitive, preserve first occurrence)
     {
