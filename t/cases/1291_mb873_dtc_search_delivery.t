@@ -24,12 +24,15 @@ my $fetcher = sub {
         print {$fh} encode_json({url => $url, timeout => $options{timeout}})."\n";
         close $fh or die $!;
     }
+    return {ok => 0, status => 503, error => 'offline fixture'}
+        if $mode eq 'offline'
+        || ($mode =~ /\Apartial_/ && $url =~ m{\Ahttps://(?:lite[.])?duckduckgo[.]com/});
     my $html;
     if ($url =~ m{\Ahttps://(?:lite[.])?duckduckgo[.]com/}) {
         $html = $mode eq 'empty' ? '<p>no results</p>' : $bad;
     }
     elsif ($url =~ m{\Ahttps://danstonchat[.]com/\?s=}) {
-        $html = $mode eq 'empty' ? '<p>no results</p>' : $mixed;
+        $html = $mode eq 'empty' || $mode eq 'partial_empty' ? '<p>no results</p>' : $mixed;
     }
     elsif ($url =~ m{\Ahttps://danstonchat[.]com/quote/([1-9][0-9]{0,11})[.]html\z}) {
         my $id = $1;
@@ -57,6 +60,17 @@ $mode = 'empty';
 $result = search_ids('linux', fetcher => $fetcher);
 is_deeply($result->{ids}, [], 'three empty sources still return a successful empty search');
 is(scalar @calls, 3, 'empty search still uses the bounded three-source plan');
+for my $case (
+    ['offline', {ok => 0, error => 'search_unavailable'}],
+    ['partial_empty', {ok => 1, ids => []}],
+    ['partial_match', {ok => 1, ids => [qw(101 202 203 204 205)],
+        source_url => 'https://danstonchat.com/?s=linux'}],
+) {
+    ($mode, my $expected) = @$case;
+    @calls = ();
+    is_deeply(search_ids('linux', fetcher => $fetcher), $expected, "$mode: search status and results");
+    is(scalar @calls, 3, "$mode: both search-engine passes and the site fallback are tried");
+}
 @calls = ();
 for my $query ('', 'x' x 161, "bad\0query") {
     ok(!search_ids($query, fetcher => $fetcher)->{ok}, 'invalid query remains rejected');
@@ -91,6 +105,27 @@ for my $alias (qw(dtc bashfr)) {
     is(scalar @seen, 4, "$alias uses three bounded searches then one detail fetch");
     is($seen[-1]{url}, 'https://danstonchat.com/quote/101.html', "$alias fetches only the selected canonical detail URL");
     ok(!grep({$_->{url} =~ /foreign[.]test|\/quote\/(?:999|0|01)[.]html/} @seen), "$alias never fetches foreign or invalid candidate URLs");
+}
+
+for my $alias (qw(dtc bashfr)) {
+    for my $outcome (qw(offline partial_empty)) {
+        $mode = $outcome;
+        $trace = "$tmp/$alias-$mode.jsonl";
+        my ($bot, undef, $loop) = fixture();
+        my $ctx = Mediabot::Context->new(bot => $bot, channel => '#test', nick => 'Reader',
+            command => $alias, args => ['linux']);
+        $handlers{$alias}->($ctx);
+        ok(pump($loop, sub {!keys %{$bot->{_cmd_async_jobs}}}, 5), "$alias/$mode: worker finishes");
+        my $reply = $mode eq 'offline' ? 'La recherche DansTonChat est temporairement indisponible.'
+            : "Aucun r\x{e9}sultat pour \x{ab} linux \x{bb}.";
+        is_deeply($bot->{out}, [['#test', $reply]], "$alias/$mode: one accurate reply to the requesting channel");
+        open my $fh, '<', $trace or die $!;
+        my @seen = map { decode_json($_) } <$fh>;
+        close $fh;
+        is(scalar(grep { $_->{url} !~ m{/quote/[0-9]+[.]html} } @seen), 3,
+            "$alias/$mode: all fallback searches are attempted");
+        is(scalar @seen, 3, "$alias/$mode: no detail request is made without a result");
+    }
 }
 
 $mode = 'mismatch';

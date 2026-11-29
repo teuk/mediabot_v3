@@ -1,3 +1,8 @@
+## MB1455 — Report unavailable DansTonChat searches accurately
+
+- Report temporary unavailability when all search attempts fail in `dtc` and `bashfr`.
+- Preserve successful fallback results and the existing empty-result reply after a successful search.
+
 ## MB1454 — Rank only nicks with achievement unlocks
 
 - Keep profiles with zero unlocks out of `achievements top` in database and JSON storage.

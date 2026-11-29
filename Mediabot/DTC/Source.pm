@@ -331,15 +331,18 @@ sub search_ids {
     return { ok => 0, error => 'control_char' } if $query =~ /[\x00-\x1f\x7f]/;
 
     my @urls = _search_urls($query);
+    my $fetched_page = 0;
     for my $url (@urls) {
         my $res = _fetch_html($url, %opts);
         next unless $res->{ok};
+        $fetched_page = 1;
         my $ids = parse_search_ids($res->{html});
         if (@$ids) {
             splice(@$ids, 5) if @$ids > 5;
             return { ok => 1, ids => $ids, source_url => $url };
         }
     }
+    return { ok => 0, error => 'search_unavailable' } unless $fetched_page;
     return { ok => 1, ids => [] };
 }
 

@@ -70,6 +70,10 @@ sub _run_ctx {
     }
 
     my $search = search_ids($arg);
+    if (!$search->{ok} && ($search->{error} // '') eq 'search_unavailable') {
+        Mediabot::Helpers::botPrivmsg($bot, $channel, 'La recherche DansTonChat est temporairement indisponible.');
+        return 1;
+    }
     my $ids = $search->{ok} && ref($search->{ids}) eq 'ARRAY' ? $search->{ids} : [];
     unless (@$ids) {
         Mediabot::Helpers::botPrivmsg($bot, $channel, "Aucun r\x{00e9}sultat pour \x{00ab} $arg \x{00bb}.");
