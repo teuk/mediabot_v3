@@ -279,6 +279,39 @@ for my $entry ('Mediabot::Karma') {
 }
 
 {
+    my ($bot, $db) = setup_1358();
+    $db->do('CREATE TABLE CHANNEL (id_channel INTEGER PRIMARY KEY, name TEXT)');
+    my @channels = ('#Test', '&Local', '!Safe', '+Modeless');
+    for my $index (0 .. $#channels) {
+        my $id = $index + 1;
+        $db->do('INSERT INTO CHANNEL VALUES (?, ?)', undef, $id, $channels[$index]);
+        $db->do('INSERT OR REPLACE INTO KARMA VALUES (?, ?, ?)', undef, $id, 'alice-bob', $id * 10);
+    }
+    my $karma = sub {
+        my ($input) = @_;
+        my $stream = bless {text => ''}, 'MB982::Stream';
+        Mediabot::Partyline::Commands::_cmd_karma({bot => $bot}, $stream, 1, $input);
+        return $stream->{text};
+    };
+    for my $index (0 .. $#channels) {
+        my $channel = $channels[$index];
+        my $score = ($index + 1) * 10;
+        is($karma->('Alice-Bob ' . lc($channel)), "Alice-Bob on $channel: karma +$score\r\n",
+            "Partyline .karma reads only the requested $channel score");
+    }
+    is($karma->('Unknown +Modeless'), "Unknown on +Modeless: karma 0\r\n",
+        'a registered channel reports zero for an unknown nickname');
+    is($karma->('Alice-Bob &missing'), "Channel &missing not found.\r\n",
+        'an unknown channel does not fall back to global scores');
+    for my $input ('Alice-Bob Local', 'Alice-Bob &', 'Alice-Bob #Test extra') {
+        is($karma->($input), "Usage: .karma <nick> [#channel]\r\n",
+            'a malformed channel argument returns usage');
+    }
+    like($karma->('Alice-Bob'), qr/\AKarma for Alice-Bob:.*\+Modeless\s+\+40.*#Test\s+\+10/s,
+        'omitting the channel still lists global scores in descending order');
+}
+
+{
     # Compile the production ingress handler without starting the daemon.
     package MB1126::Ingress;
     our ($mediabot,$bNickTriggerCommand,$BOTNICK_WASNOT_TRIGGERED,$MAIN_PROG_DAEMON,$sFullParams);

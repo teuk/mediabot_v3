@@ -1,3 +1,8 @@
+## MB1443 — Keep Partyline karma lookups scoped to the requested channel
+
+- Accept all four IRC channel prefixes in `.karma <nick> <channel>`.
+- Show usage for malformed channel arguments and list global scores when the channel is omitted.
+
 ## MB1442 — Report failed Partyline .seen reads accurately
 
 - Show a database error if an exact-nick or wildcard lookup fails.

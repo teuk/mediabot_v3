@@ -2121,6 +2121,14 @@ sub _cmd_purgereminders {
 sub _cmd_karma {
     my ($self, $stream, $id, $args) = @_;
 
+    my ($target, $chan, $extra) = split ' ', ($args // ''), 3;
+    if (!$target || defined($extra) || (defined($chan)
+            && (!Mediabot::Helpers::isIrcChannelTarget($chan)
+                || length($chan) < 2 || $chan =~ /[,\x00-\x1f\x7f]/))) {
+        $stream->write("Usage: .karma <nick> [#channel]\r\n");
+        return;
+    }
+
     my $bot = $self->{bot};
     my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
 
@@ -2129,16 +2137,10 @@ sub _cmd_karma {
         return;
     }
 
-    my ($target, $chan) = split /\s+/, ($args // ''), 2;
-    unless ($target) {
-        $stream->write("Usage: .karma <nick> [#channel]\r\n");
-        return;
-    }
-
     my $target_lc = lc($target);
 
-    # Explicit channel: keep old useful behavior and show zero if no row exists.
-    if (defined $chan && $chan =~ /^#/) {
+    # A supplied channel always uses the scoped query.
+    if (defined $chan) {
         my $sth_c = $dbh->prepare(
             'SELECT id_channel, name FROM CHANNEL WHERE LOWER(name) = LOWER(?)'
         );
