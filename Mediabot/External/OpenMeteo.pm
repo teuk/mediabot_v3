@@ -11,9 +11,11 @@ use Mediabot::AsyncWorker ();
 use Mediabot::External::SearchCommand qw(_query);
 use Mediabot::External::URLCodec qw(_uri_escape_bytes);
 use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
-use Mediabot::IRC::TextBudget qw(truncate_utf8);
+use Mediabot::IRC::TextBudget qw(_irc_wire_bytes truncate_utf8);
 
 our @EXPORT_OK = qw(places number_in_range);
+
+my $source_link = 'https://open-meteo.com/en/licence';
 
 sub places {
     my ($args) = @_;
@@ -54,13 +56,16 @@ sub _geocode {
     $geo_url .= '&countryCode=' . $place->{country} if length $place->{country};
     my $geo = _json($http, $geo_url) or return;
     my $results = $geo->{results};
-    return { missing => 1 } unless exists $geo->{results};
+    unless (exists $geo->{results}) {
+        return { missing => 1 } if number_in_range($geo->{generationtime_ms}, 0, 60_000);
+        return;
+    }
     return unless ref($results) eq 'ARRAY';
     return { missing => 1 } unless @$results;
     my ($city) = grep {
         ref($_) eq 'HASH'
             && defined($_->{name}) && !ref($_->{name}) && $_->{name} =~ /\p{L}/
-            && $_->{name} !~ /[\p{Cc}\p{Cf}]/
+            && $_->{name} !~ /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/
             && defined($_->{country_code}) && !ref($_->{country_code})
             && $_->{country_code} =~ /\A[A-Z]{2}\z/
             && (!$place->{country} || $_->{country_code} eq $place->{country})
@@ -82,7 +87,9 @@ sub _forecast {
         && @{$daily->{time}} == 2 && number_in_range($offset, -50_400, 50_400);
     my ($first, $second) = @{$daily->{time}};
     return unless number_in_range($first, 1, 32_503_680_000)
-        && number_in_range($second, 1, 32_503_680_000) && $second == $first + 86_400;
+        && number_in_range($second, 1, 32_503_680_000) && $second == $first + 86_400
+        && $offset == int($offset) && $first == int($first)
+        && ($first + $offset) % 86_400 == 0;
     # Daily date stamps use the fixed response offset. Event instants, when
     # requested, are converted separately using the IANA timezone.
     return {
@@ -110,7 +117,7 @@ sub lookup {
         };
         if ($result) {
             push @resolved, $result;
-            push @lines, $result->{line};
+            push @lines, "$result->{line} · $source_link";
             next;
         }
 
@@ -124,11 +131,6 @@ sub lookup {
     }
     if (@resolved == 2 && $options->{compare}) {
         push @lines, $options->{compare}->($lang, @resolved);
-    }
-    if (@resolved) {
-        my $source = $lang eq 'fr' ? 'Données :' : 'Data:';
-        my $and = $lang eq 'fr' ? 'et' : 'and';
-        push @lines, "$source Open-Meteo $and GeoNames (CC BY 4.0) https://open-meteo.com/en/licence";
     }
     return \@lines;
 }
@@ -160,9 +162,14 @@ sub dispatch {
         my ($result) = @_;
         return if $finished++;
         delete $bot->{_open_meteo_pending};
-        my $lines = $result->{ok} ? $result->{value} : [$unavailable];
+        my $lines = $result->{ok} ? $result->{value} : undef;
+        # A complete reply fits the shared IRC text budget, so its source link
+        # cannot be separated from the data by normal IRC line wrapping.
+        $lines = [$unavailable] unless ref($lines) eq 'ARRAY' && @$lines && @$lines <= 3
+            && !grep { !defined($_) || ref($_) || !length($_) || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/
+                    || _irc_wire_bytes($_) > 400 } @$lines;
         return unless delivery_context_current($bot, $binding);
-        return if $options->{enabled} && !$options->{enabled}->();
+        return if $options->{enabled} && !eval { $options->{enabled}->() };
         for my $line (@$lines) {
             last unless delivery_context_current($bot, $binding);
             $ctx->reply($line);

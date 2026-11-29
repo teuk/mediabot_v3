@@ -81,6 +81,26 @@ sub set1084 {
     $ctx->{user}=bless {admin=>$admin//1,auth=>$auth//1},'MB1084::User';$ctx->{_user_fetched}=1;
     Mediabot::ChannelCommands::channelSet_ctx($ctx);
 }
+{
+    my $bot = bot1084();
+    my $db = $bot->{dbh};
+    $db->do("INSERT INTO CHANSET_LIST VALUES(17,'Weather'),(18,'Other')");
+    for my $channel ('#test', '#TEST') {
+        ok !defined(Mediabot::Helpers::getIdChannelSet($bot, $channel, 17)),
+            'Prime separate case variants of the inactive Weather cache';
+    }
+    $bot->{_chanset_cache}{"#TEST\x0018"} = { val => 12, ts => time() };
+    $bot->{_chanset_cache}{"#other\x0017"} = { val => 19, ts => time() };
+    set1084($bot, '+Weather');
+    ok defined(Mediabot::Helpers::getIdChannelSet($bot, '#TEST', 17)),
+        'Enabling Weather invalidates a cached miss under another case variant';
+    set1084($bot, '-Weather');
+    ok !defined(Mediabot::Helpers::getIdChannelSet($bot, '#TEST', 17)),
+        'Disabling Weather invalidates previously allowed forecast replies across spelling case';
+    ok exists($bot->{_chanset_cache}{"#TEST\x0018"})
+        && exists($bot->{_chanset_cache}{"#other\x0017"}),
+        'Invalidation preserves other settings and other channels';
+}
 my $html=<<'HTML';
 <html><body>
 <a href="https://nav.example.org/">navigation</a>

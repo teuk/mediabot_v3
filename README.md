@@ -472,6 +472,8 @@ Live IRC support is available on EpiKnet (`irc.epiknet.org`, TLS port `6697`) in
 
 Mediabot v3 is free software licensed under the **GNU General Public License version 3 or later** (`GPL-3.0-or-later`). See [LICENSE.md](LICENSE.md).
 
+See [Open-Meteo and GeoNames attribution](docs/DAYLIGHT.md#data-attribution) for the data used by daylight and forecasts.
+
 ## Development approach
 
 Mediabot uses LLM-assisted development. Contributions are expected to include

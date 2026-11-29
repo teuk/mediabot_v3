@@ -14,7 +14,7 @@ sub _render {
     my $available = 0;
     for my $index (0, 1) {
         my ($min, $max, $rain, $gusts) = map {
-            ref($daily->{$_}) eq 'ARRAY' ? $daily->{$_}[$index] : undef
+            ref($daily->{$_}) eq 'ARRAY' && @{$daily->{$_}} == 2 ? $daily->{$_}[$index] : undef
         } @fields;
         my @metrics;
         if (number_in_range($min, -100, 70) && number_in_range($max, $min, 70)) {
@@ -37,9 +37,12 @@ sub _render {
 
 sub dispatch_ctx {
     my ($ctx, $args, $enabled) = @_;
-    my $lang = ($ctx->command // '') eq 'meteo' ? 'fr' : 'en';
+    my $command = $ctx->command // '';
+    my $lang = $command eq 'weather' ? 'en' : 'fr';
     my @places = places($args);
     unless (@places) {
+        return $ctx->reply_private('Syntaxe : !prévisions <ville[,pays]> [| <ville[,pays]>]')
+            if $command eq 'previsions';
         return $ctx->reply_private($lang eq 'fr'
             ? 'Syntaxe : !météo prévisions <ville[,pays]> [| <ville[,pays]>]'
             : 'Usage: !weather forecast <city[,CC]> [| <city[,CC]>]');

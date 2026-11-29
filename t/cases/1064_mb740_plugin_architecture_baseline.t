@@ -91,8 +91,8 @@ return sub {
         'inventory records the actual source version line');
     $assert->unlike($generated, qr/Source version: `[^`]+-\d{8}_\d{6}`/,
         'development inventory excludes volatile commit timestamps');
-    $assert->like($generated, qr/\| Internal help entries \| 255 \|/,
-        'Inventory records all 255 built-in help entries including daylight');
+    $assert->like($generated, qr/\| Internal help entries \| 256 \|/,
+        'Inventory records all 256 built-in help entries including previsions');
     $assert->like($generated, qr/\| Help parser anomalies \| 0 \|/,
         'MB741 resolves the two frozen help parser anomalies');
     $assert->like($generated, qr/`roll`.*registry-public/s,

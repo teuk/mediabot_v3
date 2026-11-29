@@ -18,6 +18,7 @@ nuits polaires.
 ## Sur les canaux +Weather
 
 ```irc
+!prévisions Brest,FR
 !météo prévisions Brest,FR
 !weather forecast London,GB | Boston,US
 !help weather
@@ -35,9 +36,21 @@ les coordonnées obtenues pour lire les données. Lumière du jour et prévision
 partagent une demande toutes les 40 secondes par instance. Ces deux fonctions
 utilisent l’offre non commerciale d’Open-Meteo et le schéma actuel de Mediabot.
 
-[Licence des données Open-Meteo et GeoNames](https://open-meteo.com/en/licence) ·
-[Conditions de l’API](https://open-meteo.com/en/terms) ·
-[Open-Meteo forecast documentation](https://open-meteo.com/en/docs)
+Chaque résultat IRC contenant des valeurs Open-Meteo porte un lien vers
+la licence sur sa ligne.
+
+## Data attribution
+
+- Forecasts and solar data come from [Open-Meteo](https://open-meteo.com/) under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The
+  [Open-Meteo licence page](https://open-meteo.com/en/licence) lists its upstream
+  data providers. API access follows the [Open-Meteo terms](https://open-meteo.com/en/terms).
+- Geocoding uses [GeoNames](https://www.geonames.org/about.html) through the
+  [Open-Meteo Geocoding API](https://open-meteo.com/en/docs/geocoding-api).
+  [GeoNames credits its upstream data sources](https://www.geonames.org/datasources/).
+- Mediabot selects and translates location labels, formats local dates and
+  times, rounds measurements, and calculates differences in daylight.
+  The forecast and geocoding data licences apply to their respective data.
 
 ## English quick start
 

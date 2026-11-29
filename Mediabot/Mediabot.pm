@@ -2281,6 +2281,7 @@ sub _builtin_public_command_handlers {
         daylight     => sub { my ($ctx) = @_; Mediabot::External::Daylight::dispatch_ctx($ctx) },
         weather      => sub { my ($ctx) = @_; Mediabot::External::Weather::dispatch_ctx($ctx) },
         meteo        => sub { my ($ctx) = @_; Mediabot::External::Weather::dispatch_ctx($ctx) },
+        previsions   => sub { my ($ctx) = @_; Mediabot::External::Weather::dispatch_ctx($ctx) },
         addbadword   => sub { my ($ctx) = @_; channelAddBadword_ctx($ctx) },
         rembadword   => sub { my ($ctx) = @_; channelRemBadword_ctx($ctx) },
         ignores      => sub { my ($ctx) = @_; IgnoresList_ctx($ctx) },
@@ -2839,6 +2840,7 @@ verify|verify|public|Verify your authentication or account state.
 version|version|public|Show bot version.
 update|update [check\|status\|now]|public|Check GitHub, show durable local updater status, or install a newer release with 'now'. Master+.
 voice|voice #channel [nick]|operator+|Give voice on a channel.
+previsions|previsions <city[,CC]> [| <city[,CC]>]|public|Two-day forecasts in French on +Weather channels.
 weather|weather <city> / weather forecast <city[,CC]> [| <city[,CC]>]|public|Current conditions or two-day forecasts on +Weather channels. Compare cached conditions with weather compare.
 whereis|whereis <nick>|public|Locate a nick or channel when known.
 whoami|whoami|public|Show who the bot thinks you are.
@@ -3272,7 +3274,7 @@ sub _mbHelpCategoryForCommand {
     return 'channel' if $hay =~ /\b(?:channel|chan|access|chanset|owner)\b/
         || $cmd =~ /^(?:add|del|access|chan|channels|chanlist|channellist|chaninfo|chanset|addchan|part|join|purge|nicklist)$/;
     return 'auth' if $hay =~ /\b(?:login|logout|password|pass|auth|register|verify|hostmask|whoami|ident|xlogin|xauth|user)\b/;
-    return 'stats' if $hay =~ /\b(?:stats|stat|seen|top|log|lines|talk|date|weather|meteo|lumiere|daylight|resolve|whereis)\b/;
+    return 'stats' if $hay =~ /\b(?:stats|stat|seen|top|log|lines|talk|date|weather|meteo|lumiere|daylight|previsions|resolve|whereis)\b/;
     return 'ai_fun' if $hay =~ /\b(?:hailo|openai|chatgpt|claude|gemini|tellme|quote|joke|dice|leet|yomomma|greet|birthday|birthdate|q)\b/;
     return 'admin' if $level =~ /\b(?:admin|master|owner|authorized)\b/
         || $hay =~ /\b(?:debug|exec|rehash|die|dump|update|status|version|nick)\b/;

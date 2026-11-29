@@ -1,3 +1,9 @@
+## MB1458 — Harden Open-Meteo commands and add a French forecast shortcut
+
+- Add `!prévisions` on +Weather channels and keep provider attribution on data lines.
+- Preserve valid forecast values during partial outages and reject misaligned daily data.
+- Invalidate channel setting cache entries across spelling case after a successful update.
+
 ## MB1457 — Bring daylight and forecasts together
 
 - Add an English `daylight` command and natural French sunrise and sunset labels.

@@ -8,10 +8,10 @@ Source version line: `3.8dev`
 
 | Measure | Count |
 | --- | ---: |
-| Internal help entries | 255 |
-| Registered public built-ins | 248 |
+| Internal help entries | 256 |
+| Registered public built-ins | 249 |
 | Registered private built-ins | 99 |
-| Direct public registry handlers | 248 |
+| Direct public registry handlers | 249 |
 | Direct private registry handlers | 99 |
 | Compatibility dispatch tables | 0 |
 | Help parser anomalies | 0 |
@@ -186,6 +186,7 @@ Source version line: `3.8dev`
 | `pollstop` | master | registry-public | `pollstop` | Close the active poll. |  |
 | `pollvoters` | master | registry-public | `pollvoters` | Show who voted for what in the current poll. |  |
 | `popcmd` | authorized | registry-public, registry-private | `popcmd` | Show popular dynamic commands. |  |
+| `previsions` | public | registry-public | `previsions <city[,CC]> [\| <city[,CC]>]` | Two-day forecasts in French on +Weather channels. |  |
 | `profil` | public | registry-public | `profil [nick]` | Show a compact channel profile for a nick. |  |
 | `profile` | public | registry-public | `profile [nick]` | Alias for profil. |  |
 | `purge` | admin | registry-public, registry-private | `purge #channel` | Purge or reset channel runtime information. |  |

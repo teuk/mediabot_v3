@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use utf8;
 use Exporter 'import';
+use Unicode::Normalize qw(NFC);
 use Mediabot::External::SearchCommand qw(_query);
 use Mediabot::External::WeatherForecast ();
 use Mediabot::External::URLCodec qw(_uri_escape_bytes);
@@ -52,19 +53,20 @@ sub dispatch_ctx {
     my ($ctx) = @_;
     my $input = $ctx->args;
     my ($mode, @args) = ref($input) eq 'ARRAY' ? @$input : ();
-    $mode = lc(_query([$mode]) // '');
-    my $forecast = $mode eq 'forecast' || $mode eq 'previsions' || $mode eq 'prévisions';
+    my $direct = ($ctx->command // '') eq 'previsions';
+    $mode = lc(NFC(_query([$mode]) // ''));
+    my $forecast = $direct || $mode eq 'forecast' || $mode eq 'previsions' || $mode eq 'prévisions';
     return displayWeather_ctx($ctx) unless $forecast || $mode eq 'compare';
 
     my $channel = $ctx->channel;
     return unless is_channel($channel);
-    my $enabled = sub { _weather_enabled($ctx->bot, $channel) };
+    my $enabled = sub { eval { _weather_enabled($ctx->bot, $channel) } };
     return unless $enabled->();
     return Mediabot::UserCommands::mbWeatherCompare_ctx($ctx, \@args) unless $forecast;
 
     # Joined-channel generation tracking for new asynchronous forecasts uses #.
     return unless $channel =~ /^#/;
-    return Mediabot::External::WeatherForecast::dispatch_ctx($ctx, \@args, $enabled);
+    return Mediabot::External::WeatherForecast::dispatch_ctx($ctx, $direct ? $input : \@args, $enabled);
 }
 
 sub displayWeather_ctx {

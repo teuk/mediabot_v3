@@ -479,6 +479,17 @@ sub channelSetSyntax_ctx {
 }
 
 # Context-based chanset command (Administrator OR channel-level >= 450)
+sub _invalidate_chanset_cache {
+    my ($bot, $channel, $id) = @_;
+    my $cache = $bot->{_chanset_cache} or return;
+    my $changed = lc($channel) . "\x00$id";
+    # The channel name in a settings command may have different casing from
+    # the name on an IRC message that populated the cache.
+    for my $key (keys %$cache) {
+        delete $cache->{$key} if lc($key) eq $changed;
+    }
+}
+
 sub channelSet_ctx {
     my ($ctx) = @_;
 
@@ -729,9 +740,7 @@ sub channelSet_ctx {
                 return;
             }
 
-            # mb111-IMP1: invalider le cache TTL de getIdChannelSet
-            my $ck = "$target_channel\x00$id_chanset_list";
-            delete $self->{_chanset_cache}{$ck};
+            _invalidate_chanset_cache($self, $target_channel, $id_chanset_list);
 
             botNotice($self, $nick, "Chanset +$chanset applied to $target_channel");
 
@@ -776,8 +785,7 @@ sub channelSet_ctx {
                 return;
             }
 
-            # mb111-IMP1: invalider le cache TTL de getIdChannelSet
-            delete $self->{_chanset_cache}{"$target_channel\x00$id_chanset_list"};
+            _invalidate_chanset_cache($self, $target_channel, $id_chanset_list);
 
             botNotice($self, $nick, "Chanset -$chanset removed from $target_channel");
         }
