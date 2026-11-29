@@ -375,6 +375,7 @@ sub mbLast_ctx {
         JOIN CHANNEL c ON c.id_channel = cl.id_channel
         WHERE cl.nick = ? AND c.name = ?
           AND cl.event_type IN ('public','action') AND cl.publictext != ''
+          AND cl.ts <= NOW()
         ORDER BY cl.ts DESC, cl.id_channel_log DESC
         LIMIT $limit
     }, [ $target, $channel ], sub { push @rows, $_[0] }, 'content');

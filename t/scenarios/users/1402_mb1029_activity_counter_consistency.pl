@@ -27,7 +27,10 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
         $sql =~ s/DATE_SUB\(NOW\(\), INTERVAL 60 MINUTE\)/'2026-10-01 11:00:00'/g;
         $sql =~ s/DATE_SUB\(NOW\(\), INTERVAL 0*24 HOUR\)/'2026-09-30 12:00:00'/g;
         $sql =~ s/NOW\(\) - INTERVAL 14 DAY/'2026-09-17 12:00:00'/g;
-        $sql =~ s/TIMESTAMPDIFF\(MINUTE, cl\.ts, NOW\(\)\)/(unixepoch('2026-10-01 12:30:00') - unixepoch(cl.ts)) \/ 60/g;
+        my $last_now = "'2026-10-01 12:30:00'";
+        if ($sql =~ s/TIMESTAMPDIFF\(MINUTE, cl\.ts, NOW\(\)\)/(unixepoch($last_now) - unixepoch(cl.ts)) \/ 60/g) {
+            $sql =~ s/NOW\(\)/$last_now/g;
+        }
         # Paris is UTC+2 on the September and October fixture dates.
         $sql =~ s{CONVERT_TZ\(cl\.ts, \@\@session\.time_zone, \?\)}
             {datetime(cl.ts, CASE ? WHEN '+00:00' THEN '+0 hours' WHEN 'Europe/Paris' THEN '+2 hours' END)}g;
@@ -387,6 +390,43 @@ for my $channel ('#test', '&test', '+test', '!test') {
         map { ['public', '#test', "  (30m ago [12:00]) $_"] }
             ('live two', 'archive three', 'archive four', 'live five', 'archive six'),
     ], 'last keeps timestamp priority and the existing channel, author and speech filters');
+}
+{
+    my ($bot, $db) = setup_1402();
+    $db->do("ATTACH DATABASE ':memory:' AS history");
+    $db->do('CREATE TABLE history.CHANNEL_LOG_ARCHIVE(id_channel_log INTEGER PRIMARY KEY,
+        id_channel INTEGER, nick TEXT COLLATE NOCASE, ts TEXT, event_type TEXT, publictext TEXT)');
+    $db->do(q{INSERT INTO CHANNEL_LOG VALUES
+        (1, 1, 'Alice', '2026-10-01 12:27:00', 'public', 'older live'),
+        (3, 1, 'Alice', '2026-10-01 12:29:00', 'public', 'latest live'),
+        (5, 1, 'Alice', '2026-10-01 12:31:00', 'public', 'future live'),
+        (6, 1, 'Alice', '2026-10-01 12:32:00', 'public', 'another future live'),
+        (8, 1, 'Later', '2026-10-01 12:31:00', 'public', 'future only live')});
+    $db->do(q{INSERT INTO history.CHANNEL_LOG_ARCHIVE VALUES
+        (2, 1, 'Alice', '2026-10-01 12:28:00', 'action', 'older archive'),
+        (4, 1, 'Alice', '2026-10-01 12:30:00', 'public', 'exactly now'),
+        (7, 1, 'Alice', '2026-10-01 12:30:01', 'public', 'future archive'),
+        (9, 1, 'Later', '2026-10-01 12:32:00', 'public', 'future only archive')});
+    $db->do('PRAGMA query_only = ON');
+    is_deeply(invoke_1402($bot, 'last', 'Caller', 'Alice'), [
+        ['public', '#test', 'alice last said (1m ago, 12:29 on #test): "latest live"'],
+    ], 'last ignores future rows before the live query limit');
+    $bot->{conf} = bless {
+        'mysql.CHANNEL_LOG_ARCHIVE_DBNAME' => 'history',
+        'mysql.CHANNEL_LOG_ARCHIVE_CONTENT_DAYS' => 30,
+    }, 'MB1029::Conf';
+    is_deeply(invoke_1402($bot, 'last', 'Caller', 'ALICE'), [
+        ['public', '#test', 'alice last said (0m ago, 12:30 on #test): "exactly now"'],
+    ], 'last includes a message at the current instant and ignores later archive rows');
+    is_deeply(invoke_1402($bot, 'last', 'Caller', 'Alice', '3'), [
+        ['public', '#test', 'Last 3 message(s) from alice on #test:'],
+        ['public', '#test', '  (2m ago [12:28]) older archive'],
+        ['public', '#test', '  (1m ago [12:29]) latest live'],
+        ['public', '#test', '  (0m ago [12:30]) exactly now'],
+    ], 'last N keeps the requested number of eligible live and archived messages');
+    is_deeply(invoke_1402($bot, 'last', 'Caller', 'Later', '5'), [
+        ['public', '#test', 'later: no message found on #test.'],
+    ], 'a nickname with only future rows has no message history yet');
 }
 # MB1385: moving a row between the two reads must not displace another message.
 {

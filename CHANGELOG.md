@@ -1,3 +1,8 @@
+## MB1447 — Keep future-dated messages out of last
+
+- Apply the current database time as an inclusive cutoff before each live and archive query limit.
+- Keep the requested number of eligible messages and their existing chronological order.
+
 ## MB1446 — Keep one Trivia session across channel case changes
 
 - Share active rounds, pending requests and recent questions when a channel name differs only in letter case.
