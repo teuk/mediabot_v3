@@ -106,10 +106,7 @@ sub mbTMDBSearch_ctx {
     # "Unknown title". On déroule tous les champs de titre. Le type dérive du
     # media_type déjà validé par get_tmdb_info (source de vérité) au lieu de la
     # simple présence d'un champ.
-    my $title = _tmdb_first_nonempty(
-        $info->{title}, $info->{name},
-        $info->{original_title}, $info->{original_name},
-    ) // "Unknown title";
+    my $title = _tmdb_result_title($info) // "Unknown title";
     my $overview = $info->{overview};
     $overview = "No synopsis available."
         unless defined($overview) && !ref($overview) && $overview =~ /\S/;
@@ -159,6 +156,14 @@ sub _tmdb_first_nonempty {
     return undef;
 }
 
+sub _tmdb_result_title {
+    my ($info) = @_;
+    return _tmdb_first_nonempty(
+        $info->{title}, $info->{name},
+        $info->{original_title}, $info->{original_name},
+    );
+}
+
 # Get TMDB info using HTTP::Tiny
 sub get_tmdb_info {
     my ($api_key, $lang, $query, $logger) = @_;
@@ -202,20 +207,20 @@ sub get_tmdb_info {
         return undef;
     }
 
-    # Find the first movie or TV result.  Be defensive: API responses can
-    # contain partial entries, unexpected media types, or malformed data.
-    my $result;
+    # Keep TMDB's ranking among titled movies and series. A partial entry
+    # still provides its metadata when the response has no usable title.
+    my $fallback;
     foreach my $item (@{ $data->{results} }) {
         next unless ref($item) eq 'HASH';
 
         my $media_type = $item->{media_type} // '';
         next unless $media_type eq 'movie' || $media_type eq 'tv';
 
-        $result = $item;
-        last;
+        return $item if defined _tmdb_result_title($item);
+        $fallback //= $item;
     }
 
-    return $result;
+    return $fallback;
 }
 
 1;

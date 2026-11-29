@@ -40,10 +40,11 @@ return sub {
     # --- 2. Câblage réel dans mbTMDBSearch_ctx -----------------------------
     my ($disp) = $src =~ /(sub mbTMDBSearch_ctx \{.*?\n\}\n)/s; $disp //= '';
     (my $code = $disp) =~ s/^\s*#.*$//mg;
-    $assert->like($code, qr/_tmdb_first_nonempty\(\s*\$info->\{title\}, \$info->\{name\},/s,
-        'titre via _tmdb_first_nonempty (title, name, original_*)');
-    $assert->like($code, qr/original_title.*original_name/s,
-        'fallback vers les titres originaux');
+    my ($title) = $src =~ /(sub _tmdb_result_title \{.*?\n\}\n)/s;
+    $assert->like($code, qr/_tmdb_result_title\(\$info\)/,
+        'le rendu utilise la règle de sélection du titre');
+    $assert->like($title // '', qr/_tmdb_first_nonempty\(\s*\$info->\{title\}, \$info->\{name\},\s*\$info->\{original_title\}, \$info->\{original_name\}/s,
+        'priorité aux titres localisés puis aux titres originaux');
     $assert->like($code, qr/\(\(\$info->\{media_type\} \/\/ ''\) eq 'tv'\) \? "TV Series" : "Movie"/,
         'type dérivé de media_type (source de vérité)');
     $assert->unlike($code, qr/exists\(\$info->\{title\}\) \? "Movie"/,

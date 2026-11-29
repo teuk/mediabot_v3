@@ -1,3 +1,8 @@
+## MB1448 — Prefer titled movies and series in TMDB search
+
+- Skip untitled search results when a later movie or series has a localized or original title.
+- Preserve TMDB ranking among titled results and keep the first partial result as the final fallback.
+
 ## MB1447 — Keep future-dated messages out of last
 
 - Apply the current database time as an inclusive cutoff before each live and archive query limit.

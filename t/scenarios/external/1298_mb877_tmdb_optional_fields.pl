@@ -59,4 +59,31 @@ for my $row (['   ', 'No synopsis available.'], ['', 'No synopsis available.'],
     is($r->{options}[0]{verify_SSL}, 1, 'TMDB TLS verification remains enabled');
 }
 
+{
+    my $untitled = {
+        %{tmdb_movie()}, title => '  ', name => [], original_title => undef,
+        original_name => JSON::PP::false,
+    };
+    my $person = {media_type => 'person', name => 'Fixture actor'};
+    my $series = {media_type => 'tv', name => ' ', original_name => ' Original series '};
+    my $movie = tmdb_movie();
+
+    my $r = run_tmdb({results => [$person, $untitled, $series, $movie]});
+    is_deeply($r->{bot}{out}, [['#test', '(Reader) [TV Series] "Original series" (????) - Rating: ?/10 - No synopsis available.']],
+        'an incomplete movie cannot hide the first titled series, even if its title is only in the original language');
+    is(scalar @{$r->{calls}}, 1, 'select a usable result in the original search response');
+
+    $r = run_tmdb({results => [$untitled, $movie, $series]});
+    like($r->{bot}{out}[0][1] // '', qr/\[Movie\] "Fixture movie"/,
+        'keep TMDB ranking among usable results');
+
+    $r = run_tmdb({results => [$untitled, $person, {media_type => 'tv'}]});
+    is_deeply($r->{bot}{out}, [['#test', '(Reader) [Movie] "Unknown title" (2026) - Rating: 7.3/10 - A complete synopsis.']],
+        'keep useful metadata from the first movie or series when every candidate is untitled');
+
+    $r = run_tmdb({results => [$person]});
+    is_deeply($r->{bot}{out}, [['#test', "(Reader) No results found for 'Fixture movie'."]],
+        'a named actor still does not count as a movie or series');
+}
+
 1;
