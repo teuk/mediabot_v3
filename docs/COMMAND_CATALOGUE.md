@@ -25,12 +25,12 @@ built-in catalogue lookup.
 | `private` | `registry` | Built-in handler stored in the registry |
 | `public` | `plugin-v3` | Mounted plugin handler stored in the registry |
 
-The catalogue currently contains 249 public and 99 private built-ins, all with
+The catalogue currently contains 250 public and 99 private built-ins, all with
 CODE handlers. The compatibility exports `legacy_public_adapter_names()` and
 `legacy_private_adapter_names()` remain for out-of-tree tooling but return
 empty lists.
 
-Public command guide: [Daylight comparisons](DAYLIGHT.md).
+Public command guide: [Daylight comparisons](DAYLIGHT.md) and [ISS position](ISS.md).
 
 ## Adding a command
 

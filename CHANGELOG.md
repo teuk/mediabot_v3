@@ -1,3 +1,8 @@
+## MB1459 — Look up the International Space Station
+
+- Add `!iss` with a timestamped position, altitude, speed and OpenStreetMap marker.
+- Fetch Where The ISS At data in a bounded worker and reject stale readings.
+
 ## MB1458 — Harden Open-Meteo commands and add a French forecast shortcut
 
 - Add `!prévisions` on +Weather channels and keep provider attribution on data lines.

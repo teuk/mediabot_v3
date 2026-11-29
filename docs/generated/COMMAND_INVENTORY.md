@@ -8,10 +8,10 @@ Source version line: `3.8dev`
 
 | Measure | Count |
 | --- | ---: |
-| Internal help entries | 256 |
-| Registered public built-ins | 249 |
+| Internal help entries | 257 |
+| Registered public built-ins | 250 |
 | Registered private built-ins | 99 |
-| Direct public registry handlers | 249 |
+| Direct public registry handlers | 250 |
 | Direct private registry handlers | 99 |
 | Compatibility dispatch tables | 0 |
 | Help parser anomalies | 0 |
@@ -126,6 +126,7 @@ Source version line: `3.8dev`
 | `ignore` | admin | registry-public, registry-private | `ignore <nick\|mask>` | Add an ignore entry. |  |
 | `ignores` | admin | registry-public, registry-private | `ignores` | List ignore entries. |  |
 | `invite` | operator+ | registry-public, registry-private | `invite #channel <nick>` | Invite a nick to a channel. |  |
+| `iss` | public | registry-public | `iss` | Show the latest position, altitude and speed of the International Space Station with a map link. |  |
 | `join` | admin | registry-public, registry-private | `join #channel` | Make the bot join a channel. |  |
 | `karma` | public | registry-public | `karma [+/-/++/--] [nick]` | Show karma or vote: !karma + <nick>, !karma - <nick>, nick++ or nick--. Votes require the nick on the channel. |  |
 | `karmadiff` | public | registry-public | `karmadiff [nick]` | Show karma delta for nick in the last 24h. |  |

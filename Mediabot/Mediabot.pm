@@ -38,6 +38,7 @@ use Mediabot::External;
 use Mediabot::External::Wikipedia qw(mbWikipedia_ctx);
 use Mediabot::External::DuckDuckGo qw(mbDDG_ctx);
 use Mediabot::External::Daylight ();
+use Mediabot::External::ISS ();
 use Mediabot::DCC qw(validate_dcc_active_target);
 use Mediabot::DBCommands;
 use Mediabot::AdminCommands;
@@ -2279,6 +2280,7 @@ sub _builtin_public_command_handlers {
         date         => sub { my ($ctx) = @_; displayDate_ctx($ctx) },
         lumiere      => sub { my ($ctx) = @_; Mediabot::External::Daylight::dispatch_ctx($ctx) },
         daylight     => sub { my ($ctx) = @_; Mediabot::External::Daylight::dispatch_ctx($ctx) },
+        iss          => sub { my ($ctx) = @_; Mediabot::External::ISS::dispatch_ctx($ctx) },
         weather      => sub { my ($ctx) = @_; Mediabot::External::Weather::dispatch_ctx($ctx) },
         meteo        => sub { my ($ctx) = @_; Mediabot::External::Weather::dispatch_ctx($ctx) },
         previsions   => sub { my ($ctx) = @_; Mediabot::External::Weather::dispatch_ctx($ctx) },
@@ -2973,6 +2975,7 @@ triviascore|triviascore|public|Show trivia scores for the current channel sessio
 define|define <word>|public|Look up a word definition from Wiktionary.
 wikipedia|wikipedia <keyword>|public|Search Wikipedia in the channel language; requires +Wikipedia.
 ddg|ddg <keywords>|public|Search DuckDuckGo in the channel language with short result links; requires +ddg.
+iss|iss|public|Show the latest position, altitude and speed of the International Space Station with a map link.
 
 # AI
 ai|ai <prompt>|public|Ask Claude in at most two IRC-rendered lines. Subcommands: [#channel] summary (Administrator+; Master+ to publish another channel here) [periode] [N] [Nl] [public] [en/fr/es] [nick] (details: ai summary help), pin, relay, forget, models, stats, reset, history, ai persona.
@@ -3274,7 +3277,7 @@ sub _mbHelpCategoryForCommand {
     return 'channel' if $hay =~ /\b(?:channel|chan|access|chanset|owner)\b/
         || $cmd =~ /^(?:add|del|access|chan|channels|chanlist|channellist|chaninfo|chanset|addchan|part|join|purge|nicklist)$/;
     return 'auth' if $hay =~ /\b(?:login|logout|password|pass|auth|register|verify|hostmask|whoami|ident|xlogin|xauth|user)\b/;
-    return 'stats' if $hay =~ /\b(?:stats|stat|seen|top|log|lines|talk|date|weather|meteo|lumiere|daylight|previsions|resolve|whereis)\b/;
+    return 'stats' if $hay =~ /\b(?:stats|stat|seen|top|log|lines|talk|date|weather|meteo|lumiere|daylight|previsions|iss|resolve|whereis)\b/;
     return 'ai_fun' if $hay =~ /\b(?:hailo|openai|chatgpt|claude|gemini|tellme|quote|joke|dice|leet|yomomma|greet|birthday|birthdate|q)\b/;
     return 'admin' if $level =~ /\b(?:admin|master|owner|authorized)\b/
         || $hay =~ /\b(?:debug|exec|rehash|die|dump|update|status|version|nick)\b/;
