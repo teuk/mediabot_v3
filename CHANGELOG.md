@@ -1,3 +1,8 @@
+## MB1460 — Name the region below the ISS
+
+- Resolve the last reported coordinates to a country or territory and continent, or a marine area.
+- Bundle Natural Earth geographic data so the command needs only the existing ISS request.
+
 ## MB1459 — Look up the International Space Station
 
 - Add `!iss` with a timestamped position, altitude, speed and OpenStreetMap marker.

@@ -126,7 +126,7 @@ Source version line: `3.8dev`
 | `ignore` | admin | registry-public, registry-private | `ignore <nick\|mask>` | Add an ignore entry. |  |
 | `ignores` | admin | registry-public, registry-private | `ignores` | List ignore entries. |  |
 | `invite` | operator+ | registry-public, registry-private | `invite #channel <nick>` | Invite a nick to a channel. |  |
-| `iss` | public | registry-public | `iss` | Show the latest position, altitude and speed of the International Space Station with a map link. |  |
+| `iss` | public | registry-public | `iss` | Show the latest ISS position, country or sea, altitude and speed with a map link. |  |
 | `join` | admin | registry-public, registry-private | `join #channel` | Make the bot join a channel. |  |
 | `karma` | public | registry-public | `karma [+/-/++/--] [nick]` | Show karma or vote: !karma + <nick>, !karma - <nick>, nick++ or nick--. Votes require the nick on the channel. |  |
 | `karmadiff` | public | registry-public | `karmadiff [nick]` | Show karma delta for nick in the last 24h. |  |

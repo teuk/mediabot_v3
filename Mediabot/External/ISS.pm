@@ -8,6 +8,7 @@ use POSIX qw(strftime);
 use Scalar::Util qw(looks_like_number);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Mediabot::AsyncWorker ();
+use Mediabot::External::ISSGeography ();
 use Mediabot::Helpers ();
 use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 
@@ -25,7 +26,12 @@ sub _fetch {
     my $data = eval { decode_json($response->{content}) };
     return unless ref($data) eq 'HASH' && !$data->{error};
     my @fields = qw(id units timestamp latitude longitude altitude velocity visibility);
-    return { map { $_ => $data->{$_} } @fields };
+    my $fix = { map { $_ => $data->{$_} } @fields };
+    my ($lat, $lon) = @{$fix}{qw(latitude longitude)};
+    if (_in_range($lat, -90, 90) && _in_range($lon, -180, 180)) {
+        $fix->{region} = eval { Mediabot::External::ISSGeography::locate($lon, $lat) };
+    }
+    return $fix;
 }
 
 sub _in_range {
@@ -53,7 +59,9 @@ sub _render {
         abs($lon), $lon < 0 ? ($french ? 'O' : 'W') : 'E');
     my $measurements = sprintf('%.0f km · %.0f km/h', $altitude, $speed);
     my $time = strftime('%H:%M:%S UTC', gmtime($timestamp));
-    my @parts = ("🛰 ISS · $time", $position, $measurements);
+    my @parts = ("🛰 ISS · $time");
+    push @parts, $fix->{region}[$french ? 0 : 1] if $fix->{region};
+    push @parts, $position, $measurements;
     my $visibility = $fix->{visibility};
     if (defined($visibility) && !ref($visibility)) {
         push @parts, $french ? 'éclairée par le Soleil' : 'sunlit' if $visibility eq 'daylight';

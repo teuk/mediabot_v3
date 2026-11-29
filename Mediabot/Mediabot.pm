@@ -2975,7 +2975,7 @@ triviascore|triviascore|public|Show trivia scores for the current channel sessio
 define|define <word>|public|Look up a word definition from Wiktionary.
 wikipedia|wikipedia <keyword>|public|Search Wikipedia in the channel language; requires +Wikipedia.
 ddg|ddg <keywords>|public|Search DuckDuckGo in the channel language with short result links; requires +ddg.
-iss|iss|public|Show the latest position, altitude and speed of the International Space Station with a map link.
+iss|iss|public|Show the latest ISS position, country or sea, altitude and speed with a map link.
 
 # AI
 ai|ai <prompt>|public|Ask Claude in at most two IRC-rendered lines. Subcommands: [#channel] summary (Administrator+; Master+ to publish another channel here) [periode] [N] [Nl] [public] [en/fr/es] [nick] (details: ai summary help), pin, relay, forget, models, stats, reset, history, ai persona.

@@ -45,6 +45,29 @@ for my $bad (
         'Reject malformed, stale or out-of-range ' . join(', ', keys %$bad);
 }
 
+my @samples = (
+    [172.354, 36.607, 'Pacifique Nord', 'North Pacific'],
+    [-179.2, 32, 'Pacifique Nord', 'North Pacific'],
+    [2.35, 48.86, 'France, Europe', 'France, Europe'],
+    [-53.1, 4.0, 'Guyane (France), Amérique du Sud', 'French Guiana (France), South America'],
+    [5, 40, 'mer Méditerranée', 'Mediterranean Sea'],
+    [-25, 42, 'Atlantique Nord', 'North Atlantic'],
+    [110, 55, 'Russie, Europe/Asie', 'Russia, Europe/Asia'],
+);
+for my $sample (@samples) {
+    my ($lon, $lat, $fr, $en) = @$sample;
+    is_deeply Mediabot::External::ISSGeography::locate($lon, $lat), [$fr, $en],
+        "The bundled map names the region at $lat, $lon";
+}
+my $pacific = { %fix, latitude => 36.607, longitude => 172.354, region => ['Pacifique Nord', 'North Pacific'] };
+for my $language ([1, 'Pacifique Nord'], [0, 'North Pacific']) {
+    my ($french, $region) = @$language;
+    my $line = Mediabot::External::ISS::_render($pacific, $epoch, $french);
+    like $line, qr/UTC · \Q$region\E · 36\.61° N, 172\.35° E/,
+        'The region precedes the retained coordinates in the selected language';
+    like $line, qr/\?mlat=36\.607&mlon=172\.354&zoom=4\z/, 'The marker keeps the original fix';
+}
+
 sub bot_fixture {
     my ($fixture_bot, undef, $loop) = fixture();
     my $bot = Mediabot->new({});
@@ -80,6 +103,7 @@ sub bot_fixture {
     is scalar @{$bot->{out}}, 1, 'Successful lookup publishes a single line';
     is $bot->{out}[0][0], '#test', 'Result returns to the original channel';
     like $bot->{out}[0][1], qr/ISS.*439 km.*openstreetmap\.org/, 'Result has orbital data and a fixed map link';
+    like $bot->{out}[0][1], qr/océan Indien|mer|océan/, 'Asynchronous result includes the marine lookup';
     $bot->mbCommandPublic(undef, '#test', 'Other', 0, 'iss');
     is_deeply $bot->{out}[-1], ['Other', 'ISS : réessaie dans quelques secondes.'],
         'Providers are throttled across callers';
@@ -90,6 +114,15 @@ sub bot_fixture {
     $bot->{wit_runtime_state}->mark_joined('#test');
     ok pump($loop, sub { !$bot->{_iss_pending} }), 'Part/rejoin does not consume the worker slot';
     is_deeply $bot->{out}, [], 'A result cannot escape into a new joined-channel generation';
+
+    {
+        local *Mediabot::External::ISSGeography::locate = sub { die 'map unavailable' };
+        ($bot, $loop) = bot_fixture();
+        $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'iss');
+        ok pump($loop, sub { !$bot->{_iss_pending} }, 4), 'The worker completes when geographic enrichment fails';
+        like $bot->{out}[0][1], qr/UTC · 48\.23° S, 82\.67° E/,
+            'An unavailable lookup still delivers the position';
+    }
 
     for my $failure (
         { success => 0, status => 429 },
