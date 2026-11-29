@@ -37,6 +37,7 @@ use Mediabot::UserCommands;
 use Mediabot::External;
 use Mediabot::External::Wikipedia qw(mbWikipedia_ctx);
 use Mediabot::External::DuckDuckGo qw(mbDDG_ctx);
+use Mediabot::External::Daylight ();
 use Mediabot::DCC qw(validate_dcc_active_target);
 use Mediabot::DBCommands;
 use Mediabot::AdminCommands;
@@ -2276,6 +2277,7 @@ sub _builtin_public_command_handlers {
         note         => sub { my ($ctx) = @_; mbNote_ctx($ctx) },
         notes        => sub { my ($ctx) = @_; mbNotes_ctx($ctx) },
         date         => sub { my ($ctx) = @_; displayDate_ctx($ctx) },
+        lumiere      => sub { my ($ctx) = @_; Mediabot::External::Daylight::dispatch_ctx($ctx) },
         weather      => sub { my ($ctx) = @_;
             my @a = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
             if (@a && lc($a[0]) eq 'compare') {
@@ -2776,6 +2778,7 @@ leet|leet <text>|public|Convert text to leetspeak.
 listeners|listeners|public|Show Icecast listener counts.
 login|login <user> <password>|private|Authenticate with the bot.
 logout|logout|private|Logout from the bot.
+lumiere|lumiere <city[,CC]> [| <city[,CC]>]|public|Compare local sunrise, sunset and daylight. Country codes disambiguate places.
 meteo|meteo [city]|public|Alias for weather.
 modcmd|modcmd <command> <message|action> <category> <text>|admin|Modify a validated dynamic template; owner or Master+ required.
 modinfo|modinfo <nick>|admin|Show moderation information about a user.
@@ -3279,7 +3282,7 @@ sub _mbHelpCategoryForCommand {
     return 'channel' if $hay =~ /\b(?:channel|chan|access|chanset|owner)\b/
         || $cmd =~ /^(?:add|del|access|chan|channels|chanlist|channellist|chaninfo|chanset|addchan|part|join|purge|nicklist)$/;
     return 'auth' if $hay =~ /\b(?:login|logout|password|pass|auth|register|verify|hostmask|whoami|ident|xlogin|xauth|user)\b/;
-    return 'stats' if $hay =~ /\b(?:stats|stat|seen|top|log|lines|talk|date|weather|meteo|resolve|whereis)\b/;
+    return 'stats' if $hay =~ /\b(?:stats|stat|seen|top|log|lines|talk|date|weather|meteo|lumiere|resolve|whereis)\b/;
     return 'ai_fun' if $hay =~ /\b(?:hailo|openai|chatgpt|claude|gemini|tellme|quote|joke|dice|leet|yomomma|greet|birthday|birthdate|q)\b/;
     return 'admin' if $level =~ /\b(?:admin|master|owner|authorized)\b/
         || $hay =~ /\b(?:debug|exec|rehash|die|dump|update|status|version|nick)\b/;

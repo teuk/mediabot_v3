@@ -1,3 +1,8 @@
+## MB1456 — Compare daylight in two cities from IRC
+
+- Add `!lumiere` for local sunrise, sunset, daylight duration and the change tomorrow.
+- Accept one city or compare two cities on the same local date using Open-Meteo.
+
 ## MB1455 — Report unavailable DansTonChat searches accurately
 
 - Report temporary unavailability when all search attempts fail in `dtc` and `bashfr`.

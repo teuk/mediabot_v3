@@ -8,10 +8,10 @@ Source version line: `3.8dev`
 
 | Measure | Count |
 | --- | ---: |
-| Internal help entries | 253 |
-| Registered public built-ins | 246 |
+| Internal help entries | 254 |
+| Registered public built-ins | 247 |
 | Registered private built-ins | 99 |
-| Direct public registry handlers | 246 |
+| Direct public registry handlers | 247 |
 | Direct private registry handlers | 99 |
 | Compatibility dispatch tables | 0 |
 | Help parser anomalies | 0 |
@@ -147,6 +147,7 @@ Source version line: `3.8dev`
 | `listeners` | public | registry-public | `listeners` | Show Icecast listener counts. |  |
 | `login` | private | registry-private | `login <user> <password>` | Authenticate with the bot. |  |
 | `logout` | private | registry-private | `logout` | Logout from the bot. |  |
+| `lumiere` | public | registry-public | `lumiere <city[,CC]> [\| <city[,CC]>]` | Compare local sunrise, sunset and daylight. Country codes disambiguate places. |  |
 | `memory` | public | registry-public | `memory [YYYY-MM-DD] / memory find <text>` | Privately revisit an old channel day, or find saved quotes and factoids. No argument: random day older than 30 days. |  |
 | `meteo` | public | registry-public | `meteo [city]` | Alias for weather. |  |
 | `milestone` | public | registry-public | `milestone` | Show channel milestones: total messages, next round milestone, progress and ETA. Alias: milestones |  |
