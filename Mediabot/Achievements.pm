@@ -2028,7 +2028,8 @@ sub count_all_nicks {
         for my $pid (keys %{ $self->{_profiles} || {} }) {
             my $nick = $self->{_profiles}{$pid}{display_nick} // '';
             next unless length $nick;
-            $counts{lc $nick} += scalar keys %{ $self->_db_get_unlocks($pid) };
+            my $count = scalar keys %{ $self->_db_get_unlocks($pid) };
+            $counts{lc $nick} += $count if $count;
         }
         return \%counts;
     }
@@ -2036,10 +2037,8 @@ sub count_all_nicks {
     my %counts;
     for my $k (keys %{$self->{data}}) {
         my ($n) = split /\x00/, $k, 2;
-        my %ids;
-        $ids{$_} = 1 for keys %{$self->{data}{$k}};
-        $counts{$n} //= 0;
-        $counts{$n} += scalar keys %ids;
+        my $count = scalar keys %{ $self->{data}{$k} };
+        $counts{$n} += $count if $count;
     }
     return \%counts;
 }

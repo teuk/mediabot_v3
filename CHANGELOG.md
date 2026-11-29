@@ -1,3 +1,8 @@
+## MB1454 — Rank only nicks with achievement unlocks
+
+- Keep profiles with zero unlocks out of `achievements top` in database and JSON storage.
+- Show the existing empty-leaderboard message when nobody has unlocked an achievement.
+
 ## MB1453 — Report failed random quote reads accurately
 
 - Report count and draw failures privately instead of treating them as an empty quote database.
