@@ -8,10 +8,10 @@ Source version line: `3.8dev`
 
 | Measure | Count |
 | --- | ---: |
-| Internal help entries | 254 |
-| Registered public built-ins | 247 |
+| Internal help entries | 255 |
+| Registered public built-ins | 248 |
 | Registered private built-ins | 99 |
-| Direct public registry handlers | 247 |
+| Direct public registry handlers | 248 |
 | Direct private registry handlers | 99 |
 | Compatibility dispatch tables | 0 |
 | Help parser anomalies | 0 |
@@ -87,6 +87,7 @@ Source version line: `3.8dev`
 | `cstat` | public | registry-public, registry-private | `cstat #channel` | Show channel statistics. |  |
 | `dashboard` | public | registry-public | `dashboard` | Show a compact dashboard for the current channel. |  |
 | `date` | public | registry-public | `date [timezone\|user]` | Display the current date/time for a timezone or user. |  |
+| `daylight` | public | registry-public | `daylight <city[,CC]> [\| <city[,CC]>]` | Local sunrise, sunset and daylight comparison in English. |  |
 | `ddg` | public | registry-public | `ddg <keywords>` | Search DuckDuckGo in the channel language with short result links; requires +ddg. |  |
 | `debug` | master | registry-public, registry-private | `debug <level>` | Change or display debug verbosity. |  |
 | `define` | public | registry-public | `define <word>` | Look up a word definition from Wiktionary. |  |
@@ -147,9 +148,9 @@ Source version line: `3.8dev`
 | `listeners` | public | registry-public | `listeners` | Show Icecast listener counts. |  |
 | `login` | private | registry-private | `login <user> <password>` | Authenticate with the bot. |  |
 | `logout` | private | registry-private | `logout` | Logout from the bot. |  |
-| `lumiere` | public | registry-public | `lumiere <city[,CC]> [\| <city[,CC]>]` | Compare local sunrise, sunset and daylight. Country codes disambiguate places. |  |
+| `lumiere` | public | registry-public | `lumiere <city[,CC]> [\| <city[,CC]>]` | Local sunrise, sunset and daylight comparison in French. See daylight for English. |  |
 | `memory` | public | registry-public | `memory [YYYY-MM-DD] / memory find <text>` | Privately revisit an old channel day, or find saved quotes and factoids. No argument: random day older than 30 days. |  |
-| `meteo` | public | registry-public | `meteo [city]` | Alias for weather. |  |
+| `meteo` | public | registry-public | `meteo <city> / meteo previsions <city[,CC]> [\| <city[,CC]>]` | Current conditions or two-day forecasts in French on +Weather channels. |  |
 | `milestone` | public | registry-public | `milestone` | Show channel milestones: total messages, next round milestone, progress and ETA. Alias: milestones |  |
 | `milestones` | public | registry-public | `milestones` | Alias for milestone. |  |
 | `modcmd` | admin | registry-public, registry-private | `modcmd <command> <message\|action> <category> <text>` | Modify a validated dynamic template; owner or Master+ required. |  |
@@ -265,7 +266,7 @@ Source version line: `3.8dev`
 | `version` | public | registry-public | `version` | Show bot version. |  |
 | `voice` | operator+ | registry-public, registry-private | `voice #channel [nick]` | Give voice on a channel. |  |
 | `vote` | public | registry-public | `vote <n>` | Vote in the current poll. Shows live tally after each vote (U3). |  |
-| `weather` | public | registry-public | `weather [city]` | Display weather information. |  |
+| `weather` | public | registry-public | `weather <city> / weather forecast <city[,CC]> [\| <city[,CC]>]` | Current conditions or two-day forecasts on +Weather channels. Compare cached conditions with weather compare. |  |
 | `whatis` | public | registry-public | `whatis <keyword>` | Recall a shared channel fact stored with learn. Shortcut: ?keyword |  |
 | `when` | public | registry-public | `when <nick>` | Show when a nick first appeared on the channel. |  |
 | `whereis` | public | registry-public | `whereis <nick>` | Locate a nick or channel when known. |  |

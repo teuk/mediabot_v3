@@ -37,7 +37,7 @@ my @PUBLIC_CATALOGUE = qw(
     chronos chrono timeline features capabilities caps observatory obs recap
     onthisday otd memory learn whatis forget factoids factoid quotecount
     topquote halloffame last poll vote pollresult pollstatus pollvoters unvote
-    pollstop note notes date weather meteo lumiere addbadword rembadword ignores ignore
+    pollstop note notes date weather meteo lumiere daylight addbadword rembadword ignores ignore
     unignore yt song radiostatus radiomounts listeners nextsong deltrack play
     rplay radioimport radioimportdir radioqueue queue radiocheck radiocache
     radiocacheprune radiodlstatus radiodlcancel radiopush radioskip radioflush
@@ -63,7 +63,7 @@ my @PRIVATE_CATALOGUE = qw(
 # The first four native handlers predated MB741. The new hailo operator
 # command and MB807 previews/variable guide have no legacy public handlers. All existing
 # migratable public built-ins retain their original migration eligibility.
-my %NO_MIGRATION_FALLBACK = map { $_ => 1 } qw(version uptime help commands hailo testcmd cmdvars randomquote xauth wikipedia ddg ping lumiere);
+my %NO_MIGRATION_FALLBACK = map { $_ => 1 } qw(version uptime help commands hailo testcmd cmdvars randomquote xauth wikipedia ddg ping lumiere daylight);
 
 sub public_command_names {
     return @PUBLIC_CATALOGUE;

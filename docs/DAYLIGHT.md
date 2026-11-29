@@ -1,28 +1,48 @@
-# Lumière du jour sur IRC
+# Lumière du jour et prévisions sur IRC
 
-Dans un canal, `!lumiere` affiche la date locale, les heures de lever et de
+`!lumiere` et `!daylight` affichent la date locale, les heures de lever et de
 coucher du soleil, la durée du jour et les minutes gagnées ou perdues demain.
-La commande accepte aussi l’orthographe `!lumière`.
+Le nom de la commande choisit la langue. `!lumière` fonctionne aussi.
 
 ```irc
-!lumiere Brest,FR
 !lumiere Brest,FR | Montréal,CA
-!help lumiere
+!daylight London,GB | Boston,US
 ```
 
-Le code pays à deux lettres aide à choisir entre les villes homonymes.
-Mediabot affiche le nom de la commune retenue par le service. Avec deux villes,
-il affiche l’écart entre les deux durées arrondies à la minute quand leurs
-dates locales coïncident. Un tiret remplace un lever ou un coucher absent, par exemple en
-période de jour ou de nuit polaire.
+Mediabot affiche le nom de la commune trouvée par Open-Meteo. Le code pays à
+deux lettres aide à distinguer les villes homonymes. Avec deux villes, Mediabot
+affiche l’écart entre les durées arrondies à la minute quand les dates locales
+coïncident. Il signale les levers et couchers absents pendant les journées et
+nuits polaires.
 
-Mediabot envoie le nom de la ville et, s’il est fourni, son code pays au
-géocodeur Open-Meteo. Il utilise les coordonnées reçues pour obtenir les deux
-jours de données astronomiques. La commande effectue les requêtes en
-arrière-plan et accepte une demande toutes les 40 secondes par instance.
-Elle utilise l’offre publique d’Open-Meteo pour usage non commercial, sous
-réserve de ses quotas. Aucune clé ni migration de base de données n’est
-requise.
+## Sur les canaux +Weather
 
-[Données Open-Meteo et GeoNames, licence CC BY 4.0](https://open-meteo.com/en/licence) ·
-[Conditions de l’API](https://open-meteo.com/en/terms)
+```irc
+!météo prévisions Brest,FR
+!weather forecast London,GB | Boston,US
+!help weather
+```
+
+Les prévisions donnent les températures minimale et maximale, la probabilité
+maximale de précipitations et les rafales pour aujourd’hui et demain, selon le
+fuseau de chaque ville. `!meteo` affiche les prévisions en français et
+`!weather` en anglais. Les mesures disponibles restent affichées si certaines
+manquent. La météo instantanée et la comparaison des observations en cache
+restent accessibles via `!weather <ville>` et `!weather compare <ville1> | <ville2>`.
+
+Mediabot envoie la ville et le code pays au géocodeur Open-Meteo et utilise
+les coordonnées obtenues pour lire les données. Lumière du jour et prévisions
+partagent une demande toutes les 40 secondes par instance. Ces deux fonctions
+utilisent l’offre non commerciale d’Open-Meteo et le schéma actuel de Mediabot.
+
+[Licence des données Open-Meteo et GeoNames](https://open-meteo.com/en/licence) ·
+[Conditions de l’API](https://open-meteo.com/en/terms) ·
+[Open-Meteo forecast documentation](https://open-meteo.com/en/docs)
+
+## English quick start
+
+Use `!daylight London,GB | Boston,US` to compare local sunrise, sunset and
+daylight. On a channel with `+Weather`, use `!weather forecast London,GB`
+for today's and tomorrow's temperature range, maximum precipitation
+probability and wind gusts. Add `| Boston,US` to see the same forecast
+for a second city. Use `!weather London` for current conditions.

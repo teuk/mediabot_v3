@@ -4,6 +4,8 @@ use strict;
 use warnings;
 use utf8;
 use Exporter 'import';
+use Mediabot::External::SearchCommand qw(_query);
+use Mediabot::External::WeatherForecast ();
 use Mediabot::External::URLCodec qw(_uri_escape_bytes);
 use Mediabot::IRC::Target qw(is_channel);
 use Mediabot::IRC::TextBudget qw(_irc_wire_bytes);
@@ -40,6 +42,31 @@ sub _weather_line {
     return $line;
 }
 
+sub _weather_enabled {
+    my ($bot, $channel) = @_;
+    my $setting = Mediabot::External::getIdChansetList($bot, 'Weather');
+    return defined($setting) && defined(Mediabot::External::getIdChannelSet($bot, $channel, $setting));
+}
+
+sub dispatch_ctx {
+    my ($ctx) = @_;
+    my $input = $ctx->args;
+    my ($mode, @args) = ref($input) eq 'ARRAY' ? @$input : ();
+    $mode = lc(_query([$mode]) // '');
+    my $forecast = $mode eq 'forecast' || $mode eq 'previsions' || $mode eq 'prévisions';
+    return displayWeather_ctx($ctx) unless $forecast || $mode eq 'compare';
+
+    my $channel = $ctx->channel;
+    return unless is_channel($channel);
+    my $enabled = sub { _weather_enabled($ctx->bot, $channel) };
+    return unless $enabled->();
+    return Mediabot::UserCommands::mbWeatherCompare_ctx($ctx, \@args) unless $forecast;
+
+    # Joined-channel generation tracking for new asynchronous forecasts uses #.
+    return unless $channel =~ /^#/;
+    return Mediabot::External::WeatherForecast::dispatch_ctx($ctx, \@args, $enabled);
+}
+
 sub displayWeather_ctx {
     my ($ctx) = @_;
 
@@ -54,12 +81,7 @@ sub displayWeather_ctx {
         return;
     }
 
-    # Respect your chanset gate: Weather
-    my $id_chanset_list = Mediabot::External::getIdChansetList($self, "Weather");
-    return unless defined $id_chanset_list;
-
-    my $id_channel_set = Mediabot::External::getIdChannelSet($self, $channel, $id_chanset_list);
-    return unless defined $id_channel_set;
+    return unless _weather_enabled($self, $channel);
 
     my $location = _weather_location(join(' ', grep { defined && $_ ne '' } @args));
 

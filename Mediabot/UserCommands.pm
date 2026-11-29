@@ -1726,12 +1726,13 @@ sub _seconds_to_human {
 # Compare cached weather for two cities. Use | between multiword locations.
 # ---------------------------------------------------------------------------
 sub mbWeatherCompare_ctx {
-    my ($ctx) = @_;
+    my ($ctx, $args) = @_;
 
     my $self    = $ctx->bot;
     my $nick    = $ctx->nick;
     my $channel = $ctx->channel;
-    my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
+    $args //= $ctx->args;
+    my @args    = (ref($args) eq 'ARRAY') ? @$args : ();
 
     my $query = join(' ', @args);
     my @cities = $query =~ /\|/ ? split(/\|/, $query, -1) : @args;

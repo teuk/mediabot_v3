@@ -56,14 +56,14 @@ return sub {
         'public handler keys exactly match the public catalogue');
     $assert->is(join(',', sort @private_handlers), join(',', sort @private),
         'private handler keys exactly match the private catalogue');
-    $assert->is(scalar direct_public_command_names(), 247,
-        'all 247 public built-ins are direct registry handlers');
+    $assert->is(scalar direct_public_command_names(), 248,
+        'all 248 public built-ins are direct registry handlers');
     $assert->is(scalar @legacy_public, 0,
         'public compatibility adapter list is empty');
     $assert->is(scalar @legacy_private, 0,
         'private compatibility adapter list is empty');
-    $assert->is(scalar grep({ $_->{dispatch} eq 'registry' } @entries), 346,
-        'all 346 catalogue entries use registry dispatch');
+    $assert->is(scalar grep({ $_->{dispatch} eq 'registry' } @entries), 347,
+        'all 347 catalogue entries use registry dispatch');
     $assert->is(scalar grep({ $_->{migration_fallback} } @entries), 234,
         'the previous 234 migratable public handlers keep explicit eligibility');
 

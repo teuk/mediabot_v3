@@ -44,6 +44,12 @@ and the IRC runtime rechecks the rule revision before sending a queued item.
 Legacy databases can keep polling and delivering RSS until the additive
 migration is applied. See [RSS operations](RSS_LIMITS.md).
 
+MB1457 shares the Open-Meteo provider and worker admission across daylight
+and two-day forecasts. Current conditions retain their existing provider
+and cache. Weather commands check the existing per-channel setting;
+forecast delivery rechecks it after the asynchronous lookup. See [the IRC
+weather commands](DAYLIGHT.md).
+
 ## Phase A / MB1208
 
 `Mediabot::Partyline::PluginAdmin` owns parsing, operator permission checks and

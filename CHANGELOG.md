@@ -1,3 +1,9 @@
+## MB1457 — Bring daylight and forecasts together
+
+- Add an English `daylight` command and natural French sunrise and sunset labels.
+- Add two-day Open-Meteo forecasts to `weather forecast` and `meteo previsions` on +Weather channels.
+- Share geocoding, worker limits and attribution. Apply the existing Weather setting to cached comparison as well.
+
 ## MB1456 — Compare daylight in two cities from IRC
 
 - Add `!lumiere` for local sunrise, sunset, daylight duration and the change tomorrow.

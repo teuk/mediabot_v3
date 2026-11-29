@@ -60,8 +60,8 @@ sub offline_lookup {
     my $http = bless { queries => [], payloads => \@payloads }, 'MB1456::HTTP';
     no warnings 'redefine';
     local *Mediabot::External::_make_http = sub { $http };
-    my @places = Mediabot::External::Daylight::_places($args);
-    my $lines = Mediabot::External::Daylight::_lookup(@places);
+    my @places = Mediabot::External::OpenMeteo::places($args);
+    my $lines = Mediabot::External::OpenMeteo::lookup(Mediabot::External::Daylight::_options('fr', @places));
     return ($lines, $http->{queries});
 }
 
@@ -76,8 +76,8 @@ is_deeply $urls, [
     'https://api.open-meteo.com/v1/forecast?latitude=45.5&longitude=-73.58&daily=sunrise,sunset,daylight_duration&timezone=auto&timeformat=unixtime&forecast_days=2',
 ], 'Country is scoped to geocoding and each location receives a bounded two-day forecast';
 is_deeply [@$lines[0..2]], [
-    '☀ Brest, FR · 2026-03-29 · lever 07:00 · coucher 19:00 · jour 12h00 · demain +3 min',
-    '☀ Montréal, CA · 2026-03-29 · lever 06:00 · coucher 18:00 · jour 12h09 · demain -2 min',
+    '☀ Brest, FR · 2026-03-29 · soleil levé à 07:00 · couché à 19:00 · jour 12h00 · demain +3 min',
+    '☀ Montréal, CA · 2026-03-29 · soleil levé à 06:00 · couché à 18:00 · jour 12h09 · demain -2 min',
     'Montréal, CA a 9 min de jour en plus.',
 ], 'Local clocks include DST, the date survives the UTC boundary, and comparison uses duration';
 like $lines->[3], qr{Open-Meteo.*GeoNames.*CC BY.*https://open-meteo\.com/en/licence\z}, 'Credited once per successful command';
@@ -108,15 +108,15 @@ is scalar @$urls, 1, 'A response that ignores the requested country cannot suppl
 like $lines->[0], qr/temporairement indisponibles/, 'Out-of-country results are never presented';
 ($lines) = offline_lookup(['Tromsø,NO'], geo('Tromsø', 'NO', 69.65, 18.95),
     forecast('Europe/Oslo', 3600, $utc_midnight - 3600, undef, undef, 86_400, 86_400));
-like $lines->[0], qr/lever — · coucher — · jour 24h00 · demain stable/, 'Polar daylight works without solar events';
+like $lines->[0], qr/sans lever · sans coucher · jour 24h00 · demain stable/, 'Polar daylight works without solar events';
 ($lines) = offline_lookup(['Longyearbyen,SJ'], geo('Longyearbyen', 'SJ', 78.22, 15.65),
     forecast('Arctic/Longyearbyen', 3600, $utc_midnight - 3600, $utc_midnight - 3600,
         $utc_midnight - 3600, 0, 0));
-like $lines->[0], qr/lever — · coucher — · jour 0h00 · demain stable/,
+like $lines->[0], qr/sans lever · sans coucher · jour 0h00 · demain stable/,
     'Polar night does not render the provider midnight markers as real events';
 for my $bad ([], ['Paris|'], ['| Paris'], ['Paris|Brest|Nice'], ['Paris,FRA'], ['É'],
         ["bad\x01name"], [qq(name\x{202e})], ["\xff"], ['Paris' x 40]) {
-    my @places = Mediabot::External::Daylight::_places($bad);
+    my @places = Mediabot::External::OpenMeteo::places($bad);
     is scalar @places, 0, 'Reject an invalid argument before fetching';
 }
 
@@ -139,12 +139,12 @@ sub bot_fixture {
     ok $bot->commands->has_command('lumiere', 'public'), 'Registered in the public catalogue';
     ok !$bot->commands->has_command('lumiere', 'private'), 'No private command is registered';
     $bot->mbCommandPublic(undef, '#test', 'Caller', 0, encode_utf8('lumière'), 'Brest,FR');
-    ok $bot->{_daylight_pending}, 'The accented IRC command launches an asynchronous worker';
+    ok $bot->{_open_meteo_pending}, 'The accented IRC command launches an asynchronous worker';
     is scalar @{$bot->{out}}, 0, 'Dispatch returns before sending forecast output';
-    ok pump($loop, sub { !$bot->{_daylight_pending} }), 'Worker finishes on the IRC loop';
+    ok pump($loop, sub { !$bot->{_open_meteo_pending} }), 'Worker finishes on the IRC loop';
     is_deeply [map { $_->[0] } @{$bot->{out}}], ['#test', '#test'],
         'The result and attribution are sent once to the original channel';
-    like $bot->{out}[0][1], qr/Brest, FR .* lever 07:00/, 'Registry invocation reaches the provider';
+    like $bot->{out}[0][1], qr/Brest, FR .* soleil levé à 07:00/, 'Registry invocation reaches the provider';
     $bot->mbCommandPublic(undef, '#test', 'Other', 0, 'lumiere', 'Brest,FR');
     is $bot->{out}[-1][0], 'Other', 'A second request receives a private cooldown notice';
     like $bot->{out}[-1][1], qr/40 secondes/, 'Cooldown protects the bot across requesters';
@@ -152,13 +152,92 @@ sub bot_fixture {
     ($bot, $loop) = bot_fixture();
     $bot->mbCommandPublic(undef, '#test', 'Caller', 0, 'lumiere');
     like $bot->{out}[0][1], qr/Syntaxe.*Montréal/, 'Usage is discoverable without a request';
-    ok !$bot->{_daylight_pending}, 'No worker for a usage notice';
+    ok !$bot->{_open_meteo_pending}, 'No worker for a usage notice';
     @{$bot->{out}} = ();
     $bot->mbCommandPublic(undef, '#test', 'Caller', 0, 'lumiere', 'Brest,FR');
     $bot->{wit_runtime_state}->mark_left('#test');
     $bot->{wit_runtime_state}->mark_joined('#test');
-    ok pump($loop, sub { !$bot->{_daylight_pending} }), 'Part/rejoin does not retain admission state';
+    ok pump($loop, sub { !$bot->{_open_meteo_pending} }), 'Part/rejoin does not retain admission state';
     is scalar @{$bot->{out}}, 0, 'A delayed result cannot reach a new channel generation';
+}
+
+
+my $weather = json_response({
+    utc_offset_seconds => 3600,
+    daily => {
+        time => [$utc_midnight - 3600, $utc_midnight - 3600 + 86_400],
+        temperature_2m_min => [-2, 5],
+        temperature_2m_max => [11, 14],
+        precipitation_probability_max => [0, undef],
+        wind_gusts_10m_max => [12, 42],
+    },
+});
+{
+    no warnings 'redefine';
+    local *Mediabot::botPrivmsg = \&record_output;
+    local *Mediabot::botNotice = \&record_output;
+    my $enabled = 0;
+    my $settings_read = 0;
+    local *Mediabot::External::getIdChansetList = sub {
+        die 'unexpected setting' unless $_[1] eq 'Weather';
+        return 7;
+    };
+    local *Mediabot::External::getIdChannelSet = sub {
+        ++$settings_read;
+        return $enabled ? 8 : undef;
+    };
+    my @payloads = ($brest, $weather);
+    local *Mediabot::External::_make_http = sub {
+        return bless { queries => [], payloads => [@payloads] }, 'MB1456::HTTP';
+    };
+
+    my ($bot, $loop) = bot_fixture();
+    ok $bot->commands->has_command('daylight', 'public'), 'English alias is registered';
+    ok !$bot->commands->has_command('daylight', 'private'), 'English alias is channel-only';
+    $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'weather', 'forecast', 'Brest,FR');
+    $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'meteo', 'compare', 'Brest', 'Paris');
+    ok !$bot->{_open_meteo_pending} && !@{$bot->{out}}, 'Forecast and cached comparison obey +Weather';
+    is $settings_read, 2, 'Each weather route checks the channel setting';
+
+    @payloads = ($brest, $brest_forecast);
+    $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'daylight', 'Brest,FR');
+    ok pump($loop, sub { !$bot->{_open_meteo_pending} }), 'English daylight worker completes';
+    like $bot->{out}[0][1], qr/sunrise 07:00 · sunset 19:00 · daylight 12h 00m · tomorrow \+3 min/,
+        'English alias yields English local clocks and duration even with Weather off';
+    like $bot->{out}[1][1], qr/^Data: Open-Meteo and GeoNames/, 'English attribution';
+    is $settings_read, 2, 'Daylight commands are independent of +Weather';
+
+    $enabled = 1;
+    $bot->mbCommandPublic(undef, '#test', 'Other', 0, 'weather', 'forecast', 'Brest,FR');
+    like $bot->{out}[-1][1], qr/one request every 40 seconds/, 'Forecast and daylight share admission';
+
+    @payloads = ($brest, $weather);
+    ($bot, $loop) = bot_fixture();
+    $bot->mbCommandPublic(undef, '#test', 'Reader', 0, encode_utf8('météo'), encode_utf8('prévisions'), 'Brest,FR');
+    ok $bot->{_open_meteo_pending}, 'Accented French route launches a worker';
+    is scalar @{$bot->{out}}, 0, 'Forecast work runs off the IRC loop';
+    ok pump($loop, sub { !$bot->{_open_meteo_pending} }), 'French forecast worker completes';
+    is $bot->{out}[0][1], '🌦 Brest, FR · 2026-03-29 -2 à 11 °C, précip. 0 %, rafales 12 km/h'
+        . ' · 2026-03-30 5 à 14 °C, rafales 42 km/h',
+        'Zero is rendered as a measurement, and null precipitation leaves the other metrics intact';
+
+    @payloads = ($brest, $weather, $missing);
+    ($bot, $loop) = bot_fixture();
+    $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'weather', 'forecast', 'Brest,FR', '|', 'Unknown,GB');
+    ok pump($loop, sub { !$bot->{_open_meteo_pending} }), 'Two-city forecast finishes';
+    like $bot->{out}[0][1], qr/-2 to 11 °C, precip\. 0%, gusts 12 km\/h/, 'English forecast is translated';
+    like $bot->{out}[1][1], qr/^Unknown, GB · city not found/, 'A missing second city preserves the first forecast';
+    is scalar @{$bot->{out}}, 3, 'One attribution for both locations';
+
+    ($bot, $loop) = bot_fixture();
+    $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'weather', 'forecast');
+    like $bot->{out}[0][1], qr/^Usage: !weather forecast/, 'Missing forecast arguments get local usage';
+    ok !$bot->{_open_meteo_pending}, 'Usage is served without starting a worker';
+    @{$bot->{out}} = ();
+    $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'weather', 'forecast', 'Brest,FR');
+    $enabled = 0;
+    ok pump($loop, sub { !$bot->{_open_meteo_pending} }), 'Forecast releases its slot after +Weather removal';
+    is scalar @{$bot->{out}}, 0, 'No delayed forecast escapes a channel that has removed +Weather';
 }
 
 done_testing();
