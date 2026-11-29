@@ -62,6 +62,38 @@ return sub {
     $bot->update_network_metrics_from_numeric('255',[],'I have 6 clients and 1 servers');$bot->update_network_metrics_from_numeric('265',[6,9],'');$bot->update_network_metrics_from_numeric('266',[10,20],'');$clock+=3;
     $a->ok($bot->flush_network_stats && -f $path,'mb827: actual core numeric path and tick export connected');
     $a->ok($metrics->{mediabot_network_visible_users}==7 && $metrics->{mediabot_network_local_users_max}==9 && $metrics->{mediabot_network_users}==10,'mb827: new Prometheus gauges preserve existing total precedence');
+
+    for my $case (
+        ['singular text', [], 'There are 1 user and 2 invisible on 3 servers', 1, 2, 3],
+        ['structured counts', [8, 4, 2], 'Localized LUSERS reply', 8, 4, 2],
+    ) {
+        my ($name, $args, $text, $visible, $invisible, $servers) = @$case;
+        my $total = $visible + $invisible;
+        my $updated = $bot->update_network_metrics_from_numeric('251', $args, $text);
+        $bot->update_network_metrics_from_numeric('255', [], 'I have 1 client and 1 server');
+        $clock += 3;
+        $a->ok($bot->flush_network_stats, "$name: actual LUSERS path publishes a snapshot");
+        open $fh, '<:raw', $path or die $!;
+        my $sample = JSON::PP->new->utf8->decode(<$fh>);
+        close $fh;
+        $a->ok(($updated->{mediabot_network_users} // -1) == $total
+                && ($updated->{mediabot_network_servers} // -1) == $servers,
+            "$name: numeric handler returns both totals");
+        $a->is(join(',', @{$metrics}{qw(mediabot_network_users mediabot_network_servers)}),
+            "$total,$servers", "$name: Prometheus shows the current totals");
+        $a->is(join(',', @{$bot->{network_stats}}{qw(users servers)}),
+            "$total,$servers", "$name: Partyline cache shows the current totals");
+        $a->is(join(',', @{$sample->{counts}}{qw(users servers visible_users invisible_users)}),
+            "$total,$servers,$visible,$invisible", "$name: JSON shows the same totals and breakdown");
+    }
+    my $partial = $bot->update_network_metrics_from_numeric('251', [], 'There are 11 users and 3 invisible');
+    $a->ok(($partial->{mediabot_network_users} // -1) == 14
+            && !exists $partial->{mediabot_network_servers},
+        'a legacy partial text reply still updates its user count');
+    $bot->update_network_metrics_from_numeric('266', [15, 20], '');
+    $a->ok($metrics->{mediabot_network_users} == 15 && $metrics->{mediabot_network_users_max} == 20,
+        'global 266 counts still take precedence when supplied');
+
     $bot->{irc}{connected}=0;$r->observe('251',[],'There are 1 users and 1 invisible on 1 servers');$clock+=3;
     $a->ok(!$bot->flush_network_stats && !$r->{pending},'mb827: disconnected core drops pending cycle');
     open $fh,'<','mediabot.pl' or die $!;my $src=<$fh>;close $fh;

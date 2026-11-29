@@ -600,13 +600,19 @@ sub update_network_metrics_from_numeric {
         }
     };
 
+    my $extra = parse_numeric($numeric, $args, $text);
     if ($numeric eq '251') {
-        # ":There are 7 users and 3 invisible on 2 servers"
-        if ($text =~ /There are\s+([0-9]+)\s+users\s+and\s+([0-9]+)\s+invisible/i) {
-            $set->('mediabot_network_users', $1 + $2);
-        }
-        if ($text =~ /on\s+([0-9]+)\s+servers?/i) {
-            $set->('mediabot_network_servers', $1);
+        if (exists $extra->{users}) {
+            $set->('mediabot_network_users', $extra->{users});
+            $set->('mediabot_network_servers', $extra->{servers});
+        } else {
+            # Keep accepting partial text replies for the live gauges.
+            if ($text =~ /There are\s+([0-9]+)\s+users\s+and\s+([0-9]+)\s+invisible/i) {
+                $set->('mediabot_network_users', $1 + $2);
+            }
+            if ($text =~ /on\s+([0-9]+)\s+servers?/i) {
+                $set->('mediabot_network_servers', $1);
+            }
         }
     }
     elsif ($numeric eq '252') {
@@ -632,7 +638,6 @@ sub update_network_metrics_from_numeric {
     }
 
     # MB827: additional aggregate counts, independent of metrics enablement.
-    my $extra = parse_numeric($numeric, $args, $text);
     for my $field (qw(visible_users invisible_users unknown_connections local_users local_users_max local_servers global_users)) {
         $set->('mediabot_network_' . $field, $extra->{$field}) if exists $extra->{$field};
     }

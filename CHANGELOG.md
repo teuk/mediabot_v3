@@ -1,3 +1,8 @@
+## MB1444 — Update live network totals from complete LUSERS 251 replies
+
+- Use the same user and server counts as the JSON exporter for singular and positional replies.
+- Preserve legacy partial replies and the priority of a later global 266 reply.
+
 ## MB1443 — Keep Partyline karma lookups scoped to the requested channel
 
 - Accept all four IRC channel prefixes in `.karma <nick> <channel>`.
