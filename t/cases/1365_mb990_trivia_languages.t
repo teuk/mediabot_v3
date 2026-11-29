@@ -158,6 +158,31 @@ sub score_1365 {$_[0]{dbh}->selectrow_array("SELECT score FROM TRIVIA_SCORES WHE
     }
     %flags=();
     {
+        my $bot = bot_1365('en');
+        command_1365($bot, 'trivia', 'start', 3);
+        for my $player ('Alice', 'ALICE', 'Bob') {
+            $bot->{pending}[-1]{callback}->({ok => 1, question => dclone($english)});
+            $bot->{wire} = [];
+            Mediabot::UserCommands::checkTriviaAnswer($bot, $player, '#test', 'Paris');
+            if ($player eq 'ALICE') {
+                like(text_1365($bot), qr/Correct, ALICE!.*\(score: 2\)/,
+                    'changing nickname case keeps the accumulated score in the winner reply');
+                like(text_1365($bot), qr/Scores after round 2\/3: Alice:2\z/,
+                    'the intermediate scoreboard uses one entry with the first nickname spelling');
+            }
+            command_1365($bot, 'trivia') if $player ne 'Bob';
+        }
+        like(text_1365($bot), qr/Game over! Final scores: Alice:2  Bob:1\z/,
+            'the final scoreboard groups the two spellings without merging a distinct player');
+        $bot->{wire} = [];
+        command_1365($bot, 'triviascore');
+        like(text_1365($bot), qr/Trivia scores on #test \(3 total\): Alice: 2 \(67%\), Bob: 1 \(33%\)\z/,
+            'the public score command preserves the total and percentages after a case change');
+        is_deeply($bot->{dbh}->selectall_arrayref('SELECT id_channel, nick, score FROM TRIVIA_SCORES ORDER BY id_channel, nick'),
+            [[1, 'alice', 42], [1, 'bob', 1], [2, 'alice', 90]],
+            'the persistent score still receives one point per answer and keeps other channels separate');
+    }
+    {
         my $bot=bot_1365('en');command_1365($bot,'trivia','fr','start',2);
         my $first=$bot->{pending}[-1];
         $first->{callback}->({ok=>1,question=>{question=>'Quel auteur ?',correct_answer=>'Émile Zola',

@@ -951,7 +951,16 @@ sub checkTriviaAnswer {
     };
     return unless $matched;
     $trivia->{active} = 0;
-    $trivia->{scores}{$nick} = ($trivia->{scores}{$nick} // 0) + 1;
+    # Keep the first scoreboard spelling and use the same case-insensitive
+    # identity as TRIVIA_SCORES when the player changes nickname case.
+    my $nick_key = lc $nick;
+    my $scores = $trivia->{scores} //= {};
+    my $score_nick = $nick;
+    unless (exists $scores->{$nick}) {
+        my ($previous) = grep { lc($_) eq $nick_key } keys %$scores;
+        $score_nick = $previous if defined $previous;
+    }
+    my $score = ++$scores->{$score_nick};
     # X10: Prometheus counter for correct trivia answers
     # AA1: persist trivia score in DB (TRIVIA_SCORES table)
     my $sth_u;
@@ -968,7 +977,7 @@ sub checkTriviaAnswer {
             ON DUPLICATE KEY UPDATE score = score + 1, last_correct = NOW()
         });
         die "score prepare failed\n" unless $sth_u;
-        my $affected = $sth_u->execute($cid_tsi, lc($nick));
+        my $affected = $sth_u->execute($cid_tsi, $nick_key);
         die "score write unconfirmed\n" unless defined($affected) && !ref($affected)
             && "$affected" =~ /\A[12]\z/ && !$sth_u->err;
         1;
@@ -982,7 +991,6 @@ sub checkTriviaAnswer {
             if $self->{logger};
     }
     $self->{metrics}->inc('mediabot_trivia_correct_total') if $self->{metrics};
-    my $score = $trivia->{scores}{$nick};
     my $diff_str = '';
     if (defined $trivia->{difficulty} && $trivia->{difficulty} ne '') {
         my %diff_colors = ( easy => "\x0303", medium => "\x0308", hard => "\x0304" );

@@ -1,3 +1,8 @@
+## MB1445 — Keep Trivia session scores across nickname case changes
+
+- Count points under the same nickname identity in the session scoreboard and persistent leaderboard.
+- Keep the first scoreboard spelling and use the current spelling when announcing a correct answer.
+
 ## MB1444 — Update live network totals from complete LUSERS 251 replies
 
 - Use the same user and server counts as the JSON exporter for singular and positional replies.
