@@ -249,4 +249,33 @@ for my $entry ('Mediabot::CommunityState') {
         }
     }
 }
+
+{
+    my $handler = Mediabot->new({})->command_registry->handler_for('notes', 'public');
+    for my $warm (0, 1) {
+        my ($bot, $db) = setup_1341(raise => 1, warm => $warm);
+        my $before = rows_1341($db);
+        my $cache_before = copy_1341($bot->{_notes});
+        my @args = $warm ? ('DEL', '2', 'confirm') : ('del', '2', '1');
+        my $ctx = Mediabot::Context->new(
+            bot => $bot, nick => 'Alice', channel => '#test', args => \@args,
+        );
+        $handler->($ctx);
+        is_deeply(\@wire, [['Alice', 'Syntax: notes del <n>']],
+            "notes @args gives private syntax feedback");
+        is_deeply([$db->{private_mb965_queries}, rows_1341($db), $bot->{_notes}],
+            [[], $before, $cache_before],
+            "notes @args leaves storage and the cache untouched");
+
+        @wire = ();
+        my $retry = Mediabot::Context->new(
+            bot => $bot, nick => 'Alice', channel => '#test', args => ['del', '2'],
+        );
+        $handler->($retry);
+        is_deeply([\@wire, rows_1341($db)],
+            [[['Alice', 'Note deleted.']], [$before->[0], $before->[2]]],
+            'a corrected command deletes only the requested note');
+    }
+}
+
 1;

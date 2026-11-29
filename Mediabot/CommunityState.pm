@@ -1476,6 +1476,12 @@ sub mbNotes_ctx {
     my $nick    = $ctx->nick;
     my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
 
+    my $deleting = @args && lc($args[0]) eq 'del';
+    if ($deleting && @args > 2) {
+        botNotice($self, $nick, 'Syntax: notes del <n>');
+        return 1;
+    }
+
     # BB1 / mb437-B1: load from DB if memory is empty (e.g. after restart)
     my $loaded = _notes_ensure_loaded($self, $nick);
     unless ($loaded) {
@@ -1484,7 +1490,7 @@ sub mbNotes_ctx {
     my $notes = $self->{_notes}{lc $nick} // [];
 
     # !notes del <index>
-    if (@args && lc($args[0]) eq 'del') {
+    if ($deleting) {
         # MB921: an ordinal must be a complete decimal integer. Bound its
         # significant digits before arithmetic; partial/fractional coercion
         # must never choose a different note. Keep legacy +/zero/space forms.

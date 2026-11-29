@@ -1,3 +1,8 @@
+## MB1452 — Reject extra arguments when deleting a personal note
+
+- Reject commands such as `notes del 2 1` before loading or deleting notes.
+- Preserve deletion by one displayed index and the existing `notes del` shortcut.
+
 ## MB1451 — Reuse weather data for spaced country qualifiers
 
 - Normalize `City, CC` and `City CC` to the same lookup and cache key.
