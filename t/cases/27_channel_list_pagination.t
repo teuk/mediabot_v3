@@ -22,6 +22,7 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
         my $row=$self->{db}{rows}[$self->{index}++];
         return $row ? {%$row} : undef;
     }
+    sub err { undef }
     sub finish { $_[0]{db}{finished}++; 1 }
     package MB1350::User;
     sub is_authenticated { $_[0]{allowed} }

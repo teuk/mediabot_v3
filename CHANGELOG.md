@@ -1,3 +1,8 @@
+## MB1449 — Report channel registry read failures accurately
+
+- Show a database error when `chanlist` cannot read the complete channel registry.
+- Preserve the empty-list reply, result counts and pagination after a successful read.
+
 ## MB1448 — Prefer titled movies and series in TMDB search
 
 - Skip untitled search results when a later movie or series has a localized or original title.

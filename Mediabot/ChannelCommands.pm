@@ -192,36 +192,35 @@ sub channelList_ctx {
         ORDER BY C.creation_date
     };
 
-    my $sth = $dbh->prepare($sql);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "channelList_ctx() SQL prepare error: $DBI::errstr | Query: $sql")
-            if $self->{logger};
-        botNotice($self, $nick, "Internal error (query failed).");
-        return;
-    }
-
-    unless ($sth && $sth->execute()) {
-        $self->{logger}->log(1, "channelList_ctx() SQL execute error: $DBI::errstr | Query: $sql")
-            if $self->{logger};
-        $sth->finish if $sth;
-        botNotice($self, $nick, "Internal error (query failed).");
-        return;
-    }
-
+    my $sth;
     my @items;
+    my $phase = 'prepare';
+    my $read_ok = eval {
+        $sth = $dbh->prepare($sql) or die "prepare failed\n";
+        $phase = 'execute';
+        $sth->execute() or die "execute failed\n";
 
-    while (my $ref = $sth->fetchrow_hashref()) {
-        my $name    = $ref->{name}    // next;
-        my $nbUsers = $ref->{nbUsers} // 0;
+        $phase = 'fetch';
+        while (my $ref = $sth->fetchrow_hashref()) {
+            my $name    = $ref->{name}    // next;
+            my $nbUsers = $ref->{nbUsers} // 0;
 
-        my $csets = $ref->{chansets} // '';
-        my $cset_str = $csets ne '' ? "+$csets" : '';
-        $cset_str =~ s/,/,+/g if $cset_str;  # +foo,+bar
-        push @items, $cset_str ne '' ? "$name($nbUsers)[$cset_str]" : "$name($nbUsers)";
+            my $csets = $ref->{chansets} // '';
+            my $cset_str = $csets ne '' ? "+$csets" : '';
+            $cset_str =~ s/,/,+/g if $cset_str;  # +foo,+bar
+            push @items, $cset_str ne '' ? "$name($nbUsers)[$cset_str]" : "$name($nbUsers)";
+        }
+        # DBI can return undef for both EOF and an error. Check before finish.
+        die "fetch failed\n" if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($read_ok) {
+        $self->{logger}->log(1, "channelList_ctx() SQL $phase error")
+            if $self->{logger};
+        botNotice($self, $nick, "Internal error (query failed).");
+        return;
     }
-
-    $sth->finish;
 
     unless (@items) {
         botNotice($self, $nick, "No channel registered.");

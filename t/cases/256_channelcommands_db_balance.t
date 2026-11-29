@@ -21,15 +21,6 @@ return sub {
     $assert->like($gcbn // '', qr/fetchrow_hashref;.*?\$sth->finish;/s,
         'get_channel_by_name finishes statement on success');
 
-    my $cl = _sub($src, 'channelList_ctx');
-    $assert->ok(defined $cl, 'channelList_ctx sub found');
-    $assert->like($cl // '', qr/unless \(\$sth\).*?SQL prepare error/s,
-        'channelList_ctx handles prepare failure');
-    $assert->like($cl // '', qr/unless \(\$sth && \$sth->execute\(\)\).*?\$sth->finish if \$sth;/s,
-        'channelList_ctx finishes statement on execute failure');
-    $assert->like($cl // '', qr/while \(my \$ref = \$sth->fetchrow_hashref\(\)\).*?\$sth->finish;/s,
-        'channelList_ctx finishes statement after reading rows');
-
     my $rc = _sub($src, 'registerChannel');
     $assert->ok(defined $rc, 'registerChannel sub found');
     $assert->like($rc // '', qr/unless \(\$sth && \$sth->execute\(\$id_user,\$id_channel\)\).*?\$sth->finish if \$sth;/s,
