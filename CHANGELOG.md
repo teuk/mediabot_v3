@@ -1,3 +1,8 @@
+## MB1446 — Keep one Trivia session across channel case changes
+
+- Share active rounds, pending requests and recent questions when a channel name differs only in letter case.
+- Keep the original reply target and allow another spelling to answer, show the score or stop the current game.
+
 ## MB1445 — Keep Trivia session scores across nickname case changes
 
 - Count points under the same nickname identity in the session scoreboard and persistent leaderboard.

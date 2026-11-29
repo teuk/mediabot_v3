@@ -346,8 +346,8 @@ return sub {
 
     $assert->like(
         $stop // '',
-        qr/delete\s+\$self->\{_trivia_fetch\}\{\$channel\}/,
-        'triviastop invalidates an outstanding fetch token'
+        qr/delete\s+\$self->\{_trivia_fetch\}\{\$channel_key\}/,
+        'triviastop invalidates the outstanding fetch token under the channel key'
     );
 
     $assert->like(

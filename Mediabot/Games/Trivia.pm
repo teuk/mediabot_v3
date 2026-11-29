@@ -31,7 +31,7 @@ sub _trivia_language { return 'en' }
 sub _trivia_text { return $_[0] eq 'fr' ? $_[2] : $_[1] }
 sub _trivia_game_language {
     my ($self,$channel) = @_;
-    my $game = $self->{_trivia}{$channel};
+    my $game = $self->{_trivia}{lc($channel // '')};
     return ($game ? $game->{language} : undef) // _trivia_language($self,$channel);
 }
 sub _trivia_difficulty {
@@ -400,8 +400,9 @@ sub mbTrivia_ctx {
     my $self    = $ctx->bot;
     my $nick    = $ctx->nick;
     my $channel = $ctx->channel;
+    my $channel_key = lc($channel // '');
     my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
-    my $previous_game = $self->{_trivia}{$channel};
+    my $previous_game = $self->{_trivia}{$channel_key};
     my $language = @args && $args[0] =~ /\A(?:fr|en)\z/i ? lc(shift @args)
         : ($previous_game && $previous_game->{multi_total} ? $previous_game->{language} : undef)
             // _trivia_language($self, $channel);
@@ -520,14 +521,14 @@ sub mbTrivia_ctx {
         return 1;
     }
 
-    if ($self->{_trivia}{$channel} && $self->{_trivia}{$channel}{active}) {
+    if ($self->{_trivia}{$channel_key} && $self->{_trivia}{$channel_key}{active}) {
         botNotice($self, $nick, _trivia_text($language,
             'A trivia question is already active. Answer it or wait.',
             'Une question Trivia est déjà en cours. Réponds ou patiente.'));
         return;
     }
 
-    if ($self->{_trivia_fetch}{$channel}) {
+    if ($self->{_trivia_fetch}{$channel_key}) {
         botNotice($self, $nick, _trivia_text($language,
             'A trivia question request is already in progress.', 'Une question Trivia est déjà en cours de chargement.'));
         return 1;
@@ -541,10 +542,10 @@ sub mbTrivia_ctx {
         $rounds = 1  if $rounds < 1;
         $rounds = 20 if $rounds > 20;
 
-        $self->{_trivia}{$channel}{multi_total}   = $rounds;
-        $self->{_trivia}{$channel}{multi_current} = 0;
-        $self->{_trivia}{$channel}{scores}        = {};
-        $self->{_trivia}{$channel}{language}      = $language;
+        $self->{_trivia}{$channel_key}{multi_total}   = $rounds;
+        $self->{_trivia}{$channel_key}{multi_current} = 0;
+        $self->{_trivia}{$channel_key}{scores}        = {};
+        $self->{_trivia}{$channel_key}{language}      = $language;
 
         botPrivmsg($self, $channel, _trivia_text($language,
             "Trivia: starting $rounds-round game! Scores reset.",
@@ -598,7 +599,7 @@ sub mbTrivia_ctx {
         ++$self->{_trivia_fetch_sequence},
     );
 
-    $self->{_trivia_fetch}{$channel} = {
+    $self->{_trivia_fetch}{$channel_key} = {
         token        => $request_token,
         requested_by => $nick,
         started      => time(),
@@ -624,12 +625,12 @@ sub mbTrivia_ctx {
         sub {
             my ($result) = @_;
 
-            my $pending = $self->{_trivia_fetch}{$channel};
+            my $pending = $self->{_trivia_fetch}{$channel_key};
             return unless $pending
                 && defined($pending->{token})
                 && $pending->{token} eq $request_token;
 
-            delete $self->{_trivia_fetch}{$channel};
+            delete $self->{_trivia_fetch}{$channel_key};
             delete $self->{_trivia_fetch}
                 unless keys %{ $self->{_trivia_fetch} // {} };
 
@@ -728,8 +729,8 @@ sub mbTrivia_ctx {
 
             # A different internal path may have activated a question while the
             # fetch was in flight. Never overwrite live game state.
-            if ($self->{_trivia}{$channel}
-                    && $self->{_trivia}{$channel}{active}) {
+            if ($self->{_trivia}{$channel_key}
+                    && $self->{_trivia}{$channel_key}{active}) {
                 $self->{logger}->log(
                     1,
                     "Discarding stale trivia result for $channel: "
@@ -774,7 +775,7 @@ sub mbTrivia_ctx {
                 @choices[$i, $j] = @choices[$j, $i];
             }
 
-            my $_prev = $self->{_trivia}{$channel} // {};
+            my $_prev = $self->{_trivia}{$channel_key} // {};
             my $multi_total   = $_prev->{multi_total};
             my $multi_current = $_prev->{multi_current} // 0;
 
@@ -810,7 +811,7 @@ sub mbTrivia_ctx {
             $difficulty = lc($difficulty);
 
             my $started = Time::HiRes::time();
-            $self->{_trivia}{$channel} = {
+            $self->{_trivia}{$channel_key} = {
                 active         => 1,
                 answer         => lc($answer),
                 answer_display => $answer,
@@ -827,7 +828,7 @@ sub mbTrivia_ctx {
             };
             if ($language eq 'fr' && defined($q->{id}) && !ref($q->{id})
                     && $q->{id} =~ /\Aoqdb-[0-9]+-[0-9]+\z/) {
-                my $recent = $self->{_trivia_fr_recent}{$channel} //= [];
+                my $recent = $self->{_trivia_fr_recent}{$channel_key} //= [];
                 push @$recent, $q->{id};
                 splice @$recent, 0, @$recent - 64 if @$recent > 64;
             }
@@ -877,14 +878,14 @@ sub mbTrivia_ctx {
         },
         debug_label => "channel=$channel token=$request_token requested_by=$nick",
         language => $language,
-        exclude_ids => [@{$self->{_trivia_fr_recent}{$channel} // []}],
+        exclude_ids => [@{$self->{_trivia_fr_recent}{$channel_key} // []}],
     );
 }
 
 # Called from on_message_PRIVMSG hook and !answer command
 sub checkTriviaAnswer {
     my ($self, $nick, $channel, $text) = @_;
-    my $trivia = $self->{_trivia}{$channel};
+    my $trivia = $self->{_trivia}{lc($channel // '')};
     return unless $trivia && $trivia->{active};
     my $language = $trivia->{language} // 'en';
     my $now = Time::HiRes::time();
@@ -1135,17 +1136,18 @@ sub mbTriviaStop_ctx {
     my $self    = $ctx->bot;
     my $nick    = $ctx->nick;
     my $channel = $ctx->channel;
+    my $channel_key = lc($channel // '');
 
     return unless $ctx->require_level('Master');
 
-    my $pending = delete $self->{_trivia_fetch}{$channel};
+    my $pending = delete $self->{_trivia_fetch}{$channel_key};
     my $language = ($pending ? $pending->{language} : undef)
         // _trivia_game_language($self,$channel);
     delete $self->{_trivia_fetch}
         if $self->{_trivia_fetch}
             && !keys %{ $self->{_trivia_fetch} };
 
-    my $trivia = $self->{_trivia}{$channel};
+    my $trivia = $self->{_trivia}{$channel_key};
     my $active = $trivia && $trivia->{active};
 
     # MB983: a series also exists while fetching or between questions. Merely
@@ -1190,7 +1192,7 @@ sub mbTriviaScore_ctx {
     my $nick    = $ctx->nick;
     my $channel = $ctx->channel;
     my $language = _trivia_game_language($self,$channel);
-    my $scores  = $self->{_trivia}{$channel}{scores} // {};
+    my $scores  = $self->{_trivia}{lc($channel // '')}{scores} // {};
     unless (%$scores) {
         botPrivmsg($self, $channel, _trivia_text($language, 'No trivia scores yet.', 'Aucun score Trivia pour le moment.')); return 1;
     }

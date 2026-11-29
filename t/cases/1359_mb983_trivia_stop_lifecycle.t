@@ -1,5 +1,6 @@
 use strict;
 use warnings;
+use utf8;
 use Test::More;
 use DBI;
 use Storable qw(dclone);
@@ -33,8 +34,9 @@ local *Mediabot::UserCommands::botPrivmsg = sub {goto &Mediabot::Helpers::botPri
 local *Mediabot::UserCommands::botNotice = sub {push @{$_[0]{wire}}, ['notice', $_[1], $_[2]]; 1};
 local *Mediabot::UserCommands::logBot = sub {push @{$_[0]{logs}}, [@_[2..4]]; 1};
 local *Mediabot::UserCommands::_trivia_fetch_async = sub {
-    my ($bot, $cat, $diff, $cb) = @_;
+    my ($bot, $cat, $diff, $cb, %options) = @_;
     push @{$bot->{callbacks}}, $cb;
+    push @{$bot->{fetch_options}}, \%options;
     return 1;
 };
 
@@ -184,5 +186,48 @@ for my $entry (qw(Mediabot::Games::Trivia registry)) {
         is_deeply(state_1359($bot), $finished, "$entry: no-op stop preserves a completed game's scoreboard");
         like(text_1359($bot), qr/No active trivia/, "$entry: completed game keeps existing no-active response");
     }
+}
+
+{
+    my $bot = setup_1359();
+    invoke_1359('registry', $bot, 'trivia', '#other', $master);
+    my $other = dclone($bot->{_trivia_fetch}{'#other'});
+    invoke_1359('registry', $bot, 'trivia', '#TeSt', $master, 'fr', 'start', 2);
+    my $first = $bot->{callbacks}[-1];
+    $bot->{wire} = [];
+    invoke_1359('registry', $bot, 'trivia', '#test', $master);
+    is(scalar @{$bot->{callbacks}}, 2, 'alternate channel case cannot queue a second request');
+    like(text_1359($bot), qr/en cours de chargement/, 'pending guard retains the language of the same series');
+
+    $bot->{wire} = [];
+    my $opening = result_1359();
+    $opening->{question}{id} = 'oqdb-42-1';
+    $first->($opening);
+    is($bot->{wire}[0][1], '#TeSt', 'the asynchronous question uses the original reply target');
+    invoke_1359('registry', $bot, 'trivia', '#TEST', $master);
+    like(text_1359($bot), qr/est déjà en cours\. Réponds/, 'an active question is found in alternate channel case');
+
+    $bot->{wire} = [];
+    Mediabot::UserCommands::checkTriviaAnswer($bot, 'Alice', '#tEsT', 'Paris');
+    ok(grep({$_->[0] eq 'public' && $_->[1] eq '#tEsT' && $_->[2] =~ /Bonne réponse, Alice/}
+        @{$bot->{wire}}), 'answer in another spelling scores with the current reply target');
+    is($bot->{dbh}->selectrow_array("SELECT score FROM TRIVIA_SCORES WHERE id_channel=1 AND nick='alice'"),
+        1, 'mixed-case answer persists one point on the intended channel');
+
+    $bot->{wire} = [];
+    invoke_1359('registry', $bot, 'triviascore', '#TEST', $master);
+    like(text_1359($bot), qr/Scores Trivia sur #TEST.*Alice: 1/, 'score command finds progress and the game language');
+    invoke_1359('registry', $bot, 'trivia', '#test', $master);
+    my $next = $bot->{callbacks}[-1];
+    is_deeply([@{$bot->{fetch_options}[-1]}{qw(language exclude_ids)}], ['fr', ['oqdb-42-1']],
+        'next round finds the same language and recent-question history');
+
+    $bot->{wire} = [];
+    invoke_1359('registry', $bot, 'triviastop', '#tESt', $master);
+    like(text_1359($bot), qr/Chargement.*annulé/, 'stop invalidates the pending request from another spelling');
+    $bot->{wire} = [];
+    $next->(result_1359());
+    is_deeply($bot->{wire}, [], 'a late callback cannot revive the mixed-case game');
+    is_deeply($bot->{_trivia_fetch}{'#other'}, $other, 'another channel retains its pending request');
 }
 done_testing;
