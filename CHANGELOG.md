@@ -1,3 +1,8 @@
+## MB1462 — Show more Open Library book details
+
+- Include median page count and catalogued edition count when available.
+- Add `!livre détails <titre>` and `!book details <title>` for a short catalog summary excerpt and subjects.
+
 ## MB1461 — Look up books on Open Library
 
 - Add the bilingual public commands `!livre` and `!book`.

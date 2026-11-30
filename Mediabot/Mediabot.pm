@@ -2979,8 +2979,8 @@ define|define <word>|public|Look up a word definition from Wiktionary.
 wikipedia|wikipedia <keyword>|public|Search Wikipedia in the channel language; requires +Wikipedia.
 ddg|ddg <keywords>|public|Search DuckDuckGo in the channel language with short result links; requires +ddg.
 iss|iss|public|Show the latest ISS position, country or sea, altitude and speed with a map link.
-livre|livre <titre>|public|Find a book by title on Open Library, with French feedback.
-book|book <title>|public|Find a book by title on Open Library, with English feedback.
+livre|livre [détails] <titre>|public|Find a book on Open Library. Use détails for a summary excerpt and subjects.
+book|book [details] <title>|public|Find a book on Open Library. Use details for a summary excerpt and subjects.
 
 # AI
 ai|ai <prompt>|public|Ask Claude in at most two IRC-rendered lines. Subcommands: [#channel] summary (Administrator+; Master+ to publish another channel here) [periode] [N] [Nl] [public] [en/fr/es] [nick] (details: ai summary help), pin, relay, forget, models, stats, reset, history, ai persona.

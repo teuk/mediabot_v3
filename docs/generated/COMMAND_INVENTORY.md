@@ -56,7 +56,7 @@ Source version line: `3.8dev`
 | `bashfr` | public | registry-public | `bashfr [id\|search text]` | Alias for dtc. |  |
 | `birthdate` | public | registry-public, registry-private | `birthdate [nick]` | Display a stored user birthdate. |  |
 | `birthday` | public | registry-public | `birthday [nick]` | Display birthday information. |  |
-| `book` | public | registry-public | `book <title>` | Find a book by title on Open Library, with English feedback. |  |
+| `book` | public | registry-public | `book [details] <title>` | Find a book on Open Library. Use details for a summary excerpt and subjects. |  |
 | `calc` | public | registry-public | `calc <expression>` | Evaluate a safe calculator expression. |  |
 | `calclast` | public | registry-public | `calclast [1-3]` | Show your most recent !calc results (session memory). |  |
 | `capabilities` | public | registry-public | `capabilities` | Alias for features. |  |
@@ -148,7 +148,7 @@ Source version line: `3.8dev`
 | `learn` | public | registry-public | `learn <keyword> = <value>` | Store a shared channel fact. Recall with whatis. |  |
 | `leet` | public | registry-public | `leet <text>` | Convert text to leetspeak. |  |
 | `listeners` | public | registry-public | `listeners` | Show Icecast listener counts. |  |
-| `livre` | public | registry-public | `livre <titre>` | Find a book by title on Open Library, with French feedback. |  |
+| `livre` | public | registry-public | `livre [détails] <titre>` | Find a book on Open Library. Use détails for a summary excerpt and subjects. |  |
 | `login` | private | registry-private | `login <user> <password>` | Authenticate with the bot. |  |
 | `logout` | private | registry-private | `logout` | Logout from the bot. |  |
 | `lumiere` | public | registry-public | `lumiere <city[,CC]> [\| <city[,CC]>]` | Local sunrise, sunset and daylight comparison in French. See daylight for English. |  |

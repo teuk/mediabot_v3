@@ -14,7 +14,8 @@ require Mediabot::Mediabot;
     package MB1461::HTTP;
     sub get {
         my ($self, $u) = @_;
-        die 'unexpected search request' unless $u eq $self->{url};
+        return $self->{work} if defined($self->{work}) && $u eq $self->{work_url};
+        die 'unexpected search request' unless defined($self->{url}) && $u eq $self->{url};
         return $self->{response};
     }
 
@@ -33,13 +34,13 @@ sub book_bot {
 sub payload { return { success => 1, content => encode_json($_[0]) } }
 
 my $prefix = 'https://openlibrary.org/search.json?title=';
-my $fields = '&fields=key,title,author_name,first_publish_year&limit=5';
+my $fields = '&fields=key,title,author_name,first_publish_year,edition_count,number_of_pages_median&limit=5';
 my $french_url = $prefix . 'L%E2%80%99%C3%89tranger&lang=fr' . $fields;
 my $english_url = $prefix . 'The%20Hobbit&lang=en' . $fields;
 my $agent = 'Mediabot-OpenLibrary/1.0 (+https://github.com/teuk/mediabot_v3)';
-my $book = { key => '/works/OL1021268W', title => "L’Étranger\x02", author_name => ["Albert\nCamus"], first_publish_year => 1942 };
+my $book = { key => '/works/OL1021268W', title => "L’Étranger\x02", author_name => ["Albert\nCamus"], first_publish_year => 1942, edition_count => 18, number_of_pages_median => 192 };
 my $hobbit = { key => 'OL27482W', title => 'The Hobbit', author_name => ['J.R.R. Tolkien'], first_publish_year => 1937 };
-my $book_reply = '📚 L’Étranger · Albert Camus · 1942 · https://openlibrary.org/works/OL1021268W';
+my $book_reply = '📚 L’Étranger · Albert Camus · 1942 · 192 p. (médiane) · 18 éditions · https://openlibrary.org/works/OL1021268W';
 
 {
     no warnings qw(redefine once);
@@ -48,18 +49,19 @@ my $book_reply = '📚 L’Étranger · Albert Camus · 1942 · https://openlibr
     my ($url, $response, $expected_agent) = (
         $french_url, payload({ numFound => 2, docs => [{ %$book, key => '//else.invalid/fake' }, $book] }), $agent,
     );
+    my ($work, $work_url);
     local *Mediabot::External::_make_http = sub {
         my %opts = @_;
         die 'unexpected transport policy' unless $opts{verify_SSL} && !$opts{max_redirect}
-            && $opts{max_size} <= 16_384 && $opts{agent} eq $expected_agent;
-        return bless { url => $url, response => $response }, 'MB1461::HTTP';
+            && $opts{max_size} == (defined($work) ? 65_536 : 16_384) && $opts{agent} eq $expected_agent;
+        return bless { url => $url, response => $response, work => $work, work_url => $work_url }, 'MB1461::HTTP';
     };
 
     my ($bot, $loop) = book_bot();
     ok $bot->commands->has_command('livre', 'public') && $bot->commands->has_command('book', 'public'),
         'Both entry points are in the public registry';
     $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'livre');
-    is_deeply $bot->{out}, [['Reader', 'Syntaxe : !livre <titre>']], 'Missing title gets channel-safe usage';
+    is_deeply $bot->{out}, [['Reader', 'Syntaxe : !livre [détails] <titre>']], 'Missing title gets channel-safe usage';
     ok !exists($bot->{_open_library}), 'Usage does not allocate worker state';
 
     @{$bot->{out}} = ();
@@ -109,6 +111,56 @@ my $book_reply = '📚 L’Étranger · Albert Camus · 1942 · https://openlibr
     $bot->{wit_runtime_state}->mark_joined('#test');
     ok pump($loop, sub { !$bot->{_open_library}{pending} }), 'The worker releases its slot after part and rejoin';
     is_deeply $bot->{out}, [], 'The reply cannot cross into a new channel generation';
+
+    $work_url = 'https://openlibrary.org/works/OL1021268W.json';
+    $work = payload({
+        key => '/works/OL1021268W',
+        description => { value => '<p>Un *résumé* court.</p> [Quelques mots](https://example.org/page) https://example.org/ignored' },
+        subjects => ['Accessible book', 'Roman', 'roman', 'Philosophie', 'Classiques', 'Fourth subject'],
+    });
+    $url = $french_url;
+    $response = payload({ num_found => 1, docs => [$book] });
+    ($bot, $loop) = book_bot();
+    $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'livre', encode_utf8('DÉTAILS'), encode_utf8('L’Étranger'));
+    ok pump($loop, sub { !$bot->{_open_library}{pending} }, 4), 'A cold detail lookup finishes after a search and work request';
+    is_deeply $bot->{out}, [
+        ['#test', $book_reply],
+        ['#test', 'Extrait du résumé : Un résumé court. Quelques mots · Sujets : Roman, Philosophie, Classiques'],
+    ], 'Metadata, a clean excerpt and deduplicated topics are displayed in French';
+    @{$bot->{out}} = ();
+    $bot->mbCommandPublic(undef, '#test', 'Other', 0, 'livre', 'details', encode_utf8('l’étranger'));
+    is scalar @{$bot->{out}}, 2, 'Details use the same language and title cache as the basic result';
+    ok !$bot->{_open_library}{pending}, 'The detailed cache hit starts no worker';
+
+    $work_url = 'https://openlibrary.org/works/OL27482W.json';
+    $work = payload({ key => '/works/OL27482W',
+        description => join(' ', map { "word$_" } 1 .. 27), subjects => ['Fantasy'] });
+    $url = $english_url;
+    $response = payload({ numFound => 1, docs => [{ %$hobbit, edition_count => 1, number_of_pages_median => 310 }] });
+    ($bot, $loop) = book_bot();
+    $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'book', 'details', 'The Hobbit');
+    ok pump($loop, sub { !$bot->{_open_library}{pending} }, 4), 'English detail lookup completes';
+    like $bot->{out}[0][1], qr/310 pp[.] [(]median[)] · 1 edition · https:/, 'English metadata uses an explicit median and singular edition';
+    like $bot->{out}[1][1], qr/word24… · Subjects: Fantasy$/, 'English excerpt and topics are bounded';
+    unlike $bot->{out}[1][1], qr/word25/, 'No more than 24 source words are shown';
+
+    $work = { success => 0, status => 503 };
+    ($bot, $loop) = book_bot();
+    $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'book', 'details', 'The Hobbit');
+    ok pump($loop, sub { !$bot->{_open_library}{pending} }, 4), 'A failed detail request completes';
+    like $bot->{out}[0][1], qr/^📚 The Hobbit/, 'Search metadata survive a failed details endpoint';
+    like $bot->{out}[1][1], qr/details are temporarily unavailable/, 'A details outage is distinct from missing catalog fields';
+    ok !exists($bot->{_open_library}{cache}{"en\0the hobbit"}{book}{details}), 'Temporary detail failure is not cached as missing';
+
+    $work = payload({ key => '/works/OL27482W', subjects => [] });
+    $url = undef;
+    $bot->{_open_library}{last_request} = clock_gettime(CLOCK_MONOTONIC) - 61;
+    @{$bot->{out}} = ();
+    $bot->mbCommandPublic(undef, '#test', 'Other', 0, 'book', 'details', 'The Hobbit');
+    ok pump($loop, sub { !$bot->{_open_library}{pending} }, 4), 'Retry reads only the work because search metadata are cached';
+    is $bot->{out}[1][1], 'The catalog has no summary or subjects.', 'A confirmed empty work differs from an outage';
+    ok exists($bot->{_open_library}{cache}{"en\0the hobbit"}{book}{details}), 'A valid empty work can be cached';
+
 }
 
 {

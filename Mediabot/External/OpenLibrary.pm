@@ -4,8 +4,9 @@ use strict;
 use warnings;
 use utf8;
 use feature 'fc';
+use HTML::Entities qw(decode_entities);
 use JSON::MaybeXS qw(decode_json);
-use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC sleep);
 use Unicode::Normalize qw(NFC);
 use Mediabot::AsyncWorker ();
 use Mediabot::External::SearchCommand qw(_query);
@@ -44,19 +45,25 @@ sub _book {
     my $year = $record->{first_publish_year};
     $year = undef unless defined($year) && !ref($year) && $year =~ /\A[1-9][0-9]{0,3}\z/
         && $year <= (gmtime())[5] + 1901;
-    return { title => $title, authors => \@authors, year => $year, id => $id };
+    my $book = { title => $title, authors => \@authors, year => $year, id => $id };
+    for my $field (qw(number_of_pages_median edition_count)) {
+        my $count = $record->{$field};
+        $book->{$field} = $count if defined($count) && !ref($count) && $count =~ /\A[1-9][0-9]{0,5}\z/;
+    }
+    return $book;
 }
 
-sub _lookup {
-    my ($title, $lang, $agent) = @_;
-    require Mediabot::External;
-    my $http = Mediabot::External::_make_http(
-        agent => $agent, timeout => 6, max_size => 16_384, max_redirect => 0, verify_SSL => 1,
-    );
-    my $response = $http->get($endpoint . '?title=' . _uri_escape_bytes($title)
-        . "&lang=$lang&fields=key,title,author_name,first_publish_year&limit=5");
+sub _json {
+    my ($http, $url) = @_;
+    my $response = $http->get($url);
     return unless $response->{success};
-    my $data = eval { decode_json($response->{content}) };
+    return eval { decode_json($response->{content}) };
+}
+
+sub _search {
+    my ($http, $title, $lang) = @_;
+    my $data = _json($http, $endpoint . '?title=' . _uri_escape_bytes($title)
+        . "&lang=$lang&fields=key,title,author_name,first_publish_year,edition_count,number_of_pages_median&limit=5");
     return unless ref($data) eq 'HASH' && ref($data->{docs}) eq 'ARRAY';
     for my $record (@{$data->{docs}}) {
         my $book = _book($record);
@@ -67,8 +74,59 @@ sub _lookup {
     return;
 }
 
+sub _details {
+    my ($http, $id) = @_;
+    my $work = _json($http, "https://openlibrary.org/works/$id.json");
+    return unless ref($work) eq 'HASH' && defined($work->{key}) && !ref($work->{key})
+        && $work->{key} eq "/works/$id";
+
+    my $summary = $work->{description};
+    $summary = $summary->{value} if ref($summary) eq 'HASH';
+    if (defined($summary) && !ref($summary)) {
+        $summary = decode_entities($summary);
+        $summary =~ s{<[^<>]{1,150}>}{}g;
+        $summary =~ s{\[([^\]\r\n]{1,150})\]\(https?://[^\s()]+\)}{$1}ig;
+        $summary =~ s{https?://\S+}{}ig;
+        $summary =~ s/[`*_]//g;
+        $summary = _text($summary, 190);
+        my @words = split / /, $summary // '';
+        $summary = join(' ', @words[0 .. 23]) . '…' if @words > 24;
+    } else {
+        $summary = undef;
+    }
+
+    my (@subjects, %seen);
+    if (ref($work->{subjects}) eq 'ARRAY') {
+        for my $item (@{$work->{subjects}}) {
+            my $subject = _text($item, 37);
+            next unless defined($subject) && $subject !~ /\A(?:accessible book|in library|protected daisy)\z/i;
+            next if $seen{fc($subject)}++;
+            push @subjects, $subject;
+            last if @subjects == 3;
+        }
+    }
+    return { summary => $summary, subjects => \@subjects };
+}
+
+sub _lookup {
+    my ($title, $lang, $agent, $want_details, $previous) = @_;
+    require Mediabot::External;
+    my $http = Mediabot::External::_make_http(
+        agent => $agent, timeout => 6, max_size => $want_details ? 65_536 : 16_384,
+        max_redirect => 0, verify_SSL => 1,
+    );
+    my $book = $previous ? { %$previous } : _search($http, $title, $lang);
+    return $book unless $want_details && $book && !$book->{empty};
+
+    # Avoid back-to-back requests on the provider's anonymous 1 request/sec limit.
+    sleep(1.1) unless $previous;
+    my $details = eval { _details($http, $book->{id}) };
+    $book->{details} = $details if $details;
+    return $book;
+}
+
 sub _reply {
-    my ($ctx, $lang, $book) = @_;
+    my ($ctx, $lang, $book, $want_details, $binding) = @_;
     return $ctx->reply($lang eq 'fr' ? 'Open Library est temporairement indisponible.'
                                   : 'Open Library is temporarily unavailable.') unless $book;
     return $ctx->reply($lang eq 'fr' ? 'Aucun livre trouvé dans Open Library.'
@@ -77,13 +135,36 @@ sub _reply {
     my @parts = ("📚 $book->{title}");
     push @parts, join(', ', @{$book->{authors}}) if @{$book->{authors}};
     push @parts, $book->{year} if defined($book->{year});
+    if (my $pages = $book->{number_of_pages_median}) {
+        push @parts, $lang eq 'fr' ? "$pages p. (médiane)" : "$pages pp. (median)";
+    }
+    if (my $editions = $book->{edition_count}) {
+        my $label = $lang eq 'fr' ? 'édition' : 'edition';
+        $label .= 's' if $editions > 1;
+        push @parts, "$editions $label";
+    }
     push @parts, "https://openlibrary.org/works/$book->{id}";
-    return $ctx->reply(join ' · ', @parts);
+    my $sent = $ctx->reply(join ' · ', @parts);
+    return $sent unless $want_details && delivery_context_current($ctx->bot, $binding);
+
+    my $details = $book->{details};
+    return $ctx->reply($lang eq 'fr' ? 'Détails Open Library temporairement indisponibles.'
+                                  : 'Open Library details are temporarily unavailable.') unless $details;
+    my @extra;
+    if (defined $details->{summary}) {
+        push @extra, ($lang eq 'fr' ? 'Extrait du résumé : ' : 'Summary excerpt: ') . $details->{summary};
+    }
+    if (@{$details->{subjects}}) {
+        push @extra, ($lang eq 'fr' ? 'Sujets : ' : 'Subjects: ') . join(', ', @{$details->{subjects}});
+    }
+    push @extra, $lang eq 'fr' ? 'Aucun résumé ni sujet renseigné dans le catalogue.'
+        : 'The catalog has no summary or subjects.' unless @extra;
+    return $ctx->reply(join ' · ', @extra);
 }
 
 sub _remember {
     my ($cache, $key, $book, $now) = @_;
-    if (keys(%$cache) >= $cache_limit) {
+    if (!exists($cache->{$key}) && keys(%$cache) >= $cache_limit) {
         my ($oldest) = sort { $cache->{$a}{stored} <=> $cache->{$b}{stored} || $a cmp $b } keys %$cache;
         delete $cache->{$oldest};
     }
@@ -95,19 +176,26 @@ sub dispatch_ctx {
     my $channel = $ctx->channel;
     return unless defined($channel) && $channel =~ /\A#[^\s,:\x00-\x1f\x7f]{1,79}\z/;
     my $lang = ($ctx->command // '') eq 'book' ? 'en' : 'fr';
-    my $title = _query($ctx->args);
-    return $ctx->reply_private($lang eq 'fr' ? 'Syntaxe : !livre <titre>' : 'Usage: !book <title>')
-        unless defined($title) && $title !~ /[\p{Cc}\p{Cf}]/;
-    $title = NFC($title);
+    my $title = NFC(_query($ctx->args) // '');
+    my $want_details = $title =~ s/\A(?:détails|details)(?: |\z)//i;
+    return $ctx->reply_private($lang eq 'fr' ? 'Syntaxe : !livre [détails] <titre>' : 'Usage: !book [details] <title>')
+        unless length($title) && $title !~ /[\p{Cc}\p{Cf}]/;
 
     my $bot = $ctx->bot;
     my $state = $bot->{_open_library} //= { cache => {} };
     my $cache = $state->{cache};
     my $key = "$lang\0" . fc($title);
     my $now = clock_gettime(CLOCK_MONOTONIC);
+    my $binding = capture_delivery_context($bot, $channel);
+    my $previous;
     if (my $cached = $cache->{$key}) {
-        return _reply($ctx, $lang, $cached->{book}) if $now < $cached->{expires};
-        delete $cache->{$key};
+        if ($now < $cached->{expires}) {
+            $previous = $cached->{book};
+            return _reply($ctx, $lang, $previous, $want_details, $binding)
+                if !$want_details || $previous->{empty} || $previous->{details};
+        } else {
+            delete $cache->{$key};
+        }
     }
 
     my $contact = eval { $bot->{conf}->get('openlibrary.CONTACT_EMAIL') } // '';
@@ -119,11 +207,10 @@ sub dispatch_ctx {
                                                : 'Open Library: try again in a moment.');
     }
     my $loop = eval { $bot->getLoop } || $bot->{loop};
-    return _reply($ctx, $lang, undef) unless $loop;
+    return _reply($ctx, $lang, $previous, $want_details, $binding) unless $loop;
     my $agent = 'Mediabot-OpenLibrary/1.0 (+https://github.com/teuk/mediabot_v3)';
     $agent .= " ($contact)" if $identified;
 
-    my $binding = capture_delivery_context($bot, $channel);
     $state->{pending} = 1;
     $state->{last_request} = $now;
     my $finished = 0;
@@ -131,17 +218,19 @@ sub dispatch_ctx {
         my ($result) = @_;
         return if $finished++;
         delete $state->{pending};
-        my $book = $result->{ok} ? $result->{value} : undef;
-        _remember($cache, $key, $book, clock_gettime(CLOCK_MONOTONIC)) if $book;
+        my $finished_at = clock_gettime(CLOCK_MONOTONIC);
+        $state->{last_request} = $finished_at;
+        my $book = $result->{ok} ? $result->{value} : $previous;
+        _remember($cache, $key, $book, $finished_at) if $book && (!$previous || $book->{details});
         return unless delivery_context_current($bot, $binding);
-        _reply($ctx, $lang, $book);
+        _reply($ctx, $lang, $book, $want_details, $binding);
     };
     my $worker = eval { Mediabot::AsyncWorker->start(
-        loop => $loop, label => 'open-library', timeout => 8, term_grace => 0.2, max_output => 4096,
+        loop => $loop, label => 'open-library', timeout => $want_details ? 16 : 8, term_grace => 0.2, max_output => 4096,
         child => sub {
             eval { $bot->{dbh}{InactiveDestroy} = 1 if $bot->{dbh} };
             eval { $bot->{db}{dbh}{InactiveDestroy} = 1 if $bot->{db} && $bot->{db}{dbh} };
-            return _lookup($title, $lang, $agent);
+            return _lookup($title, $lang, $agent, $want_details, $previous);
         },
         on_done => $done,
     ) };
