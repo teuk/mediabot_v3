@@ -293,6 +293,27 @@ my $weather = json_response({
     cmp_ok _irc_wire_bytes($bot->{out}[0][1]), '<=', 400, 'A multibyte place and its source fit the IRC text budget';
     like $bot->{out}[0][1], qr/\Q$source\E\z/, 'Wire byte budget preserves the link';
 
+    my $single_limits = json_response({
+        utc_offset_seconds => 3600,
+        daily => {
+            time => [$utc_midnight - 3600, $utc_midnight - 3600 + 86_400],
+            temperature_2m_min => [0, undef],
+            temperature_2m_max => [undef, 7],
+        },
+    });
+    @payloads = ($brest, $single_limits);
+    for my $case (
+        [[encode_utf8('prévisions')], 'min. 0 °C', 'max. 7 °C'],
+        [[qw(weather forecast)], 'low 0 °C', 'high 7 °C'],
+    ) {
+        my ($command, $low, $high) = @$case;
+        ($bot, $loop) = bot_fixture();
+        $bot->mbCommandPublic(undef, '#test', 'Reader', 0, @$command, 'Brest,FR');
+        ok pump($loop, sub { !$bot->{_open_meteo_pending} }), 'Forecast with one temperature per date completes';
+        is_deeply $bot->{out}, [['#test', "🌦 Brest, FR · 2026-03-29 $low · 2026-03-30 $high" . $source]],
+            'Each valid temperature, including zero, is shown with its role and date';
+    }
+
     @payloads = ($brest, { success => 0, status => 429 }, $montreal, $weather);
     ($bot, $loop) = bot_fixture();
     $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'previsions', 'Brest,FR', '|', 'Montréal,CA');

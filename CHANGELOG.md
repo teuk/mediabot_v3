@@ -1,3 +1,8 @@
+## MB1469 — Show single temperature bounds in forecasts
+
+- Display a valid daily minimum or maximum when the other temperature is unavailable.
+- Label the measurement in French or English and keep rejecting inverted ranges.
+
 ## MB1468 — Validate quote view and delete arguments before lookup
 
 - Require one ASCII decimal quote ID in `q view` and `q del`.

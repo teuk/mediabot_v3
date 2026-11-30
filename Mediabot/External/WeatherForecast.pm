@@ -17,9 +17,15 @@ sub _render {
             ref($daily->{$_}) eq 'ARRAY' && @{$daily->{$_}} == 2 ? $daily->{$_}[$index] : undef
         } @fields;
         my @metrics;
-        if (number_in_range($min, -100, 70) && number_in_range($max, $min, 70)) {
+        my $min_ok = number_in_range($min, -100, 70);
+        my $max_ok = number_in_range($max, -100, 70);
+        if ($min_ok && $max_ok && $min <= $max) {
             my $range = $lang eq 'fr' ? '%.0f à %.0f °C' : '%.0f to %.0f °C';
             push @metrics, sprintf($range, $min, $max);
+        } elsif ($min_ok && !$max_ok) {
+            push @metrics, sprintf($lang eq 'fr' ? 'min. %.0f °C' : 'low %.0f °C', $min);
+        } elsif ($max_ok && !$min_ok) {
+            push @metrics, sprintf($lang eq 'fr' ? 'max. %.0f °C' : 'high %.0f °C', $max);
         }
         if (number_in_range($rain, 0, 100)) {
             push @metrics, sprintf($lang eq 'fr' ? 'précip. %.0f %%' : 'precip. %.0f%%', $rain);
