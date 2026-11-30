@@ -1,3 +1,8 @@
+## MB1466 — Prefer exact titles in Open Library lookups
+
+- Match complete titles before shortening them for IRC, ignoring case, Unicode composition and apostrophe style.
+- Use the exact work for details when it appears in the search response. Keep the provider's first valid result as the fallback.
+
 ## MB1465 — Apply the wordcount cap across live and archived history
 
 - Keep the 50,000 highest message IDs across both history tables before counting words.

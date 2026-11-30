@@ -23,7 +23,15 @@ sub _text {
     $value =~ s/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/ /g;
     $value =~ s/\s+/ /g;
     $value =~ s/\A | \z//g;
-    return length($value) ? truncate_utf8($value, $limit) : undef;
+    return unless length $value;
+    return defined($limit) ? truncate_utf8($value, $limit) : $value;
+}
+
+sub _title_key {
+    my ($title) = @_;
+    $title = _text($title) // '';
+    $title =~ tr/\x{2018}\x{2019}/'/;
+    return NFC(fc(NFC($title)));
 }
 
 sub _book {
@@ -65,10 +73,16 @@ sub _search {
     my $data = _json($http, $endpoint . '?title=' . _uri_escape_bytes($title)
         . "&lang=$lang&fields=key,title,author_name,first_publish_year,edition_count,number_of_pages_median&limit=5");
     return unless ref($data) eq 'HASH' && ref($data->{docs}) eq 'ARRAY';
+    my $wanted_title = _title_key($title);
+    my $first_book;
     for my $record (@{$data->{docs}}) {
         my $book = _book($record);
-        return $book if $book;
+        next unless $book;
+        # Match the complete provider title before IRC truncation.
+        return $book if _title_key($record->{title}) eq $wanted_title;
+        $first_book //= $book;
     }
+    return $first_book if $first_book;
     my $count = $data->{numFound} // $data->{num_found} // '';
     return { empty => 1 } if !@{$data->{docs}} && !ref($count) && "$count" eq '0';
     return;

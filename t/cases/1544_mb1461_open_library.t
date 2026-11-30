@@ -136,10 +136,14 @@ my $book_reply = '📚 L’Étranger · Albert Camus · 1942 · 192 p. (médiane
     $work = payload({ key => '/works/OL27482W',
         description => join(' ', map { "word$_" } 1 .. 27), subjects => ['Fantasy'] });
     $url = $english_url;
-    $response = payload({ numFound => 1, docs => [{ %$hobbit, edition_count => 1, number_of_pages_median => 310 }] });
+    $response = payload({ numFound => 2, docs => [
+        { key => 'OL123W', title => 'A Guide to The Hobbit' },
+        { %$hobbit, edition_count => 1, number_of_pages_median => 310 },
+    ] });
     ($bot, $loop) = book_bot();
     $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'book', 'details', 'The Hobbit');
     ok pump($loop, sub { !$bot->{_open_library}{pending} }, 4), 'English detail lookup completes';
+    like $bot->{out}[0][1], qr/\bworks\/OL27482W\z/, 'Details select the exact title after an approximate result';
     like $bot->{out}[0][1], qr/310 pp[.] [(]median[)] · 1 edition · https:/, 'English metadata uses an explicit median and singular edition';
     like $bot->{out}[1][1], qr/word24… · Subjects: Fantasy$/, 'English excerpt and topics are bounded';
     unlike $bot->{out}[1][1], qr/word25/, 'No more than 24 source words are shown';
@@ -161,6 +165,32 @@ my $book_reply = '📚 L’Étranger · Albert Camus · 1942 · 192 p. (médiane
     is $bot->{out}[1][1], 'The catalog has no summary or subjects.', 'A confirmed empty work differs from an outage';
     ok exists($bot->{_open_library}{cache}{"en\0the hobbit"}{book}{details}), 'A valid empty work can be cached';
 
+}
+
+{
+    my $similar = { key => 'OL100W', title => 'Guide de L’Étranger' };
+    my $exact = { key => 'OL200W', title => "L'E\x{301}TRANGER" };
+    my $http = bless { url => $french_url,
+        response => payload({ numFound => 2, docs => [$similar, $exact] }) }, 'MB1461::HTTP';
+    is Mediabot::External::OpenLibrary::_search($http, 'L’Étranger', 'fr')->{id}, 'OL200W',
+        'Exact title matching tolerates case, decomposed accents and apostrophe style';
+
+    $http->{response} = payload({ numFound => 2, docs => [
+        $similar, { key => 'OL201W', title => 'Lire L’Étranger' },
+    ] });
+    is Mediabot::External::OpenLibrary::_search($http, 'L’Étranger', 'fr')->{id}, 'OL100W',
+        'If there is no exact title, the first valid result retains provider order';
+
+    my $long_prefix = 'café ' x 23;
+    my $long_title = $long_prefix . 'volume deux';
+    $http->{url} = $prefix . Mediabot::External::URLCodec::_uri_escape_bytes($long_title)
+        . '&lang=fr' . $fields;
+    $http->{response} = payload({ numFound => 2, docs => [
+        { key => 'OL300W', title => $long_prefix . 'volume un' },
+        { key => 'OL301W', title => $long_title },
+    ] });
+    is Mediabot::External::OpenLibrary::_search($http, $long_title, 'fr')->{id}, 'OL301W',
+        'Titles with identical IRC previews are compared in full';
 }
 
 {
