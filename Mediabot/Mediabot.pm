@@ -3625,8 +3625,11 @@ sub mbHelp_ctx {
         my $cmd = lc $first;
         my %internal = _mbHelpInternalCommands();
 
-        if (my $entry = $internal{$cmd}) {
-            return _mbHelpSendInternalCommand($ctx, $cmd, $entry);
+        # Resolve built-in names as dispatch does, while keeping the original
+        # lookup key for dynamic commands that can have accented names.
+        my $internal_cmd = exists $internal{$cmd} ? $cmd : _fold_command_name($first);
+        if (my $entry = $internal{$internal_cmd}) {
+            return _mbHelpSendInternalCommand($ctx, $internal_cmd, $entry);
         }
 
         if (_mbHelpPublicCommandExists($self, $cmd)) {

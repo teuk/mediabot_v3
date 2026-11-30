@@ -1,3 +1,8 @@
+## MB1463 — Resolve accented built-in names in help
+
+- Reuse the dispatch name normalization for `!help prévisions`, `!help météo`, and other accented built-in names.
+- Preserve the original lookup key for dynamic commands.
+
 ## MB1462 — Show more Open Library book details
 
 - Include median page count and catalogued edition count when available.

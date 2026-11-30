@@ -14,8 +14,10 @@
 
 use strict;
 use warnings;
+use utf8;
 BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
 use File::Spec;
+use Encode qw(encode);
 
 sub _slurp_699 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!"; local $/; <$fh> }
 sub _extract_699 {
@@ -110,4 +112,41 @@ return sub {
     }
     # inconnu inchangé
     $assert->is($route->('zzznope'), 'unknown', '[2] nom inconnu -> non routé');
+    {
+        no warnings qw(redefine once);
+        my (@notices, @lookups, @showed, @categories);
+        local *Mediabot::botNotice = sub { push @notices, [$_[1], $_[2]]; return 1 };
+        local *Mediabot::_mbHelpPublicCommandExists = sub {
+            push @lookups, $_[1];
+            return $_[1] eq 'caféfiche';
+        };
+        local *Mediabot::mbDbShowCommand_ctx = sub { push @showed, $_[0]->args->[0]; return 1 };
+        local *Mediabot::_mbHelpSendCategoryCommands = sub { push @categories, $_[1]; return 1 };
+
+        my $ask = sub {
+            my ($query) = @_;
+            @notices = ();
+            my $bot = Mediabot->new({});
+            $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'help', $query);
+            return $notices[0] ? $notices[0][1] : '';
+        };
+
+        for my $pair (
+            [encode('UTF-8', 'prévisions'), 'previsions'],
+            ['MÉTÉO', 'meteo'],
+            [encode('ISO-8859-1', 'lumière'), 'lumiere'],
+            ['stats', 'stats'],
+        ) {
+            my ($query, $canonical) = @$pair;
+            $assert->is($ask->($query), "Internal command: $canonical",
+                "[3] public help resolves the $canonical command through its dispatch name");
+        }
+        $assert->is(scalar(@lookups), 0, '[3] internal help does not consult the dynamic table');
+        $ask->('general');
+        $assert->is(join(',', @categories), 'general', '[3] help category still routes to the category');
+        $ask->('caféfiche');
+        $assert->is($lookups[-1], 'caféfiche', '[3] dynamic lookup keeps the original accented name');
+        $assert->is($showed[-1], 'caféfiche', '[3] dynamic help passes the original context to showcmd');
+    }
+
 };
