@@ -122,16 +122,15 @@ for my $order ('plain', 'weighted-first', 'timeout-first') {
 }
 {
     my (@actual, @expected);
-    for my $case (['2١',1], ['١',1], ['２',1], ['003',3], ['10',10], ['11',1]) {
-        my ($token, $weight) = @$case;
+    for my $case (['2١',1,50,50], ['١',1,50,50], ['２',1,50,50],
+                  ['003',3,75,25], ['10',10,91,9], ['11',1,50,50]) {
+        my ($token, $weight, $first_pct, $second_pct) = @$case;
         @warnings = ();
         my $label = $weight == 1 ? "Yes:$token" : 'Yes';
         invoke_1407('poll', '#TeSt', "weighted 60 Choice? | Yes:$token | No");
         invoke_1407('vote', '#test', '1', 'Alice');
         invoke_1407('vote', '#TEST', '2', 'Bob');
         invoke_1407('pollstatus', '#tEsT');
-        my $first_pct = int($weight * 100 / ($weight + 1));
-        my $second_pct = int(100 / ($weight + 1));
         push @actual, [$bot->{_polls}{'#test'}{options}, $bot->{_polls}{'#test'}{weights},
             $bot->{_polls}{'#test'}{votes}, $bot->{wire}, [@warnings]];
         push @expected, [[$label,'No'], [$weight,1], {alice=>0,bob=>1},

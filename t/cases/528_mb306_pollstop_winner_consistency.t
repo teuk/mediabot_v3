@@ -69,16 +69,29 @@ my @methods=qw(mbVote_ctx mbPollStatus_ctx mbPollResult_ctx mbPollStop_ctx);
     my @got;
     for my $entry (qw(module facade)) {
         my @views=map {run1090($entry,$_,poll1090(weighted=>1))} @methods;
-        push @got,[map {texts1090($_)} @views];
+        my $closed=run1090($entry,'mbPollResult_ctx',$views[3]{poll},bot=>$views[3]{bot});
+        push @got,[[map {texts1090($_)} @views],$closed->{wire}[0][1]];
     }
     my $wanted=[
-        ['Alice voted for "Pizza" (5 vote(s) cast)','Live tally: [1] Pizza (x3): 2=6 (66%)  [2] Sushi (x1): 3=3 (33%)'],
-        ['"Dinner?" [weighted] -- 5 vote(s) so far:','  [1] Pizza (x3): 2=6 (66%)','  [2] Sushi (x1): 3=3 (33%)'],
+        ['Alice voted for "Pizza" (5 vote(s) cast)','Live tally: [1] Pizza (x3): 2=6 (67%)  [2] Sushi (x1): 3=3 (33%)'],
+        ['"Dinner?" [weighted] -- 5 vote(s) so far:','  [1] Pizza (x3): 2=6 (67%)','  [2] Sushi (x1): 3=3 (33%)'],
         ['Active poll [weighted]: "Dinner?" (5 vote(s))  Winner: Pizza (67% weighted)',sprintf('  [1] %-20s (x3) 2 vote(s) = 6 (67%%)','Pizza'),sprintf('  [2] %-20s (x1) 3 vote(s) = 3 (33%%)','Sushi')],
-        ['Poll closed (5 vote(s)). Winner: Pizza (2 vote(s), weighted score 6/9, 66%). Use !pollresult for details.']
+        ['Poll closed (5 vote(s)). Winner: Pizza (2 vote(s), weighted score 6/9, 67%). Use !pollresult for details.']
     ];
-    is_deeply(\@got,[$wanted,$wanted],
-        'weighted views distinguish voters from scores and preserve their existing integer/rounded percentages');
+    is_deeply(\@got,[map {[$wanted,'Closed poll [weighted]: "Dinner?" (5 vote(s))  Winner: Pizza (67% weighted)']} 1..2],
+        'weighted views agree on a rounded 6/9 score, including the result after closing');
+}
+{
+    my $poll=poll1090(votes=>{alice=>0,bob=>0,charlie=>1});
+    my $vote=run1090('module','mbVote_ctx',$poll);
+    my $status=run1090('module','mbPollStatus_ctx',$poll,bot=>$vote->{bot});
+    my $stop=run1090('module','mbPollStop_ctx',$poll,bot=>$vote->{bot});
+    my $result=run1090('module','mbPollResult_ctx',$poll,bot=>$vote->{bot});
+    is_deeply([$vote->{wire}[1][1],$status->{wire}[1][1],$stop->{wire}[0][1],$result->{wire}[0][1]],
+        ['Live tally: [1] Pizza: 2 (67%)  [2] Sushi: 1 (33%)','  [1] Pizza: 2 (67%)',
+         'Poll closed (3 vote(s)). Winner: Pizza (2/3, 67%). Use !pollresult for details.',
+         'Closed poll: "Dinner?" (3 vote(s))  Winner: Pizza (67%)'],
+        'ordinary views agree on 2/3 throughout the same poll lifecycle');
 }
 {
     my @got;

@@ -1,3 +1,8 @@
+## MB1467 — Round poll percentages consistently
+
+- Use the same rounded percentages in the live tally, status, closing announcement and results.
+- Compute shares from ballot counts for ordinary polls and weighted scores for weighted polls.
+
 ## MB1466 — Prefer exact titles in Open Library lookups
 
 - Match complete titles before shortening them for IRC, ignoring case, Unicode composition and apostrophe style.

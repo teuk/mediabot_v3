@@ -985,8 +985,11 @@ sub _poll_tally {
             push @winners, $idx;
         }
     }
+    # Round as pollresult does, then reuse each share in every view.
+    my @percentages = map { $score_total > 0 ? sprintf('%.0f', 100 * $_ / $score_total) : 0 } @scores;
     return { total => $total, weighted => $weighted, voters => \@voters,
-        scores => \@scores, score_total => $score_total, winners => \@winners };
+        scores => \@scores, score_total => $score_total, percentages => \@percentages,
+        winners => \@winners };
 }
 
 sub mbPollStatus_ctx {
@@ -1007,7 +1010,7 @@ sub mbPollStatus_ctx {
     for my $idx (0 .. $#{ $poll->{options} }) {
         my $voters = $tally->{voters}[$idx];
         my $score = $tally->{scores}[$idx];
-        my $pct = $tally->{score_total} > 0 ? int($score * 100 / $tally->{score_total}) : 0;
+        my $pct = $tally->{percentages}[$idx];
         if ($tally->{weighted}) {
             my $w = $weights->[$idx] // 1;
             botPrivmsg($self, $channel, sprintf('  [%d] %s (x%d): %d=%d (%d%%)',
@@ -1182,7 +1185,7 @@ sub mbVote_ctx {
     for my $idx (0 .. $#{ $poll->{options} }) {
         my $voters = $tally->{voters}[$idx];
         my $score = $tally->{scores}[$idx];
-        my $pct = $tally->{score_total} > 0 ? int($score * 100 / $tally->{score_total}) : 0;
+        my $pct = $tally->{percentages}[$idx];
         if ($tally->{weighted}) {
             my $w = $weights->[$idx] // 1;
             push @tally, sprintf('[%d] %s (x%d): %d=%d (%d%%)',
@@ -1217,7 +1220,6 @@ sub mbPollResult_ctx {
     my $total = $tally->{total};
     my $weighted = $tally->{weighted};
     my $weights = $poll->{weights} // [];
-    my $weighted_total = $tally->{score_total};
     my $status = $poll->{active} ? 'Active' : 'Closed';
     my @winner_opts = @{ $tally->{winners} };
 
@@ -1225,13 +1227,9 @@ sub mbPollResult_ctx {
     if (@winner_opts == 1) {
         my $winner_opt   = $winner_opts[0];
         my $winner_label = $options[$winner_opt] // 'option ' . ($winner_opt + 1);
-        if ($weighted && $weighted_total > 0) {
-            my $wpct = sprintf('%.0f%%', 100 * $tally->{scores}[$winner_opt] / $weighted_total);
-            $winner_str = "  Winner: $winner_label ($wpct weighted)";
-        } else {
-            my $wpct = sprintf('%.0f%%', 100 * $tally->{voters}[$winner_opt] / $total);
-            $winner_str = "  Winner: $winner_label ($wpct)";
-        }
+        my $pct = $tally->{percentages}[$winner_opt];
+        my $basis = $weighted ? ' weighted' : '';
+        $winner_str = "  Winner: $winner_label ($pct%$basis)";
     }
     elsif (@winner_opts > 1) {
         my @winner_labels = map {
@@ -1243,19 +1241,16 @@ sub mbPollResult_ctx {
     botPrivmsg($self, $channel, "$status poll${weighted_label}: \"$poll->{question}\" ($total vote(s))$winner_str");
     for my $i (0 .. $#options) {
         my $c   = $tally->{voters}[$i];
+        my $pct = $tally->{percentages}[$i];
         if ($weighted) {
             my $w     = $weights->[$i] // 1;
             my $score = $tally->{scores}[$i];
-            my $pct   = $weighted_total > 0
-                ? sprintf('%.0f%%', 100 * $score / $weighted_total)
-                : '0%';
             botPrivmsg($self, $channel,
-                sprintf('  [%d] %-20s (x%d) %d vote(s) = %d (%s)',
+                sprintf('  [%d] %-20s (x%d) %d vote(s) = %d (%d%%)',
                     $i+1, $options[$i], $w, $c, $score, $pct));
         } else {
-            my $pct = $total > 0 ? sprintf('%.0f%%', 100 * $c / $total) : '0%';
             botPrivmsg($self, $channel,
-                sprintf('  [%d] %-20s %d vote(s) (%s)', $i+1, $options[$i], $c, $pct));
+                sprintf('  [%d] %-20s %d vote(s) (%d%%)', $i+1, $options[$i], $c, $pct));
         }
     }
     logBot($self, $ctx->message, $channel, 'pollresult', '');  # Q1
@@ -1309,9 +1304,7 @@ sub mbPollStop_ctx {
             my $winner_label = $opts->[$winner] // 'option ' . ($winner + 1);
             my $winner_votes = $tally->{voters}[$winner];
             my $winner_score = $tally->{scores}[$winner];
-            my $pct = $score_total > 0
-                ? int(100 * $winner_score / $score_total)
-                : 0;
+            my $pct = $tally->{percentages}[$winner];
 
             my $details = $weighted
                 ? "$winner_votes vote(s), weighted score $winner_score/$score_total, ${pct}%"
