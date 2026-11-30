@@ -1,3 +1,8 @@
+## MB1461 — Look up books on Open Library
+
+- Add the bilingual public commands `!livre` and `!book`.
+- Show one matching work with its catalog link. Cache searches and limit requests to the public API.
+
 ## MB1460 — Name the region below the ISS
 
 - Resolve the last reported coordinates to a country or territory and continent, or a marine area.
