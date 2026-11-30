@@ -1,3 +1,8 @@
+## MB1464 — Report database failures in dynamic command help
+
+- Distinguish unavailable command data from an unknown command in `!help` and `!showcmd`.
+- Keep the stored command details visible when only the author lookup fails.
+
 ## MB1463 — Resolve accented built-in names in help
 
 - Reuse the dispatch name normalization for `!help prévisions`, `!help météo`, and other accented built-in names.

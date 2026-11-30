@@ -1231,6 +1231,29 @@ sub mbChownCommand_ctx {
     return;
 }
 
+# Return a success flag separately from the row so a clean miss is not an error.
+sub _read_public_command_row {
+    my ($self, $sql, $key) = @_;
+    return unless $self->{dbh};
+
+    my ($sth, $row);
+    my $ok = eval {
+        $sth = $self->{dbh}->prepare($sql);
+        $sth && $sth->execute($key) && do {
+            $row = $sth->fetchrow_hashref();
+            !$sth->err;
+        };
+    };
+    my $error = $@ || $DBI::errstr || 'unknown error' unless $ok;
+    eval { $sth->finish } if $sth;
+
+    unless ($ok) {
+        $self->{logger}->log(1, "SQL Error : $error Query : $sql") if $self->{logger};
+        return;
+    }
+    return (1, $row);
+}
+
 # Show info about a public command
 # Syntax: showcmd <command>
 sub mbDbShowCommand_ctx {
@@ -1263,16 +1286,11 @@ sub mbDbShowCommand_ctx {
         LIMIT 1
     };
 
-    my $sth = $self->{dbh}->prepare($sQuery);
-    unless ($sth && $sth->execute($sCommand)) {
-        $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $sQuery");
+    my ($read_ok, $ref) = _read_public_command_row($self, $sQuery, $sCommand);
+    unless ($read_ok) {
         botNotice($self, $nick, "Database error while reading command.");
-        $sth->finish if $sth;
         return;
     }
-
-    my $ref = $sth->fetchrow_hashref();
-    $sth->finish;
 
     if ($ref) {
         my $id_user       = $ref->{id_user};
@@ -1287,14 +1305,8 @@ sub mbDbShowCommand_ctx {
         my $sUserHandle = "Unknown";
         if (defined $id_user) {
             my $q2 = "SELECT nickname FROM USER WHERE id_user=? LIMIT 1";
-            my $sth2 = $self->{dbh}->prepare($q2);
-            if ($sth2 && $sth2->execute($id_user)) {
-                my $ref2 = $sth2->fetchrow_hashref();
-                $sUserHandle = $ref2->{nickname} if $ref2 && defined $ref2->{nickname};
-            } else {
-                $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $q2");
-            }
-            $sth2->finish if $sth2;
+            my ($author_read, $author) = _read_public_command_row($self, $q2, $id_user);
+            $sUserHandle = $author->{nickname} if $author_read && $author && defined $author->{nickname};
         }
 
         # W8: show creation date age

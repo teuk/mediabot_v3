@@ -3031,30 +3031,11 @@ sub _mbHelpPublicCommandExists {
     my ($self, $cmd) = @_;
 
     return 0 unless defined $cmd && $cmd ne '';
-    return 0 unless $self && $self->{dbh};
-
-    my $sth = eval {
-        $self->{dbh}->prepare(
-            'SELECT 1 FROM PUBLIC_COMMANDS WHERE command = ? LIMIT 1'
-        );
-    };
-
-    return 0 unless $sth;
-
-    my $ok = eval {
-        $sth->execute($cmd);
-        1;
-    };
-
-    unless ($ok) {
-        eval { $sth->finish };
-        return 0;
-    }
-
-    my ($exists) = $sth->fetchrow_array;
-    $sth->finish;
-
-    return $exists ? 1 : 0;
+    my ($read_ok, $row) = Mediabot::DBCommands::_read_public_command_row(
+        $self, 'SELECT 1 FROM PUBLIC_COMMANDS WHERE command = ? LIMIT 1', $cmd
+    );
+    return undef unless $read_ok;
+    return defined $row ? 1 : 0;
 }
 
 sub _mbHelpSendInternalCommand {
@@ -3632,7 +3613,12 @@ sub mbHelp_ctx {
             return _mbHelpSendInternalCommand($ctx, $internal_cmd, $entry);
         }
 
-        if (_mbHelpPublicCommandExists($self, $cmd)) {
+        my $exists = _mbHelpPublicCommandExists($self, $cmd);
+        unless (defined $exists) {
+            botNotice($self, $nick, "Database error while reading command.");
+            return 1;
+        }
+        if ($exists) {
             return mbDbShowCommand_ctx($ctx);
         }
 

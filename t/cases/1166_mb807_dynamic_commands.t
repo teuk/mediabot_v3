@@ -78,6 +78,7 @@ use MockMessage;
     }
     sub fetchrow_hashref { shift @{$_[0]{result}} }
     sub fetchrow_arrayref { my $row = shift @{$_[0]{result}}; $row ? [values %$row] : undef }
+    sub err { return undef }
     sub finish { $_[0]{finished} = 1; 1 }
 }
 
