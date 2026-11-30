@@ -97,18 +97,13 @@ sub mbWordCount_ctx {
     # mb92-B1: LIMIT 50000 par défaut — mb102-IMP2: désactivé si option 'all'
     my $ROW_LIMIT = 50_000;
     my $limit_clause = $no_limit ? '' : "LIMIT $ROW_LIMIT";
-    # mb575-B1: carriere -> vif + archive (les PK sont preservees au
-    # deplacement, l'ORDER BY id_channel_log reste globalement coherent).
-    # mb576-B1: LIMIT par table (index scans), le comptage de mots agrege
-    # les deux flux — l'ordre entre tables est indifferent pour un total,
-    # et le plafond global est applique dans la boucle de lecture.
-    # mb577-B1: en mode all, les textes sont STREAMES dans les compteurs
-    # (jamais accumules — un canal Undernet en compterait des millions) ;
-    # en mode plafonne, l'accumulation reste bornee a 2 x ROW_LIMIT avant
-    # le splice qui garde les plus recents. Succes via live_ok.
+    my $columns = $no_limit ? 'cl.publictext' : 'cl.id_channel_log, cl.publictext';
+    # Archive moves preserve IDs. Read a bounded sample from each table and
+    # apply the same ID order to the combined sample before cutting it down.
+    # Unlimited mode streams directly into the word counts.
     my %words;
     my $rows_read = 0;
-    my @wc_texts;
+    my @wc_rows;
     my $wc_count_text = sub {
         use feature 'unicode_strings';
         my ($text) = @_;
@@ -122,7 +117,7 @@ sub mbWordCount_ctx {
             while $characters =~ /([\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*)/g;
     };
     my $wc_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, qq{
-        SELECT publictext FROM __CLSRC__ cl
+        SELECT $columns FROM __CLSRC__ cl
         JOIN CHANNEL c ON c.id_channel = cl.id_channel
         WHERE cl.nick = ? AND c.name = ? AND event_type IN ('public','action')
         $period_sql
@@ -130,15 +125,18 @@ sub mbWordCount_ctx {
         $limit_clause
     }, [ $target, $channel ], $no_limit
         ? sub { $wc_count_text->($_[0]->{publictext}) }
-        : sub { push @wc_texts, $_[0]->{publictext} },
+        : sub { push @wc_rows, [$_[0]->{id_channel_log}, $_[0]->{publictext}] },
     'content');
     unless ($wc_g->{live_ok}) {
         botNotice($self, $nick, 'Database error.');
         return;
     }
     unless ($no_limit) {
-        splice(@wc_texts, $ROW_LIMIT) if @wc_texts > $ROW_LIMIT;
-        $wc_count_text->($_) for @wc_texts;
+        if (@wc_rows > $ROW_LIMIT) {
+            @wc_rows = sort { $b->[0] <=> $a->[0] } @wc_rows;
+            splice(@wc_rows, $ROW_LIMIT);
+        }
+        $wc_count_text->($_->[1]) for @wc_rows;
     }
     delete $words{''};
 

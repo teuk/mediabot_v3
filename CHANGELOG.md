@@ -1,3 +1,8 @@
+## MB1465 — Apply the wordcount cap across live and archived history
+
+- Keep the 50,000 highest message IDs across both history tables before counting words.
+- Preserve streaming for `!wordcount all` and complete totals for the activity rank.
+
 ## MB1464 — Report database failures in dynamic command help
 
 - Distinguish unavailable command data from an unknown command in `!help` and `!showcmd`.

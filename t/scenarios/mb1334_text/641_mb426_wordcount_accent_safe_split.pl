@@ -144,6 +144,24 @@ finish_words($raw_db,$raw_before);finish_words($char_db,$char_before);
     is_deeply([$fingerprint->(),$bot->{achievements}{calls}],
         [$before,[['alice','#test',2]]],
         'ranking preserves both history tables and the capped distinct-word achievement count');
+
+    # An older message can remain live after a newer one has been archived.
+    $db->do(q{UPDATE CHANNEL_LOG SET id_channel_log=1,publictext='oldword' WHERE id_channel_log=25002});
+    $db->do(q{UPDATE archive.CHANNEL_LOG_ARCHIVE SET id_channel_log=25002 WHERE id_channel_log=1});
+    $db->do(q{UPDATE archive.CHANNEL_LOG_ARCHIVE SET publictext='boundaryword' WHERE id_channel_log=3});
+    $before=$fingerprint->();
+    $bot->{achievements}{calls}=[];
+    $out=invoke_words($bot,0);
+    is_deeply($out,[['public','#test','alice: 3 distinct word(s) on #test [last 50k msgs]'
+        .'  | activity rank: #2  | top words: currentword (25000), archiveword (24999), boundaryword (1)']],
+        'the 50k cap keeps the newest IDs across live and archive, including the archive row at the cutoff');
+    $out=invoke_words($bot,1);
+    is_deeply($out,[['public','#test','alice: 4 distinct word(s) on #test (all time, no limit — may be slow)'
+        .'  | top words: archiveword (25000), currentword (25000), boundaryword (1), oldword (1)']],
+        'the unlimited mode also counts the older live row');
+    is_deeply([$fingerprint->(),$bot->{achievements}{calls}],
+        [$before,[['alice','#test',3],['alice','#test',4]]],
+        'both modes retain their achievement counts and leave history intact');
     $db->disconnect;
 }
 # MB1379: all supported IRC channel prefixes use the same scoped history query.
