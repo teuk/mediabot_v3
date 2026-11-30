@@ -10,7 +10,7 @@ return sub {
     my $raw = do { local $/; <$probe> };
     my $closed = close $probe;
     my $results = eval { JSON::PP->new->utf8->decode($raw // '') };
-    $assert->ok($closed && ref($results) eq 'ARRAY' && @$results == 7,
+    $assert->ok($closed && ref($results) eq 'ARRAY' && @$results == 8,
         'MB937: native quote deletion probe completed');
     for my $result (@{ref($results) eq 'ARRAY' ? $results : []}) {
         $assert->ok($result->{ok}, 'MB937: ' . $result->{name}

@@ -125,18 +125,18 @@ sub setup_1357 {
     return ($bot,$db,$peer);
 }
 sub invoke_1357 {
-    my ($entry,$bot,$id)=@_;
+    my ($entry,$bot,$id,@extra)=@_;
     @wire=();@logs=();@warnings=();
     my $result;
     my $ok=eval {
         if ($entry =~ /^registry:q:(\w+)$/) {
             my $ctx=Mediabot::Context->new(bot=>$bot,nick=>'Reader',channel=>'#test',
-                command=>'q',args=>[defined($id) ? ($1,$id) : ($1)]);
+                command=>'q',args=>[defined($id) ? ($1,$id,@extra) : ($1)]);
             $ctx->{_user_fetched}=1;
             $result=$bot->command_registry->handler_for('q','public')->($ctx);
         } else {
             no strict 'refs';
-            $result=&{"${entry}::mbQuoteView"}($bot,undef,'Reader','#test',$id);
+            $result=&{"${entry}::mbQuoteView"}($bot,undef,'Reader','#test',$id,@extra);
         }
         1;
     };
@@ -144,6 +144,16 @@ sub invoke_1357 {
 }
 my @entries=qw(Mediabot::Quotes registry:q:view registry:q:v);
 for my $entry (@entries) {
+    for my $case (['extra ID',1,2], ['Unicode digit',"\x{0661}"],
+                  ['trailing newline',"1\n"], ['missing ID',undef]) {
+        my ($label,$id,@extra)=@$case;
+        my ($bot,$db,$peer)=setup_1357(1,'');
+        my ($error,$result)=invoke_1357($entry,$bot,$id,@extra);
+        is_deeply([$error,$result,\@wire,\@logs,\@warnings,$db->{private_reads},
+                $peer->selectrow_array('SELECT SUM(hits) FROM QUOTES')],
+            ['',undef,[['notice','Reader','q [view or v] id']],[],[],0,14],
+            "$entry/$label: invalid view is refused before SQL and recall accounting");
+    }
     # Full fault coverage belongs to the implementation; facades get wiring checks.
     my $domain = $entry eq 'Mediabot::Quotes';
     for my $raise ($domain ? (0,1) : (1)) {

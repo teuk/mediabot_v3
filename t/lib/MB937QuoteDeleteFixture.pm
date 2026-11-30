@@ -89,6 +89,7 @@ sub snapshot {return $json->encode($_[0]->selectall_arrayref('SELECT * FROM QUOT
 sub invoke {
     my ($b,%a)=@_;my ($ret,$error,@warnings);
     my $entry=$a{entry}//'legacy';my $uid=exists($a{uid})?$a{uid}:5;
+    my $args=$a{args}//[$a{id}//77];
     my $user=bless {uid=>$uid,admin=>$a{admin}//0,authenticated=>defined($uid)?1:0},'MB937::User';
     no warnings qw(redefine once);
     local *Mediabot::Quotes::botNotice=sub {push @{$_[0]{sent}},['NOTICE',$_[1],$_[2]];1};
@@ -108,10 +109,10 @@ sub invoke {
             $b->{_mb937_user}=$user;
             local *Mediabot::get_user_from_message=sub {$_[0]{_mb937_user}};
             $ret=Mediabot::Quotes::mbQuotes_ctx(Mediabot::Context->new(bot=>$b,
-                nick=>'Archivist',channel=>$a{channel}//'#test',message=>'command',args=>['del',$a{id}//77]));
+                nick=>'Archivist',channel=>$a{channel}//'#test',message=>'command',args=>[$a{subcommand}//'del',@$args]));
         } else {
             my $cb=$entry eq 'facade'?\&Mediabot::mbQuoteDel:\&Mediabot::Quotes::mbQuoteDel;
-            $ret=$cb->($b,'command',$uid,$user,'Archivist','Archivist',$a{channel}//'#test',$a{id}//77);
+            $ret=$cb->($b,'command',$uid,$user,'Archivist','Archivist',$a{channel}//'#test',@$args);
         }
         1;
     } or $error=$@;
@@ -132,6 +133,27 @@ sub run_checks {
             check(snapshot($db) eq $json->encode([[88,8,5,'Other channel'],[99,4,6,'Other author']]),'unrelated rows changed');
             check(!@{$r->{warnings}} && $p->{finished}==2,'statement cleanup or warning');
         }
+    });
+    $group->('ambiguous or malformed quote deletion is refused before SQL',sub {
+        my @bad;
+        for my $entry (qw(legacy facade context)) {
+            for my $subcommand ($entry eq 'context' ? qw(del d) : ('del')) {
+                for my $case (['extra ID',77,99], ['mixed digits',"7\x{0667}"],
+                              ['trailing newline',"77\n"], ['missing ID']) {
+                    my ($label,@args)=@$case;
+                    my ($b,$db,$p)=setup();
+                    my $before=snapshot($db);
+                    my $r=invoke($b,entry=>$entry,subcommand=>$subcommand,args=>\@args);
+                    push @bad,"$entry/$subcommand/$label"
+                        if $r->{error} || defined($r->{ret}) || @{$r->{warnings}}
+                        || @{$p->{sql}} || @{$r->{audits}} || snapshot($db) ne $before
+                        || $json->encode($r->{sent}) ne $json->encode([
+                            ['NOTICE','Archivist','q [del or d] id']
+                        ]);
+                }
+            }
+        }
+        check(!@bad,'invalid deletion cases: '.join(', ',@bad));
     });
     $group->('author, administrator and configured channel-level policy remain enforced',sub {
         for my $entry (qw(legacy v3)) {

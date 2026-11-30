@@ -321,13 +321,19 @@ sub mbQuoteAdd {
 
 
 
+sub _quote_id_argument {
+    my ($id) = @_;
+    return unless @_ == 1 && defined($id) && !ref($id) && $id =~ /\A[0-9]+\z/;
+    return $id;
+}
+
 sub mbQuoteDel {
     my ($self, $message, $caller_uid, $caller_user, $sMatchingUserHandle, $sNick, $sChannel, @tArgs) = @_;
 
-    my $id_quotes = $tArgs[0];
+    my $id_quotes = _quote_id_argument(@tArgs);
 
-    unless (defined($id_quotes) && $id_quotes =~ /^\d+$/) {
-        botNotice($self, $sNick, "q [del or q] id");
+    unless (defined $id_quotes) {
+        botNotice($self, $sNick, "q [del or d] id");
         return;
     }
 
@@ -453,9 +459,9 @@ sub mbQuoteDel {
 sub mbQuoteView {
     my ($self, $message, $sNick, $sChannel, @tArgs) = @_;
 
-    my $id_quotes = $tArgs[0];
+    my $id_quotes = _quote_id_argument(@tArgs);
 
-    unless (defined($id_quotes) && $id_quotes =~ /^\d+$/) {
+    unless (defined $id_quotes) {
         botNotice($self, $sNick, "q [view or v] id");
         return;
     }

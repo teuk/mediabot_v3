@@ -1,3 +1,8 @@
+## MB1468 — Validate quote view and delete arguments before lookup
+
+- Require one ASCII decimal quote ID in `q view` and `q del`.
+- Reject extra arguments before a lookup, recall count update or deletion, and report the correct delete shortcut.
+
 ## MB1467 — Round poll percentages consistently
 
 - Use the same rounded percentages in the live tally, status, closing announcement and results.
