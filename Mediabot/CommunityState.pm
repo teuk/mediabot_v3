@@ -88,6 +88,23 @@ sub _reminder_without_deadline {
     return ($2, $text);
 }
 
+sub _store_reminder {
+    my ($dbh, $id_channel, $from, $to, $message) = @_;
+    my $sth;
+    my $stored = eval {
+        $sth = $dbh->prepare(q{
+            INSERT INTO REMINDERS (id_channel, from_nick, to_nick, message)
+            VALUES (?, ?, ?, ?)
+        }) or die 'reminder insert prepare failed';
+        $sth->execute($id_channel, $from, $to, $message)
+            or die 'reminder insert execute failed';
+        my $rows = $sth->rows;
+        defined($rows) && $rows == 1;
+    };
+    eval { $sth->finish } if $sth;
+    return $stored ? 1 : 0;
+}
+
 # ---------------------------------------------------------------------------
 # mbRemind_ctx --- !remind <nick> <message>
 # Store a memo in DB; deliver it next time the target nick speaks.
@@ -447,16 +464,11 @@ sub mbRemind_ctx {
         return;
     }
 
-    my $sth = $self->{dbh}->prepare(q{
-        INSERT INTO REMINDERS (id_channel, from_nick, to_nick, message)
-        VALUES (?, ?, ?, ?)
-    });
-    unless ($sth && $sth->execute($id_channel, lc($nick), lc($target), $message)) {
-        $self->{logger}->log(1, "mbRemind_ctx() SQL error: $DBI::errstr");
+    unless (_store_reminder($self->{dbh}, $id_channel, lc($nick), lc($target), $message)) {
+        eval { $self->{logger}->log(1, 'mbRemind_ctx() reminder insert not confirmed.') };
         botNotice($self, $nick, "Database error.");
         return;
     }
-    $sth->finish;
 
     # S2: include delay info in confirmation
     # mb161-IMP1: pour daily/weekly, afficher la premiere occurrence calculee
@@ -633,18 +645,13 @@ sub deliverReminders {
                 $self->{logger}->log(1, 'daily remind has an invalid local schedule');
                 next;
             }
-            my $next_msg    = "[daily:$hhmm] [at:$next_ts] $real_msg";
-            eval {
-                my $sth_daily = $dbh->prepare(q{
-                    INSERT INTO REMINDERS (id_channel, from_nick, to_nick, message)
-                    VALUES (?, ?, ?, ?)
-                });
-                $sth_daily->execute($id_channel, $r->{from_nick}, lc($nick), $next_msg)
-                    if $sth_daily;
-                $sth_daily->finish if $sth_daily;
-            };
-            $self->{logger}->log(3, "daily remind re-scheduled for $nick at $hhmm (next: $next_ts)")
-                unless $@;
+            my $next_msg = "[daily:$hhmm] [at:$next_ts] $real_msg";
+            if (_store_reminder($dbh, $id_channel, $r->{from_nick}, lc($nick), $next_msg)) {
+                $self->{logger}->log(3, "daily remind re-scheduled for $nick at $hhmm (next: $next_ts)");
+            } else {
+                eval { $self->{logger}->log(1,
+                    "deliverReminders: daily recurrence insert not confirmed id=$r->{id_reminder}") };
+            }
         } elsif ($message =~ /^\[weekly:(\d):(\d{2}:\d{2})\]\s*(.*)/) {
             # mb90-IMP1: réinsertion hebdomadaire — calcul du prochain occurrence du DOW+HH:MM
             my ($target_dow, $hhmm, $real_msg) = ($1, $2, $3);
@@ -654,17 +661,13 @@ sub deliverReminders {
                 $self->{logger}->log(1, 'weekly remind has an invalid local schedule');
                 next;
             }
-            my $next_msg    = "[weekly:$target_dow:$hhmm] [at:$next_ts] $real_msg";
-            eval {
-                my $sth_wk = $dbh->prepare(q{
-                    INSERT INTO REMINDERS (id_channel, from_nick, to_nick, message)
-                    VALUES (?, ?, ?, ?)
-                });
-                $sth_wk->execute($id_channel, $r->{from_nick}, lc($nick), $next_msg) if $sth_wk;
-                $sth_wk->finish if $sth_wk;
-            };
-            $self->{logger}->log(3, "weekly remind re-scheduled for $nick at dow=$target_dow $hhmm (next: $next_ts)")
-                unless $@;
+            my $next_msg = "[weekly:$target_dow:$hhmm] [at:$next_ts] $real_msg";
+            if (_store_reminder($dbh, $id_channel, $r->{from_nick}, lc($nick), $next_msg)) {
+                $self->{logger}->log(3, "weekly remind re-scheduled for $nick at dow=$target_dow $hhmm (next: $next_ts)");
+            } else {
+                eval { $self->{logger}->log(1,
+                    "deliverReminders: weekly recurrence insert not confirmed id=$r->{id_reminder}") };
+            }
         }  # end recurring remind block
     }  # end for @pending
 }  # end sub deliverReminders

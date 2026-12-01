@@ -1,3 +1,8 @@
+## MB1470 — Confirm reminder inserts before reporting success
+
+- Report a failed `!remind` insert privately in either DBI error mode, including when no row was affected.
+- Log unconfirmed daily and weekly recurrence writes while continuing to deliver other reminders.
+
 ## MB1469 — Show single temperature bounds in forecasts
 
 - Display a valid daily minimum or maximum when the other temperature is unavailable.

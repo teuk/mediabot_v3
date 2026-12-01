@@ -17,6 +17,9 @@ use MB881OutputFixture;
     package MB961::DBI::db; our @ISA = ('DBI::db');
     sub prepare {
         my ($db, $sql, @rest) = @_;
+        my $insert_trace = $db->{private_mb1470_trace} && $sql =~ /INSERT INTO REMINDERS/;
+        return $db->set_err(1920, 'private insert prepare detail')
+            if $insert_trace && $db->{private_mb1470_trace} eq 'prepare';
         my $recurrence = $sql =~ /SELECT delivered FROM REMINDERS WHERE id_reminder = \?/;
         my $fault = $recurrence ? delete($db->{private_mb1371_fault}) : undef;
         $db->{private_mb1371_inserts}++ if $db->{private_mb1371_trace} && $sql =~ /INSERT INTO REMINDERS/;
@@ -30,6 +33,7 @@ use MB881OutputFixture;
         return $db->set_err(1901,'private release prepare detail')
             if $release && ($db->{private_mb1100_fault}//'') eq 'prepare';
         my $sth=$db->SUPER::prepare($sql, @rest);
+        $sth->{private_mb1470_insert}=1 if $sth && $insert_trace;
         $sth->{private_release}=$release?1:0 if $sth;
         $sth->{private_mb1371_fault}=$fault if $sth && defined($fault);
         return $sth;
@@ -53,6 +57,7 @@ use MB881OutputFixture;
     }
     sub finish {
         my ($sth)=@_;
+        $sth->{Database}{private_mb1470_finishes}++ if $sth->{private_mb1470_insert};
         $sth->set_err(undef,undef) if defined($sth->{private_mb1371_fault});
         if ($sth->{private_release}) {
             $sth->{Database}{private_mb1100_finishes}++;
@@ -397,6 +402,57 @@ for my $prefix ('[daily:09:00] ', '[weekly:1:09:00] ') {
                     [1,1,[1,1,1,0],[],[]],
                     'same-handle recovery schedules a new reminder once without replaying the uncertain occurrence');
             }
+            $db->disconnect; $peer->disconnect;
+        }
+    }
+}
+# Verify the write through both DBI error modes and inspect committed state
+# from a second connection. SQLite's IGNORE trigger produces true zero.
+for my $schedule (qw(create daily weekly)) {
+    for my $raise (0,1) {
+        for my $fault (qw(prepare execute no_row)) {
+            my $stored = $schedule eq 'daily' ? '[daily:09:00] [at:100] Un café'
+                       : $schedule eq 'weekly' ? '[weekly:1:09:00] [at:100] Un café'
+                       : undef;
+            my ($bot,$db,undef,$peer)=setup_1337($stored);
+            $peer->do(q{INSERT INTO REMINDERS(id_channel,from_nick,to_nick,message)
+                VALUES(7,'sender','friend','Next reminder')}) if defined $stored;
+            if ($fault eq 'execute') {
+                $peer->do(q{CREATE TRIGGER reject_insert BEFORE INSERT ON REMINDERS
+                    BEGIN SELECT RAISE(ABORT, 'private insert execute detail'); END});
+            } elsif ($fault eq 'no_row') {
+                $peer->do(q{CREATE TRIGGER skip_insert BEFORE INSERT ON REMINDERS
+                    BEGIN SELECT RAISE(IGNORE); END});
+            }
+            $db->{RaiseError}=$raise;
+            $db->{private_mb1470_trace}=$fault;
+            my $ok=eval {
+                if ($schedule eq 'create') {
+                    invoke_1337($bot,'Mediabot::CommunityState','mbRemind_ctx','Friend','Un café');
+                } else {
+                    deliver_1337($bot,'Mediabot::CommunityState');
+                    deliver_1337($bot,'Mediabot::CommunityState');
+                }
+                1;
+            };
+            my @logged=map {$_->[1]} grep {$_->[0]==1 || $_->[1]=~/re-scheduled/}
+                @{$bot->{logger}{rows}//[]};
+            my ($rows,$expected_wire,$expected_log)=([],
+                [['notice','Sender','Database error.']],
+                'mbRemind_ctx() reminder insert not confirmed.');
+            if (defined $stored) {
+                my $tag=$schedule eq 'daily' ? ' [daily 09:00]' : ' [weekly Mon 09:00]';
+                $rows=[[1,7,$stored,1],[2,7,'Next reminder',1]];
+                $expected_wire=[
+                    ['public','#test',"Friend: reminder from sender (stored)$tag: Un café"],
+                    ['public','#test','Friend: reminder from sender (stored): Next reminder'],
+                ];
+                $expected_log="deliverReminders: $schedule recurrence insert not confirmed id=1";
+            }
+            is_deeply([$ok?1:0,states_1100($peer),[@wire],\@logged,
+                $db->{private_mb1470_finishes}//0,[@warnings]],
+                [1,$rows,$expected_wire,[$expected_log],$fault eq 'prepare'?0:1,[]],
+                "$schedule RaiseError=$raise $fault: unconfirmed insert is reported and accepted deliveries stay claimed");
             $db->disconnect; $peer->disconnect;
         }
     }
