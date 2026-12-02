@@ -5,6 +5,7 @@ use warnings;
 use utf8;
 use Exporter 'import';
 use Mediabot::Helpers ();
+use Mediabot::IRC::TextBudget qw(_irc_history_lines);
 
 our @EXPORT_OK = qw(
     mb8ball_ctx
@@ -178,7 +179,8 @@ sub mbRoll_ctx {
         unless (@$hist) {
             botPrivmsg($self, $channel, "$nick: no roll history on $channel."); return 1;
         }
-        botPrivmsg($self, $channel, 'Last rolls: ' . join('  |  ', reverse @$hist));
+        botPrivmsg($self, $channel, $_)
+            for _irc_history_lines($hist, 'Last rolls: ', '  |  ');
         return 1;
     }
 

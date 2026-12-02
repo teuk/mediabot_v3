@@ -157,21 +157,28 @@ is_deeply(\@all_actual,\@all_expected,
 }
 for my $sample (['ASCII', 'Alice', 3, 2], ['UTF-8', 'é' x 14, 2, 2, 1]) {
     my ($encoding, $nick, @group_sizes) = @$sample;
+    utf8::upgrade($nick) if $encoding eq 'UTF-8';
+    my $bot = Mediabot->new({});
     my $plugin = Mediabot::Plugin::Playful->new(context=>$authority);
     my @rolls;
     for my $value (96..100) {
-        run_1381('plugin', 'roll', ['20d100'], [(($value - .5)/100) x 20],
-            '#test', undef, $plugin, $nick);
+        for my $kind (qw(native plugin)) {
+            run_1381($kind, 'roll', ['20d100'], [(($value - .5)/100) x 20],
+                '#test', $bot, $plugin, $nick);
+        }
         push @rolls, "$nick rolled 20d100: [" . join(', ', ($value) x 20)
             . '] = ' . ($value * 20);
     }
-    my $history = run_1381('plugin', 'roll', ['history'], [], '#TeSt', undef, $plugin, $nick);
     my @recent = reverse @rolls;
     my @expected = map {
         ['public', '#TeSt', 'Last rolls: ' . join('  |  ', splice @recent, 0, $_)]
     } @group_sizes;
-    is_deeply([@$history{qw(error wire limits record)}], ['', \@expected, [], {'#test'=>\@rolls}],
-        "$encoding plugin history replies preserve all five rolls without splitting an entry");
+    for my $kind (qw(native plugin)) {
+        my $history = run_1381($kind, 'roll', ['history'], [], '#TeSt', $bot, $plugin, $nick);
+        is_deeply([@$history{qw(error wire limits record audit)}],
+            ['', \@expected, [], {'#test'=>\@rolls}, []],
+            "$encoding $kind history replies preserve all five rolls without splitting an entry");
+    }
 }
 {
     my $args=['café:2','|','tea'];

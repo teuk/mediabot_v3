@@ -3,7 +3,7 @@ package Mediabot::Plugin::Playful;
 use strict;
 use warnings;
 use utf8;
-use Mediabot::IRC::TextBudget qw(_split_text_for_irc _utf8_text_bytes);
+use Mediabot::IRC::TextBudget qw(_split_text_for_irc _irc_history_lines);
 
 sub new {
     my ($class, %args) = @_;
@@ -45,18 +45,15 @@ sub _reply_text {
 
 sub _reply_history {
     my ($context, $invocation, $history, $prefix, $separator) = @_;
-    my ($latest, @older) = reverse @$history;
-    my $line = $prefix . $latest;
-    for my $entry (@older) {
-        my $joined = $line . $separator . $entry;
-        if (_utf8_text_bytes($joined) > 400) {
-            return 0 unless _reply_text($context, $invocation, $line);
-            $line = $prefix . $entry;
-        } else {
-            $line = $joined;
-        }
+    # Plugin replies are character text even if Perl stores them as Latin-1.
+    my @entries = @$history;
+    utf8::upgrade($_) for @entries;
+    my @lines = _irc_history_lines(\@entries, $prefix, $separator);
+    my $last = pop @lines;
+    for my $line (@lines) {
+        return 0 unless _reply_text($context, $invocation, $line);
     }
-    return _reply_text($context, $invocation, $line);
+    return _reply_text($context, $invocation, $last);
 }
 
 sub command_8ball {

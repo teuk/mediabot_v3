@@ -1,3 +1,8 @@
+## MB1472 — Keep complete dice rolls together in IRC history
+
+- Pack native `roll history` replies between complete entries using the IRC byte budget.
+- Share the history packing with Playful v3 and preserve newest-first order.
+
 ## MB1471 — Confirm complete Trivia score reads
 
 - Report interrupted reads of `trivia leaderboard` and `trivia myscore` as private database errors.

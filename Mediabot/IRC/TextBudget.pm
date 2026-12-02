@@ -9,7 +9,7 @@ use Encode qw(encode decode FB_QUIET);
 our @EXPORT_OK = qw(
     _irc_wire_bytes _irc_prefix_for_budget
     _utf8_text_bytes
-    _sanitize_irc_text _split_text_for_irc truncate_utf8
+    _sanitize_irc_text _split_text_for_irc _irc_history_lines truncate_utf8
 );
 
 # Return the number of bytes that the IRC layer will put on the wire. Character
@@ -21,6 +21,26 @@ sub _irc_wire_bytes {
     return utf8::is_utf8($text)
         ? length(encode('UTF-8', $text))
         : length($text);
+}
+
+# Pack newest-first history entries without splitting an entry. Callers pass
+# any individually oversized line through their usual IRC text wrapping.
+sub _irc_history_lines {
+    my ($history, $prefix, $separator) = @_;
+    return () unless @$history;
+    my ($latest, @older) = reverse @$history;
+    my $line = $prefix . $latest;
+    my @lines;
+    for my $entry (@older) {
+        my $joined = $line . $separator . $entry;
+        if (_irc_wire_bytes($joined) > 400) {
+            push @lines, $line;
+            $line = $prefix . $entry;
+        } else {
+            $line = $joined;
+        }
+    }
+    return (@lines, $line);
 }
 
 # Return a byte-bounded prefix using the same shared splitter as normal IRC
