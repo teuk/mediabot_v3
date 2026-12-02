@@ -1,3 +1,8 @@
+## MB1474 — Resolve IRC-equivalent names in duel stats
+
+- Read the current channel's duel record through the advertised IRC casemapping when the stored spelling is unambiguous.
+- Prefer exact stored names and keep historical records separate.
+
 ## MB1473 — Read complete RSS and Atom text elements
 
 - Keep the article URL when an RSS item also contains a self-closing Atom link.

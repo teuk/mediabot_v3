@@ -19,6 +19,12 @@ sub botNotice  { goto &Mediabot::UserCommands::botNotice }
 sub logBot     { goto &Mediabot::UserCommands::logBot }
 sub _ach_progress { goto &Mediabot::UserCommands::_ach_progress }
 
+sub _duel_casemapping {
+    my ($self) = @_;
+    my $mapping = eval { $self->{irc}->isupport('CASEMAPPING') };
+    return defined($mapping) && !ref($mapping) ? $mapping : 'ascii';
+}
+
 # ---------------------------------------------------------------------------
 # mbDuel_ctx --- !duel <nick>
 # Mini-jeu : roll de d20 chacun, le gagnant prend +1 karma, le perdant -1.
@@ -49,7 +55,18 @@ sub mbDuel_ctx {
     if (@args && lc($args[0]) eq 'stats') {
         shift @args;
         my $target = @args ? lc(shift @args) : lc($nick);
-        my $stats = $self->{_duel_stats}{$channel_key}{$target} // {};
+        my $records = $self->{_duel_stats}{$channel_key} // {};
+        unless (exists $records->{$target}) {
+            my $mapping = _duel_casemapping($self);
+            if ($mapping eq 'rfc1459' || $mapping eq 'strict-rfc1459') {
+                my $folded = fold_irc($target, $mapping);
+                my @matches = grep { fold_irc($_, $mapping) eq $folded } keys %$records;
+                # Older spellings may have separate records from a different
+                # server mapping. Only a unique alias can select a record.
+                $target = $matches[0] if @matches == 1;
+            }
+        }
+        my $stats = $records->{$target} // {};
         my $w = $stats->{wins}   // 0;
         my $l = $stats->{losses} // 0;
         my $tot = $w + $l;
@@ -87,8 +104,7 @@ sub mbDuel_ctx {
     }
     $target = lc($target);
 
-    my $mapping = eval { $self->{irc}->isupport('CASEMAPPING') };
-    $mapping = 'ascii' unless defined($mapping) && !ref($mapping);
+    my $mapping = _duel_casemapping($self);
     my $target_folded = fold_irc($target, $mapping);
     if (fold_irc($nick, $mapping) eq $target_folded) {
         botPrivmsg($self, $channel, "$nick: you can't duel yourself \x{1F614}");

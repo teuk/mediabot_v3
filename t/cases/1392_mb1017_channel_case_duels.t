@@ -15,6 +15,8 @@ use DBI;
 use Storable qw(dclone);
 use Mediabot::Mediabot;
 use Mediabot::Context;
+binmode Test::More->builder->output, ':encoding(UTF-8)';
+binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
 
 {
     package MB1017::DBI; our @ISA = ('DBI');
@@ -100,9 +102,40 @@ sub memory_1392 {
         if ($allowed) {
             like(call_1392($bot,'#Test','Alice',$member),qr/cooldown active/,
                 'alias and actual nickname share the same pair cooldown');
+            my $stored = lc $member;
+            my $before = memory_1392($bot);
+            for my $present (1, 0) {
+                $bot->{hChannelsNicks}{'#Test'} = ['Alice', 'mediabot'] unless $present;
+                like(call_1392($bot, '#Test', 'Alice', 'stats', $target),
+                    qr/\Q$stored\E duel record on #Test: 0 win\(s\) \/ 1 loss\(es\)/,
+                    "$mapping stats read the same record with present=$present");
+            }
+            is_deeply([memory_1392($bot), rows_1392($bot), $bot->{audit}],
+                [$before, [[1,'alice',1],[1,$stored,-1]], 1],
+                'stats through an alias leave duel state, karma and audit unchanged');
         } else {
             like($out,qr/is not on/,'distinct nickname stays absent');
+            @main::dice = (18, 1);
+            call_1392($bot, '#Test', 'Alice', $member);
+            like(call_1392($bot, '#Test', 'Alice', 'stats', $target),
+                qr/0 win\(s\) \/ 0 loss\(es\)/,
+                'stats do not conflate distinct spellings on this server');
         }
+    }
+    {
+        my $bot = bot_1392();
+        $bot->{irc}{mapping} = 'rfc1459';
+        # Older records may have been collected under a different mapping.
+        $bot->{_duel_stats}{'#test'} = {
+            '[a]{b}' => { wins => 3 },
+            '{a}[b]' => { wins => 5 },
+        };
+        like(call_1392($bot, '#Test', 'Alice', 'stats', '[a]{b}'), qr/3 win\(s\)/,
+            'an exact stored name takes precedence over equivalent historical records');
+        like(call_1392($bot, '#Test', 'Alice', 'stats', '{a}{b}'), qr/0 win\(s\) \/ 0 loss\(es\)/,
+            'an ambiguous alias does not pick or merge two historical records');
+        like(call_1392($bot, '#Other', 'Alice', 'stats', '{a}[b]'), qr/0 win\(s\) \/ 0 loss\(es\)/,
+            'the lookup stays scoped to the current channel');
     }
     my $bot=bot_1392(); $bot->{irc}{mapping}='rfc1459';
     $bot->{hChannelsNicks}{'#Test'}=['Te[u]K','Te{u}K'];
