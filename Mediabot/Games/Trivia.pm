@@ -390,6 +390,24 @@ sub _trivia_fetch_async {
     return 1;
 }
 
+# DBI returns undef on both EOF and a failed fetch. Check the error before
+# releasing the statement, then discard any partial rows on failure.
+sub _read_trivia_scores {
+    my ($dbh, $sql, @bind) = @_;
+    my ($sth, @rows);
+    my $ok = eval {
+        $sth = $dbh->prepare($sql) or die 'trivia score read prepare failed';
+        $sth->execute(@bind) or die 'trivia score read execute failed';
+        while (my $row = $sth->fetchrow_hashref) {
+            push @rows, { %$row };
+        }
+        die 'trivia score read fetch failed' if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok ? \@rows : undef;
+}
+
 # ---------------------------------------------------------------------------
 # mbTrivia_ctx --- !trivia
 # mbTriviaAnswer_ctx --- !answer <text> (or just speak in channel)
@@ -439,7 +457,7 @@ sub mbTrivia_ctx {
 
     if (@args && lc($args[0]) eq 'myscore') {
         my $target = @args > 1 ? lc($args[1]) : lc($nick);
-        my $sth_ms = $self->{dbh}->prepare(q{
+        my $rows = _read_trivia_scores($self->{dbh}, q{
             SELECT ts.score, ts.last_correct,
                    (SELECT COUNT(*)+1 FROM TRIVIA_SCORES ts2
                     JOIN CHANNEL c2 ON c2.id_channel = ts2.id_channel
@@ -447,11 +465,11 @@ sub mbTrivia_ctx {
             FROM TRIVIA_SCORES ts
             JOIN CHANNEL c ON c.id_channel = ts.id_channel
             WHERE c.name = ? AND ts.nick = ?
-        });
-        unless ($sth_ms && $sth_ms->execute($channel, $channel, $target)) {
+        }, $channel, $channel, $target);
+        unless ($rows) {
             botNotice($self, $nick, _trivia_text($language, 'DB error.', 'Erreur de base de données.')); return;
         }
-        my $r = $sth_ms->fetchrow_hashref; $sth_ms->finish;
+        my $r = $rows->[0];
         unless ($r) {
             botPrivmsg($self, $channel, _trivia_text($language, "$target has no trivia score on $channel yet.", "$target n’a pas encore de score Trivia sur $channel.")); return 1;
         }
@@ -466,26 +484,23 @@ sub mbTrivia_ctx {
         my $limit = (defined $args[1] && $args[1] =~ /^\d+$/) ? int($args[1]) : 5;
         $limit = 1  if $limit < 1;
         $limit = 10 if $limit > 10;
-        my $sth_lb = $self->{dbh}->prepare(q{
+        my $rows = _read_trivia_scores($self->{dbh}, q{
             SELECT ts.nick, ts.score, ts.last_correct
             FROM TRIVIA_SCORES ts
             JOIN CHANNEL c ON c.id_channel = ts.id_channel
             WHERE c.name = ?
             ORDER BY ts.score DESC, ts.last_correct DESC
             LIMIT ?
-        });
-        unless ($sth_lb && $sth_lb->execute($channel, $limit)) {
+        }, $channel, $limit);
+        unless ($rows) {
             botNotice($self, $nick, _trivia_text($language, 'DB error fetching leaderboard.', 'Erreur de lecture du classement.')); return;
         }
-        my @lb;
-        while (my $r = $sth_lb->fetchrow_hashref) { push @lb, $r; }
-        $sth_lb->finish;
-        unless (@lb) {
+        unless (@$rows) {
             botPrivmsg($self, $channel, _trivia_text($language, "No trivia scores yet on $channel.", "Aucun score Trivia sur $channel pour le moment.")); return 1;
         }
         botPrivmsg($self, $channel, _trivia_text($language, "Trivia leaderboard on $channel (top $limit):", "Classement Trivia sur $channel (top $limit) :"));
         my $rank = 1;
-        for my $r (@lb) {
+        for my $r (@$rows) {
             botPrivmsg($self, $channel, sprintf(_trivia_text($language, "  %d. %-20s %d correct answer(s)  (last: %s)", "  %d. %-20s %d bonne(s) réponse(s) (dernière : %s)"),
                 $rank++, $r->{nick}, $r->{score}, $r->{last_correct} // '?'));
         }
@@ -1060,32 +1075,22 @@ sub mbTriviaTop_ctx {
     # mb411-R1: id canal via le helper central (cache d'abord).
     my $cid_tt = Mediabot::Helpers::channel_id_cached($self, $channel);
     unless (defined $cid_tt) { botPrivmsg($self, $channel, _trivia_text($language, 'Channel not found.', 'Salon introuvable.')); return; }
-    my ($sth, @raw);
-    my $read_ok = eval {
-        $sth = $self->{dbh}->prepare(q{
-            SELECT nick, score, last_correct
-            FROM TRIVIA_SCORES
-            WHERE id_channel = ?
-            ORDER BY score DESC LIMIT ?
-        }) or die "trivia_top_prepare\n";
-        $sth->execute($cid_tt, $limit) or die "trivia_top_execute\n";
-        while (my $r = $sth->fetchrow_hashref) {
-            push @raw, { nick => $r->{nick}, score => $r->{score} // 0 };
-        }
-        # DBI returns undef for both EOF and a failed fetch.
-        die "trivia_top_fetch\n" if $sth->err;
-        1;
-    };
-    eval { $sth->finish } if $sth;
-    unless ($read_ok) {
+    my $rows = _read_trivia_scores($self->{dbh}, q{
+        SELECT nick, score, last_correct
+        FROM TRIVIA_SCORES
+        WHERE id_channel = ?
+        ORDER BY score DESC LIMIT ?
+    }, $cid_tt, $limit);
+    unless ($rows) {
         botPrivmsg($self, $channel, _trivia_text($language, 'DB error.', 'Erreur de base de données.'));
         return;
     }
     my @ranked; my $i = 1;
-    my $t_tot = 0; $t_tot += $_->{score} for @raw;
-    for my $r (@raw) {
-        my $pct = $t_tot > 0 ? sprintf(' (%.0f%%)', 100*$r->{score}/$t_tot) : '';
-        push @ranked, "#${i}. $r->{nick}: $r->{score}$pct";
+    my $t_tot = 0; $t_tot += $_->{score} // 0 for @$rows;
+    for my $r (@$rows) {
+        my $score = $r->{score} // 0;
+        my $pct = $t_tot > 0 ? sprintf(' (%.0f%%)', 100*$score/$t_tot) : '';
+        push @ranked, "#${i}. $r->{nick}: $score$pct";
         $i++;
     }
     unless (@ranked) {

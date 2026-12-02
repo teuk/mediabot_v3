@@ -16,9 +16,10 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
     sub prepare {
         my ($db,$sql,@rest)=@_;
         my $write=$sql=~/INSERT INTO TRIVIA_SCORES/;
-        my $leaderboard = $sql =~ /SELECT nick, score, last_correct\s+FROM TRIVIA_SCORES/;
-        if ($leaderboard && ($db->{private_read_fault} // '') eq 'prepare') {
-            return $db->set_err(1, 'private leaderboard prepare detail');
+        my $score_read = $sql =~ /SELECT (?:nick, score, last_correct|ts\.nick, ts\.score, ts\.last_correct)\s+FROM TRIVIA_SCORES/
+            || $sql =~ /SELECT ts\.score, ts\.last_correct,/;
+        if ($score_read && ($db->{private_read_fault} // '') eq 'prepare') {
+            return $db->set_err(1, 'private score read prepare detail');
         }
         if ($write) {
             $db->{private_prepares}++;
@@ -28,8 +29,8 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
         $sql=~s/NOW\(\)/CURRENT_TIMESTAMP/g;
         my $sth=$db->SUPER::prepare($sql,@rest);
         $sth->{private_write}=$write if $sth;
-        if ($sth && $leaderboard) {
-            $sth->{private_leaderboard} = 1;
+        if ($sth && $score_read) {
+            $sth->{private_score_read} = 1;
             $sth->{private_fetched} = 0;
         }
         return $sth;
@@ -37,8 +38,8 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
     package MB1008::DBI::st; our @ISA=('DBI::st');
     sub execute {
         my ($sth,@bind)=@_;
-        if ($sth->{private_leaderboard} && ($sth->{Database}{private_read_fault} // '') eq 'execute') {
-            return $sth->set_err(1, 'private leaderboard execute detail');
+        if ($sth->{private_score_read} && ($sth->{Database}{private_read_fault} // '') eq 'execute') {
+            return $sth->set_err(1, 'private score read execute detail');
         }
         return $sth->SUPER::execute(@bind) unless $sth->{private_write};
         my $db=$sth->{Database};my $fault=$db->{private_fault}//'';
@@ -56,17 +57,17 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
     }
     sub fetchrow_hashref {
         my ($sth, @args) = @_;
-        if ($sth->{private_leaderboard}) {
+        if ($sth->{private_score_read}) {
             my $fault = $sth->{Database}{private_read_fault} // '';
             my $fetched = $sth->{private_fetched}++;
-            return $sth->set_err(1, 'private leaderboard fetch detail')
+            return $sth->set_err(1, 'private score read fetch detail')
                 if $fault eq 'fetch' || ($fault eq 'partial' && $fetched);
         }
         return $sth->SUPER::fetchrow_hashref(@args);
     }
     sub finish {
         my ($sth)=@_;
-        if ($sth->{private_leaderboard}) {
+        if ($sth->{private_score_read}) {
             $sth->{Database}{private_read_finished}++;
             $sth->set_err(undef, undef);
         }
@@ -210,6 +211,8 @@ for my $lang (qw(en fr)) {
         for my $raise (0, 1) {
             my ($bot, $db) = setup_1383($raise, $lang);
             $db->do("INSERT INTO TRIVIA_SCORES VALUES(1,'bob',10,'2026-10-29')");
+            $db->do('CREATE TABLE CHANNEL(id_channel INTEGER PRIMARY KEY,name TEXT NOT NULL)');
+            $db->do("INSERT INTO CHANNEL VALUES (1,'#test'),(2,'#other')");
             $db->do('PRAGMA query_only = ON');
             my $ctx = Mediabot::Context->new(bot=>$bot, nick=>'Reader', channel=>'#test',
                 command=>'triviatop', args=>[]);
@@ -231,6 +234,35 @@ for my $lang (qw(en fr)) {
             is_deeply($bot->{wire}, [
                 ['public', '#test', $heading . '#1. alice: 40 (80%)  #2. bob: 10 (20%)'],
             ], "triviatop $lang RaiseError=$raise recovers on the same handle and keeps channel scope");
+
+            my $trivia = $bot->command_registry->handler_for('trivia', 'public');
+            for my $mode (qw(leaderboard myscore)) {
+                my $args = [$lang, $mode, ($mode eq 'myscore' ? 'Alice' : ())];
+                my $view = Mediabot::Context->new(bot=>$bot, nick=>'Reader', channel=>'#test',
+                    command=>'trivia', args=>$args);
+                my $message = $mode eq 'myscore' ? $failure
+                    : $lang eq 'fr' ? 'Erreur de lecture du classement.' : 'DB error fetching leaderboard.';
+                for my $fault (qw(prepare execute fetch partial)) {
+                    $db->{private_read_fault} = $fault;
+                    $db->{private_read_finished} = 0;
+                    $bot->{wire} = [];
+                    my $ok = eval { $trivia->($view); 1 };
+                    is_deeply([$ok ? 1 : 0, $bot->{wire}, $db->{private_read_finished}],
+                        [1, [['notice', 'Reader', $message]], $fault eq 'prepare' ? 0 : 1],
+                        "trivia $mode $lang RaiseError=$raise $fault sends a private error instead of partial or empty results");
+                }
+                $db->{private_read_fault} = '';
+                $bot->{wire} = [];
+                $trivia->($view);
+                my @output = map { $_->[2] } @{$bot->{wire}};
+                if ($mode eq 'leaderboard') {
+                    is scalar(@output), 3, 'A complete leaderboard displays its two rows after recovery';
+                    like $output[1], qr/\balice\s+40\b/, 'Leaderboard still reads scores from the current channel';
+                } else {
+                    is scalar(@output), 1, 'A complete personal score is one line after recovery';
+                    like $output[0], qr/\balice .*40\b.*#1\b/, 'Personal score still shows the requested player and rank';
+                }
+            }
         }
     }
 }

@@ -1,3 +1,8 @@
+## MB1471 — Confirm complete Trivia score reads
+
+- Report interrupted reads of `trivia leaderboard` and `trivia myscore` as private database errors.
+- Use the same DBI read boundary for `triviatop` while keeping the existing queries and replies.
+
 ## MB1470 — Confirm reminder inserts before reporting success
 
 - Report a failed `!remind` insert privately in either DBI error mode, including when no row was affected.
