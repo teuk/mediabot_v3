@@ -211,10 +211,11 @@ sub _xml_unescape {
 
 sub _xml_tag_text {
     my ($block, $tag) = @_;
-    my ($value) = ($block // '') =~
-        m{<(?:[A-Za-z_][\w.-]*:)?\Q$tag\E\b[^>]*>
+    # Text fields need a pair of tags with the same full qualified name.
+    my (undef, $value) = ($block // '') =~
+        m{<((?:[A-Za-z_][\w.-]*:)?\Q$tag\E)(?=[\s>])[^<>]*(?<!/)>
           (.*?)
-          </(?:[A-Za-z_][\w.-]*:)?\Q$tag\E>}six;
+          </\1\s*>}six;
 
     return _xml_unescape($value);
 }

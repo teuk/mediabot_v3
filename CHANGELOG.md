@@ -1,3 +1,8 @@
+## MB1473 — Read complete RSS and Atom text elements
+
+- Keep the article URL when an RSS item also contains a self-closing Atom link.
+- Match exact, paired text tags so similarly named extensions cannot replace feed or article titles.
+
 ## MB1472 — Keep complete dice rolls together in IRC history
 
 - Pack native `roll history` replies between complete entries using the IRC byte budget.

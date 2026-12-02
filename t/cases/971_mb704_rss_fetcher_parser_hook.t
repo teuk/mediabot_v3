@@ -60,9 +60,10 @@ return sub {
         requester => sub {
             return {
                 success => 1, status => 200, headers => {},
-                content => '<rss><channel><title>T</title><item><title>Hello</title>'
-                    . '<link>https://example.com/x</link>'
+                content => '<rss xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>T</title><item><title>Hello</title>'
+                    . '<atom:link rel="self" href="https://example.com/feed.xml"/>'
                     . '<description><![CDATA[An Atom <feed> example.]]></description>'
+                    . '<link>https://example.com/x</link>'
                     . '</item></channel></rss>',
             };
         },
@@ -71,4 +72,6 @@ return sub {
         'mb704-971: existing RSS callers keep the default parser');
     $assert->is($default->{feed}{items}[0]{title}, 'Hello',
         'the default fetch path returns RSS entries even if their descriptions mention Atom');
+    $assert->is($default->{feed}{items}[0]{url}, 'https://example.com/x',
+        'the default fetch path retains the article link after an empty Atom link element');
 };

@@ -129,6 +129,30 @@ XML
         'mb692-893: Atom item key',
     );
 
+    my $rss_with_extensions = <<'XML';
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:extra="https://example.org/rss-extra">
+<channel>
+<extra:title-preview>Source teaser</extra:title-preview>
+<title>Actual source</title>
+<item>
+<extra:title-preview>Article teaser</extra:title-preview>
+<title>Actual article</title>
+<atom:link rel="self" href="https://example.org/feed-entry.xml" />
+<description>This is the article description.</description>
+<link>https://example.org/article?x=1&amp;y=2</link>
+<guid isPermaLink="false">article-one</guid>
+</item>
+</channel>
+</rss>
+XML
+    my $extended = parse_feed_document($rss_with_extensions);
+    $assert->is($extended->{title}, 'Actual source',
+        'A similarly named extension must not replace the feed title');
+    $assert->is($extended->{items}[0]{title}, 'Actual article',
+        'A similarly named extension must not replace the item title');
+    $assert->is($extended->{items}[0]{url}, 'https://example.org/article?x=1&y=2',
+        'An empty namespaced link must not consume the actual RSS article link');
+
     $assert->is(
         parse_feed_document(
             '<!DOCTYPE rss [<!ENTITY x SYSTEM "file:///etc/passwd">]><rss/>'
@@ -164,6 +188,7 @@ XML
         '<!-- Atom feed --><a:feed xmlns:a="http://www.w3.org/2005/Atom">'
         . '<a:title>Qualified Atom</a:title></a:feed>');
     $assert->is($qualified_atom->{format}, 'atom', 'a qualified Atom root is accepted');
+    $assert->is($qualified_atom->{title}, 'Qualified Atom', 'A paired text element can use a namespace prefix');
     my $rdf = parse_feed_document(
         '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
         . '<channel><title>RDF feed</title></channel></rdf:RDF>');
