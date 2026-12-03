@@ -1,3 +1,8 @@
+## MB1476 — Measure first appearances from their stored timestamps
+
+- Calculate the age in `when` from the exact database timestamp of the earliest live or archived appearance.
+- Preserve the displayed date and message count when age data is missing, invalid or in the future.
+
 ## MB1475 — Confirm the daily birthday lookup before publishing
 
 - Treat an interrupted birthday query as a failed read, even after it has returned some results.

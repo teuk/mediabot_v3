@@ -3,7 +3,7 @@ use warnings;
 use Test::More;
 use JSON::PP;
 
-# Run the real stats handler once per scenario in one isolated process, so
+# Run the real stats and when handlers in one isolated process, so
 # timezone and frozen-clock controls cannot affect unrelated tests.
 my $probe=<<'NATIVE';
 use strict;
@@ -69,7 +69,7 @@ sub run {
  $dbh->do('CREATE TABLE USER(id_user INTEGER,id_user_level INTEGER)');
  $dbh->do('CREATE TABLE USER_LEVEL(id_user_level INTEGER,description TEXT)');
  $dbh->do("INSERT INTO USER VALUES(7,1)");$dbh->do("INSERT INTO USER_LEVEL VALUES(1,'User')");
- my $first=$a{zero}?0:$stats_now-(3*86400+10*3600+1200);
+ my $first=$a{zero}?0:$stats_now-($a{elapsed}//(3*86400+10*3600+1200));
  my $last=$stats_now-3*3600-1200;
  my $seen=$stats_now-13*3600-1200;
  if ($a{future}) {($first,$last,$seen)=map {$stats_now+$_} (3600,7200,10800)}
@@ -80,6 +80,7 @@ sub run {
  unless ($a{empty}) {
   for my $row (@rows) {
    my ($table,$epoch,$type,$text)=@$row;
+   next if $a{presence_only} && $type ne 'join';
    $dbh->do("INSERT INTO $table VALUES(1,'alice',?,?,?)",undef,$stamp->($epoch),$type,$text);
   }
   $dbh->do("INSERT INTO CHANNEL_LOG VALUES(1,'bob',?,'public','other')",undef,$stamp->($last+300));
@@ -97,6 +98,13 @@ sub run {
  my $out={ok=>$ok?1:0,result=>$result,error=>"$@",warnings=>\@warnings,
   public=>[@public],notices=>[@notices],audit=>[@audit],
   ach_calls=>$ach?$ach->{calls}:[],first=>$stamp->($first),last=>$stamp->($last),seen=>$stamp->($seen)};
+ my $when_ctx=Mediabot::Context->new(bot=>$bot,nick=>'Observer',channel=>'#test',
+  command=>'when',args=>['Alice'],message=>'!when Alice');
+ @public=();@notices=();@audit=();my @when_warnings;
+ $ok=eval {local $SIG{__WARN__}=sub {push @when_warnings,@_};
+  $result=Mediabot::Stats::Activity::mbWhen_ctx($when_ctx);1};
+ $out->{when}={ok=>$ok?1:0,result=>$result,error=>"$@",warnings=>\@when_warnings,
+  public=>[@public],notices=>[@notices],audit=>[@audit]};
  $dbh->disconnect;return $out;
 }
 my %out;
@@ -109,10 +117,12 @@ for my $tz (qw(UTC Europe/Paris Canada/Eastern Asia/Kolkata Australia/Lord_Howe)
   }
  }
 }
-for my $kind (qw(no_ach without_ach ach_fail self empty future zero)) {
+for my $kind (qw(no_ach without_ach ach_fail self empty future zero presence_only)) {
  $out{controls}{$kind}=run(tz=>'Canada/Eastern',$kind=>1);
 }
 for my $kind (qw(missing malformed)) {$out{controls}{$kind}=run(epoch=>$kind)}
+$out{controls}{before_two_days}=run(elapsed=>2*86400-1);
+$out{controls}{after_two_days}=run(elapsed=>2*86400+1);
 print JSON::PP->new->canonical->utf8->encode(\%out);
 NATIVE
 open my $pipe,'-|',$^X,'-I.','-It/lib','-e',$probe or die $!;
@@ -153,5 +163,32 @@ if ($rc==0 && ref($data) eq 'HASH') {
  ok($control->('missing')!~/ ago\)/ && $control->('malformed')!~/ ago\)/
   && $control->('missing')=~/first seen:.*last msg:.*last seen:/,
   'missing and malformed epoch metadata never fall back to a host timezone guess');
+
+ my @bad_when;
+ for my $key (sort keys %{$data->{ages}}) {
+  my $x=$data->{ages}{$key};my $when=$x->{when};
+  push @bad_when,$key unless $when->{ok} && $when->{result}==1 && !$when->{error}
+   && !@{$when->{warnings}} && !@{$when->{notices}}
+   && encode_json($when->{public}) eq encode_json([['#test',
+     "alice first seen on #test: $x->{first} (3d ago), 2 msg(s)"]])
+   && encode_json($when->{audit}) eq encode_json([['#test','when','alice']]);
+ }
+ is_deeply(\@bad_when,[], 'when keeps the archived join epoch in all 60 host/session timezone combinations');
+ my $when_line=sub {$data->{controls}{$_[0]}{when}{public}[0][1]//''};
+ like($when_line->('before_two_days'),qr/\(1d ago\), 2 msg\(s\)\z/,
+  'when uses the exact timestamp one second before two days have elapsed');
+ like($when_line->('after_two_days'),qr/\(2d ago\), 2 msg\(s\)\z/,
+  'when advances after two full days have elapsed');
+ for my $kind (qw(missing malformed future)) {
+  my $first=$data->{controls}{$kind}{first};
+  is($when_line->($kind),"alice first seen on #test: $first, 2 msg(s)",
+   "when retains the date with no fabricated age for a $kind epoch");
+ }
+ like($when_line->('zero'),qr/first seen on #test: 1970-01-01 00:00:00 \(\d+y \d+m ago\)/,
+  'when can show the age of the Unix epoch');
+ like($when_line->('presence_only'),qr/\(3d ago\), 0 msg\(s\)\z/,
+  'when reports an archived join even without speech');
+ is($when_line->('empty'),'alice: no history found on #test.',
+  'when keeps the empty history reply');
 }
 done_testing;

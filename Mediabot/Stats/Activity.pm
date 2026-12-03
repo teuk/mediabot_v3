@@ -24,6 +24,13 @@ sub botNotice  { goto &Mediabot::UserCommands::botNotice }
 sub logBot     { goto &Mediabot::UserCommands::logBot }
 sub getIdUser { goto &Mediabot::UserCommands::getIdUser }
 
+sub _activity_elapsed {
+    my ($now, $epoch) = @_;
+    return unless defined($epoch) && !ref($epoch)
+        && "$epoch" =~ /\A[0-9]+(?:\.[0-9]+)?\z/ && $epoch <= $now;
+    return $now - $epoch;
+}
+
 # ---------------------------------------------------------------------------
 # mbStats_ctx — !stats [nick]
 # Show IRC activity stats for a nick: message count, last seen, join date.
@@ -197,11 +204,8 @@ sub mbStats_ctx {
     # Never reinterpret those wall-clock labels in the Perl process timezone.
     my $stats_now = time();
     my $_ago = sub {
-        my ($epoch) = @_;
-        return '' unless defined($epoch) && !ref($epoch)
-            && "$epoch" =~ /\A[0-9]+(?:\.[0-9]+)?\z/;
-        my $elapsed = $stats_now - $epoch;
-        return '' if $elapsed < 0;
+        my $elapsed = _activity_elapsed($stats_now, $_[0]);
+        return '' unless defined $elapsed;
         my $diff = $elapsed;
         my $dy = int($diff/31536000); $diff %= 31536000;
         my $dm = int($diff/2592000);  $diff %= 2592000;
@@ -591,14 +595,18 @@ sub mbWhen_ctx {
     #   2) compteur de messages : public/action, scope 'content'.
     my $row = { first_seen => undef, total_msgs => 0 };
     my $when_first_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, q{
-        SELECT MIN(cl.ts) AS first_seen FROM __CLSRC__ cl
+        SELECT MIN(cl.ts) AS first_seen,
+               UNIX_TIMESTAMP(MIN(cl.ts)) AS first_seen_uts
+        FROM __CLSRC__ cl
         JOIN CHANNEL c ON c.id_channel = cl.id_channel
         WHERE cl.nick = ? AND c.name = ?
     }, [ $target, $channel ], sub {
         my ($r) = @_;
-        $row->{first_seen} = $r->{first_seen}
-            if defined $r->{first_seen}
-            && (!defined $row->{first_seen} || $r->{first_seen} lt $row->{first_seen});
+        if (defined $r->{first_seen}
+            && (!defined $row->{first_seen} || $r->{first_seen} lt $row->{first_seen})) {
+            $row->{first_seen} = $r->{first_seen};
+            $row->{first_seen_uts} = $r->{first_seen_uts};
+        }
     }, 'all');
     unless ($when_first_g->{live_ok}) {
         botNotice($self, $nick, 'Database error.'); return;
@@ -616,21 +624,18 @@ sub mbWhen_ctx {
     }
 
     if ($row && $row->{first_seen}) {
-        # V3: show age alongside raw date
+        # Keep the SQL label and measure age from the same observation.
         my $age_str = '';
-        if ($row->{first_seen} =~ /^(\d{4})-(\d{2})-(\d{2})/) {
-            require Time::Local;
-            my ($y,$mo,$d) = ($1,$2,$3);
-            my $then = eval { Time::Local::timelocal(0,0,12,$d,$mo-1,$y-1900) };
-            if ($then) {
-                my $age   = int((time() - $then) / 86400);
-                my $years = int($age / 365); $age -= $years * 365;
-                my $months= int($age / 30);  $age -= $months * 30;
-                my $days  = $age;
-                if    ($years)  { $age_str = " (${years}y ${months}m ago)"; }
-                elsif ($months) { $age_str = " (${months}m ${days}d ago)"; }
-                else            { $age_str = " (${days}d ago)"; }
-            }
+        my $elapsed = _activity_elapsed(time(), $row->{first_seen_uts});
+        if (defined $elapsed) {
+            my $days = int($elapsed / 86400);
+            my $years = int($days / 365);
+            $days %= 365;
+            my $months = int($days / 30);
+            $days %= 30;
+            if    ($years)  { $age_str = " (${years}y ${months}m ago)"; }
+            elsif ($months) { $age_str = " (${months}m ${days}d ago)"; }
+            else            { $age_str = " (${days}d ago)"; }
         }
         my $tot_msgs = $row->{total_msgs} // 0;
         # mb578-B1: un nick apparu sans jamais parler affiche « 0 msg(s) »
