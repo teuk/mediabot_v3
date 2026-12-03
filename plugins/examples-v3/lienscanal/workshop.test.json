@@ -1,0 +1,50 @@
+{
+  "steps": [
+    {
+      "command": "lienscanal",
+      "replies": [["PRIVMSG", "#workshop", "Documentation : https://github.com/teuk/mediabot_v3/wiki"]]
+    },
+    {
+      "command": "lienscanal", "data": {"args": ["SUPPORT"]},
+      "replies": [["PRIVMSG", "#workshop", "Support : https://github.com/teuk/mediabot_v3/discussions"]]
+    },
+    {
+      "command": "lienscanal",
+      "data": {"channel": "#atelier", "args": ["doc"]},
+      "config": {"doc_url": "https://example.org/atelier?lang=fr#debut"},
+      "replies": [["PRIVMSG", "#atelier", "Documentation : https://example.org/atelier?lang=fr#debut"]]
+    },
+    {
+      "command": "lienscanal", "data": {"args": ["doc"]},
+      "replies": [["PRIVMSG", "#workshop", "Documentation : https://github.com/teuk/mediabot_v3/wiki"]]
+    },
+    {
+      "command": "lienscanal",
+      "data": {"channel": "#equipe", "args": ["support"]},
+      "config": {"support_url": "https://example.org/aide"},
+      "replies": [["PRIVMSG", "#equipe", "Support : https://example.org/aide"]]
+    },
+    {
+      "command": "lienscanal", "data": {"nick": "Nadia", "args": ["wiki"]},
+      "replies": [["NOTICE", "Nadia", "Usage : lienscanal [doc|support]"]]
+    },
+    {
+      "command": "lienscanal", "data": {"args": ["doc", "support"]},
+      "replies": [["NOTICE", "Pablo", "Usage : lienscanal [doc|support]"]]
+    },
+    {
+      "command": "lienscanal", "config": {"doc_url": "http://example.org/doc"},
+      "replies": [["NOTICE", "Pablo", "Lien HTTPS invalide pour doc."]]
+    },
+    {
+      "command": "lienscanal", "config": {"doc_url": "https://example.org/with space"},
+      "replies": [["NOTICE", "Pablo", "Lien HTTPS invalide pour doc."]]
+    },
+    {
+      "command": "lienscanal", "mode": "observe", "replies": []
+    },
+    {
+      "command": "lienscanal", "mode": "off", "data": {"args": ["wiki"]}, "replies": []
+    }
+  ]
+}

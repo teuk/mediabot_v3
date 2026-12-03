@@ -1,8 +1,19 @@
 # Exemples de plugins API v3
 
-Chaque paquet contient un manifeste `plugin.json`, son code dans `lib/`
-et un scénario d’atelier `workshop.test.json`. Les trois paquets exposent
-des commandes publiques de niveau `0` et démarrent désactivés.
+Commence par [écrire ton premier plugin][first-fr] ou lis le [tutoriel en
+anglais][first-en]. Les exemples `lienscanal` permettent de suivre le même
+exercice dans le langage de ton choix.
+
+| Si tu veux… | Exemple | Langage |
+| --- | --- | --- |
+| Lire des arguments et proposer des liens différents selon le canal | [lienscanal](lienscanal/) | Perl, Python ou Tcl |
+| Modifier une valeur numérique typée | [estimate-v3](estimate-v3) | Python |
+| Répondre à l’appelant en NOTICE | [duty-notice-v3](duty-notice-v3) | Tcl |
+| Conserver un état par canal et vérifier le redémarrage | [counter-v3](counter-v3) | Perl |
+| Observer un JOIN ou simuler une tâche périodique | [channel-observer-v3](channel-observer-v3) | Perl |
+
+Les trois exemples ci-dessous exposent des commandes publiques de niveau `0`
+et démarrent désactivés. Chacun a son propre scénario `workshop.test.json`.
 
 | Paquet | Langage | Essai en IRC | Capacités à accorder |
 | --- | --- | --- | --- |
@@ -88,3 +99,6 @@ Les canaux sans politique explicite restent à `off`.
 Le [guide de l’atelier](../../docs/PLUGIN_WORKSHOP.md) détaille les
 scénarios. Le [contrat API v3](../../docs/PLUGIN_API_V3.md) décrit
 les capacités et les différences entre les modules natifs et les scripts.
+
+[first-en]: ../../docs/WRITE_A_MEDIABOT_PLUGIN.md
+[first-fr]: ../../docs/WRITE_A_MEDIABOT_PLUGIN_FR.md

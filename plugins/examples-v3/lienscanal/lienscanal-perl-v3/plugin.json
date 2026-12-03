@@ -1,0 +1,42 @@
+{
+  "api": 3,
+  "name": "lienscanal-perl-v3",
+  "version": "0.1.0",
+  "description": "Show the documentation and support links configured for this channel.",
+  "runtime": {
+    "kind": "perl",
+    "entrypoint": "lib/ChannelLinks.pm",
+    "class": "Mediabot::Plugin::V3::TutorialChannelLinks"
+  },
+  "activation": {
+    "default": "off"
+  },
+  "capabilities": [
+    "irc.reply",
+    "irc.notice"
+  ],
+  "commands": {
+    "lienscanal": {
+      "source": "public",
+      "level": 0,
+      "handler": "command_links",
+      "help": "lienscanal [doc|support] - Show a channel link."
+    }
+  },
+  "events": [],
+  "jobs": {},
+  "config_schema": {
+    "doc_url": {
+      "type": "string",
+      "default": "https://github.com/teuk/mediabot_v3/wiki",
+      "min_length": 1,
+      "max_length": 240
+    },
+    "support_url": {
+      "type": "string",
+      "default": "https://github.com/teuk/mediabot_v3/discussions",
+      "min_length": 1,
+      "max_length": 240
+    }
+  }
+}

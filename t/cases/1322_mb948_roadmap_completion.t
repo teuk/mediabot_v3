@@ -540,6 +540,17 @@ ok($tested && $test_report =~ /passed 7 offline API v3 command\/restart\/lifecyc
     'a disabled external command stays blocked after restart and runs once re-enabled')
     or diag($test_report);
 
+my $links_examples = 'plugins/examples-v3/lienscanal';
+for my $language (qw(perl python tcl)) {
+    ($tested, $test_report) = workshop_cli_1322(
+        '--test', "lienscanal-$language-v3", '--directory', $links_examples,
+        '--fixture', "$links_examples/workshop.test.json",
+        '--grant', 'irc.reply', '--grant', 'irc.notice');
+    ok($tested && $test_report =~ /passed 11 offline API v3 command step/,
+        "the published $language API v3 tutorial passes the shared fixture")
+        or diag($test_report);
+}
+
 $manifest->{commands}{first_greeting}{handler} = 'command_missing';
 open my $edited_manifest, '>:raw', "$out->{directory}/plugin.json" or die $!;
 print {$edited_manifest} encode_json($manifest) or die $!;

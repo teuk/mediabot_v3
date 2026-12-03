@@ -1,3 +1,8 @@
+## MB1477 — Teach a first API v3 plugin in three languages
+
+- Add the same channel-link command in Perl, Python and Tcl, with one offline scenario for all three variants.
+- Run the published examples in the workshop test suite and add matching English and French tutorials.
+
 ## MB1476 — Measure first appearances from their stored timestamps
 
 - Calculate the age in `when` from the exact database timestamp of the earliest live or archived appearance.

@@ -33,17 +33,23 @@ Network history and public dashboards: [NETWORK_STATS.md](docs/NETWORK_STATS.md)
 
 Undernet X authentication and recovery: [XAUTH_UNDERNET.md](docs/XAUTH_UNDERNET.md).
 
-## Write scripts in Perl, Python or Tcl
+## Build plugins in Perl, Python or Tcl
 
-Follow the scripting tutorials from your first greeting command to offline
-diagnostics. [All tutorials in English](https://github.com/teuk/mediabot_v3/wiki/Tutorials)
+Write your first API v3 package with the same channel-link command and offline
+tests in all three languages. The script guides cover existing API v2
+integrations. [All tutorials in English](https://github.com/teuk/mediabot_v3/wiki/Tutorials)
 · [Tous les tutoriels en français](https://github.com/teuk/mediabot_v3/wiki/Tutorials-FR)
 
 | Wiki guide | English | Français |
 | --- | --- | --- |
-| Write your first script | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script-EN) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script) |
+| Create your first API v3 plugin | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3-FR) |
+| Write a script with API v2 | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script-EN) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script) |
 | Five commands to try and adapt | [English](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes-EN) | [Français](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes) |
 | Diagnose a script offline | [English](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline) | [Français](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline-FR) |
+
+In a checkout, open the first-plugin tutorial in [English](docs/WRITE_A_MEDIABOT_PLUGIN.md)
+or [French](docs/WRITE_A_MEDIABOT_PLUGIN_FR.md) and browse the
+[API v3 examples by task](plugins/examples-v3/README.md).
 
 ## Clone and contribute
 

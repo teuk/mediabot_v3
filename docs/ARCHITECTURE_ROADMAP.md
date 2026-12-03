@@ -2061,3 +2061,16 @@ policy generation and leaves in-flight dictionary work active. A successful
 write goes through the usual hook and cancellation path. The native callback
 fixture exercises both outcomes for setting and resetting a policy.
 Target-host acceptance is pending.
+
+## MB1477 — First API v3 tutorial and shared example contract
+
+The channel link exercise uses one command and one workshop fixture across
+native Perl, Python and Tcl. The fixture checks typed channel settings,
+public replies, private notices, and observe and off behavior through the
+ordinary registry. The existing workshop test case runs all three published
+variants in the offline suite.
+
+The English and French tutorials and example catalogue cover the path from an
+offline edit to a supervised development-channel trial. The Wiki mirrors the
+tutorials and retains both versions of the API v2 scripting path.
+Target-host acceptance is pending.
