@@ -32,12 +32,26 @@ jobs:
 
       # DBD::MariaDB must be compiled after the native connector headers are
       # present. No CPAN installation is performed before this step.
-      - name: Install native build dependencies
+      - name: Install native build and Tcl test dependencies
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libmariadb-dev
+          sudo apt-get install -y --no-install-recommends libmariadb-dev tcl tcllib
+
+      - name: Verify Tcl workshop dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          tclsh <<'TCL'
+          if {[catch {
+              package require json
+              package require json::write
+          } failure]} {
+              puts stderr "Tcl workshop dependency check failed: $failure"
+              exit 1
+          }
+          TCL
 
       - name: Set up Perl and install cpanfile dependencies
         uses: shogo82148/actions-setup-perl@v1.41.1

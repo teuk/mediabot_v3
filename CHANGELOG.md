@@ -1,3 +1,7 @@
+## MB1479 — Install Tcllib for offline CI validation
+
+- Install and verify the Tcl dependencies of the published API v3 tutorial before the complete offline suite.
+
 ## MB1478 — Report API v3 script admission refusals
 
 - Count Python and Tcl command refusals separately for package saturation, bot-wide saturation and runtime shutdown.

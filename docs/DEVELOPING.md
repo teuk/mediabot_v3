@@ -34,6 +34,10 @@ sudo apt-get update
 sudo apt-get install -y perl cpanminus build-essential pkg-config libmariadb-dev curl ca-certificates
 ```
 
+For the complete offline suite, install `tcl` and `tcllib` as well. The
+published Tcl tutorial uses Tcllib's `json` and `json::write` modules,
+which CI verifies before running the workshop cases.
+
 Use the repository's `cpanfile` for developer dependencies, with a local module
 tree. It is ignored by Git. Hailo is installed separately, as in the existing
 CI workflow; SQLite is required for the isolated database fixtures.

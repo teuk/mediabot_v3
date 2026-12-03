@@ -2088,3 +2088,14 @@ The lifecycle test drives Python and Tcl through the command registry. It fills
 the four bot slots, verifies the fifth package's rejection and retries after a
 slot becomes available. The [operator guide](PLUGIN_OPERATIONS_V3.md#why-did-a-script-command-stay-silent)
 shows how to inspect these outcomes. Target-host acceptance is pending.
+
+## MB1479 — Restore CI coverage of the Tcl tutorial
+
+The GitHub Actions offline job failed on the published Tcl package after
+MB1477 and again after MB1478. The same workshop test fails locally when
+`tclsh` is available but Tcllib is absent. The job installs Tcl and Tcllib
+and checks both JSON modules before the complete suite.
+
+The next plugin increment is a single versioned `irc.channel.join` event
+for API v3 Python and Tcl packages. Its fixture should exercise channel
+isolation, script admission under load, and cancellation on disable.
