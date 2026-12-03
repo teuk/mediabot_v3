@@ -2,20 +2,33 @@ package Mediabot::Plugin::ScaffoldV3;
 use strict;
 use warnings;
 use utf8;
+use File::Basename qw(dirname);
+use File::Spec ();
 use JSON::PP ();
 use Mediabot::Plugin::ManifestV3;
 use Mediabot::Plugin::ScaffoldFiles ();
 
+my $join_examples = File::Spec->rel2abs(File::Spec->catdir(
+    dirname(__FILE__), '..', '..', 'plugins', 'examples-v3', 'join-notice'));
+
 sub create {
     my (%args)=@_;
     my ($parent,$name,$command)=@args{qw(directory name command)};
+    die "Invalid package name\n" unless defined($name) && !ref($name)
+        && $name =~ /\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/ && length($name)<=48;
+    my $template = $args{template} // 'command';
+    die "Package template must be command or join\n"
+        unless !ref($template) && $template =~ /\A(?:command|join)\z/;
+    if ($template eq 'join') {
+        die "--command belongs to the command template\n" if defined $command;
+        return _create_join($parent, $name, $args{language} // 'python');
+    }
+
     my $language = $args{language} // 'perl';
     my %entrypoint = (perl => 'lib/Greeting.pm', python => 'lib/greeting.py',
         tcl => 'lib/greeting.tcl');
     die "Package language must be perl, python or tcl\n"
         unless !ref($language) && exists $entrypoint{$language};
-    die "Invalid package name\n" unless defined($name) && !ref($name)
-        && $name =~ /\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/ && length($name)<=48;
     $command //= $name =~ s/-/_/gr;
     die "Invalid command name\n" unless !ref($command) && $command =~ /\A[a-z][a-z0-9_]*\z/;
     my $class='Mediabot::Plugin::V3::'.join('',map {ucfirst($_)} split /-/,$name);
@@ -58,6 +71,68 @@ sub create {
     );
     my $dest = Mediabot::Plugin::ScaffoldFiles::write_package($parent, $name, \%files, 'lib');
     return {directory=>$dest,name=>$name,command=>$command};
+}
+
+sub _create_join {
+    my ($parent, $name, $language) = @_;
+    die "The join template supports Python or Tcl\n"
+        unless !ref($language) && $language =~ /\A(?:python|tcl)\z/;
+    my $example = "join-notice-$language-v3";
+    my $source = File::Spec->catdir($join_examples, $example);
+    my $manifest = Mediabot::Plugin::ManifestV3->load_file(
+        File::Spec->catfile($source, 'plugin.json'), expected_name => $example);
+    my $entrypoint = $manifest->{runtime}{entrypoint};
+    $manifest->{name} = $name;
+    Mediabot::Plugin::ManifestV3->validate($manifest, expected_name => $name);
+
+    my $readme = <<"README";
+# $name
+
+This default-off API v3 package sends a private welcome notice when
+someone joins an enabled channel. Edit $entrypoint to change what it does.
+The greeting setting is defined in plugin.json.
+
+Run these commands from the Mediabot checkout. If you passed --directory
+when creating the package, use that same directory here.
+
+    perl tools/plugin_v3_workshop.pl --validate $name --grant events.subscribe --grant irc.notice
+    perl tools/plugin_v3_workshop.pl --test $name --grant events.subscribe --grant irc.notice
+
+The scenario in workshop.test.json exercises two channels, observe and off
+policies, the bot's own JOIN, disable and re-enable.
+
+To try it on a development channel, load the package from the instance's
+plugins directory and use Partyline as an Owner.
+
+    .plugins loadv3 $name events.subscribe,irc.notice
+    .plugins policy $name #test observe
+    .plugins enable $name
+
+The handler runs silently in observe. Switch to on for a private welcome
+on the next user JOIN. Unload the package after the trial.
+
+    .plugins policy $name #test on
+    .plugins unload $name
+README
+
+    my %files = (
+        'plugin.json' => JSON::PP->new->canonical->pretty->utf8->encode($manifest),
+        'workshop.test.json' => _read_template(File::Spec->catfile($join_examples, 'workshop.test.json')),
+        $entrypoint => _read_template(File::Spec->catfile($source, $entrypoint)),
+        'README.md' => $readme,
+    );
+    my $dest = Mediabot::Plugin::ScaffoldFiles::write_package($parent, $name, \%files, 'lib');
+    return {directory => $dest, name => $name, event => $manifest->{events}[0]{name}};
+}
+
+sub _read_template {
+    my ($path) = @_;
+    open my $file, '<:raw', $path or die "Cannot open template '$path': $!\n";
+    local $/;
+    my $content = <$file>;
+    close $file or die "Cannot close template '$path': $!\n";
+    die "Empty template '$path'\n" unless defined $content && length $content;
+    return $content;
 }
 
 sub _greeting_fixture {

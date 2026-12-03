@@ -1,3 +1,8 @@
+## MB1481 — Generate JOIN plugins from the API v3 workshop
+
+- Add `--create NAME --template join` for Python and Tcl, with a default-off manifest, editable handler, self-contained offline scenario and development-channel walkthrough.
+- Reuse the published JOIN example sources and fixture for generated packages.
+
 ## MB1480 — Add API v3 JOIN handlers for Python and Tcl
 
 - Deliver `irc.channel.join` version 1 for joined public channels to external plugins that have been granted `events.subscribe`.

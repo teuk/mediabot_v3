@@ -147,13 +147,33 @@ perl tools/plugin_v3_workshop.pl --test channel-observer-v3 \
 
 ### Accueillir un pseudo en NOTICE avec Python ou Tcl
 
-Prends l’un des [deux paquets de bienvenue](../plugins/examples-v3/join-notice/).
+Depuis la racine du dépôt, génère un paquet de bienvenue avec le modèle
+`join`. L’exemple choisit Python. Pour Tcl, passe `--language tcl` à la
+création.
+
+```bash
+perl tools/plugin_v3_workshop.pl --create accueil-v3 --template join --language python
+perl tools/plugin_v3_workshop.pl --validate accueil-v3 --grant events.subscribe --grant irc.notice
+perl tools/plugin_v3_workshop.pl --test accueil-v3 --grant events.subscribe --grant irc.notice
+```
+
+Le paquet `plugins/accueil-v3` contient le code dans `lib/welcome.py` ou
+`lib/welcome.tcl`, son manifeste, son propre `workshop.test.json` et un
+README pour l’essai sur un canal de développement. `--validate` doit
+afficher `events: 1/1 mounted`. `--test` exécute les dix étapes, dont
+deux accueils avec des réglages différents et le silence en `observe`.
+Tu peux ajouter `--directory` aux trois commandes pour travailler dans
+un répertoire distinct.
+
 Le manifeste déclare `irc.channel.join` version 1. Dans le script, lis
 `data.nick` pour savoir à qui répondre et `data.config.greeting` pour le
 texte configuré sur le canal. Si `data.is_self` vaut `1`, renvoie
 `"actions": []` pour ignorer l’arrivée de Mediabot lui-même. Une action
 `notice` contient uniquement son type et son texte. Mediabot détermine
 le destinataire à partir du JOIN.
+
+Tu peux aussi exécuter directement les [deux exemples
+du dépôt](../plugins/examples-v3/join-notice/).
 
 ```bash
 for language in python tcl; do

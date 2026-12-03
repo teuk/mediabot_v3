@@ -549,7 +549,44 @@ for my $language (qw(python tcl)) {
     ok($tested && $test_report =~ m{passed 10 offline API v3 command/event/lifecycle step},
         "the published $language JOIN example passes the shared fixture")
         or diag($test_report);
+
+    my $name = "created-join-$language";
+    my @create_join = ('--create', $name, '--template', 'join', '--directory', $tmp,
+        ($language eq 'tcl' ? ('--language', 'tcl') : ()));
+    my ($created, $create_report) = workshop_cli_1322(@create_join);
+    ok($created && $create_report =~ /default-off package $name; event irc\.channel\.join/,
+        "the workshop generates a $language JOIN package")
+        or diag($create_report);
+    ($valid, $validation) = validate_workshop_1322($name, '--directory', $tmp,
+        '--grant', 'events.subscribe', '--grant', 'irc.notice');
+    ok($valid && $validation =~ m{loaded disabled and unloaded.*commands: 0/0 mounted.*events: 1/1 mounted}s,
+        "the generated $language package mounts its only event without a command")
+        or diag($validation);
+    ($tested, $test_report) = workshop_cli_1322('--test', $name, '--directory', $tmp,
+        '--grant', 'events.subscribe', '--grant', 'irc.notice');
+    ok($tested && $test_report =~ m{passed 10 offline API v3 command/event/lifecycle step},
+        "the generated $language package runs its own fixture without an explicit path")
+        or diag($test_report);
+    ($created, $create_report) = workshop_cli_1322(@create_join);
+    ok(!$created && $create_report =~ /Destination exists/,
+        "a repeated $language creation leaves the existing package in place");
 }
+
+for my $invalid (
+    [['--template', 'join', '--command', 'intro'], qr/--command belongs to the command template/],
+    [['--template', 'join', '--language', 'perl'], qr/join template supports Python or Tcl/],
+    [['--template', 'unknown'], qr/Package template must be command or join/],
+) {
+    my ($created, $create_report) = workshop_cli_1322('--create', 'bad-join', '--directory', $tmp,
+        @{ $invalid->[0] });
+    ok(!$created && $create_report =~ $invalid->[1] && !-e "$tmp/bad-join",
+        'invalid template arguments fail before the destination is created')
+        or diag($create_report);
+}
+my ($wrong_mode, $wrong_mode_report) = workshop_cli_1322(
+    '--create-script', 'bad-sidecar', '--template', 'join', '--directory', $tmp);
+ok(!$wrong_mode && $wrong_mode_report =~ /Usage:/ && !-e "$tmp/bad-sidecar",
+    'API v2 sidecar creation refuses an API v3 template option');
 
 my $links_examples = 'plugins/examples-v3/lienscanal';
 for my $language (qw(perl python tcl)) {

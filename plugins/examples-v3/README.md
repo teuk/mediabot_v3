@@ -13,6 +13,9 @@ exercice dans le langage de ton choix.
 | Observer un JOIN ou simuler une tâche périodique | [channel-observer-v3](channel-observer-v3) | Perl |
 | Envoyer un NOTICE personnalisé quand un pseudo rejoint un canal | [join-notice](join-notice/) | Python ou Tcl |
 
+Pour créer ta propre version du paquet de bienvenue, utilise le [modèle
+`join` de l’atelier](../../docs/PLUGIN_WORKSHOP.md#accueillir-un-pseudo-en-notice-avec-python-ou-tcl).
+
 Les trois exemples ci-dessous exposent des commandes publiques de niveau `0`
 et démarrent désactivés. Chacun a son propre scénario `workshop.test.json`.
 

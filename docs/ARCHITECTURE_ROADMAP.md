@@ -2111,4 +2111,16 @@ invalidates delayed output.
 The shared [welcome example](../plugins/examples-v3/join-notice/) exercises
 channel settings, observe mode and lifecycle for both interpreters. The
 lifecycle regression covers shared admission, stale membership and
-cancellation on disable. Target-host acceptance is pending.
+cancellation on disable. Commit `e13488cdce6e2d2687400852afda37ef60336d90`
+is published on `master`. GitHub Actions CI #893 and Debian 13 #792 passed
+on that commit.
+
+## MB1481 — Generate a Python or Tcl JOIN plugin
+
+The API v3 workshop can create a default-off welcome package with the
+`join` template. The generator takes the handler and scenario from the
+published JOIN examples so the same fixture checks generated and published
+packages. The generated package carries its own copy and can be edited
+independently. The workshop validates the requested event mount and runs
+the generated scenario without a separately supplied fixture. Target-host
+acceptance is pending.
