@@ -64,10 +64,13 @@ sub write_script_1068 {
 sub script_commands_1068 {
     my ($assert) = @_;
     require IO::Async::Loop;
+    require Mediabot::Metrics;
     require Mediabot::Plugin::ScaffoldV3;
     my $root = tempdir(CLEANUP => 1);
     my $bot = T1068::Bot->new;
     $bot->{loop} = IO::Async::Loop->new;
+    $bot->{metrics} = Mediabot::Metrics->new(enabled => 1);
+    my $refused = 'mediabot_plugin_v3_script_admission_refused_total';
     my $manager = Mediabot::PluginManager->new(bot => $bot, plugin_dir => $root);
 
     for my $language (qw(python tcl)) {
@@ -102,14 +105,27 @@ TCL
         $manager->set_v3_channel_policy($name, '#v3', mode => 'observe', config => {greeting => 'Salut'});
         $handler->($ctx);
         $assert->is(scalar(keys %{ $processes->{active} }), 1, "$language runs asynchronously in observe");
+        $handler->($ctx);
+        $assert->is($bot->{metrics}->get($refused, {plugin => $name, reason => 'package_busy'}) // 0,
+            1, "$language reports a busy package in observe");
         drain_script_1068($bot, $processes);
         $assert->is(scalar @{ $ctx->{replies} }, 0, "$language observe suppresses output");
         $manager->set_v3_channel_policy($name, '#v3', mode => 'on');
+        $manager->set_v3_channel_policy($name, '#other', mode => 'on');
+        my $other = T1068::Context->new(nick => 'Cino', channel => '#other',
+            args => ['Lune']);
         $handler->($ctx);
-        $handler->($ctx);
+        $handler->($other);
+        $manager->set_v3_channel_policy($name, '#other', mode => 'off');
         drain_script_1068($bot, $processes);
         $assert->is(join('|', @{ $ctx->{replies} }), 'Salut, Élodie!',
-            "$language round-trips channel config and Unicode, one command in flight");
+            "$language preserves the first invocation when the refused channel policy changes");
+        $assert->is($bot->{metrics}->get($refused, {plugin => $name, reason => 'package_busy'}) // 0,
+            2, "$language counts each busy admission once");
+        my $report = $manager->v3_failure_report($name);
+        $assert->is(join(',', $report->{total_successes}, $report->{total_failures},
+                scalar @{$ctx->{notices}}, scalar @{$other->{replies}}, scalar @{$other->{notices}}),
+            '2,0,0,0,0', "$language capacity refusals do not enter the ledger or send IRC output");
         $handler->($ctx);
         $manager->set_v3_channel_policy($name, '#V3', mode => 'off');
         $manager->set_v3_channel_policy($name, '#v3', mode => 'on');
@@ -162,8 +178,43 @@ PYTHON
             $assert->is($ctx->{replies}[0] // '', 'ready', "script can recover after $mode failure");
         }
     }
-    $assert->ok($manager->shutdown_v3_scripts, 'script runtime can shut down after child cleanup');
     $manager->unregister_plugin($name);
+
+    # Fill the bot-wide pool without pumping the loop. Each package owns a
+    # different registered command, so the fifth refusal is pool-wide.
+    my @slots;
+    for my $slot (1 .. 5) {
+        my $package = "slot-$slot";
+        my $command = "script_slot_$slot";
+        Mediabot::Plugin::ScaffoldV3::create(
+            directory => $root, name => $package, language => 'python', command => $command);
+        $manager->load_package_v3($package, grants => ['irc.reply']);
+        $manager->enable($package);
+        $manager->set_v3_channel_policy($package, '#v3', mode => 'on');
+        my $callback = $bot->{registry}->handler_for($command, 'public');
+        my $ctx = T1068::Context->new(channel => '#v3', nick => 'Tangy');
+        $callback->($ctx);
+        push @slots, [$package, $callback, $ctx];
+    }
+    my ($last_package, $last_callback, $last_ctx) = @{ $slots[-1] };
+    $assert->is($processes->pending_count, 4, 'four packages occupy the bot script pool');
+    $assert->is($bot->{metrics}->get($refused, {plugin => $last_package, reason => 'bot_busy'}) // 0,
+        1, 'a fifth package reports bot-wide saturation');
+    drain_script_1068($bot, $processes);
+    $assert->is(join(',', map { scalar @{$_->[2]{replies}} } @slots),
+        '1,1,1,1,0', 'a refused script is not queued and the accepted four complete');
+    $last_callback->($last_ctx);
+    drain_script_1068($bot, $processes);
+    $assert->is(scalar @{$last_ctx->{replies}}, 1, 'a fresh call can use the freed slot');
+    $assert->ok($manager->shutdown_v3_scripts, 'script runtime can shut down after child cleanup');
+    $last_callback->($last_ctx);
+    $assert->is($bot->{metrics}->get($refused, {plugin => $last_package, reason => 'closing'}) // 0,
+        1, 'shutdown refusal is counted separately from busy capacity');
+    my $report = $manager->v3_failure_report($last_package);
+    $assert->is(join(',', $processes->pending_count, $report->{total_successes}, $report->{total_failures},
+            scalar @{$last_ctx->{replies}}, scalar @{$last_ctx->{notices}}),
+        '0,1,0,1,0', 'pool and shutdown refusals emit no IRC output and record no command outcome');
+    $manager->unregister_plugin($_->[0]) for @slots;
 }
 
 return sub {

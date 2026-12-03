@@ -1,3 +1,8 @@
+## MB1478 — Report API v3 script admission refusals
+
+- Count Python and Tcl command refusals separately for package saturation, bot-wide saturation and runtime shutdown.
+- Preserve the existing process limits and keep refusals out of the command failure ledger.
+
 ## MB1477 — Teach a first API v3 plugin in three languages
 
 - Add the same channel-link command in Perl, Python and Tcl, with one offline scenario for all three variants.

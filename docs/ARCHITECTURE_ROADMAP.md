@@ -2073,4 +2073,18 @@ variants in the offline suite.
 The English and French tutorials and example catalogue cover the path from an
 offline edit to a supervised development-channel trial. The Wiki mirrors the
 tutorials and retains both versions of the API v2 scripting path.
-Target-host acceptance is pending.
+Teuk acceptance passed 225 targeted and 46,344 full-suite assertions. Repository
+commit `2d829d075f00a66282cd3a3e37b02896806f92cc` and Wiki commit
+`bcdfc5ad67ad69a9bfef57a0175588bbe7947743` were published and verified.
+
+## MB1478 — Observe external script admission
+
+The script process owner reports whether it admitted a Python or Tcl command,
+or refused it because the package, the bot-wide pool or shutdown blocked it.
+The manager counts refusals separately from handler completions and failures.
+The process limits and channel policies stay the same.
+
+The lifecycle test drives Python and Tcl through the command registry. It fills
+the four bot slots, verifies the fifth package's rejection and retries after a
+slot becomes available. The [operator guide](PLUGIN_OPERATIONS_V3.md#why-did-a-script-command-stay-silent)
+shows how to inspect these outcomes. Target-host acceptance is pending.

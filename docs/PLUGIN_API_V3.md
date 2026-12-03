@@ -145,10 +145,12 @@ that channel, disable, unload or shutdown cancels pending work.
 
 The process has a 3-second deadline and separate 16 KiB limits on stdin, stdout
 and stderr. A response can contain up to eight actions, each with at most 400
-UTF-8 bytes of message text. There is one invocation in flight per loaded
-package and up to four process slots per bot; commands sent while those slots
-are busy are dropped. The interpreter runs trusted local code under the bot's
-OS account. Capability checks govern the API actions returned to Mediabot.
+UTF-8 bytes of message text. The bot admits one invocation per loaded
+package and up to four across all packages. Busy requests are dropped before
+launch and counted separately from script failures. See the [operator
+diagnostic](PLUGIN_OPERATIONS_V3.md#why-did-a-script-command-stay-silent).
+The interpreter runs trusted local code under the bot's OS account.
+Capability checks govern the API actions returned to Mediabot.
 
 ## Typed channel configuration
 

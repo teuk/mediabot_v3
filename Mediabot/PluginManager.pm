@@ -2574,8 +2574,9 @@ sub _mount_v3_commands {
                         { plugin => $key, kind => 'command' })
                         if $policy->{mode} eq 'observe';
                     if ($entry->{metadata}{external_commands}) {
+                        my $admission;
                         my $called = eval {
-                            $object->dispatch($self->v3_runtime->script_processes,
+                            $admission = $object->dispatch($self->v3_runtime->script_processes,
                                 $plugin_context, $invocation, $method, sub {
                                     my ($error) = @_;
                                     return unless $self->_v3_entry_is_current($key, $entry)
@@ -2590,8 +2591,13 @@ sub _mount_v3_commands {
                                 });
                             1;
                         };
-                        $self->_v3_command_failed($key, $command, $channel,
-                            _plugin_error_text($@, 'API v3 script dispatch failed')) unless $called;
+                        if (!$called) {
+                            $self->_v3_command_failed($key, $command, $channel,
+                                _plugin_error_text($@, 'API v3 script dispatch failed'));
+                        } elsif ($admission ne 'accepted') {
+                            _pm_metric($self->{bot}, 'mediabot_plugin_v3_script_admission_refused_total',
+                                { plugin => $key, reason => $admission });
+                        }
                         return;
                     }
                     my ($called, $result);

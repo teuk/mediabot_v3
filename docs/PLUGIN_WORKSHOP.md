@@ -10,6 +10,11 @@ ton choix. [Français](WRITE_A_MEDIABOT_PLUGIN_FR.md) · [English](WRITE_A_MEDIA
 Le [catalogue API v3](../plugins/examples-v3/README.md) donne les exemples
 pour chaque besoin, du NOTICE jusqu’au stockage et aux tâches périodiques.
 
+Sur une instance IRC, une commande Python ou Tcl peut être refusée si son
+paquet exécute déjà une commande ou si les quatre places du bot sont occupées.
+Le [diagnostic opérateur](PLUGIN_OPERATIONS_V3.md#why-did-a-script-command-stay-silent)
+permet de distinguer ces refus des erreurs d’exécution.
+
 ## Écrire une commande API v3 en Python ou Tcl
 
 ```bash

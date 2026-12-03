@@ -19,11 +19,13 @@ sub pending_count {
 
 # The ScriptRunner produces the argv and bounded input for this subprocess.
 # Consume both pipes as they become readable, and keep ownership until reap.
+# Admission is separate from completion. Only accepted work uses $done.
 sub start {
     my ($self, $owner, $plan, $done) = @_;
     my $key = refaddr($owner);
-    return 0 if $self->{closing} || exists $self->{active}{$key}
-        || keys(%{ $self->{active} }) >= 4;
+    return 'closing' if $self->{closing};
+    return 'package_busy' if exists $self->{active}{$key};
+    return 'bot_busy' if $self->pending_count >= 4;
     die "script input exceeds the byte limit\n"
         if length($plan->{stdin}) > $plan->{max_stdin_bytes};
 
@@ -71,7 +73,7 @@ sub start {
         1;
     };
     $self->_abort($job, 'script could not start') unless $ok;
-    return 1;
+    return 'accepted';
 }
 
 sub _reader {

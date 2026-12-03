@@ -92,6 +92,31 @@ recent history. Disable/enable preserves evidence for the current loaded
 instance. Unload/reload destroys it. This is operational memory, not durable
 storage.
 
+## Why did a script command stay silent?
+
+For Python and Tcl API v3 commands, first check the package's channel policy
+and the caller's command access. Once a request reaches the script runner,
+the metric `mediabot_plugin_v3_script_admission_refused_total` records
+admission refusals by package and reason.
+
+| Reason | Meaning |
+| --- | --- |
+| `package_busy` | This package already owns an invocation. |
+| `bot_busy` | Four packages already occupy the bot's script slots. |
+| `closing` | The script runtime is shutting down. |
+
+Use the following query when Prometheus scraping is enabled.
+
+```promql
+sum by (plugin, reason) (
+  increase(mediabot_plugin_v3_script_admission_refused_total[15m])
+)
+```
+
+In `on` and `observe`, a refused request ends at admission and is counted
+only in this metric. A subsequent command can use a released slot.
+Interpreter failures continue to appear in `.plugins failures`.
+
 ## What is quarantined now?
 
 ```text

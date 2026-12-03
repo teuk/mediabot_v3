@@ -48,7 +48,7 @@ sub dispatch {
             && (realpath($plan->{full_path}) // '') eq $self->{resolved};
 
     $self->{processes} = $processes;
-    my $started = $processes->start($self, $plan, sub {
+    my $admission = $processes->start($self, $plan, sub {
         my ($error, $stdout) = @_;
         delete $self->{active_channel};
         if (!$error) {
@@ -66,8 +66,8 @@ sub dispatch {
         $complete->($error);
     });
     $self->{active_channel} = Mediabot::Plugin::ChannelPolicyV3::_channel_key(
-        $invocation->channel, 1) if $started;
-    return $started;
+        $invocation->channel, 1) if $admission eq 'accepted';
+    return $admission;
 }
 
 sub _deliver {
