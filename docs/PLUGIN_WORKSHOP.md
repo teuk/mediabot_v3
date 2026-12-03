@@ -145,6 +145,29 @@ perl tools/plugin_v3_workshop.pl --test channel-observer-v3 \
   --directory plugins/examples-v3 --grant events.subscribe --grant irc.reply
 ```
 
+### Accueillir un pseudo en NOTICE avec Python ou Tcl
+
+Prends l’un des [deux paquets de bienvenue](../plugins/examples-v3/join-notice/).
+Le manifeste déclare `irc.channel.join` version 1. Dans le script, lis
+`data.nick` pour savoir à qui répondre et `data.config.greeting` pour le
+texte configuré sur le canal. Si `data.is_self` vaut `1`, renvoie
+`"actions": []` pour ignorer l’arrivée de Mediabot lui-même. Une action
+`notice` contient uniquement son type et son texte. Mediabot détermine
+le destinataire à partir du JOIN.
+
+```bash
+for language in python tcl; do
+  perl tools/plugin_v3_workshop.pl --test "join-notice-$language-v3" \
+    --directory plugins/examples-v3/join-notice \
+    --fixture plugins/examples-v3/join-notice/workshop.test.json \
+    --grant events.subscribe --grant irc.notice || exit
+done
+```
+
+Dans le scénario, modifie le réglage `greeting` et le texte du NOTICE
+attendu dans l’étape du second canal. Relance le test pour contrôler
+ton message et vérifier que le premier canal conserve son accueil.
+
 ## Tester une tâche planifiée API v3
 
 Une étape `job` déclenche une échéance de la tâche périodique déclarée

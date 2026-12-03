@@ -1,0 +1,34 @@
+{
+  "api": 3,
+  "name": "join-notice-python-v3",
+  "version": "0.1.0",
+  "description": "Send a channel-specific welcome notice when someone joins.",
+  "runtime": {
+    "kind": "python",
+    "entrypoint": "lib/welcome.py"
+  },
+  "activation": {
+    "default": "off"
+  },
+  "capabilities": [
+    "events.subscribe",
+    "irc.notice"
+  ],
+  "commands": {},
+  "events": [
+    {
+      "name": "irc.channel.join",
+      "version": 1,
+      "handler": "welcome"
+    }
+  ],
+  "jobs": {},
+  "config_schema": {
+    "greeting": {
+      "type": "string",
+      "default": "Bienvenue",
+      "min_length": 1,
+      "max_length": 120
+    }
+  }
+}

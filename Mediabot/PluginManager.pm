@@ -6,6 +6,7 @@ use Mediabot::Plugin::RuntimeStateFile ();
 use File::Spec;
 use JSON::PP ();
 use Mediabot::IRC::CaseMapping qw(fold_irc);
+use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 
 our $V3_RUNTIME_STATE_SCHEMA       = 1;
 our $V3_RUNTIME_STATE_MAX_BYTES    = 1_048_576;
@@ -2513,7 +2514,7 @@ sub _mount_v3_commands {
                 handler     => sub {
                     my ($ctx) = @_;
                     return unless $self->_v3_entry_is_current($key, $entry);
-                    return if $entry->{metadata}{external_commands} && eval { $ctx->is_private };
+                    return if $entry->{metadata}{external_script} && eval { $ctx->is_private };
                     my $fallback = $migration && $fallback_handler
                         ? sub { $fallback_handler->($ctx) } : undef;
                     return $fallback ? $fallback->() : undef
@@ -2573,32 +2574,8 @@ sub _mount_v3_commands {
                     _pm_metric($self->{bot}, 'mediabot_plugin_v3_observe_total',
                         { plugin => $key, kind => 'command' })
                         if $policy->{mode} eq 'observe';
-                    if ($entry->{metadata}{external_commands}) {
-                        my $admission;
-                        my $called = eval {
-                            $admission = $object->dispatch($self->v3_runtime->script_processes,
-                                $plugin_context, $invocation, $method, sub {
-                                    my ($error) = @_;
-                                    return unless $self->_v3_entry_is_current($key, $entry)
-                                        && $self->is_enabled($key);
-                                    if ($error) {
-                                        $self->_v3_command_failed($key, $command, $channel, $error);
-                                    } else {
-                                        $self->_record_v3_success($key,
-                                            kind => 'command', resource => $command,
-                                            channel => $channel);
-                                    }
-                                });
-                            1;
-                        };
-                        if (!$called) {
-                            $self->_v3_command_failed($key, $command, $channel,
-                                _plugin_error_text($@, 'API v3 script dispatch failed'));
-                        } elsif ($admission ne 'accepted') {
-                            _pm_metric($self->{bot}, 'mediabot_plugin_v3_script_admission_refused_total',
-                                { plugin => $key, reason => $admission });
-                        }
-                        return;
+                    if ($entry->{metadata}{external_script}) {
+                        return $self->_dispatch_v3_script($key, $entry, $invocation, $method);
                     }
                     my ($called, $result);
                     $called = eval {
@@ -2608,7 +2585,7 @@ sub _mount_v3_commands {
                     unless ($called) {
                         my $error = _plugin_error_text(
                             $@, 'API v3 command failed');
-                        $self->_v3_command_failed($key, $command, $channel, $error);
+                        $self->_v3_handler_failed($key, 'command', $command, $channel, $error);
                         return $fallback ? $fallback->() : undef
                             if $policy->{mode} eq 'observe';
                         return;
@@ -2640,14 +2617,68 @@ sub _mount_v3_commands {
     return 1;
 }
 
-sub _v3_command_failed {
-    my ($self, $key, $command, $channel, $error) = @_;
-    $self->_record_v3_failure($key, kind => 'command', resource => $command,
+sub _v3_handler_failed {
+    my ($self, $key, $kind, $resource, $channel, $error) = @_;
+    $self->_record_v3_failure($key, kind => $kind, resource => $resource,
         channel => $channel, error => $error);
     _pm_metric($self->{bot}, 'mediabot_plugin_v3_failure_total',
-        { plugin => $key, kind => 'command' });
+        { plugin => $key, kind => $kind });
     eval { $self->{bot}{logger}->log(1,
-        "plugin '$key' API v3 command '$command' failed: $error") };
+        "plugin '$key' API v3 $kind '$resource' failed: $error") };
+}
+
+sub _dispatch_v3_script {
+    my ($self, $key, $entry, $invocation, $handler, $event) = @_;
+    my $kind = $event ? 'event' : 'command';
+    my $resource = $event ? $event->name : $invocation->command;
+    my $channel = $invocation->channel;
+    my $complete = sub {
+        my ($error) = @_;
+        return unless $self->_v3_entry_is_current($key, $entry) && $entry->{enabled};
+        if ($error) {
+            $self->_v3_handler_failed($key, $kind, $resource, $channel, $error);
+        } else {
+            $self->_record_v3_success($key, kind => $kind, resource => $resource,
+                channel => $channel);
+        }
+    };
+    my $admission;
+    my $called = eval {
+        $admission = $entry->{object}->dispatch($self->v3_runtime->script_processes,
+            $entry->{metadata}{plugin_context}, $invocation, $handler, $event, $complete);
+        1;
+    };
+    if (!$called) {
+        $complete->(_plugin_error_text($@, 'API v3 script dispatch failed'));
+    } elsif ($admission ne 'accepted') {
+        _pm_metric($self->{bot}, 'mediabot_plugin_v3_script_admission_refused_total',
+            { plugin => $key, reason => $admission });
+    }
+    return;
+}
+
+sub _dispatch_v3_script_join {
+    my ($self, $key, $entry, $event, $handler, $delivery) = @_;
+    my $bot = $self->{bot};
+    return unless delivery_context_current($bot, $delivery);
+    require Mediabot::Plugin::InvocationV3;
+    my $channel = $event->policy_channel;
+    my $nick = $event->get('nick');
+    my $invocation = Mediabot::Plugin::InvocationV3->new(
+        nick => $nick, channel => $channel, command => $event->name, source => 'event',
+        authority => $entry->{metadata}{plugin_context},
+        activation => $event->activation_mode, config => $event->config,
+        output_guard => sub {
+            return 0 unless $self->_v3_entry_is_current($key, $entry) && $entry->{enabled}
+                && delivery_context_current($bot, $delivery);
+            return 0 if $self->_v3_resource_quarantined($key, kind => 'event',
+                resource => $event->name, channel => $channel);
+            return $self->_v3_policy_for_entry($entry, $channel)->{mode} eq 'on';
+        },
+        reply_sink => sub { $self->_v3_channel_message($channel, $_[0]) },
+        notice_sink => sub { $bot->botNotice($nick, $_[0]) },
+    );
+    return $self->_dispatch_v3_script($key, $entry, $invocation, $handler, $event);
 }
 
 # MB743: API v3 events are translated from the existing EventBus into a
@@ -2686,6 +2717,7 @@ sub _mount_v3_events {
     require Mediabot::Plugin::EventQueueV3;
 
     my $object = $entry->{object};
+    my $external = $entry->{metadata}{external_script};
     my $queue = Mediabot::Plugin::EventQueueV3->new(
         max_pending => 32,
         batch_size  => 8,
@@ -2715,6 +2747,8 @@ sub _mount_v3_events {
                 if $policy->{mode} eq 'observe';
             return if $policy->{mode} eq 'on' && $item->{word_invocation}
                 && !$item->{word_invocation}->output_allowed;
+            return $self->_dispatch_v3_script_join($key, $entry, $scoped, $method, $item->{delivery})
+                if $external;
             my $result = $item->{word_invocation}
                 ? $object->$method($context, $scoped, $item->{word_invocation})
                 : $object->$method($context, $scoped);
@@ -2735,13 +2769,7 @@ sub _mount_v3_events {
             my ($item, $error) = @_;
             my $name = eval { $item->{envelope}->name } // 'unknown';
             my $clean = _plugin_error_text($error, 'API v3 event failed');
-            $self->_record_v3_failure($key,
-                kind => 'event', resource => $name,
-                channel => $item->{channel}, error => $clean);
-            _pm_metric($bot, 'mediabot_plugin_v3_failure_total',
-                { plugin => $key, kind => 'event' });
-            eval { $bot->{logger}->log(1,
-                "plugin '$key' API v3 event '$name' failed: $clean") };
+            $self->_v3_handler_failed($key, 'event', $name, $item->{channel}, $clean);
         },
     );
 
@@ -2760,6 +2788,16 @@ sub _mount_v3_events {
                 my $envelope = Mediabot::Plugin::EventCatalogV3->envelope(
                     $name, $version, $raw);
                 my $event_channel = $envelope->get('channel');
+                if ($external) {
+                    # A JOIN always belongs to a single intact channel and nick.
+                    # Never fan a malformed JOIN out to all configured channels.
+                    my $nick = $envelope->get('nick');
+                    return 0 unless ref($raw) eq 'HASH'
+                        && defined($event_channel) && $event_channel =~ /\A#[^\s,:\x00-\x1f\x7f]{1,79}\z/
+                        && $event_channel eq $raw->{channel}
+                        && defined($nick) && $nick eq $raw->{nick}
+                        && $nick !~ /\A[#&+!]/ && $nick =~ /\A[^\s\x00-\x1f\x7f,:!*?@]+\z/;
+                }
                 my @policies;
                 if (defined($event_channel) && !ref($event_channel)
                     && length($event_channel)) {
@@ -2805,6 +2843,7 @@ sub _mount_v3_events {
                         method   => $method,
                         envelope => $envelope,
                         channel  => $policy->{channel},
+                        ($external ? (delivery => capture_delivery_context($bot, $event_channel)) : ()),
                     });
                     if ($queued) {
                         $accepted++;

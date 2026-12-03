@@ -4835,15 +4835,10 @@ sub on_message_JOIN {
     }
     my ($target_name) = @{$hints}{qw<target_name>};
     my ($sNick,$sIdent,$sHost) = $mediabot->getMessageNickIdentHost($message);
-
-    # mb529-B1: expose channel lifecycle to the EventBus (plugin bridge).
-    # Eval-guarded: an observer failure must never break core JOIN handling.
-    eval { $mediabot->observe_channel_event('join',
-        channel => $target_name, nick => $sNick, ident => $sIdent,
-        host    => $sHost, is_self => ($sNick eq $self->nick ? 1 : 0)); };
-
+    my $is_self = 0;
     if ( $sNick eq $self->nick ) {
         eval { $mediabot->{fullop}->reset_channel($target_name) if $mediabot->{fullop}; };
+        $is_self = 1;
         # A new membership starts with no old NAMES data. Until this JOIN's
         # nicklist arrives, stale entries must not authorize shorthand votes.
         my $channel_key = lc $target_name;
@@ -4851,9 +4846,17 @@ sub on_message_JOIN {
             next unless ref($lists) eq 'HASH';
             delete $lists->{$_} for grep { lc($_) eq $channel_key } keys %$lists;
         }
-        # mb701-B: only the real self-JOIN event grants joined state and a new
-        # channel generation. Configured/auto-join intent is never sufficient.
+        # Deferred JOIN observers bind to the membership established here.
         eval { $mediabot->{wit_runtime_state}->mark_joined($target_name) if $mediabot->{wit_runtime_state}; };
+    }
+
+    # mb529-B1: expose channel lifecycle to the EventBus (plugin bridge).
+    # Eval-guarded: an observer failure must never break core JOIN handling.
+    eval { $mediabot->observe_channel_event('join',
+        channel => $target_name, nick => $sNick, ident => $sIdent,
+        host    => $sHost, is_self => $is_self); };
+
+    if ($is_self) {
         if (defined($mediabot->{conf}->get('main.MAIN_PROG_LIVE')) && ($mediabot->{conf}->get('main.MAIN_PROG_LIVE') == 1)) {
             $mediabot->{logger}->log(0,"[LIVE] * Now talking in $target_name");
         }

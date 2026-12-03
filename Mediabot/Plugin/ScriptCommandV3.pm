@@ -32,24 +32,36 @@ sub policy_changed {
 }
 
 sub dispatch {
-    my ($self, $processes, $context, $invocation, $handler, $complete) = @_;
+    my ($self, $processes, $context, $invocation, $handler, $event, $complete) = @_;
     my $runner = $self->{runner};
     my $entrypoint = $self->{entrypoint};
+    my $data = {
+        channel => $invocation->channel, nick => $invocation->nick,
+        config => $invocation->config, handler => $handler,
+        activation => $invocation->activation_mode,
+    };
+    if ($event) {
+        # Send only the fields in the external JOIN contract.
+        $data->{version} = 0 + $event->version;
+        $data->{is_self} = $event->get('is_self') ? 1 : 0;
+    } else {
+        $data->{command} = $invocation->command;
+        $data->{args} = $invocation->args;
+    }
     my $plan = $runner->build_execution_plan($entrypoint, {
-        protocol => 'mediabot-script-v1', event => 'public_command', data => {
-            channel => $invocation->channel, nick => $invocation->nick,
-            command => $invocation->command, args => $invocation->args,
-            config => $invocation->config, handler => $handler,
-            activation => $invocation->activation_mode,
-        },
+        protocol => 'mediabot-script-v1',
+        event => $event ? $event->name : 'public_command',
+        data => $data,
     });
     die "script entrypoint changed or is unavailable\n"
         unless $plan->{ok} && -f $plan->{full_path} && !-l $plan->{full_path}
             && (realpath($plan->{full_path}) // '') eq $self->{resolved};
 
     $self->{processes} = $processes;
+    my $finished;
     my $admission = $processes->start($self, $plan, sub {
         my ($error, $stdout) = @_;
+        $finished = 1;
         delete $self->{active_channel};
         if (!$error) {
             my $result = $runner->decode_script_response($stdout);
@@ -66,7 +78,7 @@ sub dispatch {
         $complete->($error);
     });
     $self->{active_channel} = Mediabot::Plugin::ChannelPolicyV3::_channel_key(
-        $invocation->channel, 1) if $admission eq 'accepted';
+        $invocation->channel, 1) if $admission eq 'accepted' && !$finished;
     return $admission;
 }
 

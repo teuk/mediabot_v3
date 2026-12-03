@@ -56,7 +56,7 @@ sub test_package {
             loop => IO::Async::Loop->really_new, logger => $bot->{logger});
     }
     my $entry = $manager->load_package_v3($name, grants => $grants);
-    my $processes = $entry->{metadata}{external_commands}
+    my $processes = $entry->{metadata}{external_script}
         ? $manager->v3_runtime->script_processes : undef;
     my ($count, $events, $jobs, $restarts, $lifecycle) = (0, 0, 0, 0, 0);
     my $ok = eval {
@@ -78,7 +78,7 @@ sub test_package {
             delete $bot->{logger}{error};
             if ($kinds[0] eq 'restart') {
                 $entry = _test_restart_step($manager, $name, $count, $step);
-                $processes = $entry->{metadata}{external_commands}
+                $processes = $entry->{metadata}{external_script}
                     ? $manager->v3_runtime->script_processes : undef;
                 $restarts++;
             } elsif ($kinds[0] eq 'lifecycle') {
@@ -88,7 +88,7 @@ sub test_package {
                 _test_job_step($bot, $manager, $entry, $count, $step);
                 $jobs++;
             } elsif ($kinds[0] eq 'event') {
-                _test_event_step($bot, $manager, $loop, $entry, $count, $step);
+                _test_event_step($bot, $manager, $loop, $processes, $entry, $count, $step);
                 $events++;
             } else {
                 _test_command_step($bot, $manager, $loop, $processes, $name, $count, $step);
@@ -267,7 +267,7 @@ sub _test_command_step {
 }
 
 sub _test_event_step {
-    my ($bot, $manager, $loop, $entry, $number, $step) = @_;
+    my ($bot, $manager, $loop, $processes, $entry, $number, $step) = @_;
     my %fields = map { $_ => 1 } qw(event version mode config data replies failure);
     die "Step $number: unknown event step field\n" if grep { !$fields{$_} } keys %$step;
     my $name = $entry->{name};
@@ -310,6 +310,11 @@ sub _test_event_step {
 
     my $mode = _step_mode($step, $number);
     _configure_policy($manager, $name, $channel, $mode, $step);
+    if ($processes && $channel =~ /^#/) {
+        # A real JOIN comes from an active transport on a joined channel.
+        $bot->{wit_runtime_state}->mark_connected;
+        $bot->{wit_runtime_state}->mark_joined($channel);
+    }
     my $before = $manager->v3_failure_report($name);
     my $gate = $manager->is_enabled($name) ? $mode : 'disabled';
     my $expected = $gate eq 'off' || $gate eq 'disabled' ? 0 : 1;
@@ -332,6 +337,7 @@ sub _test_event_step {
     die "Step $number: event '$event' entered the queue in '$gate'\n"
         if !$expected && $queue->pending_count;
     _wait_pending($loop, $queue, $number, 'event queue');
+    _wait_pending($loop, $processes, $number, 'interpreter') if $processes;
     my $ran = _completed_count($bot, $manager, $name, $number, $before,
         kind => 'event', resource => $event, failure => $failure);
     $expected-- if $failure;

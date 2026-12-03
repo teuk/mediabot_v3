@@ -1,0 +1,39 @@
+{
+  "steps": [
+    {
+      "event": "irc.channel.join", "version": 1,
+      "data": {"nick": "Élodie"},
+      "replies": [["NOTICE", "Élodie", "Bienvenue, Élodie !"]]
+    },
+    {
+      "event": "irc.channel.join",
+      "data": {"channel": "#atelier", "nick": "Lune"},
+      "config": {"greeting": "Salut"},
+      "replies": [["NOTICE", "Lune", "Salut, Lune !"]]
+    },
+    {
+      "event": "irc.channel.join",
+      "data": {"nick": "Pablo"},
+      "replies": [["NOTICE", "Pablo", "Bienvenue, Pablo !"]]
+    },
+    {
+      "event": "irc.channel.join", "mode": "observe",
+      "data": {"nick": "Nadia"}, "replies": []
+    },
+    {
+      "event": "irc.channel.join", "mode": "off",
+      "data": {"channel": "#ailleurs"}, "replies": []
+    },
+    {
+      "event": "irc.channel.join",
+      "data": {"nick": "mediabot", "is_self": true}, "replies": []
+    },
+    {"lifecycle": "disable", "replies": []},
+    {"event": "irc.channel.join", "replies": []},
+    {"lifecycle": "enable", "replies": []},
+    {
+      "event": "irc.channel.join",
+      "replies": [["NOTICE", "Pablo", "Bienvenue, Pablo !"]]
+    }
+  ]
+}

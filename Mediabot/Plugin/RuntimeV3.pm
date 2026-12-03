@@ -216,7 +216,7 @@ sub load_package {
             $event->{name}, $event->{version});
         my $method = $event->{handler};
         die "Plugin API v3 runtime: event '$event->{name}' has no handler '$method'\n"
-            unless $object->can($method);
+            unless $external || $object->can($method);
     }
     for my $job (sort keys %{ $manifest->{jobs} || {} }) {
         my $method = $manifest->{jobs}{$job}{handler};
@@ -235,7 +235,7 @@ sub load_package {
         metadata    => {
             api                    => 3,
             kind                   => 'package-v3',
-            external_commands      => $external ? 1 : 0,
+            external_script        => $external ? 1 : 0,
             package_dir            => $dir,
             requested_capabilities => [ sort keys %requested ],
             granted_capabilities   => [ sort keys %seen_grant ],

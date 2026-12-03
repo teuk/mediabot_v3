@@ -540,6 +540,17 @@ ok($tested && $test_report =~ /passed 7 offline API v3 command\/restart\/lifecyc
     'a disabled external command stays blocked after restart and runs once re-enabled')
     or diag($test_report);
 
+my $join_examples = 'plugins/examples-v3/join-notice';
+for my $language (qw(python tcl)) {
+    ($tested, $test_report) = workshop_cli_1322(
+        '--test', "join-notice-$language-v3", '--directory', $join_examples,
+        '--fixture', "$join_examples/workshop.test.json",
+        '--grant', 'events.subscribe', '--grant', 'irc.notice');
+    ok($tested && $test_report =~ m{passed 10 offline API v3 command/event/lifecycle step},
+        "the published $language JOIN example passes the shared fixture")
+        or diag($test_report);
+}
+
 my $links_examples = 'plugins/examples-v3/lienscanal';
 for my $language (qw(perl python tcl)) {
     ($tested, $test_report) = workshop_cli_1322(

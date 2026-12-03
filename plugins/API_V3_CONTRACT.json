@@ -16,6 +16,11 @@
     "source": "public",
     "capabilities": ["irc.reply", "irc.notice"]
   },
+  "external_events": {
+    "protocol": "mediabot-script-v1",
+    "supported": {"irc.channel.join": [1]},
+    "capability": "events.subscribe"
+  },
   "capability_model": "requested intersection granted",
   "channel_policy": {
     "modes": [

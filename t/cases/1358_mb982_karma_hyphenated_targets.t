@@ -381,7 +381,21 @@ for my $entry ('Mediabot::Karma') {
     $say->('New','#test','Bob++');
     $say->('New','#test','!karma - Carol');
     $say->('New','#test','!karma + Notepad'); # keep historical explicit aliases
-    MB1126::Ingress::on_message_JOIN($irc,'Mediabot',{target_name=>'#TEST'});
+    my $membership = Mediabot::AI::ConversationRuntimeState->new;
+    $membership->mark_connected;
+    $bot->{wit_runtime_state} = $membership;
+    my @observed_join;
+    {
+        local *MB1126::Bot::observe_channel_event = sub {
+            my ($self, $event, %data) = @_;
+            my $channel = $data{channel};
+            @observed_join = ($event, $data{is_self}, $membership->capture_generation($channel),
+                exists($self->{hChannelsNicksTmp}{lc $channel}) ? 1 : 0);
+        };
+        MB1126::Ingress::on_message_JOIN($irc,'Mediabot',{target_name=>'#TEST'});
+    }
+    is_deeply(\@observed_join, ['join', 1, 1, 0],
+        'self JOIN publishes the new membership after clearing stale NAMES');
     $say->('AfterJoin','#test','Carol++');
     my $before_names=$peer->selectrow_array("SELECT COUNT(*) FROM KARMA_LOG WHERE from_nick='AfterJoin'");
     my $stale=exists $bot->{hChannelsNicksTmp}{'#test'};

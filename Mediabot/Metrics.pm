@@ -108,7 +108,7 @@ sub new {
     $self->_declare('mediabot_plugin_script_failure_total','counter','Plugin v2 sidecar script failures by kind');
     # MB743: API v3 event backpressure, owned jobs and contained failures.
     $self->_declare('mediabot_plugin_v3_event_dropped_total','counter','Plugin API v3 events dropped by bounded backpressure');
-    $self->_declare('mediabot_plugin_v3_script_admission_refused_total','counter','Plugin API v3 script commands refused before subprocess admission');
+    $self->_declare('mediabot_plugin_v3_script_admission_refused_total','counter','Plugin API v3 script invocations refused before subprocess admission');
     $self->_declare('mediabot_plugin_v3_job_total','counter','Plugin API v3 shared job executions');
     $self->_declare('mediabot_plugin_v3_failure_total','counter','Plugin API v3 contained failures by runtime kind');
     $self->_declare('mediabot_plugin_v3_quarantine_total','counter','Plugin API v3 manual quarantine actions and blocked executions');

@@ -217,6 +217,138 @@ PYTHON
     $manager->unregister_plugin($_->[0]) for @slots;
 }
 
+sub script_join_1068 {
+    my ($assert) = @_;
+    require Mediabot::Plugin::ManifestV3;
+    require Mediabot::Plugin::WorkshopV3;
+    my $root = tempdir(CLEANUP => 1);
+    my $name = 'join-lifecycle';
+    my $event = 'irc.channel.join';
+    my ($bot, $manager, $loop) = Mediabot::Plugin::WorkshopV3::offline_runtime($root);
+    bless $bot, 'Mediabot::Plugin::WorkshopV3::Bot';
+    $bot->{workshop_replies} = [];
+    $bot->{logger} = T1068::Log->new;
+    $bot->{metrics} = Mediabot::Metrics->new(enabled => 1);
+    my $state = $bot->{wit_runtime_state};
+    $state->mark_connected;
+    $state->mark_joined($_) for ('#one', '#two', '#off');
+
+    Mediabot::Plugin::ScaffoldV3::create(
+        directory => $root, name => $name, language => 'python', command => 'join_test');
+    my $path = "$root/$name/plugin.json";
+    open my $manifest_file, '<:raw', $path or die $!;
+    my $manifest = JSON::PP::decode_json(do { local $/; <$manifest_file> });
+    close $manifest_file or die $!;
+    $manifest->{events} = [{ name => $event, version => 1, handler => 'on_join' }];
+    my $valid = eval { Mediabot::Plugin::ManifestV3->validate($manifest); 1 };
+    $assert->like($valid ? '' : $@, qr/declared events require capability 'events.subscribe'/,
+        'external JOIN declarations require the subscription capability');
+    push @{ $manifest->{capabilities} }, 'events.subscribe', 'irc.notice';
+    for my $unsupported (['irc.channel.part', 1], [$event, 2]) {
+        local $manifest->{events} = [{
+            name => $unsupported->[0], version => $unsupported->[1], handler => 'on_join',
+        }];
+        $valid = eval { Mediabot::Plugin::ManifestV3->validate($manifest); 1 };
+        $assert->like($valid ? '' : $@, qr/support only irc\.channel\.join version 1/,
+            "external event $unsupported->[0] version $unsupported->[1] is rejected");
+    }
+    write_script_1068($path, JSON::PP->new->encode($manifest));
+    write_script_1068("$root/$name/lib/greeting.py", <<'PYTHON');
+import json
+import sys
+import time
+
+request = json.load(sys.stdin.buffer)
+assert request["protocol"] == "mediabot-script-v1"
+data = request["data"]
+assert request["event"] == "irc.channel.join"
+assert set(data) == {"version", "channel", "nick", "is_self", "handler", "activation", "config"}
+assert data["version"] == 1 and data["handler"] == "on_join"
+assert data["is_self"] == 0
+assert data["activation"] in {"on", "observe"}
+if data["nick"] == "Slow":
+    time.sleep(30)
+actions = [{"type": "reply", "text": data["channel"]},
+           {"type": "notice", "text": data["config"]["greeting"]}]
+if data["nick"] == "Bad":
+    actions.append({"type": "notice", "target": "#else", "text": "refuse all actions"})
+print(json.dumps({"protocol": "mediabot-script-v1", "actions": actions}))
+PYTHON
+    my $entry = $manager->load_package_v3($name, grants => ['irc.reply', 'irc.notice']);
+    $assert->is(scalar @{ $entry->{event_listeners} }, 0, 'ungranted JOIN listener stays unmounted');
+    $manager->unregister_plugin($name);
+    $entry = $manager->load_package_v3($name,
+        grants => ['events.subscribe', 'irc.reply', 'irc.notice']);
+    my $queue = $entry->{event_queue};
+    my $processes = $manager->v3_runtime->script_processes;
+    my $join = sub {
+        my ($channel, $nick) = @_;
+        $bot->observe_channel_event('join', channel => $channel, nick => $nick,
+            ident => 'local-ident', host => 'offline.invalid', is_self => 0);
+    };
+    my $drain_queue = sub {
+        Mediabot::Plugin::WorkshopV3::_wait_pending($loop, $queue, 1, 'event queue');
+    };
+    $manager->set_v3_channel_policy($name, '#one', mode => 'on', config => { greeting => 'Un' });
+    $manager->set_v3_channel_policy($name, '#two', mode => 'on', config => { greeting => 'Deux' });
+    $manager->enable($name);
+
+    $join->('#off', 'Unconfigured');
+    $join->(undef, 'Missing');
+    $join->('#one', 'Other,Target');
+    $assert->is($queue->pending_count, 0, 'disabled channels and malformed JOINs do not enter the queue');
+
+    $join->('#one', 'Stale');
+    $state->mark_left('#one');
+    $state->mark_joined('#one');
+    $drain_queue->();
+    $assert->is($processes->pending_count, 0, 'a previous membership cannot launch a queued JOIN');
+
+    $join->('#one', 'First');
+    $join->('#two', 'Second');
+    $assert->is($queue->pending_count, 2, 'JOINs enqueue before launching an interpreter');
+    $drain_queue->();
+    my $refused = 'mediabot_plugin_v3_script_admission_refused_total';
+    my $labels = { plugin => $name, reason => 'package_busy' };
+    $assert->is($bot->{metrics}->get($refused, $labels), 1, 'a second JOIN shares the package slot');
+    drain_script_1068($bot, $processes);
+    $assert->is(JSON::PP::encode_json($bot->{workshop_replies}),
+        '[["PRIVMSG","#one","#one"],["NOTICE","First","Un"]]',
+        'Mediabot fixes both output targets and supplies the channel settings');
+
+    $join->('#two', 'Bad');
+    $drain_queue->();
+    drain_script_1068($bot, $processes);
+    $assert->is(scalar @{ $bot->{workshop_replies} }, 2, 'a script-supplied target prevents partial IRC output');
+    $assert->like($bot->{logger}{lines}[-1],
+        qr/API v3 event 'irc\.channel\.join' failed: .*actions were refused/,
+        'invalid script output is reported as an event failure');
+
+    $join->('#one', 'Slow');
+    $drain_queue->();
+    $assert->is($processes->pending_count, 1, 'a JOIN can have an interpreter in flight');
+    my $handler = $bot->command_registry->handler_for('join_test', 'public');
+    $handler->(T1068::Context->new(nick => 'Tester', channel => '#two'));
+    $assert->is($bot->{metrics}->get($refused, $labels), 2, 'commands and JOINs share the same package slot');
+    $join->('#two', 'Queued');
+    $manager->disable($name);
+    $manager->enable($name);
+    $assert->is($queue->pending_count, 0, 'disable clears pending JOINs before re-enable');
+    drain_script_1068($bot, $processes);
+    $assert->is(scalar @{ $bot->{workshop_replies} }, 2, 'disable cancels the active interpreter output');
+
+    $join->('#two', 'Recovered');
+    $drain_queue->();
+    drain_script_1068($bot, $processes);
+    $assert->is(JSON::PP::encode_json([@{ $bot->{workshop_replies} }[2, 3]]),
+        '[["PRIVMSG","#two","#two"],["NOTICE","Recovered","Deux"]]',
+        'another channel can run a fresh JOIN after cancellation');
+    my $report = $manager->v3_failure_report($name);
+    $assert->is("$report->{total_successes},$report->{total_failures}", '2,1',
+        'only completed JOIN handlers enter the failure ledger');
+    $manager->unregister_plugin($name);
+}
+
 return sub {
     my ($assert) = @_;
 
@@ -327,4 +459,5 @@ return sub {
         }
     }
     script_commands_1068($assert);
+    script_join_1068($assert);
 };

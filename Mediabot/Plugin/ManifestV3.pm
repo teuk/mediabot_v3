@@ -113,8 +113,8 @@ sub validate {
             unless _valid_capability($capability);
         die "Plugin API v3: capability '$capability' is duplicated\n"
             if $seen_capability{$capability}++;
-        die "Plugin API v3: external scripts support only irc.reply and irc.notice\n"
-            if $external && $capability ne 'irc.reply' && $capability ne 'irc.notice';
+        die "Plugin API v3: external scripts support only irc.reply, irc.notice and events.subscribe\n"
+            if $external && $capability !~ /\A(?:irc\.reply|irc\.notice|events\.subscribe)\z/;
     }
 
     my $commands = $manifest->{commands};
@@ -174,7 +174,6 @@ sub validate {
     my $events = $manifest->{events};
     die "Plugin API v3: events must be an array\n"
         unless ref($events) eq 'ARRAY';
-    die "Plugin API v3: external scripts support commands only\n" if $external && @$events;
     die "Plugin API v3: at most 32 events may be declared\n"
         if @$events > 32;
     my %seen_event;
@@ -188,6 +187,8 @@ sub validate {
         die "Plugin API v3: event version must be a positive integer\n"
             unless defined($event->{version}) && !ref($event->{version})
                 && $event->{version} =~ /\A[1-9][0-9]*\z/;
+        die "Plugin API v3: external scripts support only irc.channel.join version 1\n"
+            if $external && ($event->{name} ne 'irc.channel.join' || $event->{version} ne '1');
         die "Plugin API v3: event handler must be a method name\n"
             unless _plain_scalar($event->{handler})
                 && $event->{handler} =~ /\A[a-z_][a-z0-9_]{0,63}\z/;
@@ -201,7 +202,7 @@ sub validate {
     my $jobs = exists($manifest->{jobs}) ? $manifest->{jobs} : {};
     die "Plugin API v3: jobs must be an object\n"
         unless ref($jobs) eq 'HASH';
-    die "Plugin API v3: external scripts support commands only\n" if $external && keys %$jobs;
+    die "Plugin API v3: external scripts do not support jobs\n" if $external && keys %$jobs;
     die "Plugin API v3: at most 8 jobs may be declared\n"
         if keys(%$jobs) > 8;
     for my $job (sort keys %$jobs) {

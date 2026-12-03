@@ -1,3 +1,9 @@
+## MB1480 — Add API v3 JOIN handlers for Python and Tcl
+
+- Deliver `irc.channel.join` version 1 for joined public channels to external plugins that have been granted `events.subscribe`.
+- Share interpreter limits and admission metrics with commands, and bind JOIN replies and notices to the originating channel and nick.
+- Add Python and Tcl welcome examples, a shared offline scenario and operator documentation.
+
 ## MB1479 — Install Tcllib for offline CI validation
 
 - Install and verify the Tcl dependencies of the published API v3 tutorial before the complete offline suite.

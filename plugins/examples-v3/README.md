@@ -11,6 +11,7 @@ exercice dans le langage de ton choix.
 | Répondre à l’appelant en NOTICE | [duty-notice-v3](duty-notice-v3) | Tcl |
 | Conserver un état par canal et vérifier le redémarrage | [counter-v3](counter-v3) | Perl |
 | Observer un JOIN ou simuler une tâche périodique | [channel-observer-v3](channel-observer-v3) | Perl |
+| Envoyer un NOTICE personnalisé quand un pseudo rejoint un canal | [join-notice](join-notice/) | Python ou Tcl |
 
 Les trois exemples ci-dessous exposent des commandes publiques de niveau `0`
 et démarrent désactivés. Chacun a son propre scénario `workshop.test.json`.
@@ -97,7 +98,8 @@ tableau. Sépare les capacités par des virgules dans la commande
 `loadv3`, par exemple `.plugins loadv3 counter-v3 irc.reply,storage.kv`.
 Les canaux sans politique explicite restent à `off`.
 Le [guide de l’atelier](../../docs/PLUGIN_WORKSHOP.md) détaille les
-scénarios. Le [contrat API v3](../../docs/PLUGIN_API_V3.md) décrit
+scénarios et propose un [exercice sur les JOIN en Python ou Tcl](../../docs/PLUGIN_WORKSHOP.md#accueillir-un-pseudo-en-notice-avec-python-ou-tcl).
+Le [contrat API v3](../../docs/PLUGIN_API_V3.md) décrit
 les capacités et les différences entre les modules natifs et les scripts.
 
 [first-en]: ../../docs/WRITE_A_MEDIABOT_PLUGIN.md

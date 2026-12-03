@@ -2096,6 +2096,19 @@ MB1477 and again after MB1478. The same workshop test fails locally when
 `tclsh` is available but Tcllib is absent. The job installs Tcl and Tcllib
 and checks both JSON modules before the complete suite.
 
-The next plugin increment is a single versioned `irc.channel.join` event
-for API v3 Python and Tcl packages. Its fixture should exercise channel
-isolation, script admission under load, and cancellation on disable.
+GitHub Actions CI #892 and Debian 13 #791 both passed on
+`5a478c206c270fd60660e4f6e5527743169eaed6`.
+
+## MB1480 — Pilot external JOIN handlers
+
+Python and Tcl API v3 packages can subscribe to `irc.channel.join` version 1
+for joined public channels (`#channel`). The existing EventBus and deferred
+queue feed the same process pool that runs external commands. The plugin
+receives the joining nick and typed channel settings, and the core fixes the
+destinations of replies and notices. A membership change or reconnection
+invalidates delayed output.
+
+The shared [welcome example](../plugins/examples-v3/join-notice/) exercises
+channel settings, observe mode and lifecycle for both interpreters. The
+lifecycle regression covers shared admission, stale membership and
+cancellation on disable. Target-host acceptance is pending.
