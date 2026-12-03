@@ -1520,26 +1520,31 @@ sub check_birthdays_today {
     # Match both MM-DD and YYYY-MM-DD formats, pour chaque MM-DD observé.
     my $where = join(' OR ', ('birthday = ? OR birthday LIKE ?') x scalar(@match_mmdd));
     my @binds = map { ($_, "%-$_") } @match_mmdd;
-    my $sth = $dbh->prepare(qq{
-        SELECT nickname, birthday
-        FROM USER
-        WHERE birthday IS NOT NULL
-          AND ($where)
-    });
-    unless ($sth && $sth->execute(@binds)) {
-        $self->{logger}->log(1, "check_birthdays_today() SQL error: $DBI::errstr");
-        $sth->finish if $sth;
+    my %observed = map { $_ => 1 } @match_mmdd;
+    my ($sth, @bdays);
+    my $read_ok = eval {
+        $sth = $dbh->prepare(qq{
+            SELECT nickname, birthday
+            FROM USER
+            WHERE birthday IS NOT NULL
+              AND ($where)
+        }) or die "prepare failed\n";
+        $sth->execute(@binds) or die "execute failed\n";
+        while (my $row = $sth->fetchrow_hashref) {
+            my ($month, $day) = _birthday_mmdd_from_value($row->{birthday});
+            next unless defined($month) && $observed{"$month-$day"};
+            push @bdays, $row->{nickname};
+        }
+        # A failed fetch can look like EOF until the statement error is checked.
+        die "fetch failed\n" if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($read_ok) {
+        eval { $self->{logger}->log(1, "check_birthdays_today() database read failed.") }
+            if $self->{logger};
         return;
     }
-
-    my %observed = map { $_ => 1 } @match_mmdd;
-    my @bdays;
-    while (my $row = $sth->fetchrow_hashref) {
-        my ($month, $day) = _birthday_mmdd_from_value($row->{birthday});
-        next unless defined($month) && $observed{"$month-$day"};
-        push @bdays, $row->{nickname};
-    }
-    $sth->finish;
 
     return unless @bdays;
 

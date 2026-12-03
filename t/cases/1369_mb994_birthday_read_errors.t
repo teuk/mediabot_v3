@@ -169,6 +169,35 @@ for my $raise (0,1) {
         'daily announcements reject malformed date suffixes and impossible birth years');
     is_deeply(rows_1369($db), $before, 'birthday reads preserve stored values for later correction');
 }
+{
+    my @announcements;
+    local *Mediabot::Helpers::botPrivmsg = sub { push @announcements, [@_[1,2]]; 1 };
+    for my $raise (0, 1) {
+        my ($bot, $db) = setup_1369($raise);
+        $db->do('INSERT INTO USER VALUES(?,?,?)', undef, 6, 'Diana', '10-28');
+        $bot->{channels} = { '#test' => bless({auto_join=>1}, 'MB994::Channel') };
+        my $before = rows_1369($db);
+        for my $fault (qw(prepare execute fetch_first fetch_after_one)) {
+            @announcements = ();
+            $bot->{logger}{entries} = [];
+            $db->{private_finished} = 0;
+            $db->{private_fault} = $fault;
+            my $ok = eval { $bot->check_birthdays_today(); 1 };
+            my $error = $@;
+            $db->{private_fault} = '';
+            is_deeply([$ok, $error, \@announcements, $bot->{logger}{entries},
+                       $db->{private_finished}, rows_1369($db)],
+                [1, '', [], [[1, 'check_birthdays_today() database read failed.']],
+                 $fault eq 'prepare' ? 0 : 1, $before],
+                "RaiseError=$raise daily/$fault contains the error before publishing");
+        }
+        @announcements = ();
+        $bot->check_birthdays_today();
+        is_deeply([sort map { my ($who) = $_->[1] =~ /\AHappy Birthday, ([^!]+)!/; "$_->[0]:" . ($who // '') } @announcements],
+            ['#test:Alice', '#test:Diana'],
+            "RaiseError=$raise complete daily lookup can publish after a failed lookup");
+    }
+}
 is_deeply(\@warnings, [], 'birthday reads emit no warnings');
 my $digits_probe=do './t/lib/MB1287BirthdayDigits.pl' or die $@||$!;
 $digits_probe->();

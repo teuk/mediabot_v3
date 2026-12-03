@@ -1,3 +1,8 @@
+## MB1475 — Confirm the daily birthday lookup before publishing
+
+- Treat an interrupted birthday query as a failed read, even after it has returned some results.
+- Log failed reads in either DBI error mode and publish greetings only after a complete lookup.
+
 ## MB1474 — Resolve IRC-equivalent names in duel stats
 
 - Read the current channel's duel record through the advertised IRC casemapping when the stored spelling is unambiguous.
