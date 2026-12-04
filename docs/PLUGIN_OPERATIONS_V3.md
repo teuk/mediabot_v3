@@ -102,6 +102,10 @@ Commands and event handlers share interpreter slots. The metric
 `mediabot_plugin_v3_script_admission_refused_total` records admission
 refusals by package and reason.
 
+After changing a channel policy, trigger a fresh event to test it. Events
+queued under the previous policy are discarded before interpreter
+admission, even when the channel stays in `on`.
+
 | Reason | Meaning |
 | --- | --- |
 | `package_busy` | This package already owns an invocation. |

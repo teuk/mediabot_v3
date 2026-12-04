@@ -2180,4 +2180,17 @@ languages and grants for each option alongside the command template.
 
 The workshop test creates and executes the Python and Tcl variants with
 their own fixtures. It also checks the generated grants and the catalogue.
-Target-host acceptance is pending.
+Commit `82f401e330bf2dbd705446c5a29f17a4a7111e8e` is published on
+`master`. GitHub Actions CI #898 and Debian 13 #797 both passed.
+
+## MB1486 — Bind queued external events to the policy revision
+
+The manager captures the plugin's channel policy revision when an external
+event enters the queue. It checks that revision before interpreter
+admission and before each IRC action. The existing per-channel revision
+also serves native dictionary invocations. Changing one channel policy
+leaves events from other channels eligible.
+
+Tests cover an observe-to-on transition, settings edits, reset and
+recreation, a failed persistence attempt and an edit during a multi-action
+response. Target-host acceptance is pending.

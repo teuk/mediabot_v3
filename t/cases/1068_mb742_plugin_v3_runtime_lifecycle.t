@@ -438,6 +438,77 @@ PYTHON
     $assert->like($bot->{logger}{lines}[-1],
         qr/API v3 event 'irc\.channel\.kick' failed: .*actions were refused/,
         'forbidden moderation is recorded as a KICK handler failure');
+
+    $bot->{workshop_replies} = [];
+    $manager->set_v3_channel_policy($name, '#one', mode => 'observe');
+    $join->('#one', 'Observed');
+    $part->('#two', 'OtherChannel');
+    $manager->set_v3_channel_policy($name, '#ONE', mode => 'on');
+    $drain_queue->();
+    drain_script_1068($bot, $processes);
+    $assert->is(JSON::PP::encode_json($bot->{workshop_replies}),
+        '[["PRIVMSG","#two","#two"],["NOTICE","OtherChannel","Deux"]]',
+        'observe to on drops the old JOIN and preserves the other channel slot');
+    $assert->is($bot->{metrics}->get($refused, $labels), 2,
+        'an event invalidated by a policy change never reaches interpreter admission');
+
+    $bot->{workshop_replies} = [];
+    $join->('#one', 'BeforeReset');
+    $manager->reset_v3_channel_policy($name, '#ONE');
+    $manager->set_v3_channel_policy($name, '#one', mode => 'on', config => { greeting => 'Apres' });
+    $drain_queue->();
+    drain_script_1068($bot, $processes);
+    $assert->is(scalar @{ $bot->{workshop_replies} }, 0,
+        'reset then recreate does not revive pending events');
+
+    $join->('#one', 'BeforeConfig');
+    $manager->set_v3_channel_policy($name, '#one', mode => 'on', config => { greeting => 'Actuel' });
+    $drain_queue->();
+    drain_script_1068($bot, $processes);
+    $assert->is(scalar @{ $bot->{workshop_replies} }, 0,
+        'changing channel settings without changing mode discards old events');
+
+    $bot->{workshop_replies} = [];
+    $join->('#one', 'FailedWrite');
+    {
+        no warnings 'redefine';
+        local *Mediabot::PluginManager::store_v3_runtime_state = sub { (0, 'test write failure') };
+        my $saved = eval {
+            $manager->set_v3_channel_policy_persistent($name, '#one', mode => 'observe');
+            1;
+        };
+        $assert->like($saved ? '' : $@, qr/was not persisted: test write failure/,
+            'a rejected persistent update reports its write failure');
+    }
+    $drain_queue->();
+    drain_script_1068($bot, $processes);
+    $assert->is(JSON::PP::encode_json($bot->{workshop_replies}),
+        '[["PRIVMSG","#one","#one"],["NOTICE","FailedWrite","Actuel"]]',
+        'a rejected persistent update preserves the queued event and its settings');
+
+    $bot->{workshop_replies} = [];
+    $join->('#one', 'TwoActions');
+    $drain_queue->();
+    {
+        no warnings 'redefine';
+        my $send = Mediabot::Plugin::WorkshopV3::Bot->can('botPrivmsg');
+        local *Mediabot::Plugin::WorkshopV3::Bot::botPrivmsg = sub {
+            $send->(@_);
+            $manager->set_v3_channel_policy($name, '#one', mode => 'on', config => { greeting => 'Nouveau' });
+            return 1;
+        };
+        drain_script_1068($bot, $processes);
+    }
+    $assert->is(JSON::PP::encode_json($bot->{workshop_replies}), '[["PRIVMSG","#one","#one"]]',
+        'a policy change during one action suppresses the rest of the response');
+
+    $join->('#one', 'FreshPolicy');
+    $drain_queue->();
+    drain_script_1068($bot, $processes);
+    $assert->is(JSON::PP::encode_json([@{ $bot->{workshop_replies} }[-2, -1]]),
+        '[["PRIVMSG","#one","#one"],["NOTICE","FreshPolicy","Nouveau"]]',
+        'a fresh event uses the committed policy settings');
+
     $manager->unregister_plugin($name);
 }
 

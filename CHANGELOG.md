@@ -1,3 +1,8 @@
+## MB1486 — Bind external events to their channel policy revision
+
+- Check the policy revision captured at enqueue before starting an API v3 event script and before delivering each action.
+- Share the channel revision with native dictionary invocations. A successful policy change invalidates pending events for that channel. A rejected write preserves the current revision.
+
 ## MB1485 — Generate templates for all four external channel events
 
 - Add `part`, `topic` and `kick` templates for Python and Tcl. Each generated package includes its handler, manifest, offline scenario and setup instructions.
