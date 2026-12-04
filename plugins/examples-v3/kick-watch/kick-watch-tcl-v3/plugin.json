@@ -1,0 +1,34 @@
+{
+  "api": 3,
+  "name": "kick-watch-tcl-v3",
+  "version": "0.1.0",
+  "description": "Report when a configured nick is kicked from the channel.",
+  "runtime": {
+    "kind": "tcl",
+    "entrypoint": "lib/watch.tcl"
+  },
+  "activation": {
+    "default": "off"
+  },
+  "capabilities": [
+    "events.subscribe",
+    "irc.reply"
+  ],
+  "commands": {},
+  "events": [
+    {
+      "name": "irc.channel.kick",
+      "version": 1,
+      "handler": "report_kick"
+    }
+  ],
+  "jobs": {},
+  "config_schema": {
+    "watch_nick": {
+      "type": "string",
+      "default": "Relay",
+      "min_length": 1,
+      "max_length": 64
+    }
+  }
+}

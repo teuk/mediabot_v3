@@ -244,18 +244,19 @@ sub script_channel_events_1068 {
     $assert->like($valid ? '' : $@, qr/declared events require capability 'events.subscribe'/,
         'external JOIN declarations require the subscription capability');
     push @{ $manifest->{capabilities} }, 'events.subscribe', 'irc.notice';
-    for my $unsupported (['irc.channel.kick', 1], [$event, 2], ['irc.channel.part', 2],
-            ['irc.channel.topic', 2]) {
+    for my $unsupported (['irc.nick.change', 1], [$event, 2], ['irc.channel.part', 2],
+            ['irc.channel.topic', 2], ['irc.channel.kick', 2]) {
         local $manifest->{events} = [{
             name => $unsupported->[0], version => $unsupported->[1], handler => 'on_join',
         }];
         $valid = eval { Mediabot::Plugin::ManifestV3->validate($manifest); 1 };
-        $assert->like($valid ? '' : $@, qr/support only irc\.channel\.join, irc\.channel\.part and irc\.channel\.topic version 1/,
+        $assert->like($valid ? '' : $@, qr/do not support event '\Q$unsupported->[0]\E' version '$unsupported->[1]'/,
             "external event $unsupported->[0] version $unsupported->[1] is rejected");
     }
     push @{ $manifest->{events} },
         { name => 'irc.channel.part', version => 1, handler => 'on_part' },
-        { name => 'irc.channel.topic', version => 1, handler => 'on_topic' };
+        { name => 'irc.channel.topic', version => 1, handler => 'on_topic' },
+        { name => 'irc.channel.kick', version => 1, handler => 'on_kick' };
     write_script_1068($path, JSON::PP->new->encode($manifest));
     write_script_1068("$root/$name/lib/greeting.py", <<'PYTHON');
 import json
@@ -266,10 +267,13 @@ request = json.load(sys.stdin.buffer)
 assert request["protocol"] == "mediabot-script-v1"
 data = request["data"]
 event = request["event"]
-handlers = {"irc.channel.join": "on_join", "irc.channel.part": "on_part", "irc.channel.topic": "on_topic"}
+handlers = {"irc.channel.join": "on_join", "irc.channel.part": "on_part",
+            "irc.channel.topic": "on_topic", "irc.channel.kick": "on_kick"}
 fields = {"version", "channel", "nick", "is_self", "handler", "activation", "config"}
 if event == "irc.channel.topic":
     fields.add("topic")
+if event == "irc.channel.kick":
+    fields.add("kicked")
 assert set(data) == fields
 assert data["version"] == 1 and data["handler"] == handlers[event]
 assert data["is_self"] == 0
@@ -284,10 +288,14 @@ if event == "irc.channel.topic":
     expected = "" if data["nick"] == "Cleared" else "Prefix OK" + "\u00e9" * 391
     assert topic == expected
     text = f"topic length={len(topic)}"
+if event == "irc.channel.kick":
+    text = f"kicked={data['kicked']}"
 actions = [{"type": "reply", "text": text},
            {"type": "notice", "text": data["config"]["greeting"]}]
 if data["nick"] == "Bad":
     actions.append({"type": "notice", "target": "#else", "text": "refuse all actions"})
+if event == "irc.channel.kick" and data["nick"] == "BadAction":
+    actions.append({"type": "kick", "nick": data["kicked"]})
 print(json.dumps({"protocol": "mediabot-script-v1", "actions": actions}))
 PYTHON
     my $entry = $manager->load_package_v3($name, grants => ['irc.reply', 'irc.notice']);
@@ -402,6 +410,34 @@ PYTHON
             qq{[["PRIVMSG","#one","topic length=$length"],["NOTICE","$nick","Un"]]},
             "$nick receives current-channel TOPIC output with only the allowed fields");
     }
+
+    my $kick = sub {
+        my ($nick, $kicked, $is_self) = @_;
+        $bot->observe_channel_event('kick', channel => '#one', nick => $nick, kicked => $kicked,
+            is_self => $is_self // 0, message => 'internal reason',
+            ident => 'local-ident', host => 'offline.invalid');
+    };
+    $kick->('Oper', undef);
+    $kick->('Oper', 'Relay,Other');
+    $kick->('Oper', 'Relay' x 20);
+    $kick->('Mediabot', 'Relay', 1);
+    $kick->('Oper', 'Mediabot', 1);
+    $assert->is($queue->pending_count, 0,
+        'malformed KICKs and KICKs involving the bot never enter the external queue');
+    $bot->{workshop_replies} = [];
+    $kick->('Oper', 'Relay');
+    $drain_queue->();
+    drain_script_1068($bot, $processes);
+    $assert->is(JSON::PP::encode_json($bot->{workshop_replies}),
+        '[["PRIVMSG","#one","kicked=Relay"],["NOTICE","Oper","Un"]]',
+        'KICK projects the expelled nick and routes a notice to the actor without exposing the reason');
+    $kick->('BadAction', 'Relay');
+    $drain_queue->();
+    drain_script_1068($bot, $processes);
+    $assert->is(scalar @{ $bot->{workshop_replies} }, 2, 'a moderation action blocks the entire response');
+    $assert->like($bot->{logger}{lines}[-1],
+        qr/API v3 event 'irc\.channel\.kick' failed: .*actions were refused/,
+        'forbidden moderation is recorded as a KICK handler failure');
     $manager->unregister_plugin($name);
 }
 

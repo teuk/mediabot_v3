@@ -231,6 +231,27 @@ done
 Le scénario attend `Règles` sur un canal et `État` sur un autre. Modifie
 ces valeurs et les réponses attendues pour tester tes propres sujets.
 
+### Repérer l’exclusion d’un pseudo avec Python ou Tcl
+
+Les [exemples `kick-watch`](../plugins/examples-v3/kick-watch/) écoutent
+`irc.channel.kick` version 1. Le script compare le pseudo exclu,
+`data.kicked`, au réglage `watch_nick`. En cas de correspondance exacte,
+il indique dans le canal quel pseudo a donné le KICK, via `data.nick`.
+Le motif reste dans Mediabot. Si le bot donne ou reçoit le KICK,
+l’événement ne lance pas de script.
+
+```bash
+for language in python tcl; do
+  perl tools/plugin_v3_workshop.pl --test "kick-watch-$language-v3" \
+    --directory plugins/examples-v3/kick-watch \
+    --fixture plugins/examples-v3/kick-watch/workshop.test.json \
+    --grant events.subscribe --grant irc.reply || exit
+done
+```
+
+Le scénario surveille `Relay` et `Élodie` sur deux canaux. Tu peux modifier
+`watch_nick` et les réponses attendues pour essayer avec tes propres pseudos.
+
 ## Tester une tâche planifiée API v3
 
 Une étape `job` déclenche une échéance de la tâche périodique déclarée

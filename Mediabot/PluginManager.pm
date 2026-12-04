@@ -2690,6 +2690,12 @@ sub _v3_monotonic_now {
     return Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC());
 }
 
+sub _v3_external_nick_matches {
+    my ($nick, $raw) = @_;
+    return defined($nick) && defined($raw) && !ref($raw) && $nick eq $raw
+        && $nick !~ /\A[#&+!]/ && $nick =~ /\A[^\s\x00-\x1f\x7f,:!*?@]+\z/;
+}
+
 sub _mount_v3_events {
     my ($self, $key, $entry) = @_;
 
@@ -2779,6 +2785,8 @@ sub _mount_v3_events {
             @$spec{qw(name version handler)};
         my $bus_event = Mediabot::Plugin::EventCatalogV3->bus_event(
             $name, $version);
+        my $external_fields = $external
+            ? Mediabot::Plugin::EventCatalogV3->external_fields($name, $version) : undef;
         my $listener = eval {
             $bus->on($bus_event, sub {
                 my ($raw) = @_;
@@ -2789,17 +2797,17 @@ sub _mount_v3_events {
                     $name, $version, $raw);
                 my $event_channel = $envelope->get('channel');
                 if ($external) {
-                    # External channel events need one intact channel and nick.
-                    # The bot's own PART ends its membership in that channel.
-                    return 0 if $name eq 'irc.channel.part' && $envelope->get('is_self');
-                    # A topic clear has an empty value. A missing value is malformed.
-                    return 0 if $name eq 'irc.channel.topic' && !defined($envelope->get('topic'));
-                    my $nick = $envelope->get('nick');
+                    # The bot's own departure or involvement in a KICK
+                    # should not trigger an external response.
+                    return 0 if $envelope->get('is_self')
+                        && ($name eq 'irc.channel.part' || $name eq 'irc.channel.kick');
                     return 0 unless ref($raw) eq 'HASH'
                         && defined($event_channel) && $event_channel =~ /\A#[^\s,:\x00-\x1f\x7f]{1,79}\z/
                         && $event_channel eq $raw->{channel}
-                        && defined($nick) && $nick eq $raw->{nick}
-                        && $nick !~ /\A[#&+!]/ && $nick =~ /\A[^\s\x00-\x1f\x7f,:!*?@]+\z/;
+                        && _v3_external_nick_matches($envelope->get('nick'), $raw->{nick});
+                    return 0 if grep { !defined($envelope->get($_)) } @$external_fields;
+                    return 0 if $name eq 'irc.channel.kick'
+                        && !_v3_external_nick_matches($envelope->get('kicked'), $raw->{kicked});
                 }
                 my @policies;
                 if (defined($event_channel) && !ref($event_channel)

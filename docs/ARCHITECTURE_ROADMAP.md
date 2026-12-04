@@ -2152,4 +2152,19 @@ publishing, and the reply remains bound to its channel membership.
 The [topic watcher](../plugins/examples-v3/topic-watch/) checks configured
 text on two channels in both interpreters. Tests cover a clear, a missing
 field, sanitization, length bounds and events from a retired connection.
-Target-host acceptance is pending.
+Commit `abac55b202d6fb3b2312d4f6861711620a58a77f` is published on
+`master`. GitHub Actions CI #896 and Debian 13 #795 both passed.
+
+## MB1484 — Add KICK to external channel events
+
+The event catalogue now owns the allowlist and the extra fields delivered
+to Python and Tcl. `irc.channel.kick` version 1 adds `kicked` alongside
+the actor's `nick`. The plugin receives a bounded event tied to the
+originating channel membership. The reason remains in the core, and
+KICKs involving Mediabot are skipped.
+
+The [KICK watcher](../plugins/examples-v3/kick-watch/) tests distinct actor
+and target roles, channels, modes and the bot's own involvement in both
+interpreters. The runtime test checks malformed targets, fixed NOTICE
+routing and the refusal of moderation output. Target-host acceptance is
+pending.

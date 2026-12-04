@@ -309,6 +309,8 @@ sub _test_event_step {
         unless $normalized->{channel} eq $channel;
     die "Step $number: topic fixtures need data.topic (use an empty string to clear it)\n"
         if $processes && $event eq 'irc.channel.topic' && !exists $normalized->{topic};
+    die "Step $number: kick fixtures need data.kicked\n"
+        if $processes && $event eq 'irc.channel.kick' && !exists $normalized->{kicked};
 
     my $mode = _step_mode($step, $number);
     _configure_policy($manager, $name, $channel, $mode, $step);
@@ -319,7 +321,8 @@ sub _test_event_step {
     }
     my $before = $manager->v3_failure_report($name);
     my $gate = $manager->is_enabled($name) ? $mode : 'disabled';
-    $gate = 'self-part' if $processes && $event eq 'irc.channel.part' && $normalized->{is_self};
+    $gate = 'self-event' if $processes && $normalized->{is_self}
+        && ($event eq 'irc.channel.part' || $event eq 'irc.channel.kick');
     my $expected = $gate eq 'on' || $gate eq 'observe' ? 1 : 0;
     my $failure = _expected_failure($step, $number, $channel);
     die "Step $number: failure requires an active event handler\n" if $failure && !$expected;

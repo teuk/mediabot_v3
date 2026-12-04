@@ -95,7 +95,7 @@ storage.
 ## Why did a script command stay silent?
 
 For Python and Tcl API v3 commands, first check the package's channel policy
-and the caller's command access. For JOIN, PART and TOPIC handlers, check
+and the caller's command access. For JOIN, PART, TOPIC and KICK handlers, check
 that the package was granted `events.subscribe` and the bot has joined the
 public channel.
 Commands and event handlers share interpreter slots. The metric

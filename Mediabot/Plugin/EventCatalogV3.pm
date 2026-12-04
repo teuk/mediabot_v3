@@ -130,6 +130,22 @@ sub _clone {
 
 sub event_names { sort keys %CATALOG }
 
+# Additional fields that the versioned interpreter protocol can receive.
+my %EXTERNAL_V1_FIELDS = (
+    'irc.channel.join'  => [],
+    'irc.channel.part'  => [],
+    'irc.channel.topic' => ['topic'],
+    'irc.channel.kick'  => ['kicked'],
+);
+
+sub external_fields {
+    my ($class, $name, $version) = @_;
+    return undef unless defined($name) && !ref($name)
+        && defined($version) && !ref($version) && $version eq '1'
+        && exists $EXTERNAL_V1_FIELDS{$name};
+    return [ @{ $EXTERNAL_V1_FIELDS{$name} } ];
+}
+
 sub versions_for {
     my ($class, $name) = @_;
     return () unless defined($name) && !ref($name) && exists $CATALOG{$name};

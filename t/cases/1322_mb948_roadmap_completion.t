@@ -600,11 +600,11 @@ for my $language (qw(python tcl)) {
 }
 
 my $topic_examples = 'plugins/examples-v3/topic-watch';
-my @topic_grants = ('--grant', 'events.subscribe', '--grant', 'irc.reply');
+my @event_reply_grants = ('--grant', 'events.subscribe', '--grant', 'irc.reply');
 for my $language (qw(python tcl)) {
     ($tested, $test_report) = workshop_cli_1322(
         '--test', "topic-watch-$language-v3", '--directory', $topic_examples,
-        '--fixture', "$topic_examples/workshop.test.json", @topic_grants);
+        '--fixture', "$topic_examples/workshop.test.json", @event_reply_grants);
     ok($tested && $test_report =~ m{passed 7 offline API v3 command/event step},
         "the published $language TOPIC example passes its shared fixture")
         or diag($test_report);
@@ -612,9 +612,26 @@ for my $language (qw(python tcl)) {
 write_fixture_1322($custom_fixture, [{event => 'irc.channel.topic', replies => []}]);
 ($tested, $test_report) = workshop_cli_1322(
     '--test', 'topic-watch-python-v3', '--directory', $topic_examples,
-    '--fixture', $custom_fixture, @topic_grants);
+    '--fixture', $custom_fixture, @event_reply_grants);
 ok(!$tested && $test_report =~ /topic fixtures need data\.topic/,
     'workshop distinguishes a missing topic fixture field from an intentional clear')
+    or diag($test_report);
+
+my $kick_examples = 'plugins/examples-v3/kick-watch';
+for my $language (qw(python tcl)) {
+    ($tested, $test_report) = workshop_cli_1322(
+        '--test', "kick-watch-$language-v3", '--directory', $kick_examples,
+        '--fixture', "$kick_examples/workshop.test.json", @event_reply_grants);
+    ok($tested && $test_report =~ m{passed 8 offline API v3 command/event step},
+        "the published $language KICK example passes its shared fixture")
+        or diag($test_report);
+}
+write_fixture_1322($custom_fixture, [{event => 'irc.channel.kick', replies => []}]);
+($tested, $test_report) = workshop_cli_1322(
+    '--test', 'kick-watch-python-v3', '--directory', $kick_examples,
+    '--fixture', $custom_fixture, @event_reply_grants);
+ok(!$tested && $test_report =~ /kick fixtures need data\.kicked/,
+    'workshop reports a KICK fixture with no expelled nick')
     or diag($test_report);
 
 my $links_examples = 'plugins/examples-v3/lienscanal';

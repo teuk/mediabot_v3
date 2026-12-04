@@ -1,0 +1,41 @@
+{
+  "steps": [
+    {
+      "event": "irc.channel.kick", "version": 1,
+      "data": {"nick": "Opératrice", "kicked": "Relay", "message": "Motif interne"},
+      "replies": [["PRIVMSG", "#workshop", "Le pseudo surveillé a été exclu par Opératrice."]]
+    },
+    {
+      "event": "irc.channel.kick",
+      "data": {"nick": "Relay", "kicked": "Autre"}, "replies": []
+    },
+    {
+      "event": "irc.channel.kick",
+      "data": {"channel": "#atelier", "nick": "Pablo", "kicked": "Relay"},
+      "config": {"watch_nick": "Élodie"}, "replies": []
+    },
+    {
+      "event": "irc.channel.kick",
+      "data": {"channel": "#atelier", "nick": "Pablo", "kicked": "Élodie"},
+      "config": {"watch_nick": "Élodie"},
+      "replies": [["PRIVMSG", "#atelier", "Le pseudo surveillé a été exclu par Pablo."]]
+    },
+    {
+      "event": "irc.channel.kick", "mode": "observe",
+      "data": {"kicked": "Relay"}, "replies": []
+    },
+    {
+      "event": "irc.channel.kick", "mode": "off",
+      "data": {"kicked": "Relay"}, "replies": []
+    },
+    {
+      "event": "irc.channel.kick",
+      "data": {"nick": "Mediabot", "kicked": "Relay", "is_self": true}, "replies": []
+    },
+    {
+      "event": "irc.channel.kick",
+      "data": {"nick": "Pablo", "kicked": "Mediabot", "is_self": true},
+      "config": {"watch_nick": "Mediabot"}, "replies": []
+    }
+  ]
+}

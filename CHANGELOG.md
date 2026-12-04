@@ -1,3 +1,8 @@
+## MB1484 — Deliver API v3 KICK events to Python and Tcl
+
+- Add `irc.channel.kick` version 1 for joined channels with separate actor and expelled nicks. Keep the reason in the core and skip KICKs involving Mediabot.
+- Use the event catalogue for the external event allowlist and field projection. Add Python and Tcl examples with a shared offline scenario.
+
 ## MB1483 — Deliver API v3 TOPIC events to Python and Tcl
 
 - Add `irc.channel.topic` version 1 for joined channels with a normalized topic field and an empty string for topic clears.

@@ -14,6 +14,7 @@ exercice dans le langage de ton choix.
 | Envoyer un NOTICE personnalisé quand un pseudo rejoint un canal | [join-notice](join-notice/) | Python ou Tcl |
 | Signaler le départ d’un pseudo configuré sur le canal | [part-watch](part-watch/) | Python ou Tcl |
 | Vérifier le texte du sujet après un changement | [topic-watch](topic-watch/) | Python ou Tcl |
+| Signaler l’exclusion d’un pseudo configuré sur le canal | [kick-watch](kick-watch/) | Python ou Tcl |
 
 Pour créer ta propre version du paquet de bienvenue, utilise le [modèle
 `join` de l’atelier](../../docs/PLUGIN_WORKSHOP.md#accueillir-un-pseudo-en-notice-avec-python-ou-tcl).

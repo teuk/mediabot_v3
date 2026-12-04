@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use Cwd qw(realpath);
 use Mediabot::Plugin::ChannelPolicyV3 ();
+use Mediabot::Plugin::EventCatalogV3 ();
 use Mediabot::PluginContext ();
 use Mediabot::ScriptRunner;
 
@@ -41,11 +42,12 @@ sub dispatch {
         activation => $invocation->activation_mode,
     };
     if ($event) {
-        # Send the approved fields for each event. The native envelope can
-        # also contain a user hostmask or a PART message.
+        # The catalogue projects the approved fields from the native envelope.
         $data->{version} = 0 + $event->version;
         $data->{is_self} = $event->get('is_self') ? 1 : 0;
-        $data->{topic} = $event->get('topic') if $event->name eq 'irc.channel.topic';
+        my $fields = Mediabot::Plugin::EventCatalogV3->external_fields(
+            $event->name, $event->version) or die "unsupported script event\n";
+        $data->{$_} = $event->get($_) for @$fields;
     } else {
         $data->{command} = $invocation->command;
         $data->{args} = $invocation->args;

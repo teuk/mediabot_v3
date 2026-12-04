@@ -18,7 +18,7 @@
   },
   "external_events": {
     "protocol": "mediabot-script-v1",
-    "supported": {"irc.channel.join": [1], "irc.channel.part": [1], "irc.channel.topic": [1]},
+    "supported": {"irc.channel.join": [1], "irc.channel.part": [1], "irc.channel.topic": [1], "irc.channel.kick": [1]},
     "capability": "events.subscribe"
   },
   "capability_model": "requested intersection granted",

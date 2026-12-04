@@ -106,7 +106,7 @@ Set `runtime.kind` to `python` or `tcl` and point `runtime.entrypoint` to a
 relative `.py` or `.tcl` file inside the package. Omit `runtime.class`.
 Declare public commands with unique names and their normal levels and aliases.
 Use `irc.reply` and `irc.notice` for output and `events.subscribe` for JOIN,
-PART and TOPIC handlers. Omit `jobs` or use an empty object. Built-in command migration,
+PART, TOPIC and KICK handlers. Omit `jobs` or use an empty object. Built-in command migration,
 scheduled jobs and access to core services are reserved for native modules.
 
 Each command sends one UTF-8 JSON object through stdin and reads one JSON
@@ -156,8 +156,8 @@ Capability checks govern the API actions returned to Mediabot.
 ## Handle a channel JOIN in Python or Tcl
 
 Declare `events.subscribe` in the manifest and grant it when loading the
-package. The supported events are `irc.channel.join`, `irc.channel.part`
-and `irc.channel.topic`, all version 1 for public
+package. The supported events are `irc.channel.join`, `irc.channel.part`,
+`irc.channel.topic` and `irc.channel.kick`, all version 1 for public
 channels (`#channel`) where Mediabot has joined. Add the event to `events`.
 
 ```json
@@ -216,6 +216,19 @@ A `reply` goes to the originating channel and a `notice` goes to the
 editor's nick under the corresponding grants. The [topic watcher
 examples](../plugins/examples-v3/topic-watch/) check for a literal string
 configured by channel.
+
+## Handle a channel KICK in Python or Tcl
+
+Declare `irc.channel.kick` version 1. The interpreter receives the common
+channel event fields and `data.kicked`, which is the expelled nick.
+`data.nick` is the actor that issued the KICK. The reason stays in the
+core. Mediabot skips external delivery when it is the actor or the target,
+so a delivered KICK has `data.is_self` equal to `0`.
+
+A `reply` goes to the originating channel and a `notice` goes to the
+actor's nick under the corresponding grants. The script can request only
+these two output actions. The [KICK watcher
+examples](../plugins/examples-v3/kick-watch/) filter by the expelled nick.
 
 ## Typed channel configuration
 
