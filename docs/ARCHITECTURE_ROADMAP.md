@@ -2193,4 +2193,18 @@ leaves events from other channels eligible.
 
 Tests cover an observe-to-on transition, settings edits, reset and
 recreation, a failed persistence attempt and an edit during a multi-action
-response. Target-host acceptance is pending.
+response. Commit `5298147ebe26c04161d05d5db04d331d9db16811` is published on
+`master`. GitHub Actions CI #899 and Debian 13 #798 both passed.
+
+## MB1487 — Bind external command replies to their origin
+
+The command dispatcher captures the same transport, channel membership
+and policy revision used by external channel events. Each action checks
+those values before delivery. The workshop simulates joined channels for
+script commands as well as events. The membership tracker accepts public
+channel names of up to 128 characters, matching the policy limit.
+
+The runtime regression covers a replaced IRC transport, a part and rejoin
+on the same transport, and an edit while processing a multi-action
+response. It also checks a fresh invocation under the new state.
+Target-host acceptance is pending.

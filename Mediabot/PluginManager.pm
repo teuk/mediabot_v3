@@ -2487,6 +2487,7 @@ sub _mount_v3_commands {
             && $plugin_context->isa('Mediabot::PluginContext');
 
     require Mediabot::Plugin::InvocationV3;
+    my $external = $entry->{metadata}{external_script};
     my @mounted;
     for my $command (sort keys %{ $manifest->{commands} }) {
         my $spec = $manifest->{commands}{$command};
@@ -2524,7 +2525,7 @@ sub _mount_v3_commands {
                 handler     => sub {
                     my ($ctx) = @_;
                     return unless $self->_v3_entry_is_current($key, $entry);
-                    return if $entry->{metadata}{external_script} && eval { $ctx->is_private };
+                    return if $external && eval { $ctx->is_private };
                     my $fallback = $migration && $fallback_handler
                         ? sub { $fallback_handler->($ctx) } : undef;
                     return $fallback ? $fallback->() : undef
@@ -2552,6 +2553,8 @@ sub _mount_v3_commands {
                         return $fallback ? $fallback->() : undef;
                     }
 
+                    my $policy_epoch = $external ? _v3_policy_epoch($entry, $channel) : undef;
+                    my $delivery = $external ? capture_delivery_context($self->{bot}, $channel) : undef;
                     my $args = eval { $ctx->args };
                     my $invocation = Mediabot::Plugin::InvocationV3->new(
                         nick       => scalar(eval { $ctx->nick }),
@@ -2569,6 +2572,9 @@ sub _mount_v3_commands {
                         output_guard => sub {
                             return 0 unless $self->_v3_entry_is_current($key, $entry);
                             return 0 unless $self->is_enabled($key);
+                            return 0 if $external
+                                && (!_v3_policy_epoch_current($entry, $channel, $policy_epoch)
+                                    || !delivery_context_current($self->{bot}, $delivery));
                             my $current = $self->_v3_policy_for_entry(
                                 $entry, $channel);
                             return 0 if $self->_v3_resource_quarantined($key,
@@ -2584,7 +2590,7 @@ sub _mount_v3_commands {
                     _pm_metric($self->{bot}, 'mediabot_plugin_v3_observe_total',
                         { plugin => $key, kind => 'command' })
                         if $policy->{mode} eq 'observe';
-                    if ($entry->{metadata}{external_script}) {
+                    if ($external) {
                         return $self->_dispatch_v3_script($key, $entry, $invocation, $method);
                     }
                     my ($called, $result);

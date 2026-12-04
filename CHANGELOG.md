@@ -1,3 +1,8 @@
+## MB1487 — Bind external command replies to their IRC session and policy
+
+- Check the originating transport, channel membership and policy revision before each IRC action from a Python or Tcl API v3 command.
+- Simulate joined channels for external commands in the offline workshop.
+
 ## MB1486 — Bind external events to their channel policy revision
 
 - Check the policy revision captured at enqueue before starting an API v3 event script and before delivering each action.

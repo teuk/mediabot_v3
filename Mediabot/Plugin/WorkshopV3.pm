@@ -249,6 +249,7 @@ sub _test_command_step {
     my $message = exists($step->{caller})
         ? _caller_message($bot, $step->{caller}, $number, $nick, $channel) : undef;
     _configure_policy($manager, $name, $channel, $mode, $step);
+    _mark_script_channel_joined($bot, $processes, $channel);
     my $before = $manager->v3_failure_report($name);
     my $labels = { plugin => $name, command => $registration->{name} };
     my $before_denied = $bot->{metrics}->get($denied_metric, $labels) // 0;
@@ -314,11 +315,7 @@ sub _test_event_step {
 
     my $mode = _step_mode($step, $number);
     _configure_policy($manager, $name, $channel, $mode, $step);
-    if ($processes && $channel =~ /^#/) {
-        # External channel events require a live channel membership.
-        $bot->{wit_runtime_state}->mark_connected;
-        $bot->{wit_runtime_state}->mark_joined($channel);
-    }
+    _mark_script_channel_joined($bot, $processes, $channel);
     my $before = $manager->v3_failure_report($name);
     my $gate = $manager->is_enabled($name) ? $mode : 'disabled';
     $gate = 'self-event' if $processes && $normalized->{is_self}
@@ -426,6 +423,15 @@ sub _configure_policy {
     $manager->reset_v3_channel_policy($name, $channel);
     $manager->set_v3_channel_policy($name, $channel, mode => $mode,
         (exists($step->{config}) ? (config => $step->{config}) : ()));
+    return;
+}
+
+sub _mark_script_channel_joined {
+    my ($bot, $processes, $channel) = @_;
+    return unless $processes && $channel =~ /^#/;
+    # Provide the membership that guards script output on a live channel.
+    $bot->{wit_runtime_state}->mark_connected;
+    $bot->{wit_runtime_state}->mark_joined($channel);
     return;
 }
 

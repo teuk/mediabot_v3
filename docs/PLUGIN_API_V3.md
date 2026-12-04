@@ -142,6 +142,9 @@ Each action contains only `type` and `text`. All actions must pass validation
 and the corresponding grants before the first one can be delivered. In
 `observe`, the command runs and output is suppressed. A policy change for
 that channel, disable, unload or shutdown cancels pending work.
+Mediabot also checks the command's original IRC transport, policy revision
+and joined-channel generation before each action. Invoke the command
+again after reconnecting or rejoining the channel.
 
 The process has a 3-second deadline and separate 16 KiB limits on stdin, stdout
 and stderr. A response can contain up to eight actions, each with at most 400

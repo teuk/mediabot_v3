@@ -43,6 +43,11 @@ BEGIN {
     sub reply_private { push @{ $_[0]{notices} }, $_[1]; 1 }
 }
 
+{
+    package T1068::IRC;
+    sub is_connected { 1 }
+}
+
 sub drain_script_1068 {
     my ($bot, $processes) = @_;
     my $deadline = clock_gettime(CLOCK_MONOTONIC) + 5;
@@ -155,6 +160,8 @@ if mode == "slow":
 actions = [{"type": "reply", "text": "ready"}]
 if mode == "bad":
     actions.append({"type": "notice", "text": "ungranted"})
+if mode == "twice":
+    actions.append({"type": "reply", "text": "second reply"})
 print(json.dumps({"protocol": "mediabot-script-v1", "actions": actions}))
 PYTHON
     $manager->load_package_v3($name, grants => ['irc.reply']);
@@ -178,6 +185,63 @@ PYTHON
             $assert->is($ctx->{replies}[0] // '', 'ready', "script can recover after $mode failure");
         }
     }
+
+    {
+        require Mediabot::AI::ConversationRuntimeState;
+        my $membership = Mediabot::AI::ConversationRuntimeState->new;
+        $membership->mark_connected;
+        $membership->mark_joined('#v3');
+        local $bot->{wit_runtime_state} = $membership;
+        local $bot->{irc} = bless {}, 'T1068::IRC';
+
+        my $old_transport = T1068::Context->new(channel => '#v3', nick => 'Tangy', args => ['valid']);
+        $handler->($old_transport);
+        $assert->is($processes->pending_count, 1, 'a command has an interpreter in flight at replacement');
+        $bot->{irc} = bless {}, 'T1068::IRC';
+        drain_script_1068($bot, $processes);
+        $assert->is(scalar @{ $old_transport->{replies} }, 0,
+            'a command cannot reply on a replacement IRC connection');
+
+        my $old_membership = T1068::Context->new(channel => '#v3', nick => 'Tangy', args => ['valid']);
+        $handler->($old_membership);
+        $membership->mark_left('#v3');
+        $membership->mark_joined('#v3');
+        drain_script_1068($bot, $processes);
+        $assert->is(scalar @{ $old_membership->{replies} }, 0,
+            'part and rejoin invalidate an in-flight command');
+
+        my $two_actions = T1068::Context->new(channel => '#v3', nick => 'Tangy', args => ['twice']);
+        $handler->($two_actions);
+        {
+            no warnings 'redefine';
+            my $reply = T1068::Context->can('reply');
+            local *T1068::Context::reply = sub {
+                $reply->(@_);
+                $manager->set_v3_channel_policy($name, '#V3', mode => 'on', config => { greeting => 'Apres' });
+                return 1;
+            };
+            drain_script_1068($bot, $processes);
+        }
+        $assert->is(JSON::PP::encode_json($two_actions->{replies}), '["ready"]',
+            'editing the channel policy during one command action suppresses the rest');
+
+        my $fresh = T1068::Context->new(channel => '#v3', nick => 'Tangy', args => ['twice']);
+        $handler->($fresh);
+        drain_script_1068($bot, $processes);
+        $assert->is(JSON::PP::encode_json($fresh->{replies}), '["ready","second reply"]',
+            'a fresh command can reply under the new connection, membership and policy');
+
+        my $long_channel = '#' . ('z' x 127);
+        $membership->mark_joined($long_channel);
+        $manager->set_v3_channel_policy($name, $long_channel, mode => 'on');
+        my $long_context = T1068::Context->new(
+            channel => $long_channel, nick => 'Tangy', args => ['valid']);
+        $handler->($long_context);
+        drain_script_1068($bot, $processes);
+        $assert->is(JSON::PP::encode_json($long_context->{replies}), '["ready"]',
+            'command delivery accepts the full channel name length allowed by policy');
+    }
+
     $manager->unregister_plugin($name);
 
     # Fill the bot-wide pool without pumping the loop. Each package owns a

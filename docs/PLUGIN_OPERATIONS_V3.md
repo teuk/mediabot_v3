@@ -105,6 +105,9 @@ refusals by package and reason.
 After changing a channel policy, trigger a fresh event to test it. Events
 queued under the previous policy are discarded before interpreter
 admission, even when the channel stays in `on`.
+After an IRC reconnect or a part and rejoin, try a fresh command. Script
+responses belong to the transport and joined-channel generation that
+were current when the command ran.
 
 | Reason | Meaning |
 | --- | --- |

@@ -30,7 +30,7 @@ sub _channel_key {
     croak 'channel must be a public IRC channel'
         unless defined($channel)
             && !ref($channel)
-            && "$channel" =~ /^#[^\s,:\x00-\x1f\x7f]{1,79}\z/;
+            && "$channel" =~ /\A#[^\s,:\x00-\x1f\x7f]{1,127}\z/;
     return fold_irc("$channel", $self->{casemapping} // 'ascii');
 }
 
