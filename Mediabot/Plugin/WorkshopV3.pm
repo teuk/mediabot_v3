@@ -391,11 +391,19 @@ sub _test_event_batch {
         { plugin => $name, reason => 'package_busy' });
     my $busy = $bot->{metrics}->get(@busy) // 0;
     my $index = 0;
-    # Keep the normal loop idle until all events and policy edits are queued.
+    # Keep the normal loop idle while publishing events and changing their context.
     for my $action (@$actions) {
         my $label = "$number." . ++$index;
-        die "Step $label: expected an event or policy action\n" unless ref($action) eq 'HASH';
-        if (exists $action->{policy}) {
+        my @kinds = ref($action) eq 'HASH'
+            ? grep { exists $action->{$_} } qw(event policy part disconnect) : ();
+        die "Step $label: expected exactly one action (event, policy, part or disconnect)\n"
+            unless @kinds == 1;
+        my ($kind) = @kinds;
+        if ($kind eq 'part' || $kind eq 'disconnect') {
+            _change_batch_membership($bot, $processes, $label, $kind, $action);
+            next;
+        }
+        if ($kind eq 'policy') {
             die "Step $label: unknown batch policy field\n"
                 if grep { $_ ne 'policy' && $_ ne 'mode' && $_ ne 'config' } keys %$action;
             my $channel = $action->{policy};
@@ -427,6 +435,26 @@ sub _test_event_batch {
         my ($label, $want, $got) = @$check;
         die "Step $number: expected $want $label, saw $got\n" unless $want == $got;
     }
+    return;
+}
+
+sub _change_batch_membership {
+    my ($bot, $processes, $label, $kind, $action) = @_;
+    die "Step $label: $kind requires a Python or Tcl package\n" unless $processes;
+    die "Step $label: unexpected field in $kind action\n" unless keys(%$action) == 1;
+
+    my $runtime = $bot->{wit_runtime_state};
+    if ($kind eq 'disconnect') {
+        die "Step $label: disconnect must be JSON true\n"
+            unless JSON::PP::is_bool($action->{disconnect}) && $action->{disconnect};
+        $runtime->mark_disconnected;
+        return;
+    }
+
+    my $channel = $action->{part};
+    die "Step $label: part expects a public #channel\n"
+        unless defined($channel) && !ref($channel) && $channel =~ /\A#[^\s,:\x00-\x1f\x7f]{1,127}\z/;
+    $runtime->mark_left($channel);
     return;
 }
 

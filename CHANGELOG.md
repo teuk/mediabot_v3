@@ -1,3 +1,8 @@
+## MB1490 — Simulate IRC departures and disconnects in workshop event batches
+
+- Add `part` and `disconnect` actions for Python and Tcl event fixtures.
+- Check that stale work skips interpreter admission and fresh events run after a rejoin.
+
 ## MB1489 — Replay channel event batches in the plugin workshop
 
 - Add an offline fixture step that publishes events and applies channel policy edits before the deferred queue drains.

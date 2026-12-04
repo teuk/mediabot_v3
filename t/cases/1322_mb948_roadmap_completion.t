@@ -651,8 +651,8 @@ for my $language (qw(python tcl)) {
     ($tested, $test_report) = workshop_cli_1322(
         '--test', "topic-watch-$language-v3", '--directory', $topic_examples,
         '--fixture', "$topic_examples/event-batch.test.json", @event_reply_grants);
-    ok($tested && $test_report =~ m{passed 2 offline API v3 command/event step},
-        "the published $language batch checks policy edits and interpreter admission")
+    ok($tested && $test_report =~ m{passed 5 offline API v3 command/event step},
+        "the published $language batch checks policy edits, admission and membership changes")
         or diag($test_report);
 }
 my @batch_fixture = ('--test', 'topic-watch-python-v3', '--directory', $topic_examples,
@@ -686,6 +686,18 @@ write_fixture_1322($custom_fixture, [{
 ($tested, $test_report) = workshop_cli_1322(@batch_fixture);
 ok(!$tested && $test_report =~ /Step 1\.2: unknown batch event field/,
     'a batch event cannot silently reconfigure its channel') or diag($test_report);
+for my $invalid (
+    [{part => '&local'}, qr/Step 1\.1: part expects a public #channel/],
+    [{disconnect => 'true'}, qr/Step 1\.1: disconnect must be JSON true/],
+    [{part => '#salon', disconnect => JSON::PP::true}, qr/Step 1\.1: .*exactly one action/],
+) {
+    write_fixture_1322($custom_fixture, [{
+        event_batch => [$invalid->[0]], completed => 0, replies => [],
+    }]);
+    ($tested, $test_report) = workshop_cli_1322(@batch_fixture);
+    ok(!$tested && $test_report =~ $invalid->[1], 'batch rejects an invalid IRC membership action')
+        or diag($test_report);
+}
 write_fixture_1322($custom_fixture, [{
     event_batch => [
         {policy => '#workshop', config => {greeting => 'Salut'}},

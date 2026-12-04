@@ -2234,4 +2234,19 @@ The [shared TOPIC scenario](../plugins/examples-v3/topic-watch/event-batch.test.
 checks that a policy edit discards old work on one channel and preserves
 a second channel's pending event. The next batch uses the new settings
 and checks the one-interpreter limit. A test fills all 32 queue slots.
+Commit `5439e0877a28927f11929d103fd05c44133cdf53` is published on
+`master`. GitHub Actions CI #902 and Debian 13 #801 both passed.
+
+## MB1490 — Rehearse channel departures and disconnects offline
+
+The workshop's external event batches can mark a channel as left or
+simulate a disconnect across all joined channels. They update the same
+membership tracker used by IRC delivery checks. A subsequent channel
+event simulates a fresh join when needed. The event loop remains idle
+until the batch is ready to drain.
+
+The [TOPIC example](../plugins/examples-v3/topic-watch/event-batch.test.json)
+checks that a departure preserves work on another channel, a rejoin
+admits fresh work on the original channel and a disconnect invalidates
+work across channels. The same fixture runs in Python and Tcl.
 Target-host acceptance is pending.

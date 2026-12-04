@@ -290,6 +290,24 @@ for language in python tcl; do
 done
 ```
 
+Pour un paquet Python ou Tcl, deux actions simulent un changement de
+connexion ou de présence du bot avant le traitement de la file.
+
+| Action | Effet |
+| --- | --- |
+| `{"part": "#salon"}` | Mediabot quitte ce canal. Le traitement des événements des autres canaux continue. |
+| `{"disconnect": true}` | Mediabot perd sa présence sur tous les canaux. |
+
+L’événement suivant simule la connexion et l’entrée du bot sur son canal
+si nécessaire. Les événements déjà en file pour une ancienne présence
+sont écartés avant de lancer l’interpréteur. Les actions modifient l’état
+IRC simulé de Mediabot. Pour rejouer le départ d’un autre pseudo, utilise
+une action `event` avec `irc.channel.part`.
+
+Le scénario TOPIC vérifie aussi qu’après un départ suivi d’un retour,
+`#salon` répond au nouveau changement de sujet, et qu’après une
+déconnexion seul le nouveau changement dans `#atelier` arrive au script.
+
 ### Repérer l’exclusion d’un pseudo avec Python ou Tcl
 
 Les [exemples `kick-watch`](../plugins/examples-v3/kick-watch/) écoutent
