@@ -2166,5 +2166,18 @@ KICKs involving Mediabot are skipped.
 The [KICK watcher](../plugins/examples-v3/kick-watch/) tests distinct actor
 and target roles, channels, modes and the bot's own involvement in both
 interpreters. The runtime test checks malformed targets, fixed NOTICE
-routing and the refusal of moderation output. Target-host acceptance is
-pending.
+routing and the refusal of moderation output. Commit
+`a4a276606c3d95bea73789929509b7ed111dadf4` is published on `master`.
+GitHub Actions CI #897 and Debian 13 #796 both passed.
+
+## MB1485 — Generate packages for all four external channel events
+
+The workshop now creates Python and Tcl packages for JOIN, PART, TOPIC and
+KICK. Each template uses the published example's handler, manifest and
+scenario. The generator reads the manifest's capabilities to write the
+workshop and Partyline commands. `--list-templates` exposes the resource,
+languages and grants for each option alongside the command template.
+
+The workshop test creates and executes the Python and Tcl variants with
+their own fixtures. It also checks the generated grants and the catalogue.
+Target-host acceptance is pending.

@@ -9,25 +9,28 @@ use Mediabot::Plugin::ScaffoldV3;
 my $usage = <<'USAGE';
 Usage:
   perl tools/plugin_v3_workshop.pl --check
+  perl tools/plugin_v3_workshop.pl --list-templates
   perl tools/plugin_v3_workshop.pl --create NAME [--language perl|python|tcl] [--command NAME] [--directory DIR]
-  perl tools/plugin_v3_workshop.pl --create NAME --template join [--language python|tcl] [--directory DIR]
+  perl tools/plugin_v3_workshop.pl --create NAME --template join|part|topic|kick [--language python|tcl] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --validate NAME [--grant CAPABILITY ...] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --test NAME [--fixture FILE] [--grant CAPABILITY ...] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --create-script NAME [--language perl|python|tcl] [--command NAME] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --test-script RELATIVE_PATH [--fixture FILE] [--directory DIR]
 
 --validate mounts a trusted API v3 package in a disposable, disabled runtime.
---template join creates a default-off JOIN handler and local test fixture (Python by default).
+Event templates create a default-off handler and local test fixture (Python by default).
 --test runs trusted local API v3 fixtures with commands, events, jobs, lifecycle and simulated restarts.
 --directory is the package root (plugins for API v3, plugins/scripts for API v2 scripts).
 --test-script runs trusted local code against the fixture beside the script by default.
 USAGE
 
 my ($check, $name, $package, $command, $help) = (0);
+my $list_templates = 0;
 my ($directory, $script_name, $test_script, $test_package, $language, $fixture, $template);
 my @grants;
 GetOptions(
     'check'       => \$check,
+    'list-templates' => \$list_templates,
     'create=s'    => \$name,
     'validate=s'  => \$package,
     'test=s'      => \$test_package,
@@ -45,14 +48,24 @@ if ($help) {
     print $usage;
     exit 0;
 }
-my $mode_count = $check + defined($name) + defined($package)
+my $mode_count = $check + $list_templates + defined($name) + defined($package)
     + defined($script_name) + defined($test_script) + defined($test_package);
 die $usage if @ARGV || $mode_count != 1
     || (defined($command) && !defined($name) && !defined($script_name))
     || (@grants && !defined($package) && !defined($test_package))
     || (defined($language) && !defined($name) && !defined($script_name))
     || (defined($template) && !defined($name))
+    || ($list_templates && defined($directory))
     || (defined($fixture) && !defined($test_script) && !defined($test_package));
+
+if ($list_templates) {
+    printf "%-8s %-19s %-17s %s\n", qw(Template Resource Languages Grants);
+    for my $item (Mediabot::Plugin::ScaffoldV3::template_catalog()) {
+        printf "%-8s %-19s %-17s %s\n", @{$item}{qw(name resource)},
+            join('/', @{ $item->{languages} }), join(', ', @{ $item->{grants} });
+    }
+    exit 0;
+}
 
 if (defined($script_name) || defined($test_script)) {
     require Mediabot::Plugin::ScriptWorkshop;

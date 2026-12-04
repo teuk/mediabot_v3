@@ -16,8 +16,9 @@ exercice dans le langage de ton choix.
 | Vérifier le texte du sujet après un changement | [topic-watch](topic-watch/) | Python ou Tcl |
 | Signaler l’exclusion d’un pseudo configuré sur le canal | [kick-watch](kick-watch/) | Python ou Tcl |
 
-Pour créer ta propre version du paquet de bienvenue, utilise le [modèle
-`join` de l’atelier](../../docs/PLUGIN_WORKSHOP.md#accueillir-un-pseudo-en-notice-avec-python-ou-tcl).
+Tu peux générer ta propre version des paquets `join`, `part`, `topic` et
+`kick` en Python ou Tcl. La commande `--list-templates` affiche les
+capacités à accorder. Voir le [guide de l’atelier](../../docs/PLUGIN_WORKSHOP.md#tester-les-événements-api-v3-dun-canal).
 
 Les trois exemples ci-dessous exposent des commandes publiques de niveau `0`
 et démarrent désactivés. Chacun a son propre scénario `workshop.test.json`.

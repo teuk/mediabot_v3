@@ -540,6 +540,21 @@ ok($tested && $test_report =~ /passed 7 offline API v3 command\/restart\/lifecyc
     'a disabled external command stays blocked after restart and runs once re-enabled')
     or diag($test_report);
 
+my ($listed, $catalog) = workshop_cli_1322('--list-templates');
+ok($listed, 'the workshop lists available templates') or diag($catalog);
+my (undef, @catalog_rows) = split /\n/, $catalog;
+is_deeply([map { [split /\s{2,}/] } @catalog_rows], [
+    ['command', 'public command', 'perl/python/tcl', 'irc.reply'],
+    ['join', 'irc.channel.join', 'python/tcl', 'events.subscribe, irc.notice'],
+    ['kick', 'irc.channel.kick', 'python/tcl', 'events.subscribe, irc.reply'],
+    ['part', 'irc.channel.part', 'python/tcl', 'events.subscribe, irc.reply'],
+    ['topic', 'irc.channel.topic', 'python/tcl', 'events.subscribe, irc.reply'],
+], 'the catalogue shows the resource, languages and grants of each template');
+my ($mixed_mode, $mixed_report) = workshop_cli_1322(
+    '--list-templates', '--create', 'unexpected-package', '--directory', $tmp);
+ok(!$mixed_mode && $mixed_report =~ /Usage:/ && !-e "$tmp/unexpected-package",
+    'listing refuses a create operation in the same invocation');
+
 my $join_examples = 'plugins/examples-v3/join-notice';
 for my $language (qw(python tcl)) {
     ($tested, $test_report) = workshop_cli_1322(
@@ -575,7 +590,9 @@ for my $language (qw(python tcl)) {
 for my $invalid (
     [['--template', 'join', '--command', 'intro'], qr/--command belongs to the command template/],
     [['--template', 'join', '--language', 'perl'], qr/join template supports Python or Tcl/],
-    [['--template', 'unknown'], qr/Package template must be command or join/],
+    [['--template', 'part', '--command', 'intro'], qr/--command belongs to the command template/],
+    [['--template', 'topic', '--language', 'perl'], qr/topic template supports Python or Tcl/],
+    [['--template', 'unknown'], qr/Unknown package template.*--list-templates/],
 ) {
     my ($created, $create_report) = workshop_cli_1322('--create', 'bad-join', '--directory', $tmp,
         @{ $invalid->[0] });
@@ -587,6 +604,30 @@ my ($wrong_mode, $wrong_mode_report) = workshop_cli_1322(
     '--create-script', 'bad-sidecar', '--template', 'join', '--directory', $tmp);
 ok(!$wrong_mode && $wrong_mode_report =~ /Usage:/ && !-e "$tmp/bad-sidecar",
     'API v2 sidecar creation refuses an API v3 template option');
+
+my @event_reply_grants = ('--grant', 'events.subscribe', '--grant', 'irc.reply');
+for my $template (qw(part topic kick)) {
+    my $steps = $template eq 'kick' ? 8 : 7;
+    for my $language (qw(python tcl)) {
+        my $name = "created-$template-$language";
+        my ($created, $create_report) = workshop_cli_1322(
+            '--create', $name, '--template', $template, '--language', $language,
+            '--directory', $tmp);
+        ok($created && $create_report =~ /default-off package $name; event irc\.channel\.$template\./,
+            "$template produces a default-off $language package") or diag($create_report);
+        ($tested, $test_report) = workshop_cli_1322(
+            '--test', $name, '--directory', $tmp, @event_reply_grants);
+        ok($tested && $test_report =~ m{passed $steps offline API v3 command/event step},
+            "$template passes its generated $language fixture") or diag($test_report);
+        my $guide = do {
+            open my $file, '<:encoding(UTF-8)', "$tmp/$name/README.md" or die $!;
+            local $/;
+            <$file>;
+        };
+        like($guide, qr/--test $name --grant events\.subscribe --grant irc\.reply.*\.plugins loadv3 $name events\.subscribe,irc\.reply/s,
+            "$template documents the generated $language package's grants");
+    }
+}
 
 my $part_examples = 'plugins/examples-v3/part-watch';
 for my $language (qw(python tcl)) {
@@ -600,7 +641,6 @@ for my $language (qw(python tcl)) {
 }
 
 my $topic_examples = 'plugins/examples-v3/topic-watch';
-my @event_reply_grants = ('--grant', 'events.subscribe', '--grant', 'irc.reply');
 for my $language (qw(python tcl)) {
     ($tested, $test_report) = workshop_cli_1322(
         '--test', "topic-watch-$language-v3", '--directory', $topic_examples,

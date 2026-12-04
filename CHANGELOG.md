@@ -1,3 +1,8 @@
+## MB1485 — Generate templates for all four external channel events
+
+- Add `part`, `topic` and `kick` templates for Python and Tcl. Each generated package includes its handler, manifest, offline scenario and setup instructions.
+- Add `--list-templates` to show resources, languages and grants for command and event templates.
+
 ## MB1484 — Deliver API v3 KICK events to Python and Tcl
 
 - Add `irc.channel.kick` version 1 for joined channels with separate actor and expelled nicks. Keep the reason in the core and skip KICKs involving Mediabot.

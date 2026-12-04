@@ -108,6 +108,34 @@ Ces scénarios couvrent les rôles globaux avec des utilisateurs simulés.
 
 ## Tester les événements API v3 d’un canal
 
+### Créer un plugin à partir d’un modèle d’événement
+
+Depuis la racine du dépôt, liste les modèles et les capacités à accorder
+avec `perl tools/plugin_v3_workshop.pl --list-templates`. Les quatre
+modèles d’événement utilisent Python par défaut. Ajoute `--language tcl`
+pour générer la variante Tcl.
+
+| Modèle | Ce que fait l’exemple | Capacités à accorder |
+| --- | --- | --- |
+| `join` | Accueille en NOTICE un pseudo qui arrive | `events.subscribe`, `irc.notice` |
+| `part` | Signale le départ d’un pseudo surveillé | `events.subscribe`, `irc.reply` |
+| `topic` | Signale qu’un texte manque dans le sujet du canal | `events.subscribe`, `irc.reply` |
+| `kick` | Signale l’exclusion d’un pseudo surveillé | `events.subscribe`, `irc.reply` |
+
+```bash
+perl tools/plugin_v3_workshop.pl --create veille-sujet-v3 --template topic --language tcl
+perl tools/plugin_v3_workshop.pl --validate veille-sujet-v3 --grant events.subscribe --grant irc.reply
+perl tools/plugin_v3_workshop.pl --test veille-sujet-v3 --grant events.subscribe --grant irc.reply
+```
+
+Le paquet démarre désactivé. Son `README.md` donne les commandes
+de validation et d’essai sur un canal de développement. Modifie le
+gestionnaire dans `lib/` et les réponses attendues dans
+`workshop.test.json`, puis relance `--test`. Pour travailler dans un autre
+répertoire, ajoute le même `--directory` aux trois commandes.
+
+### Écrire un scénario d’événement
+
 `--test` accepte une étape `event` entre deux étapes `command`. Le nom et
 la version de l’événement doivent figurer dans le manifeste du paquet.
 Accorde `--grant events.subscribe` pour monter l’abonnement. Le même

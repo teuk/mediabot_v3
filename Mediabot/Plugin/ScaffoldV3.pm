@@ -2,14 +2,29 @@ package Mediabot::Plugin::ScaffoldV3;
 use strict;
 use warnings;
 use utf8;
+use Encode qw(encode_utf8);
 use File::Basename qw(dirname);
 use File::Spec ();
 use JSON::PP ();
 use Mediabot::Plugin::ManifestV3;
 use Mediabot::Plugin::ScaffoldFiles ();
 
-my $join_examples = File::Spec->rel2abs(File::Spec->catdir(
-    dirname(__FILE__), '..', '..', 'plugins', 'examples-v3', 'join-notice'));
+my $examples = File::Spec->rel2abs(File::Spec->catdir(
+    dirname(__FILE__), '..', '..', 'plugins', 'examples-v3'));
+my %event_templates = (join => 'join-notice', part => 'part-watch',
+    topic => 'topic-watch', kick => 'kick-watch');
+my @event_languages = qw(python tcl);
+
+sub template_catalog {
+    my @catalog = ({ name => 'command', resource => 'public command',
+        languages => [qw(perl python tcl)], grants => ['irc.reply'] });
+    for my $template (sort keys %event_templates) {
+        my (undef, undef, $manifest) = _event_example($template, 'python');
+        push @catalog, { name => $template, resource => $manifest->{events}[0]{name},
+            languages => [@event_languages], grants => $manifest->{capabilities} };
+    }
+    return @catalog;
+}
 
 sub create {
     my (%args)=@_;
@@ -17,11 +32,11 @@ sub create {
     die "Invalid package name\n" unless defined($name) && !ref($name)
         && $name =~ /\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/ && length($name)<=48;
     my $template = $args{template} // 'command';
-    die "Package template must be command or join\n"
-        unless !ref($template) && $template =~ /\A(?:command|join)\z/;
-    if ($template eq 'join') {
+    die "Unknown package template. Use --list-templates to see available templates\n"
+        unless !ref($template) && ($template eq 'command' || exists $event_templates{$template});
+    if ($template ne 'command') {
         die "--command belongs to the command template\n" if defined $command;
-        return _create_join($parent, $name, $args{language} // 'python');
+        return _create_event($parent, $name, $template, $args{language} // 'python');
     }
 
     my $language = $args{language} // 'perl';
@@ -73,43 +88,58 @@ sub create {
     return {directory=>$dest,name=>$name,command=>$command};
 }
 
-sub _create_join {
-    my ($parent, $name, $language) = @_;
-    die "The join template supports Python or Tcl\n"
-        unless !ref($language) && $language =~ /\A(?:python|tcl)\z/;
-    my $example = "join-notice-$language-v3";
-    my $source = File::Spec->catdir($join_examples, $example);
+sub _event_example {
+    my ($template, $language) = @_;
+    my $slug = $event_templates{$template};
+    my $directory = File::Spec->catdir($examples, $slug);
+    my $example = "$slug-$language-v3";
+    my $source = File::Spec->catdir($directory, $example);
     my $manifest = Mediabot::Plugin::ManifestV3->load_file(
         File::Spec->catfile($source, 'plugin.json'), expected_name => $example);
+    die "Invalid example for the $template template in $language\n"
+        unless $manifest->{runtime}{kind} eq $language && @{ $manifest->{events} } == 1
+            && $manifest->{events}[0]{name} eq "irc.channel.$template";
+    return ($directory, $source, $manifest);
+}
+
+sub _create_event {
+    my ($parent, $name, $template, $language) = @_;
+    die "The $template template supports Python or Tcl\n"
+        unless !ref($language) && grep { $_ eq $language } @event_languages;
+    my ($directory, $source, $manifest) = _event_example($template, $language);
     my $entrypoint = $manifest->{runtime}{entrypoint};
+    my $event = $manifest->{events}[0]{name};
+    my $workshop_grants = join ' ', map { "--grant $_" } @{ $manifest->{capabilities} };
+    my $partyline_grants = join ',', @{ $manifest->{capabilities} };
     $manifest->{name} = $name;
     Mediabot::Plugin::ManifestV3->validate($manifest, expected_name => $name);
 
     my $readme = <<"README";
 # $name
 
-This default-off API v3 package sends a private welcome notice when
-someone joins an enabled channel. Edit $entrypoint to change what it does.
-The greeting setting is defined in plugin.json.
+$manifest->{description}
 
-Run these commands from the Mediabot checkout. If you passed --directory
-when creating the package, use that same directory here.
+This API v3 package starts disabled and subscribes to $event.
+Edit $entrypoint for the handler and plugin.json for the channel settings.
 
-    perl tools/plugin_v3_workshop.pl --validate $name --grant events.subscribe --grant irc.notice
-    perl tools/plugin_v3_workshop.pl --test $name --grant events.subscribe --grant irc.notice
+Run these commands from the Mediabot checkout. Add the same --directory
+option to both commands if you created the package in a custom directory.
 
-The scenario in workshop.test.json exercises two channels, observe and off
-policies, the bot's own JOIN, disable and re-enable.
+    perl tools/plugin_v3_workshop.pl --validate $name $workshop_grants
+    perl tools/plugin_v3_workshop.pl --test $name $workshop_grants
+
+Edit workshop.test.json alongside the handler when its behavior changes.
+The supplied scenario checks two channels and the observe and off modes.
 
 To try it on a development channel, load the package from the instance's
 plugins directory and use Partyline as an Owner.
 
-    .plugins loadv3 $name events.subscribe,irc.notice
+    .plugins loadv3 $name $partyline_grants
     .plugins policy $name #test observe
     .plugins enable $name
 
-The handler runs silently in observe. Switch to on for a private welcome
-on the next user JOIN. Unload the package after the trial.
+The handler runs silently in observe. Switch to on and trigger the
+event on the development channel. Unload the package after the trial.
 
     .plugins policy $name #test on
     .plugins unload $name
@@ -117,12 +147,12 @@ README
 
     my %files = (
         'plugin.json' => JSON::PP->new->canonical->pretty->utf8->encode($manifest),
-        'workshop.test.json' => _read_template(File::Spec->catfile($join_examples, 'workshop.test.json')),
+        'workshop.test.json' => _read_template(File::Spec->catfile($directory, 'workshop.test.json')),
         $entrypoint => _read_template(File::Spec->catfile($source, $entrypoint)),
-        'README.md' => $readme,
+        'README.md' => encode_utf8($readme),
     );
     my $dest = Mediabot::Plugin::ScaffoldFiles::write_package($parent, $name, \%files, 'lib');
-    return {directory => $dest, name => $name, event => $manifest->{events}[0]{name}};
+    return {directory => $dest, name => $name, event => $event};
 }
 
 sub _read_template {
