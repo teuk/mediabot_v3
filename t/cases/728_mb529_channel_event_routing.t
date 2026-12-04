@@ -39,8 +39,18 @@ sub _slurp_728 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!";
 {
     package IRC728;
     sub new { bless { sent => [] }, shift }
+    sub nick { 'Mediabot' }
     sub send_message { my ($self, @args) = @_; push @{ $self->{sent} }, \@args; 1 }
     sub sent { $_[0]->{sent} }
+}
+
+{
+    package TopicBot728;
+    our @ISA = ('Mediabot');
+    sub getMessageNickIdentHost { ('Editor', 'ident', 'offline.invalid') }
+    sub logBotAction { push @{ $_[0]{topic_actions} }, $_[4]; 1 }
+    package TopicConf728;
+    sub get { 0 }
 }
 
 {
@@ -160,6 +170,7 @@ return sub {
     # ------------------------------------------------------------------
     {
         my $core_ok = eval { require Mediabot::Mediabot; 1 };
+        my $main_src = _slurp_728('mediabot.pl');
         if ($core_ok) {
             my $bus = Mediabot::EventBus->new;
             my @seen;
@@ -181,12 +192,30 @@ return sub {
             # reference change, la garde (refus des inconnus) demeure.
             $assert->ok(!defined $core->observe_channel_event('mode', channel => '#x'),
                 'coeur: type non supporte refuse');
+
+            my ($body) = $main_src =~ /^(sub on_message_TOPIC \{.*?^\})/ms;
+            die 'Missing TOPIC ingress' unless $body;
+            my $topic = eval 'package TopicIngress728; use Scalar::Util (); our $mediabot;
+                sub log_debug_args {}' . $body
+                . 'sub { local $mediabot = shift; on_message_TOPIC(@_) }';
+            die $@ unless $topic;
+            my @topics;
+            $bus->on(channel_topic_observed => sub { push @topics, $_[0]; 1 }, name => 'topic-probe');
+            bless $core, 'TopicBot728';
+            $core->{conf} = bless {}, 'TopicConf728';
+            $core->{irc} = IRC728->new;
+            $topic->($core, IRC728->new, undef, { target_name => '#mb529', text => 'old topic' });
+            $assert->ok(!@topics && !$core->{topic_actions},
+                'TOPIC from a retired IRC connection cannot reach the bus or history');
+            $topic->($core, $core->{irc}, undef, { target_name => '#mb529', text => '' });
+            $assert->ok(@topics == 1 && exists $topics[0]{topic} && $topics[0]{topic} eq ''
+                && @{ $core->{topic_actions} } == 1,
+                'the current IRC connection publishes and logs a topic clear');
         }
         else {
             $assert->ok(1, 'SKIP coeur: Mediabot::Mediabot non chargeable ici');
         }
 
-        my $main_src = _slurp_728('mediabot.pl');
         for my $ev (qw(join part topic kick)) {
             $assert->like($main_src, qr/eval \{ \$mediabot->observe_channel_event\('$ev',/,
                 "mediabot.pl: emission $ev cablee sous eval");

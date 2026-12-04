@@ -2137,4 +2137,19 @@ and replies from earlier invocations lose their delivery context.
 The [departure watcher example](../plugins/examples-v3/part-watch/) tests
 per-channel settings, observe and off policies, and a self-PART with both
 interpreters. The runtime case also checks shared admission and stale
-output after a rejoin. Target-host acceptance is pending.
+output after a rejoin. Commit `02868210ad817deb16654e6180098426d8caae6d`
+is published on `master`. GitHub Actions CI #895 and Debian 13 #794 passed
+on that commit.
+
+## MB1483 — Add TOPIC to external channel events
+
+Python and Tcl can subscribe to `irc.channel.topic` version 1. This is the
+first external API v3 channel event with a dedicated text field. The script
+gets the catalogue's bounded topic and the existing scoped context. An
+empty string represents a clear. IRC ingress checks the transport before
+publishing, and the reply remains bound to its channel membership.
+
+The [topic watcher](../plugins/examples-v3/topic-watch/) checks configured
+text on two channels in both interpreters. Tests cover a clear, a missing
+field, sanitization, length bounds and events from a retired connection.
+Target-host acceptance is pending.

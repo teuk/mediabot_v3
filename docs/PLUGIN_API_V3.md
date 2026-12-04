@@ -105,8 +105,8 @@ plugin-owned parsing hints.
 Set `runtime.kind` to `python` or `tcl` and point `runtime.entrypoint` to a
 relative `.py` or `.tcl` file inside the package. Omit `runtime.class`.
 Declare public commands with unique names and their normal levels and aliases.
-Use `irc.reply` and `irc.notice` for output and `events.subscribe` for JOIN
-and PART handlers. Omit `jobs` or use an empty object. Built-in command migration,
+Use `irc.reply` and `irc.notice` for output and `events.subscribe` for JOIN,
+PART and TOPIC handlers. Omit `jobs` or use an empty object. Built-in command migration,
 scheduled jobs and access to core services are reserved for native modules.
 
 Each command sends one UTF-8 JSON object through stdin and reads one JSON
@@ -156,8 +156,8 @@ Capability checks govern the API actions returned to Mediabot.
 ## Handle a channel JOIN in Python or Tcl
 
 Declare `events.subscribe` in the manifest and grant it when loading the
-package. The supported events are `irc.channel.join` and `irc.channel.part`,
-both version 1 for public
+package. The supported events are `irc.channel.join`, `irc.channel.part`
+and `irc.channel.topic`, all version 1 for public
 channels (`#channel`) where Mediabot has joined. Add the event to `events`.
 
 ```json
@@ -202,6 +202,20 @@ Mediabot's own PART is skipped. A `reply` goes to the originating channel
 and a `notice` goes to the departing nick, under the corresponding grants.
 The [departure watcher](../plugins/examples-v3/part-watch/) shows how to
 choose which nick to watch using a channel setting.
+
+## Handle a channel TOPIC in Python or Tcl
+
+Declare `irc.channel.topic` version 1. The interpreter receives the common
+channel event fields and `data.topic`. This string contains up to 400
+characters after replacing consecutive CR, LF and NUL characters with a
+space. The empty string is a topic clear. Set `"topic": ""` explicitly
+to test a clear in the workshop. The editor's nick is `data.nick` and
+`data.is_self` identifies an edit by Mediabot.
+
+A `reply` goes to the originating channel and a `notice` goes to the
+editor's nick under the corresponding grants. The [topic watcher
+examples](../plugins/examples-v3/topic-watch/) check for a literal string
+configured by channel.
 
 ## Typed channel configuration
 

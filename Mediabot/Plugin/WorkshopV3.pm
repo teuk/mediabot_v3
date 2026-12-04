@@ -307,6 +307,8 @@ sub _test_event_step {
     }
     die "Step $number: event channel exceeds the catalogue limit\n"
         unless $normalized->{channel} eq $channel;
+    die "Step $number: topic fixtures need data.topic (use an empty string to clear it)\n"
+        if $processes && $event eq 'irc.channel.topic' && !exists $normalized->{topic};
 
     my $mode = _step_mode($step, $number);
     _configure_policy($manager, $name, $channel, $mode, $step);

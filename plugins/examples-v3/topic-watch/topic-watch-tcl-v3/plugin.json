@@ -1,0 +1,34 @@
+{
+  "api": 3,
+  "name": "topic-watch-tcl-v3",
+  "version": "0.1.0",
+  "description": "Check for configured text when the channel topic changes.",
+  "runtime": {
+    "kind": "tcl",
+    "entrypoint": "lib/watch.tcl"
+  },
+  "activation": {
+    "default": "off"
+  },
+  "capabilities": [
+    "events.subscribe",
+    "irc.reply"
+  ],
+  "commands": {},
+  "events": [
+    {
+      "name": "irc.channel.topic",
+      "version": 1,
+      "handler": "check_topic"
+    }
+  ],
+  "jobs": {},
+  "config_schema": {
+    "required_text": {
+      "type": "string",
+      "default": "Règles",
+      "min_length": 1,
+      "max_length": 80
+    }
+  }
+}

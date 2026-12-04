@@ -599,6 +599,24 @@ for my $language (qw(python tcl)) {
         or diag($test_report);
 }
 
+my $topic_examples = 'plugins/examples-v3/topic-watch';
+my @topic_grants = ('--grant', 'events.subscribe', '--grant', 'irc.reply');
+for my $language (qw(python tcl)) {
+    ($tested, $test_report) = workshop_cli_1322(
+        '--test', "topic-watch-$language-v3", '--directory', $topic_examples,
+        '--fixture', "$topic_examples/workshop.test.json", @topic_grants);
+    ok($tested && $test_report =~ m{passed 7 offline API v3 command/event step},
+        "the published $language TOPIC example passes its shared fixture")
+        or diag($test_report);
+}
+write_fixture_1322($custom_fixture, [{event => 'irc.channel.topic', replies => []}]);
+($tested, $test_report) = workshop_cli_1322(
+    '--test', 'topic-watch-python-v3', '--directory', $topic_examples,
+    '--fixture', $custom_fixture, @topic_grants);
+ok(!$tested && $test_report =~ /topic fixtures need data\.topic/,
+    'workshop distinguishes a missing topic fixture field from an intentional clear')
+    or diag($test_report);
+
 my $links_examples = 'plugins/examples-v3/lienscanal';
 for my $language (qw(perl python tcl)) {
     ($tested, $test_report) = workshop_cli_1322(

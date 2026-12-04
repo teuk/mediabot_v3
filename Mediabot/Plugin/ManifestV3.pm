@@ -187,8 +187,8 @@ sub validate {
         die "Plugin API v3: event version must be a positive integer\n"
             unless defined($event->{version}) && !ref($event->{version})
                 && $event->{version} =~ /\A[1-9][0-9]*\z/;
-        die "Plugin API v3: external scripts support only irc.channel.join and irc.channel.part version 1\n"
-            if $external && ($event->{name} !~ /\Airc\.channel\.(?:join|part)\z/
+        die "Plugin API v3: external scripts support only irc.channel.join, irc.channel.part and irc.channel.topic version 1\n"
+            if $external && ($event->{name} !~ /\Airc\.channel\.(?:join|part|topic)\z/
                 || $event->{version} ne '1');
         die "Plugin API v3: event handler must be a method name\n"
             unless _plain_scalar($event->{handler})

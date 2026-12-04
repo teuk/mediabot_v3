@@ -244,15 +244,18 @@ sub script_channel_events_1068 {
     $assert->like($valid ? '' : $@, qr/declared events require capability 'events.subscribe'/,
         'external JOIN declarations require the subscription capability');
     push @{ $manifest->{capabilities} }, 'events.subscribe', 'irc.notice';
-    for my $unsupported (['irc.channel.topic', 1], [$event, 2], ['irc.channel.part', 2]) {
+    for my $unsupported (['irc.channel.kick', 1], [$event, 2], ['irc.channel.part', 2],
+            ['irc.channel.topic', 2]) {
         local $manifest->{events} = [{
             name => $unsupported->[0], version => $unsupported->[1], handler => 'on_join',
         }];
         $valid = eval { Mediabot::Plugin::ManifestV3->validate($manifest); 1 };
-        $assert->like($valid ? '' : $@, qr/support only irc\.channel\.join and irc\.channel\.part version 1/,
+        $assert->like($valid ? '' : $@, qr/support only irc\.channel\.join, irc\.channel\.part and irc\.channel\.topic version 1/,
             "external event $unsupported->[0] version $unsupported->[1] is rejected");
     }
-    push @{ $manifest->{events} }, { name => 'irc.channel.part', version => 1, handler => 'on_part' };
+    push @{ $manifest->{events} },
+        { name => 'irc.channel.part', version => 1, handler => 'on_part' },
+        { name => 'irc.channel.topic', version => 1, handler => 'on_topic' };
     write_script_1068($path, JSON::PP->new->encode($manifest));
     write_script_1068("$root/$name/lib/greeting.py", <<'PYTHON');
 import json
@@ -262,16 +265,26 @@ import time
 request = json.load(sys.stdin.buffer)
 assert request["protocol"] == "mediabot-script-v1"
 data = request["data"]
-handlers = {"irc.channel.join": "on_join", "irc.channel.part": "on_part"}
-assert set(data) == {"version", "channel", "nick", "is_self", "handler", "activation", "config"}
-assert data["version"] == 1 and data["handler"] == handlers[request["event"]]
+event = request["event"]
+handlers = {"irc.channel.join": "on_join", "irc.channel.part": "on_part", "irc.channel.topic": "on_topic"}
+fields = {"version", "channel", "nick", "is_self", "handler", "activation", "config"}
+if event == "irc.channel.topic":
+    fields.add("topic")
+assert set(data) == fields
+assert data["version"] == 1 and data["handler"] == handlers[event]
 assert data["is_self"] == 0
 assert data["activation"] in {"on", "observe"}
 if data["nick"] == "Slow":
     time.sleep(30)
 if data["nick"] == "Delayed":
     time.sleep(0.25)
-actions = [{"type": "reply", "text": data["channel"]},
+text = data["channel"]
+if event == "irc.channel.topic":
+    topic = data["topic"]
+    expected = "" if data["nick"] == "Cleared" else "Prefix OK" + "\u00e9" * 391
+    assert topic == expected
+    text = f"topic length={len(topic)}"
+actions = [{"type": "reply", "text": text},
            {"type": "notice", "text": data["config"]["greeting"]}]
 if data["nick"] == "Bad":
     actions.append({"type": "notice", "target": "#else", "text": "refuse all actions"})
@@ -375,6 +388,20 @@ PYTHON
     $assert->is(JSON::PP::encode_json([@{ $bot->{workshop_replies} }[4, 5]]),
         '[["PRIVMSG","#two","#two"],["NOTICE","Leaving","Deux"]]',
         'a fresh PART supplies the scoped fields without ident, host or departure message');
+
+    $bot->observe_channel_event('topic', channel => '#one', nick => 'Missing');
+    $assert->is($queue->pending_count, 0, 'a TOPIC without its topic field is dropped');
+    for my $case (['Cleared', '', 0], ['Editor', "Prefix\r\n\0OK" . ('é' x 420), 400]) {
+        my ($nick, $topic, $length) = @$case;
+        $bot->{workshop_replies} = [];
+        $bot->observe_channel_event('topic', channel => '#one', nick => $nick, topic => $topic,
+            ident => 'local-ident', host => 'offline.invalid', message => 'internal note');
+        $drain_queue->();
+        drain_script_1068($bot, $processes);
+        $assert->is(JSON::PP::encode_json($bot->{workshop_replies}),
+            qq{[["PRIVMSG","#one","topic length=$length"],["NOTICE","$nick","Un"]]},
+            "$nick receives current-channel TOPIC output with only the allowed fields");
+    }
     $manager->unregister_plugin($name);
 }
 

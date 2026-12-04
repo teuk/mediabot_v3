@@ -41,10 +41,11 @@ sub dispatch {
         activation => $invocation->activation_mode,
     };
     if ($event) {
-        # Send only the membership fields. The native envelope can contain
-        # the user's ident, host and a PART message.
+        # Send the approved fields for each event. The native envelope can
+        # also contain a user hostmask or a PART message.
         $data->{version} = 0 + $event->version;
         $data->{is_self} = $event->get('is_self') ? 1 : 0;
+        $data->{topic} = $event->get('topic') if $event->name eq 'irc.channel.topic';
     } else {
         $data->{command} = $invocation->command;
         $data->{args} = $invocation->args;

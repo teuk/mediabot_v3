@@ -210,6 +210,27 @@ Le scénario surveille `Relay` sur un canal et `Élodie` sur l’autre.
 Pour essayer tes propres pseudos hors ligne, modifie le réglage
 `watch_nick` et les réponses attendues dans le scénario.
 
+### Vérifier le texte du sujet avec Python ou Tcl
+
+Les [exemples `topic-watch`](../plugins/examples-v3/topic-watch/) écoutent
+`irc.channel.topic` version 1. Le script lit `data.topic` et recherche
+le texte exact de `data.config.required_text`. Si le texte manque, une
+action `reply` publie un rappel dans le canal. Le script ignore les
+changements faits par Mediabot. Pour simuler un effacement, passe
+`"topic": ""` dans les données de l’étape.
+
+```bash
+for language in python tcl; do
+  perl tools/plugin_v3_workshop.pl --test "topic-watch-$language-v3" \
+    --directory plugins/examples-v3/topic-watch \
+    --fixture plugins/examples-v3/topic-watch/workshop.test.json \
+    --grant events.subscribe --grant irc.reply || exit
+done
+```
+
+Le scénario attend `Règles` sur un canal et `État` sur un autre. Modifie
+ces valeurs et les réponses attendues pour tester tes propres sujets.
+
 ## Tester une tâche planifiée API v3
 
 Une étape `job` déclenche une échéance de la tâche périodique déclarée

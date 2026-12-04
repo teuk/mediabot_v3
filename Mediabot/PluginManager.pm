@@ -2792,6 +2792,8 @@ sub _mount_v3_events {
                     # External channel events need one intact channel and nick.
                     # The bot's own PART ends its membership in that channel.
                     return 0 if $name eq 'irc.channel.part' && $envelope->get('is_self');
+                    # A topic clear has an empty value. A missing value is malformed.
+                    return 0 if $name eq 'irc.channel.topic' && !defined($envelope->get('topic'));
                     my $nick = $envelope->get('nick');
                     return 0 unless ref($raw) eq 'HASH'
                         && defined($event_channel) && $event_channel =~ /\A#[^\s,:\x00-\x1f\x7f]{1,79}\z/

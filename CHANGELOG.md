@@ -1,3 +1,8 @@
+## MB1483 — Deliver API v3 TOPIC events to Python and Tcl
+
+- Add `irc.channel.topic` version 1 for joined channels with a normalized topic field and an empty string for topic clears.
+- Accept TOPIC events from the current IRC transport and include Python and Tcl topic watchers with a shared offline scenario.
+
 ## MB1482 — Deliver API v3 PART events to Python and Tcl
 
 - Add `irc.channel.part` version 1 for users leaving a channel where Mediabot remains joined. External handlers receive the scoped nick and channel, with the departure message kept in the core.

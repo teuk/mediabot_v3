@@ -1,0 +1,38 @@
+{
+  "steps": [
+    {
+      "event": "irc.channel.topic", "version": 1,
+      "data": {"topic": "Règles du canal"},
+      "replies": []
+    },
+    {
+      "event": "irc.channel.topic",
+      "data": {"topic": ""},
+      "replies": [["PRIVMSG", "#workshop", "Sujet effacé. Texte attendu : Règles"]]
+    },
+    {
+      "event": "irc.channel.topic",
+      "data": {"channel": "#atelier", "topic": "Règles du canal"},
+      "config": {"required_text": "État"},
+      "replies": [["PRIVMSG", "#atelier", "Sujet à compléter. Texte attendu : État"]]
+    },
+    {
+      "event": "irc.channel.topic",
+      "data": {"channel": "#atelier", "topic": "État du service"},
+      "config": {"required_text": "État"}, "replies": []
+    },
+    {
+      "event": "irc.channel.topic", "mode": "observe",
+      "data": {"topic": ""}, "replies": []
+    },
+    {
+      "event": "irc.channel.topic", "mode": "off",
+      "data": {"topic": ""}, "replies": []
+    },
+    {
+      "event": "irc.channel.topic",
+      "data": {"nick": "Mediabot", "is_self": true, "topic": ""},
+      "replies": []
+    }
+  ]
+}

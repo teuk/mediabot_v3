@@ -4689,6 +4689,9 @@ sub on_message_ctcp_DCC {
 
 sub on_message_TOPIC {
     my ($self,$message,$hints) = @_;
+    # A retired transport cannot publish an event on the current session.
+    return unless ref($self) && ref($mediabot->{irc})
+        && Scalar::Util::refaddr($self) == Scalar::Util::refaddr($mediabot->{irc});
 
     log_debug_args('on_message_TOPIC', $message);
     my ($target_name,$text) = @{$hints}{qw<target_name text>};
