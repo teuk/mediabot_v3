@@ -2219,4 +2219,19 @@ removal leaves the backpressure counter unchanged. The revision is still
 checked before interpreter admission and before each IRC action.
 
 Tests cover a saturated queue and a policy change during a drain.
+Commit `1ebdc019131fe4efa5f487a0fc01d389bb59a1ff` is published on
+`master`. GitHub Actions CI #901 and Debian 13 #800 both passed.
+
+## MB1489 — Replay event batches in the plugin workshop
+
+The workshop applies channel policies and publishes events in fixture
+order before driving the normal event loop. Each batch checks successful
+handlers, queue drops, interpreter admission refusals for busy packages
+and captured IRC replies. This lets authors exercise timing between
+channels using the production event bus and queue in an offline process.
+
+The [shared TOPIC scenario](../plugins/examples-v3/topic-watch/event-batch.test.json)
+checks that a policy edit discards old work on one channel and preserves
+a second channel's pending event. The next batch uses the new settings
+and checks the one-interpreter limit. A test fills all 32 queue slots.
 Target-host acceptance is pending.

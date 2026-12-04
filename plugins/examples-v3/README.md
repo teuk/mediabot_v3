@@ -14,6 +14,7 @@ exercice dans le langage de ton choix.
 | Envoyer un NOTICE personnalisé quand un pseudo rejoint un canal | [join-notice](join-notice/) | Python ou Tcl |
 | Signaler le départ d’un pseudo configuré sur le canal | [part-watch](part-watch/) | Python ou Tcl |
 | Vérifier le texte du sujet après un changement | [topic-watch](topic-watch/) | Python ou Tcl |
+| Rejouer des événements sur deux canaux et modifier une politique avant de traiter la file | [Scénario TOPIC en lot](topic-watch/event-batch.test.json) | Python ou Tcl |
 | Signaler l’exclusion d’un pseudo configuré sur le canal | [kick-watch](kick-watch/) | Python ou Tcl |
 
 Tu peux générer ta propre version des paquets `join`, `part`, `topic` et

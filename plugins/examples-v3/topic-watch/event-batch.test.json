@@ -1,0 +1,24 @@
+{
+  "steps": [
+    {
+      "event_batch": [
+        {"policy": "#salon"},
+        {"policy": "#atelier", "config": {"required_text": "État"}},
+        {"event": "irc.channel.topic", "data": {"channel": "#salon", "topic": ""}},
+        {"event": "irc.channel.topic", "data": {"channel": "#atelier", "topic": ""}},
+        {"policy": "#salon", "config": {"required_text": "Agenda"}}
+      ],
+      "completed": 1,
+      "replies": [["PRIVMSG", "#atelier", "Sujet effacé. Texte attendu : État"]]
+    },
+    {
+      "event_batch": [
+        {"event": "irc.channel.topic", "data": {"channel": "#salon", "topic": ""}},
+        {"event": "irc.channel.topic", "data": {"channel": "#atelier", "topic": ""}}
+      ],
+      "completed": 1,
+      "package_busy": 1,
+      "replies": [["PRIVMSG", "#salon", "Sujet effacé. Texte attendu : Agenda"]]
+    }
+  ]
+}

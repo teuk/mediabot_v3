@@ -1,3 +1,8 @@
+## MB1489 — Replay channel event batches in the plugin workshop
+
+- Add an offline fixture step that publishes events and applies channel policy edits before the deferred queue drains.
+- Check completed handlers, queue drops, interpreter refusals and IRC replies in one step. Ship a shared Python and Tcl example.
+
 ## MB1488 — Release stale external plugin event slots on policy changes
 
 - Remove pending events for the affected channel after a successful policy change or reset.

@@ -64,8 +64,8 @@ sub test_package {
         for my $step (@$steps) {
             $count++;
             my @kinds = ref($step) eq 'HASH'
-                ? grep { exists $step->{$_} } qw(command event job restart lifecycle) : ();
-            die "Step $count must declare one command, event, job, restart or lifecycle and a replies array\n"
+                ? grep { exists $step->{$_} } qw(command event job restart lifecycle event_batch) : ();
+            die "Step $count must declare one command, event, job, restart, lifecycle or event_batch and a replies array\n"
                 unless @kinds == 1 && ref($step->{replies}) eq 'ARRAY';
             my $storage;
             if (exists $step->{storage}) {
@@ -89,6 +89,9 @@ sub test_package {
                 $jobs++;
             } elsif ($kinds[0] eq 'event') {
                 _test_event_step($bot, $manager, $loop, $processes, $entry, $count, $step);
+                $events++;
+            } elsif ($kinds[0] eq 'event_batch') {
+                _test_event_batch($bot, $manager, $loop, $processes, $entry, $count, $step);
                 $events++;
             } else {
                 _test_command_step($bot, $manager, $loop, $processes, $name, $count, $step);
@@ -267,10 +270,8 @@ sub _test_command_step {
     return;
 }
 
-sub _test_event_step {
-    my ($bot, $manager, $loop, $processes, $entry, $number, $step) = @_;
-    my %fields = map { $_ => 1 } qw(event version mode config data replies failure);
-    die "Step $number: unknown event step field\n" if grep { !$fields{$_} } keys %$step;
+sub _event_input {
+    my ($entry, $processes, $number, $step) = @_;
     my $name = $entry->{name};
     my $event = $step->{event};
     my $version = exists($step->{version}) ? $step->{version} : 1;
@@ -279,9 +280,6 @@ sub _test_event_step {
             && "$version" =~ /\A[1-9][0-9]*\z/;
     die "Step $number: event '$event' version $version is not declared by '$name'\n"
         unless grep { $_->{name} eq $event && $_->{version} eq $version } @{ $entry->{manifest}{events} };
-    my $queue = $entry->{event_queue}
-        or die "Step $number: event fixture requires --grant events.subscribe\n";
-
     require Mediabot::Plugin::EventCatalogV3;
     my $catalog = 'Mediabot::Plugin::EventCatalogV3';
     my $schema = $catalog->schema($event, $version);
@@ -312,6 +310,38 @@ sub _test_event_step {
         if $processes && $event eq 'irc.channel.topic' && !exists $normalized->{topic};
     die "Step $number: kick fixtures need data.kicked\n"
         if $processes && $event eq 'irc.channel.kick' && !exists $normalized->{kicked};
+    return ($schema, \%raw, $normalized);
+}
+
+sub _publish_event {
+    my ($bot, $number, $event, $schema, $raw) = @_;
+    my $report;
+    if ($event eq 'irc.channel.word') {
+        $report = $bot->observe_public_word(undef, $raw->{channel}, $raw->{nick}, $raw->{word}, 0);
+    } elsif ($schema->{bus_event} =~ /\Achannel_(join|part|topic|kick)_observed\z/) {
+        my $type = $1;
+        $report = $bot->observe_channel_event($type, %$raw);
+    } else {
+        $report = $bot->emit_event_report($schema->{bus_event}, $raw);
+    }
+    die "Step $number: event '$event' did not reach its bus listener\n"
+        unless $report && $report->{ran} == 1;
+    if (@{ $report->{errors} }) {
+        die "Step $number failed: $report->{errors}[0]{error}\n";
+    }
+    return;
+}
+
+sub _test_event_step {
+    my ($bot, $manager, $loop, $processes, $entry, $number, $step) = @_;
+    my %fields = map { $_ => 1 } qw(event version mode config data replies failure);
+    die "Step $number: unknown event step field\n" if grep { !$fields{$_} } keys %$step;
+    my $queue = $entry->{event_queue}
+        or die "Step $number: event fixture requires --grant events.subscribe\n";
+    my ($schema, $raw, $normalized) = _event_input($entry, $processes, $number, $step);
+    my $name = $entry->{name};
+    my $event = $step->{event};
+    my $channel = $raw->{channel};
 
     my $mode = _step_mode($step, $number);
     _configure_policy($manager, $name, $channel, $mode, $step);
@@ -323,20 +353,7 @@ sub _test_event_step {
     my $expected = $gate eq 'on' || $gate eq 'observe' ? 1 : 0;
     my $failure = _expected_failure($step, $number, $channel);
     die "Step $number: failure requires an active event handler\n" if $failure && !$expected;
-    my $report;
-    if ($event eq 'irc.channel.word') {
-        $report = $bot->observe_public_word(undef, $channel, $raw{nick}, $raw{word}, 0);
-    } elsif ($schema->{bus_event} =~ /\Achannel_(join|part|topic|kick)_observed\z/) {
-        my $type = $1;
-        $report = $bot->observe_channel_event($type, %raw);
-    } else {
-        $report = $bot->emit_event_report($schema->{bus_event}, \%raw);
-    }
-    die "Step $number: event '$event' did not reach its bus listener\n"
-        unless $report && $report->{ran} == 1;
-    if (@{ $report->{errors} }) {
-        die "Step $number failed: $report->{errors}[0]{error}\n";
-    }
+    _publish_event($bot, $number, $event, $schema, $raw);
     die "Step $number: event '$event' entered the queue in '$gate'\n"
         if !$expected && $queue->pending_count;
     _wait_pending($loop, $queue, $number, 'event queue');
@@ -346,6 +363,70 @@ sub _test_event_step {
     $expected-- if $failure;
     die "Step $number: expected $expected execution(s) for event '$event' in '$gate', saw $ran\n"
         unless $ran == $expected;
+    return;
+}
+
+sub _test_event_batch {
+    my ($bot, $manager, $loop, $processes, $entry, $number, $step) = @_;
+    my %fields = map { $_ => 1 } qw(event_batch completed dropped package_busy replies);
+    die "Step $number: unknown event batch field\n" if grep { !$fields{$_} } keys %$step;
+    my $actions = $step->{event_batch};
+    die "Step $number: event_batch must be an array of 1 to 64 actions\n"
+        unless ref($actions) eq 'ARRAY' && @$actions && @$actions <= 64;
+
+    my %expected = (dropped => 0, package_busy => 0);
+    for my $field (qw(completed dropped package_busy)) {
+        $expected{$field} = $step->{$field} if exists $step->{$field};
+        my $count = $expected{$field};
+        die "Step $number: $field must be an integer from 0 to 64\n"
+            unless defined($count) && !ref($count) && "$count" =~ /\A(?:0|[1-9][0-9]?)\z/ && $count <= 64;
+    }
+
+    my $queue = $entry->{event_queue}
+        or die "Step $number: event fixture requires --grant events.subscribe\n";
+    my $name = $entry->{name};
+    my $before = $manager->v3_failure_report($name);
+    my $dropped = $queue->dropped_count;
+    my @busy = ('mediabot_plugin_v3_script_admission_refused_total',
+        { plugin => $name, reason => 'package_busy' });
+    my $busy = $bot->{metrics}->get(@busy) // 0;
+    my $index = 0;
+    # Keep the normal loop idle until all events and policy edits are queued.
+    for my $action (@$actions) {
+        my $label = "$number." . ++$index;
+        die "Step $label: expected an event or policy action\n" unless ref($action) eq 'HASH';
+        if (exists $action->{policy}) {
+            die "Step $label: unknown batch policy field\n"
+                if grep { $_ ne 'policy' && $_ ne 'mode' && $_ ne 'config' } keys %$action;
+            my $channel = $action->{policy};
+            die "Step $label: expected a policy channel\n"
+                unless defined($channel) && !ref($channel) && is_channel($channel);
+            my $mode = _step_mode($action, $label);
+            eval {
+                $manager->set_v3_channel_policy($name, $channel, mode => $mode,
+                    (exists($action->{config}) ? (config => $action->{config}) : ()));
+                1;
+            } or die "Step $label: $@";
+            next;
+        }
+
+        die "Step $label: unknown batch event field\n"
+            if grep { $_ ne 'event' && $_ ne 'version' && $_ ne 'data' } keys %$action;
+        my ($schema, $raw) = _event_input($entry, $processes, $label, $action);
+        _mark_script_channel_joined($bot, $processes, $raw->{channel});
+        _publish_event($bot, $label, $action->{event}, $schema, $raw);
+    }
+    _wait_pending($loop, $queue, $number, 'event queue');
+    _wait_pending($loop, $processes, $number, 'interpreter') if $processes;
+    my $completed = _completed_count($bot, $manager, $name, $number, $before, kind => 'event batch');
+    for my $check (
+        ['completed events', $expected{completed}, $completed],
+        ['queue drops', $expected{dropped}, $queue->dropped_count - $dropped],
+        ['package_busy refusals', $expected{package_busy}, ($bot->{metrics}->get(@busy) // 0) - $busy],
+    ) {
+        my ($label, $want, $got) = @$check;
+        die "Step $number: expected $want $label, saw $got\n" unless $want == $got;
+    }
     return;
 }
 

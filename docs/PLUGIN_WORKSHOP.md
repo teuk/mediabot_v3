@@ -259,6 +259,37 @@ done
 Le scénario attend `Règles` sur un canal et `État` sur un autre. Modifie
 ces valeurs et les réponses attendues pour tester tes propres sujets.
 
+### Rejouer une rafale sur plusieurs canaux
+
+Une étape `event_batch` exécute jusqu’à 64 actions avant de traiter la file.
+Une action `policy` fixe le mode d’un canal et peut
+modifier son `config`. Le mode par défaut est `on`. Une action `event`
+accepte `version` et `data`, et utilise la politique du canal à cet instant.
+Les politiques restent en vigueur entre les lots.
+
+Dans le [scénario TOPIC partagé](../plugins/examples-v3/topic-watch/event-batch.test.json),
+le nouveau réglage de `#salon` retire son ancien événement de la file.
+`#atelier` répond avec son propre réglage. Le lot suivant vérifie que
+`#salon` répond avec le nouveau texte attendu. Quand la file présente
+l’autre événement, l’interpréteur est encore occupé. L’atelier vérifie le
+refus `package_busy`.
+
+| Champ du lot | Ce que l’atelier vérifie |
+| --- | --- |
+| `completed` | Nombre de gestionnaires terminés avec succès. Obligatoire, y compris si aucun message IRC n’est attendu. |
+| `dropped` | Nombre d’événements refusés à l’entrée parce que la file est pleine. Un retrait dû à un changement de politique ne modifie pas ce compteur. Vaut 0 par défaut. |
+| `package_busy` | Nombre de demandes refusées parce qu’un interpréteur du paquet tourne déjà. Vaut 0 par défaut. |
+| `replies` | Liste exacte et ordonnée des messages IRC capturés. Utilise `[]` si le lot reste silencieux. |
+
+```bash
+for language in python tcl; do
+  perl tools/plugin_v3_workshop.pl --test "topic-watch-$language-v3" \
+    --directory plugins/examples-v3/topic-watch \
+    --fixture plugins/examples-v3/topic-watch/event-batch.test.json \
+    --grant events.subscribe --grant irc.reply || exit
+done
+```
+
 ### Repérer l’exclusion d’un pseudo avec Python ou Tcl
 
 Les [exemples `kick-watch`](../plugins/examples-v3/kick-watch/) écoutent

@@ -498,7 +498,7 @@ write_fixture_1322($custom_fixture, [
     {restart => JSON::PP::true, command => 'last_workshop_join', replies => []},
 ]);
 ($tested, $test_report) = workshop_cli_1322(@event_fixture);
-ok(!$tested && $test_report =~ /declare one command, event, job, restart or lifecycle/,
+ok(!$tested && $test_report =~ /declare one command, event, job, restart, lifecycle or event_batch/,
     'restart is a distinct fixture step');
 
 ($tested, $test_report) = workshop_cli_1322(@observer,
@@ -648,7 +648,62 @@ for my $language (qw(python tcl)) {
     ok($tested && $test_report =~ m{passed 7 offline API v3 command/event step},
         "the published $language TOPIC example passes its shared fixture")
         or diag($test_report);
+    ($tested, $test_report) = workshop_cli_1322(
+        '--test', "topic-watch-$language-v3", '--directory', $topic_examples,
+        '--fixture', "$topic_examples/event-batch.test.json", @event_reply_grants);
+    ok($tested && $test_report =~ m{passed 2 offline API v3 command/event step},
+        "the published $language batch checks policy edits and interpreter admission")
+        or diag($test_report);
 }
+my @batch_fixture = ('--test', 'topic-watch-python-v3', '--directory', $topic_examples,
+    '--fixture', $custom_fixture, @event_reply_grants);
+my $stale_topic = {event => 'irc.channel.topic', data => {channel => '#salon', topic => ''}};
+my $other_topic = {event => 'irc.channel.topic', data => {channel => '#atelier', topic => ''}};
+my $saturated_batch = {
+    event_batch => [
+        {policy => '#salon'}, {policy => '#atelier'},
+        (map { $stale_topic } 1..32),
+        $stale_topic,
+        {policy => '#SALON', mode => 'off'}, $other_topic,
+    ],
+    completed => 1,
+    dropped => 1,
+    replies => [['PRIVMSG', '#atelier', 'Sujet effacé. Texte attendu : Règles']],
+};
+write_fixture_1322($custom_fixture, [$saturated_batch]);
+($tested, $test_report) = workshop_cli_1322(@batch_fixture);
+ok($tested && $test_report =~ m{passed 1 offline API v3 command/event step},
+    'one full-queue rejection is counted and a different channel enters the freed slot')
+    or diag($test_report);
+write_fixture_1322($custom_fixture, [{%$saturated_batch, dropped => 0}]);
+($tested, $test_report) = workshop_cli_1322(@batch_fixture);
+ok(!$tested && $test_report =~ /expected 0 queue drops, saw 1/,
+    'an unexpected full-queue rejection fails the batch explicitly') or diag($test_report);
+write_fixture_1322($custom_fixture, [{
+    event_batch => [{policy => '#salon'}, {%$stale_topic, mode => 'on'}],
+    completed => 0, replies => [],
+}]);
+($tested, $test_report) = workshop_cli_1322(@batch_fixture);
+ok(!$tested && $test_report =~ /Step 1\.2: unknown batch event field/,
+    'a batch event cannot silently reconfigure its channel') or diag($test_report);
+write_fixture_1322($custom_fixture, [{
+    event_batch => [
+        {policy => '#workshop', config => {greeting => 'Salut'}},
+        {policy => '#atelier'},
+        {event => 'irc.channel.join', data => {nick => 'Ada'}},
+        {event => 'irc.channel.join', data => {channel => '#atelier', nick => 'Bob'}},
+        {policy => '#atelier', mode => 'off'},
+    ],
+    completed => 1, replies => [],
+}, {
+    command => 'last_workshop_join',
+    replies => [['PRIVMSG', '#workshop', 'Salut, Ada [on]']],
+}]);
+($tested, $test_report) = workshop_cli_1322(@observer, '--fixture', $custom_fixture,
+    '--grant', 'events.subscribe', '--grant', 'irc.reply');
+ok($tested && $test_report =~ m{passed 2 offline API v3 command/event step},
+    'a native Perl batch counts a silent handler and the next step sees its state')
+    or diag($test_report);
 write_fixture_1322($custom_fixture, [{event => 'irc.channel.topic', replies => []}]);
 ($tested, $test_report) = workshop_cli_1322(
     '--test', 'topic-watch-python-v3', '--directory', $topic_examples,
