@@ -348,6 +348,9 @@ sub _v3_notify_policy_change {
         $entry->{metadata}{channel_policy_epoch}{$key} = ++$entry->{metadata}{channel_policy_serial};
     }
     else { delete $entry->{metadata}{channel_policy_epoch}{$key} }
+    if ($entry->{metadata}{external_script} && $entry->{event_queue}) {
+        $entry->{event_queue}->discard_channel($policy->{channel});
+    }
     eval { $self->{v3_dictionary_service}->cancel_scope($entry->{name}, $channel) }
         if $self->{v3_dictionary_service};
     my $object = $entry->{object};

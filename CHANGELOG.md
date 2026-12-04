@@ -1,3 +1,8 @@
+## MB1488 — Release stale external plugin event slots on policy changes
+
+- Remove pending events for the affected channel after a successful policy change or reset.
+- Preserve the order and scheduled delivery of events from other channels.
+
 ## MB1487 — Bind external command replies to their IRC session and policy
 
 - Check the originating transport, channel membership and policy revision before each IRC action from a Python or Tcl API v3 command.

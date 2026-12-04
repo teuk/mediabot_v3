@@ -573,6 +573,22 @@ PYTHON
         '[["PRIVMSG","#one","#one"],["NOTICE","FreshPolicy","Nouveau"]]',
         'a fresh event uses the committed policy settings');
 
+    $bot->{workshop_replies} = [];
+    $join->('#one', 'Backlog') for 1 .. $queue->max_pending;
+    $assert->is($queue->pending_count, $queue->max_pending, 'the channel fills the external queue');
+    my $dropped = $queue->dropped_count;
+    $manager->set_v3_channel_policy($name, '#ONE', mode => 'on', config => { greeting => 'Apres' });
+    $assert->is($queue->pending_count, 0,
+        'the policy change immediately frees the invalidated channel slots');
+    $part->('#two', 'AfterBacklog');
+    $assert->is($queue->pending_count, 1, 'another channel can enqueue before the old callback runs');
+    $assert->is($queue->dropped_count, $dropped, 'policy invalidation does not count as backpressure');
+    $drain_queue->();
+    drain_script_1068($bot, $processes);
+    $assert->is(JSON::PP::encode_json($bot->{workshop_replies}),
+        '[["PRIVMSG","#two","#two"],["NOTICE","AfterBacklog","Deux"]]',
+        'the existing callback can dispatch work admitted into the freed queue');
+
     $manager->unregister_plugin($name);
 }
 

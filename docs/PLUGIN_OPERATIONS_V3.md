@@ -102,9 +102,9 @@ Commands and event handlers share interpreter slots. The metric
 `mediabot_plugin_v3_script_admission_refused_total` records admission
 refusals by package and reason.
 
-After changing a channel policy, trigger a fresh event to test it. Events
-queued under the previous policy are discarded before interpreter
-admission, even when the channel stays in `on`.
+After changing a channel policy, trigger a fresh event to test it.
+Changing or resetting the policy immediately frees the queue slots used
+by its older external events. Other channels keep their pending events.
 After an IRC reconnect or a part and rejoin, try a fresh command. Script
 responses belong to the transport and joined-channel generation that
 were current when the command ran.

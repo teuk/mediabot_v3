@@ -3,6 +3,7 @@ package Mediabot::Plugin::EventQueueV3;
 use strict;
 use warnings;
 use utf8;
+use Mediabot::IRC::CaseMapping qw(fold_irc);
 
 sub new {
     my ($class, %args) = @_;
@@ -116,6 +117,22 @@ sub _drain {
     $self->{draining} = 0;
     $self->_schedule if @{ $self->{queue} };
     return 1;
+}
+
+sub discard_channel {
+    my ($self, $channel) = @_;
+    return 0 unless defined($channel) && !ref($channel);
+
+    my $key = fold_irc($channel);
+    my $pending = $self->{queue};
+    my @retained = grep {
+        ref($_) ne 'HASH' || !defined($_->{channel}) || ref($_->{channel})
+            || fold_irc($_->{channel}) ne $key
+    } @$pending;
+
+    # Keep the deferred callback and the active batch for other channels.
+    $self->{queue} = \@retained;
+    return @$pending - @retained;
 }
 
 sub clear {

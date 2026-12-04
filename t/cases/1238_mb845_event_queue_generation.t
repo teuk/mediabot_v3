@@ -31,6 +31,35 @@ for my $clear_from (qw(dispatch on_error)) {
     is($queue->pending_count,0,"$clear_from: replacement queue drains fully");
 }
 {
+    my (@later, @seen);
+    my ($queue, $removed, $accepted);
+    $queue = Mediabot::Plugin::EventQueueV3->new(
+        batch_size => 2, max_pending => 3,
+        defer => sub { push @later, $_[0] },
+        dispatch => sub {
+            my ($event) = @_;
+            push @seen, $event->{id};
+            if ($event->{id} eq 'first') {
+                $removed = $queue->discard_channel('#room{');
+                $accepted = $queue->enqueue({ id => 'fresh', channel => '#room{' });
+            }
+        },
+    );
+    $queue->enqueue({ id => 'first', channel => '#trigger' });
+    $queue->enqueue({ id => 'obsolete', channel => '#Room[' });
+    $queue->enqueue({ id => 'other', channel => '#else' });
+    fire845(\@later);
+    is($removed, 1, 'channel discard matches RFC1459 aliases');
+    ok($accepted, 'an event under the new policy can be enqueued during dispatch');
+    is_deeply(\@seen, [qw(first other)], 'other channels keep their place in the active batch');
+    is($queue->pending_count, 1, 'fresh work remains queued after the batch limit');
+    is(scalar @later, 1, 'the remaining work schedules one continuation');
+    fire845(\@later);
+    is_deeply(\@seen, [qw(first other fresh)], 'fresh work follows retained events');
+    is($queue->processed_count, 3, 'obsolete events do not count as processed');
+    is($queue->dropped_count, 0, 'channel discard does not count as backpressure');
+}
+{
     my (@later,@seen);my $fail=1;
     my $q=Mediabot::Plugin::EventQueueV3->new(batch_size=>1,max_pending=>3,
         defer=>sub {push @later,$_[0];die "defer failed\n" if $fail},dispatch=>sub {push @seen,$_[0]{id}});

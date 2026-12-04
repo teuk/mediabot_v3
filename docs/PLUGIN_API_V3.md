@@ -191,9 +191,10 @@ Return the same `actions` response as for a command. A `notice` goes to the
 joining nick and a `reply` goes to the channel that received the JOIN.
 Both require the corresponding grant. In `observe`, the interpreter runs
 in silence. Each queued event belongs to the channel policy revision
-active at enqueue. Changing the mode, editing settings or resetting the
-policy invalidates older queued events on that channel. A listener checks
-the same revision before each IRC action. Disable and unload cancel
+active at enqueue. A successful mode change, settings edit or policy reset
+immediately releases the queue slots held by older events on that channel.
+Events from other channels keep their position. A listener checks the
+same revision before each IRC action. Disable and unload cancel
 pending interpreter work. A delayed result cannot send IRC output after
 Mediabot leaves the channel or changes connection. The [welcome example
 and shared fixture](../plugins/examples-v3/join-notice/) work offline with

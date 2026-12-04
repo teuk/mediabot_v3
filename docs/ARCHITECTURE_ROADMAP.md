@@ -2207,4 +2207,16 @@ channel names of up to 128 characters, matching the policy limit.
 The runtime regression covers a replaced IRC transport, a part and rejoin
 on the same transport, and an edit while processing a multi-action
 response. It also checks a fresh invocation under the new state.
+Commit `cacb4f851228105bfd61d1a99f14cbda6bfd30c6` is published on
+`master`. GitHub Actions CI #900 and Debian 13 #799 both passed.
+
+## MB1488 — Free queue slots when a channel policy changes
+
+A successful policy edit or reset immediately removes older external
+events for that plugin and channel. Events from other channels keep their
+position and can enter the queue before the next drain. Policy-driven
+removal leaves the backpressure counter unchanged. The revision is still
+checked before interpreter admission and before each IRC action.
+
+Tests cover a saturated queue and a policy change during a drain.
 Target-host acceptance is pending.
