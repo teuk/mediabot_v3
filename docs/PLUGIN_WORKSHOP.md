@@ -188,6 +188,28 @@ Dans le scénario, modifie le réglage `greeting` et le texte du NOTICE
 attendu dans l’étape du second canal. Relance le test pour contrôler
 ton message et vérifier que le premier canal conserve son accueil.
 
+### Repérer le départ d’un pseudo avec Python ou Tcl
+
+Les [exemples `part-watch`](../plugins/examples-v3/part-watch/) déclarent
+`irc.channel.part` version 1. Le script compare le pseudo reçu à
+`data.config.watch_nick` et renvoie un `reply` uniquement en cas de
+correspondance exacte. Le canal reçoit alors le message. Le motif éventuel
+du PART reste dans le bot. Quand Mediabot quitte le canal lui-même, le
+gestionnaire ne se lance pas.
+
+```bash
+for language in python tcl; do
+  perl tools/plugin_v3_workshop.pl --test "part-watch-$language-v3" \
+    --directory plugins/examples-v3/part-watch \
+    --fixture plugins/examples-v3/part-watch/workshop.test.json \
+    --grant events.subscribe --grant irc.reply || exit
+done
+```
+
+Le scénario surveille `Relay` sur un canal et `Élodie` sur l’autre.
+Pour essayer tes propres pseudos hors ligne, modifie le réglage
+`watch_nick` et les réponses attendues dans le scénario.
+
 ## Tester une tâche planifiée API v3
 
 Une étape `job` déclenche une échéance de la tâche périodique déclarée

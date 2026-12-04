@@ -2657,7 +2657,7 @@ sub _dispatch_v3_script {
     return;
 }
 
-sub _dispatch_v3_script_join {
+sub _dispatch_v3_script_event {
     my ($self, $key, $entry, $event, $handler, $delivery) = @_;
     my $bot = $self->{bot};
     return unless delivery_context_current($bot, $delivery);
@@ -2747,7 +2747,7 @@ sub _mount_v3_events {
                 if $policy->{mode} eq 'observe';
             return if $policy->{mode} eq 'on' && $item->{word_invocation}
                 && !$item->{word_invocation}->output_allowed;
-            return $self->_dispatch_v3_script_join($key, $entry, $scoped, $method, $item->{delivery})
+            return $self->_dispatch_v3_script_event($key, $entry, $scoped, $method, $item->{delivery})
                 if $external;
             my $result = $item->{word_invocation}
                 ? $object->$method($context, $scoped, $item->{word_invocation})
@@ -2789,8 +2789,9 @@ sub _mount_v3_events {
                     $name, $version, $raw);
                 my $event_channel = $envelope->get('channel');
                 if ($external) {
-                    # A JOIN always belongs to a single intact channel and nick.
-                    # Never fan a malformed JOIN out to all configured channels.
+                    # External channel events need one intact channel and nick.
+                    # The bot's own PART ends its membership in that channel.
+                    return 0 if $name eq 'irc.channel.part' && $envelope->get('is_self');
                     my $nick = $envelope->get('nick');
                     return 0 unless ref($raw) eq 'HASH'
                         && defined($event_channel) && $event_channel =~ /\A#[^\s,:\x00-\x1f\x7f]{1,79}\z/

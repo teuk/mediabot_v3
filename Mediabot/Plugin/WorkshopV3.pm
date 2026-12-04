@@ -311,13 +311,14 @@ sub _test_event_step {
     my $mode = _step_mode($step, $number);
     _configure_policy($manager, $name, $channel, $mode, $step);
     if ($processes && $channel =~ /^#/) {
-        # A real JOIN comes from an active transport on a joined channel.
+        # External channel events require a live channel membership.
         $bot->{wit_runtime_state}->mark_connected;
         $bot->{wit_runtime_state}->mark_joined($channel);
     }
     my $before = $manager->v3_failure_report($name);
     my $gate = $manager->is_enabled($name) ? $mode : 'disabled';
-    my $expected = $gate eq 'off' || $gate eq 'disabled' ? 0 : 1;
+    $gate = 'self-part' if $processes && $event eq 'irc.channel.part' && $normalized->{is_self};
+    my $expected = $gate eq 'on' || $gate eq 'observe' ? 1 : 0;
     my $failure = _expected_failure($step, $number, $channel);
     die "Step $number: failure requires an active event handler\n" if $failure && !$expected;
     my $report;

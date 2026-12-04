@@ -2122,5 +2122,19 @@ The API v3 workshop can create a default-off welcome package with the
 published JOIN examples so the same fixture checks generated and published
 packages. The generated package carries its own copy and can be edited
 independently. The workshop validates the requested event mount and runs
-the generated scenario without a separately supplied fixture. Target-host
-acceptance is pending.
+the generated scenario without a separately supplied fixture. Commit
+`7cd893711940c465b7a555e51ebe8cb3ab250ea5` is published on `master`.
+GitHub Actions CI #894 and Debian 13 #793 passed on that commit.
+
+## MB1482 — Add user PART to external channel events
+
+Python and Tcl can subscribe to `irc.channel.part` version 1 through the
+same bounded queue and interpreter pool as JOIN. A PART is scoped to the
+observed channel membership and the departing nick. The external payload
+keeps the fixed membership fields. The bot's own PART ends that membership,
+and replies from earlier invocations lose their delivery context.
+
+The [departure watcher example](../plugins/examples-v3/part-watch/) tests
+per-channel settings, observe and off policies, and a self-PART with both
+interpreters. The runtime case also checks shared admission and stale
+output after a rejoin. Target-host acceptance is pending.

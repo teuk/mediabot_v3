@@ -1,3 +1,8 @@
+## MB1482 — Deliver API v3 PART events to Python and Tcl
+
+- Add `irc.channel.part` version 1 for users leaving a channel where Mediabot remains joined. External handlers receive the scoped nick and channel, with the departure message kept in the core.
+- Add Python and Tcl examples that report the departure of a configured nick, with a shared offline scenario.
+
 ## MB1481 — Generate JOIN plugins from the API v3 workshop
 
 - Add `--create NAME --template join` for Python and Tcl, with a default-off manifest, editable handler, self-contained offline scenario and development-channel walkthrough.

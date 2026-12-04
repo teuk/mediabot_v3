@@ -588,6 +588,17 @@ my ($wrong_mode, $wrong_mode_report) = workshop_cli_1322(
 ok(!$wrong_mode && $wrong_mode_report =~ /Usage:/ && !-e "$tmp/bad-sidecar",
     'API v2 sidecar creation refuses an API v3 template option');
 
+my $part_examples = 'plugins/examples-v3/part-watch';
+for my $language (qw(python tcl)) {
+    ($tested, $test_report) = workshop_cli_1322(
+        '--test', "part-watch-$language-v3", '--directory', $part_examples,
+        '--fixture', "$part_examples/workshop.test.json",
+        '--grant', 'events.subscribe', '--grant', 'irc.reply');
+    ok($tested && $test_report =~ m{passed 7 offline API v3 command/event step},
+        "the published $language PART example passes the shared fixture")
+        or diag($test_report);
+}
+
 my $links_examples = 'plugins/examples-v3/lienscanal';
 for my $language (qw(perl python tcl)) {
     ($tested, $test_report) = workshop_cli_1322(

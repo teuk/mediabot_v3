@@ -41,7 +41,8 @@ sub dispatch {
         activation => $invocation->activation_mode,
     };
     if ($event) {
-        # Send only the fields in the external JOIN contract.
+        # Send only the membership fields. The native envelope can contain
+        # the user's ident, host and a PART message.
         $data->{version} = 0 + $event->version;
         $data->{is_self} = $event->get('is_self') ? 1 : 0;
     } else {

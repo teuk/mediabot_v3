@@ -1,0 +1,34 @@
+{
+  "api": 3,
+  "name": "part-watch-python-v3",
+  "version": "0.1.0",
+  "description": "Report when a configured nick leaves the channel.",
+  "runtime": {
+    "kind": "python",
+    "entrypoint": "lib/watch.py"
+  },
+  "activation": {
+    "default": "off"
+  },
+  "capabilities": [
+    "events.subscribe",
+    "irc.reply"
+  ],
+  "commands": {},
+  "events": [
+    {
+      "name": "irc.channel.part",
+      "version": 1,
+      "handler": "report_departure"
+    }
+  ],
+  "jobs": {},
+  "config_schema": {
+    "watch_nick": {
+      "type": "string",
+      "default": "Relay",
+      "min_length": 1,
+      "max_length": 64
+    }
+  }
+}

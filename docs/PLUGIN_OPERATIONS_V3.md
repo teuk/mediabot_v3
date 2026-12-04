@@ -95,9 +95,9 @@ storage.
 ## Why did a script command stay silent?
 
 For Python and Tcl API v3 commands, first check the package's channel policy
-and the caller's command access. For JOIN handlers, check that the package
+and the caller's command access. For JOIN and PART handlers, check that the package
 was granted `events.subscribe` and the bot has joined the public channel.
-Commands and JOIN handlers share interpreter slots. The metric
+Commands and event handlers share interpreter slots. The metric
 `mediabot_plugin_v3_script_admission_refused_total` records admission
 refusals by package and reason.
 

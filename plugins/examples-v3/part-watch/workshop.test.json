@@ -1,0 +1,36 @@
+{
+  "steps": [
+    {
+      "event": "irc.channel.part", "version": 1,
+      "data": {"nick": "Relay", "message": "À plus tard"},
+      "replies": [["PRIVMSG", "#workshop", "Relay a quitté le canal."]]
+    },
+    {
+      "event": "irc.channel.part",
+      "data": {"nick": "Autre"}, "replies": []
+    },
+    {
+      "event": "irc.channel.part",
+      "data": {"channel": "#atelier", "nick": "Relay"},
+      "config": {"watch_nick": "Élodie"}, "replies": []
+    },
+    {
+      "event": "irc.channel.part",
+      "data": {"channel": "#atelier", "nick": "Élodie"},
+      "config": {"watch_nick": "Élodie"},
+      "replies": [["PRIVMSG", "#atelier", "Élodie a quitté le canal."]]
+    },
+    {
+      "event": "irc.channel.part", "mode": "observe",
+      "data": {"nick": "Relay"}, "replies": []
+    },
+    {
+      "event": "irc.channel.part", "mode": "off",
+      "data": {"nick": "Relay"}, "replies": []
+    },
+    {
+      "event": "irc.channel.part",
+      "data": {"nick": "Relay", "is_self": true}, "replies": []
+    }
+  ]
+}

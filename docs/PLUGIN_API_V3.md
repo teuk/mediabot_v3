@@ -106,7 +106,7 @@ Set `runtime.kind` to `python` or `tcl` and point `runtime.entrypoint` to a
 relative `.py` or `.tcl` file inside the package. Omit `runtime.class`.
 Declare public commands with unique names and their normal levels and aliases.
 Use `irc.reply` and `irc.notice` for output and `events.subscribe` for JOIN
-handlers. Omit `jobs` or use an empty object. Built-in command migration,
+and PART handlers. Omit `jobs` or use an empty object. Built-in command migration,
 scheduled jobs and access to core services are reserved for native modules.
 
 Each command sends one UTF-8 JSON object through stdin and reads one JSON
@@ -146,7 +146,7 @@ that channel, disable, unload or shutdown cancels pending work.
 The process has a 3-second deadline and separate 16 KiB limits on stdin, stdout
 and stderr. A response can contain up to eight actions, each with at most 400
 UTF-8 bytes of message text. The bot admits one invocation per loaded
-package and up to four across all packages. Commands and JOIN handlers share
+package and up to four across all packages. Commands and event handlers share
 these slots. Busy requests are dropped before launch and counted separately
 from script failures. See the [operator
 diagnostic](PLUGIN_OPERATIONS_V3.md#why-did-a-script-command-stay-silent).
@@ -156,7 +156,8 @@ Capability checks govern the API actions returned to Mediabot.
 ## Handle a channel JOIN in Python or Tcl
 
 Declare `events.subscribe` in the manifest and grant it when loading the
-package. The supported event is `irc.channel.join` version 1 for public
+package. The supported events are `irc.channel.join` and `irc.channel.part`,
+both version 1 for public
 channels (`#channel`) where Mediabot has joined. Add the event to `events`.
 
 ```json
@@ -190,6 +191,17 @@ in silence. Disable, unload and channel policy changes cancel pending
 interpreter work. A delayed result cannot send IRC output after Mediabot
 leaves the channel or changes connection. The [welcome example and shared
 fixture](../plugins/examples-v3/join-notice/) work offline with both languages.
+
+## Handle a channel PART in Python or Tcl
+
+Declare `irc.channel.part` version 1, for example with handler
+`report_departure`. The interpreter receives the same data fields as for a
+JOIN, with `event` set to `irc.channel.part` and `is_self` set to `0`.
+The departure message stays in the core along with the user's ident and host.
+Mediabot's own PART is skipped. A `reply` goes to the originating channel
+and a `notice` goes to the departing nick, under the corresponding grants.
+The [departure watcher](../plugins/examples-v3/part-watch/) shows how to
+choose which nick to watch using a channel setting.
 
 ## Typed channel configuration
 

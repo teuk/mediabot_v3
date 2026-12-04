@@ -217,7 +217,7 @@ PYTHON
     $manager->unregister_plugin($_->[0]) for @slots;
 }
 
-sub script_join_1068 {
+sub script_channel_events_1068 {
     my ($assert) = @_;
     require Mediabot::Plugin::ManifestV3;
     require Mediabot::Plugin::WorkshopV3;
@@ -244,14 +244,15 @@ sub script_join_1068 {
     $assert->like($valid ? '' : $@, qr/declared events require capability 'events.subscribe'/,
         'external JOIN declarations require the subscription capability');
     push @{ $manifest->{capabilities} }, 'events.subscribe', 'irc.notice';
-    for my $unsupported (['irc.channel.part', 1], [$event, 2]) {
+    for my $unsupported (['irc.channel.topic', 1], [$event, 2], ['irc.channel.part', 2]) {
         local $manifest->{events} = [{
             name => $unsupported->[0], version => $unsupported->[1], handler => 'on_join',
         }];
         $valid = eval { Mediabot::Plugin::ManifestV3->validate($manifest); 1 };
-        $assert->like($valid ? '' : $@, qr/support only irc\.channel\.join version 1/,
+        $assert->like($valid ? '' : $@, qr/support only irc\.channel\.join and irc\.channel\.part version 1/,
             "external event $unsupported->[0] version $unsupported->[1] is rejected");
     }
+    push @{ $manifest->{events} }, { name => 'irc.channel.part', version => 1, handler => 'on_part' };
     write_script_1068($path, JSON::PP->new->encode($manifest));
     write_script_1068("$root/$name/lib/greeting.py", <<'PYTHON');
 import json
@@ -261,13 +262,15 @@ import time
 request = json.load(sys.stdin.buffer)
 assert request["protocol"] == "mediabot-script-v1"
 data = request["data"]
-assert request["event"] == "irc.channel.join"
+handlers = {"irc.channel.join": "on_join", "irc.channel.part": "on_part"}
 assert set(data) == {"version", "channel", "nick", "is_self", "handler", "activation", "config"}
-assert data["version"] == 1 and data["handler"] == "on_join"
+assert data["version"] == 1 and data["handler"] == handlers[request["event"]]
 assert data["is_self"] == 0
 assert data["activation"] in {"on", "observe"}
 if data["nick"] == "Slow":
     time.sleep(30)
+if data["nick"] == "Delayed":
+    time.sleep(0.25)
 actions = [{"type": "reply", "text": data["channel"]},
            {"type": "notice", "text": data["config"]["greeting"]}]
 if data["nick"] == "Bad":
@@ -275,7 +278,7 @@ if data["nick"] == "Bad":
 print(json.dumps({"protocol": "mediabot-script-v1", "actions": actions}))
 PYTHON
     my $entry = $manager->load_package_v3($name, grants => ['irc.reply', 'irc.notice']);
-    $assert->is(scalar @{ $entry->{event_listeners} }, 0, 'ungranted JOIN listener stays unmounted');
+    $assert->is(scalar @{ $entry->{event_listeners} }, 0, 'ungranted external listeners stay unmounted');
     $manager->unregister_plugin($name);
     $entry = $manager->load_package_v3($name,
         grants => ['events.subscribe', 'irc.reply', 'irc.notice']);
@@ -285,6 +288,12 @@ PYTHON
         my ($channel, $nick) = @_;
         $bot->observe_channel_event('join', channel => $channel, nick => $nick,
             ident => 'local-ident', host => 'offline.invalid', is_self => 0);
+    };
+    my $part = sub {
+        my ($channel, $nick, $is_self) = @_;
+        $bot->observe_channel_event('part', channel => $channel, nick => $nick,
+            ident => 'local-ident', host => 'offline.invalid', message => 'private reason',
+            is_self => $is_self // 0);
     };
     my $drain_queue = sub {
         Mediabot::Plugin::WorkshopV3::_wait_pending($loop, $queue, 1, 'event queue');
@@ -305,12 +314,12 @@ PYTHON
     $assert->is($processes->pending_count, 0, 'a previous membership cannot launch a queued JOIN');
 
     $join->('#one', 'First');
-    $join->('#two', 'Second');
-    $assert->is($queue->pending_count, 2, 'JOINs enqueue before launching an interpreter');
+    $part->('#two', 'Second');
+    $assert->is($queue->pending_count, 2, 'JOIN and PART enqueue before launching an interpreter');
     $drain_queue->();
     my $refused = 'mediabot_plugin_v3_script_admission_refused_total';
     my $labels = { plugin => $name, reason => 'package_busy' };
-    $assert->is($bot->{metrics}->get($refused, $labels), 1, 'a second JOIN shares the package slot');
+    $assert->is($bot->{metrics}->get($refused, $labels), 1, 'JOIN and PART share the package slot');
     drain_script_1068($bot, $processes);
     $assert->is(JSON::PP::encode_json($bot->{workshop_replies}),
         '[["PRIVMSG","#one","#one"],["NOTICE","First","Un"]]',
@@ -346,6 +355,26 @@ PYTHON
     my $report = $manager->v3_failure_report($name);
     $assert->is("$report->{total_successes},$report->{total_failures}", '2,1',
         'only completed JOIN handlers enter the failure ledger');
+
+    $part->('#two', 'Mediabot', 1);
+    $part->(undef, 'Missing');
+    $part->('#off', 'Unconfigured');
+    $assert->is($queue->pending_count, 0,
+        'self-PART, malformed PART and inactive channels do not launch scripts');
+    $part->('#two', 'Delayed');
+    $drain_queue->();
+    $assert->is($processes->pending_count, 1, 'a user PART can have an interpreter in flight');
+    $state->mark_left('#two');
+    $state->mark_joined('#two');
+    drain_script_1068($bot, $processes);
+    $assert->is(scalar @{ $bot->{workshop_replies} }, 4, 'rejoining invalidates a delayed PART result');
+
+    $part->('#two', 'Leaving');
+    $drain_queue->();
+    drain_script_1068($bot, $processes);
+    $assert->is(JSON::PP::encode_json([@{ $bot->{workshop_replies} }[4, 5]]),
+        '[["PRIVMSG","#two","#two"],["NOTICE","Leaving","Deux"]]',
+        'a fresh PART supplies the scoped fields without ident, host or departure message');
     $manager->unregister_plugin($name);
 }
 
@@ -459,5 +488,5 @@ return sub {
         }
     }
     script_commands_1068($assert);
-    script_join_1068($assert);
+    script_channel_events_1068($assert);
 };
