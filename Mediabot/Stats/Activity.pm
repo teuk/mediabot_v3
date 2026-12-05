@@ -515,7 +515,7 @@ sub mbActive_ctx {
         $sth = $self->{dbh}->prepare(
             "SELECT cl.nick, COUNT(*) AS mc FROM CHANNEL_LOG cl"
             . " JOIN CHANNEL c ON c.id_channel = cl.id_channel"
-            . " WHERE $where_clause"
+            . " WHERE $where_clause AND cl.ts <= NOW()"
             # Presence and channel-state events are not spoken messages.
             . " AND cl.event_type IN ('public','action')"
             . " GROUP BY cl.nick ORDER BY mc DESC"

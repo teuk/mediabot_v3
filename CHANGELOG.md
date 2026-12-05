@@ -1,3 +1,8 @@
+## MB1497 — Exclude future speech from active and streak
+
+- Keep future-dated speech out of active counts and the hourly silent-nick comparison.
+- Ignore future speech in streak history and rank while preserving activity at the current database timestamp.
+
 ## MB1496 — Assert intermediate workshop batch results
 
 - Add a `checkpoint` action for cumulative handler counts, refusals and captured IRC replies.

@@ -234,6 +234,7 @@ sub mbStreak_ctx {
         JOIN CHANNEL c ON c.id_channel = cl.id_channel
         WHERE cl.nick = ? AND c.name = ?
           AND cl.event_type IN ('public','action')
+          AND cl.ts <= NOW()
         ORDER BY day DESC
         LIMIT 365
     }, [ $sql_timezone, $target, $channel ], sub {
@@ -311,6 +312,7 @@ sub mbStreak_ctx {
                       -- ts >= D (DATE() tronque vers le bas), mais la fonction
                       -- autour de la colonne interdisait l'index (id_channel, ts).
                       AND cl.ts >= CURDATE() - INTERVAL 365 DAY
+                      AND cl.ts <= NOW()
                     GROUP BY cl.nick
                 ) sub
                 WHERE sub.days_active > ?

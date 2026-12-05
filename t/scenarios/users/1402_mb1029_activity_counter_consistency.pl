@@ -39,6 +39,10 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
         $sql =~ s/WHERE sub\.days_active > \?/WHERE sub.days_active > CAST(? AS INTEGER)/g;
         my $monthly = $sql =~ /SELECT DATE_FORMAT/;
         my $active = $sql =~ /SELECT cl\.nick, COUNT\(\*\) AS mc/;
+        if ($active) {
+            $sql =~ s/CURDATE\(\) \+ INTERVAL 1 DAY/date(NOW(), '+1 day')/g;
+            $sql =~ s/CURDATE\(\)/date(NOW())/g;
+        }
         $sql = 'SELECT * FROM mb1346_missing_table'
             if $monthly && ($db->{private_monthstats_fault} // '') eq 'prepare';
         $sql = 'SELECT * FROM mb1347_missing_table'
@@ -491,6 +495,41 @@ for my $channel ('#test', '&test', '+test', '!test') {
         ['public', '#test', "$summary  rank #2"],
     ], 'streak rank groups days by the channel timezone and recomputes after a timezone change');
 }
+# MB1497: neither history source nor the optional live rank can use future speech.
+{
+    my ($bot, $db) = setup_1402();
+    $db->do("ATTACH DATABASE ':memory:' AS history");
+    $db->do('CREATE TABLE history.CHANNEL_LOG_ARCHIVE (id_channel INTEGER,
+        nick TEXT COLLATE NOCASE, ts TEXT, event_type TEXT)');
+    $bot->{conf} = bless({
+        'mysql.CHANNEL_LOG_ARCHIVE_DBNAME' => 'history',
+        'mysql.CHANNEL_LOG_ARCHIVE_CONTENT_DAYS' => 7,
+    }, 'MB1029::Conf');
+    $db->do(q{
+        INSERT INTO CHANNEL_LOG (id_channel, nick, ts, event_type) VALUES
+            (1, 'Alice', '2026-10-30 12:00:00', 'public'),
+            (1, 'Alice', '2026-11-02 12:00:00', 'public'),
+            (1, 'Bob', '2026-10-26 12:00:00', 'action'),
+            (1, 'Bob', '2026-10-27 12:00:00', 'action'),
+            (1, 'Bob', '2026-10-28 12:00:00', 'action'),
+            (1, 'Later', '2026-10-30 12:00:01', 'public'),
+            (1, 'Later', '2026-10-31 12:00:00', 'public'),
+            (1, 'Later', '2026-11-01 12:00:00', 'public')
+    });
+    $db->do(q{
+        INSERT INTO history.CHANNEL_LOG_ARCHIVE (id_channel, nick, ts, event_type) VALUES
+            (1, 'Alice', '2026-10-29 12:00:00', 'action'),
+            (1, 'Alice', '2026-11-03 12:00:00', 'action'),
+            (1, 'ArchiveOnly', '2026-11-03 12:00:00', 'public')
+    });
+    $db->do('PRAGMA query_only = ON');
+    is_deeply(invoke_1402($bot, 'streak', 'Caller', 'Alice'), [
+        ['public', '#test', 'alice: 2 consecutive day(s) active on #test (most recent: 2026-10-30)  rank #2'],
+    ], 'streak merges eligible days and excludes later live days, archived days and rank competitors');
+    is_deeply(invoke_1402($bot, 'streak', 'Caller', 'ArchiveOnly'), [
+        ['public', '#test', 'archiveonly: no activity found on #test.'],
+    ], 'a future-only archive record does not start a streak');
+}
 # MB1346: failed reads must not masquerade as empty or partial monthly charts.
 for my $raise (0, 1) {
     for my $compare (0, 1) {
@@ -601,6 +640,30 @@ for my $raise (0, 1) {
         ['public', '#test', 'No activity in last 60min on #test.'],
         ['public', '#test', 'Present but silent in last 60min: Quiet (1 nick(s))'],
     ], 'a channel with only a join has no speech activity and retains its silent online nick');
+}
+# MB1497: future speech cannot rank a nick or mark them as having spoken.
+{
+    my ($bot, $db) = setup_1402();
+    $db->sqlite_create_function('NOW', 0, sub {'2026-10-01 12:00:00'});
+    $db->do(q{
+        INSERT INTO CHANNEL_LOG (id_channel, nick, ts, event_type) VALUES
+            (1, 'Alice', '2026-10-01 11:59:59', 'public'),
+            (1, 'Alice', '2026-10-01 12:00:00', 'action'),
+            (1, 'Alice', '2026-10-01 12:00:01', 'action'),
+            (1, 'Later', '2026-10-01 12:00:01', 'public')
+    });
+    local *Mediabot::gethChannelsNicksOnChan = sub { ('Alice', 'Later') };
+    $db->do('PRAGMA query_only = ON');
+    is_deeply(invoke_1402($bot, 'active', 'Caller', 'now'), [
+        ['public', '#test', 'Active in last 60min on #test: Alice(2) (1 nick(s))'],
+        ['public', '#test', 'Present but silent in last 60min: Later (1 nick(s))'],
+    ], 'active now includes the exact cutoff and keeps a future-only speaker on the silent list');
+    for my $mode (['last 24h'], ['today', 'today']) {
+        my ($label, @args) = @$mode;
+        is_deeply(invoke_1402($bot, 'active', 'Caller', @args), [
+            ['public', '#test', "Active in $label on #test: Alice(2) (1 nick(s))"],
+        ], "active $label counts speech only through the current instant");
+    }
 }
 # MB1378: the compact active lists are wire-byte budgets, not character counts.
 for my $sample (['ASCII','x'], ['accent','é'], ['CJK','界'], ['emoji','😀']) {
