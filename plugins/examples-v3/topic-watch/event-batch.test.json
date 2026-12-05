@@ -81,7 +81,11 @@
     {
       "event_batch": [
         {"event": "irc.channel.topic", "data": {"channel": "#salon", "topic": ""}},
+        {"checkpoint": {"completed": 0, "replies": []}},
         {"drain": true},
+        {"checkpoint": {"completed": 1, "replies": [
+          ["PRIVMSG", "#salon", "Sujet effacé. Texte attendu : Programme"]
+        ]}},
         {"event": "irc.channel.topic", "data": {"channel": "#atelier", "topic": ""}}
       ],
       "completed": 2,

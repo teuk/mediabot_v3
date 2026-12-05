@@ -392,6 +392,18 @@ commande avec `"expect": "package_busy"`. Après `drain`, rejoue cette
 commande avec `"expect": "accepted"`. Le scénario TOPIC utilise aussi
 `drain` pour vérifier deux réponses successives sur deux canaux.
 
+#### Vérifier le résultat en cours de lot
+
+Une action `checkpoint` contrôle les compteurs et les réponses déjà
+capturés depuis le début du lot. Choisis au moins un champ parmi
+`completed`, `dropped`, `package_busy` et `replies`.
+
+Par exemple, place `{"checkpoint": {"completed": 0, "replies": []}}`
+après la mise en file d’un événement. Le point de contrôle garde la
+boucle en pause. Après `drain`, ajoute un autre point de contrôle
+pour vérifier la réponse obtenue. Les assertions finales restent
+cumulées pour tout le lot.
+
 ### Repérer l’exclusion d’un pseudo avec Python ou Tcl
 
 Les [exemples `kick-watch`](../plugins/examples-v3/kick-watch/) écoutent

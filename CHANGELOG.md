@@ -1,3 +1,8 @@
+## MB1496 — Assert intermediate workshop batch results
+
+- Add a `checkpoint` action for cumulative handler counts, refusals and captured IRC replies.
+- Identify the exact checkpoint when an intermediate result differs.
+
 ## MB1495 — Drain pending plugin work within a workshop batch
 
 - Add a `drain` action that processes the current event queue and waits for active interpreters.

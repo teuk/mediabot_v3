@@ -664,6 +664,7 @@ my $saturated_batch = {
         {policy => '#salon'}, {policy => '#atelier'},
         (map { {%$stale_topic, expect => 'queued'} } 1..32),
         {%$stale_topic, expect => 'dropped'},
+        {checkpoint => {dropped => 1, completed => 0}},
         {event => 'irc.channel.topic', data => {channel => '#off', topic => ''}, expect => 'ignored'},
         {policy => '#SALON', mode => 'off'},
         {%$other_topic, expect => 'queued'},
@@ -687,6 +688,13 @@ write_fixture_1322($custom_fixture, [{%$saturated_batch, event_batch => \@wrong_
 ($tested, $test_report) = workshop_cli_1322(@batch_fixture);
 ok(!$tested && $test_report =~ /Step 1\.35: event 'irc\.channel\.topic' expected 'ignored', saw 'dropped'/,
     'a matching batch total cannot hide the wrong admission for one event') or diag($test_report);
+my @wrong_checkpoint = @{ $saturated_batch->{event_batch} };
+$wrong_checkpoint[35] = {checkpoint => {dropped => 0}};
+write_fixture_1322($custom_fixture, [{%$saturated_batch, event_batch => \@wrong_checkpoint}]);
+($tested, $test_report) = workshop_cli_1322(@batch_fixture);
+ok(!$tested && $test_report =~ /Step 1\.36: expected 0 queue drops, saw 1/,
+    'a mismatched checkpoint fails at its own position with the batch total still correct')
+    or diag($test_report);
 write_fixture_1322($custom_fixture, [{
     event_batch => [{policy => '#salon'}, {%$stale_topic, mode => 'on'}],
     completed => 0, replies => [],
@@ -735,6 +743,9 @@ write_fixture_1322($custom_fixture, [{
         {event => 'irc.channel.join', data => {channel => '#atelier', nick => 'Bob'}},
         {policy => '#atelier', mode => 'off'},
         {drain => JSON::PP::true},
+        {checkpoint => {
+            completed => 2, replies => [['PRIVMSG', '#workshop', 'Aucune arrivée observée.']],
+        }},
         {command => 'last_workshop_join', expect => 'accepted'},
     ],
     completed => 3,

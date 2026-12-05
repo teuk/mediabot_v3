@@ -2322,4 +2322,18 @@ The Python lifecycle fixture observes a busy refusal, drains the event
 and retries a command in the same batch. The shared TOPIC fixture checks
 ordered replies on two channels in Python and Tcl. The native Perl
 fixture reads plugin state before and after the inline drain.
+Commit `e2efc7ee729abea54a3c723de3a64b659b31078a` is published on
+`master`. GitHub Actions CI #908 and Debian 13 #807 both passed.
+
+## MB1496 — Assert intermediate workshop batch results
+
+A `checkpoint` checks selected cumulative counts and IRC replies at its
+position. It keeps the event loop idle. Final assertions use the same
+counts after the batch drains.
+
+The TOPIC example checks silence before `drain` and the first ordered
+reply immediately afterward, with the same fixture in Python and Tcl.
+The saturation fixture verifies that an incorrect intermediate drop
+count fails even with the correct final total. The native Perl fixture
+checks the state after a drain inside its batch.
 Target-host acceptance is pending.

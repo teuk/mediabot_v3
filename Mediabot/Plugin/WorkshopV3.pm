@@ -447,6 +447,18 @@ sub _test_batch_event {
     return;
 }
 
+sub _batch_count_expectations {
+    my ($source, $label, %expected) = @_;
+    for my $field (qw(completed dropped package_busy)) {
+        next unless exists($source->{$field}) || exists($expected{$field});
+        $expected{$field} = $source->{$field} if exists $source->{$field};
+        my $count = $expected{$field};
+        die "Step $label: $field must be an integer from 0 to 64\n"
+            unless defined($count) && !ref($count) && "$count" =~ /\A(?:0|[1-9][0-9]?)\z/ && $count <= 64;
+    }
+    return \%expected;
+}
+
 sub _test_event_batch {
     my ($bot, $manager, $loop, $processes, $entry, $number, $step) = @_;
     my %fields = map { $_ => 1 } qw(event_batch completed dropped package_busy replies);
@@ -455,13 +467,8 @@ sub _test_event_batch {
     die "Step $number: event_batch must be an array of 1 to 64 actions\n"
         unless ref($actions) eq 'ARRAY' && @$actions && @$actions <= 64;
 
-    my %expected = (dropped => 0, package_busy => 0);
-    for my $field (qw(completed dropped package_busy)) {
-        $expected{$field} = $step->{$field} if exists $step->{$field};
-        my $count = $expected{$field};
-        die "Step $number: $field must be an integer from 0 to 64\n"
-            unless defined($count) && !ref($count) && "$count" =~ /\A(?:0|[1-9][0-9]?)\z/ && $count <= 64;
-    }
+    my $expected = _batch_count_expectations($step, $number,
+        completed => undef, dropped => 0, package_busy => 0);
 
     my $queue = $entry->{event_queue}
         or die "Step $number: event fixture requires --grant events.subscribe\n";
@@ -471,12 +478,26 @@ sub _test_event_batch {
     my @busy = ('mediabot_plugin_v3_script_admission_refused_total',
         { plugin => $name, reason => 'package_busy' });
     my $busy = $bot->{metrics}->get(@busy) // 0;
+    my $check_counts = sub {
+        my ($label, $wanted) = @_;
+        my $completed = _completed_count($bot, $manager, $name, $label, $before, kind => 'batch');
+        for my $check (
+            ['completed', 'completed handlers', $completed],
+            ['dropped', 'queue drops', $queue->dropped_count - $dropped],
+            ['package_busy', 'package_busy refusals', ($bot->{metrics}->get(@busy) // 0) - $busy],
+        ) {
+            my ($field, $description, $got) = @$check;
+            next unless exists $wanted->{$field};
+            my $want = $wanted->{$field};
+            die "Step $label: expected $want $description, saw $got\n" unless $want == $got;
+        }
+    };
     my $index = 0;
     # Drive the loop only at explicit start and drain actions and at batch end.
     for my $action (@$actions) {
         my $label = "$number." . ++$index;
         my @kinds = ref($action) eq 'HASH'
-            ? grep { exists $action->{$_} } qw(event command policy part disconnect start_event drain) : ();
+            ? grep { exists $action->{$_} } qw(event command policy part disconnect start_event drain checkpoint) : ();
         die "Step $label: expected exactly one action in the batch\n"
             unless @kinds == 1;
         my ($kind) = @kinds;
@@ -492,6 +513,20 @@ sub _test_event_batch {
             die "Step $label: drain must be JSON true and the only field\n"
                 unless keys(%$action) == 1 && JSON::PP::is_bool($action->{drain}) && $action->{drain};
             _drain_event_batch($loop, $queue, $processes, $label);
+            next;
+        }
+        if ($kind eq 'checkpoint') {
+            my $checkpoint = $action->{checkpoint};
+            die "Step $label: checkpoint must be a non-empty object and the only field\n"
+                unless keys(%$action) == 1 && ref($checkpoint) eq 'HASH' && keys %$checkpoint;
+            die "Step $label: unknown checkpoint field\n"
+                if grep { $_ ne 'completed' && $_ ne 'dropped' && $_ ne 'package_busy' && $_ ne 'replies' }
+                    keys %$checkpoint;
+            die "Step $label: checkpoint replies must be an array\n"
+                if exists($checkpoint->{replies}) && ref($checkpoint->{replies}) ne 'ARRAY';
+            $check_counts->($label, _batch_count_expectations($checkpoint, $label));
+            Mediabot::Plugin::WorkshopFixture::assert_replies(
+                $label, $checkpoint->{replies}, $bot->{workshop_replies}) if exists $checkpoint->{replies};
             next;
         }
         if ($kind eq 'part' || $kind eq 'disconnect') {
@@ -516,15 +551,7 @@ sub _test_event_batch {
         _test_batch_event($bot, $entry, $processes, $queue, $label, $action);
     }
     _drain_event_batch($loop, $queue, $processes, $number);
-    my $completed = _completed_count($bot, $manager, $name, $number, $before, kind => 'batch');
-    for my $check (
-        ['completed handlers', $expected{completed}, $completed],
-        ['queue drops', $expected{dropped}, $queue->dropped_count - $dropped],
-        ['package_busy refusals', $expected{package_busy}, ($bot->{metrics}->get(@busy) // 0) - $busy],
-    ) {
-        my ($label, $want, $got) = @$check;
-        die "Step $number: expected $want $label, saw $got\n" unless $want == $got;
-    }
+    $check_counts->($number, $expected);
     return;
 }
 
