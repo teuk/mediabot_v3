@@ -1,3 +1,8 @@
+## MB1495 — Drain pending plugin work within a workshop batch
+
+- Add a `drain` action that processes the current event queue and waits for active interpreters.
+- Keep reply and counter assertions cumulative across the batch.
+
 ## MB1494 — Assert event queue admission in workshop batches
 
 - Add optional `expect` values `queued`, `dropped` and `ignored` to batch event actions.

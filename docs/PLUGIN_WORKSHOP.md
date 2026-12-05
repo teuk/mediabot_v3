@@ -380,6 +380,18 @@ Utilise `"expect": "package_busy"` sur la commande concurrente et
 total. L’atelier indique l’action en cause si le résultat diffère.
 `completed` et `replies` vérifient ensuite la fin du traitement.
 
+#### Attendre le traitement avant de continuer
+
+Insère `{"drain": true}` pour traiter la file et attendre l’interpréteur
+avant l’action suivante. La file applique ses règles habituelles
+d’admission. Les compteurs et les réponses IRC restent cumulés pour
+tout le lot.
+
+Par exemple, lance un événement avec `start_event`, puis invoque une
+commande avec `"expect": "package_busy"`. Après `drain`, rejoue cette
+commande avec `"expect": "accepted"`. Le scénario TOPIC utilise aussi
+`drain` pour vérifier deux réponses successives sur deux canaux.
+
 ### Repérer l’exclusion d’un pseudo avec Python ou Tcl
 
 Les [exemples `kick-watch`](../plugins/examples-v3/kick-watch/) écoutent

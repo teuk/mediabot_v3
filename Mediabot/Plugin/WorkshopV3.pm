@@ -472,11 +472,11 @@ sub _test_event_batch {
         { plugin => $name, reason => 'package_busy' });
     my $busy = $bot->{metrics}->get(@busy) // 0;
     my $index = 0;
-    # Drive the normal loop only at explicit start points and at the end of the batch.
+    # Drive the loop only at explicit start and drain actions and at batch end.
     for my $action (@$actions) {
         my $label = "$number." . ++$index;
         my @kinds = ref($action) eq 'HASH'
-            ? grep { exists $action->{$_} } qw(event command policy part disconnect start_event) : ();
+            ? grep { exists $action->{$_} } qw(event command policy part disconnect start_event drain) : ();
         die "Step $label: expected exactly one action in the batch\n"
             unless @kinds == 1;
         my ($kind) = @kinds;
@@ -486,6 +486,12 @@ sub _test_event_batch {
         }
         if ($kind eq 'start_event') {
             _start_batch_event($loop, $queue, $processes, $label, $action);
+            next;
+        }
+        if ($kind eq 'drain') {
+            die "Step $label: drain must be JSON true and the only field\n"
+                unless keys(%$action) == 1 && JSON::PP::is_bool($action->{drain}) && $action->{drain};
+            _drain_event_batch($loop, $queue, $processes, $label);
             next;
         }
         if ($kind eq 'part' || $kind eq 'disconnect') {
@@ -509,8 +515,7 @@ sub _test_event_batch {
 
         _test_batch_event($bot, $entry, $processes, $queue, $label, $action);
     }
-    _wait_pending($loop, $queue, $number, 'event queue');
-    _wait_pending($loop, $processes, $number, 'interpreter') if $processes;
+    _drain_event_batch($loop, $queue, $processes, $number);
     my $completed = _completed_count($bot, $manager, $name, $number, $before, kind => 'batch');
     for my $check (
         ['completed handlers', $expected{completed}, $completed],
@@ -520,6 +525,13 @@ sub _test_event_batch {
         my ($label, $want, $got) = @$check;
         die "Step $number: expected $want $label, saw $got\n" unless $want == $got;
     }
+    return;
+}
+
+sub _drain_event_batch {
+    my ($loop, $queue, $processes, $label) = @_;
+    _wait_pending($loop, $queue, $label, 'event queue');
+    _wait_pending($loop, $processes, $label, 'interpreter') if $processes;
     return;
 }
 

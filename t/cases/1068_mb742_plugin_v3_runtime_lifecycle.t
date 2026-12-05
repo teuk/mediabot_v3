@@ -612,10 +612,13 @@ PYTHON
                 {start_event => JSON::PP::true},
                 {%$competing, caller => {role => 'user', authenticated => JSON::PP::true},
                     expect => 'denied'},
-                $competing,
+                $competing, {drain => JSON::PP::true}, $command,
             ],
-            completed => 1, package_busy => 1,
-            replies => [['PRIVMSG', '#one', '#one'], ['NOTICE', 'Reader', 'Un']],
+            completed => 2, package_busy => 1,
+            replies => [
+                ['PRIVMSG', '#one', '#one'], ['NOTICE', 'Reader', 'Un'],
+                ['PRIVMSG', '#one', 'Commande : Un'],
+            ],
         },
         {
             event_batch => [$command, {disconnect => JSON::PP::true}],
@@ -634,7 +637,7 @@ PYTHON
     };
     my $mixed = eval { $run->() };
     $assert->is($mixed ? $mixed->{steps} : $@, 3,
-        'workshop checks command contention, stale delivery and recovery on the shared slot');
+        'workshop checks command contention, drain and recovery on the shared slot');
 
     $competing->{expect} = 'denied';
     my $matched = eval { $run->(); 1 };

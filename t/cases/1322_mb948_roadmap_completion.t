@@ -694,6 +694,14 @@ write_fixture_1322($custom_fixture, [{
 ($tested, $test_report) = workshop_cli_1322(@batch_fixture);
 ok(!$tested && $test_report =~ /Step 1\.2: unknown batch event field/,
     'a batch event cannot silently reconfigure its channel') or diag($test_report);
+for my $invalid_drain ({drain => JSON::PP::false}, {drain => JSON::PP::true, data => {}}) {
+    write_fixture_1322($custom_fixture, [{
+        event_batch => [$invalid_drain], completed => 0, replies => [],
+    }]);
+    ($tested, $test_report) = workshop_cli_1322(@batch_fixture);
+    ok(!$tested && $test_report =~ /Step 1\.1: drain must be JSON true and the only field/,
+        'drain rejects false and extra fields') or diag($test_report);
+}
 for my $invalid (
     [{part => '&local'}, qr/Step 1\.1: part expects a public #channel/],
     [{disconnect => 'true'}, qr/Step 1\.1: disconnect must be JSON true/],
@@ -726,8 +734,14 @@ write_fixture_1322($custom_fixture, [{
         {event => 'irc.channel.join', data => {nick => 'Ada'}, expect => 'queued'},
         {event => 'irc.channel.join', data => {channel => '#atelier', nick => 'Bob'}},
         {policy => '#atelier', mode => 'off'},
+        {drain => JSON::PP::true},
+        {command => 'last_workshop_join', expect => 'accepted'},
     ],
-    completed => 2, replies => [['PRIVMSG', '#workshop', 'Aucune arrivée observée.']],
+    completed => 3,
+    replies => [
+        ['PRIVMSG', '#workshop', 'Aucune arrivée observée.'],
+        ['PRIVMSG', '#workshop', 'Salut, Ada [on]'],
+    ],
 }, {
     command => 'last_workshop_join',
     replies => [['PRIVMSG', '#workshop', 'Salut, Ada [on]']],
@@ -735,7 +749,7 @@ write_fixture_1322($custom_fixture, [{
 ($tested, $test_report) = workshop_cli_1322(@observer, '--fixture', $custom_fixture,
     '--grant', 'events.subscribe', '--grant', 'irc.reply');
 ok($tested && $test_report =~ m{passed 2 offline API v3 command/event step},
-    'a native Perl command sees the state before the queued event, then a later step sees the update')
+    'a native Perl command sees the state before and after the drain in the same batch')
     or diag($test_report);
 write_fixture_1322($custom_fixture, [{event => 'irc.channel.topic', replies => []}]);
 ($tested, $test_report) = workshop_cli_1322(

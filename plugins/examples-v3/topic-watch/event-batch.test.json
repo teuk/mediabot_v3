@@ -80,10 +80,15 @@
     },
     {
       "event_batch": [
-        {"event": "irc.channel.topic", "data": {"channel": "#salon", "topic": ""}}
+        {"event": "irc.channel.topic", "data": {"channel": "#salon", "topic": ""}},
+        {"drain": true},
+        {"event": "irc.channel.topic", "data": {"channel": "#atelier", "topic": ""}}
       ],
-      "completed": 1,
-      "replies": [["PRIVMSG", "#salon", "Sujet effacé. Texte attendu : Programme"]]
+      "completed": 2,
+      "replies": [
+        ["PRIVMSG", "#salon", "Sujet effacé. Texte attendu : Programme"],
+        ["PRIVMSG", "#atelier", "Sujet effacé. Texte attendu : État"]
+      ]
     }
   ]
 }

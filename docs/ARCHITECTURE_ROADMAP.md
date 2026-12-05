@@ -2309,4 +2309,17 @@ on an inactive channel and a new admission after policy invalidation.
 Changing only the 33rd event's expectation fails at that action. The
 TOPIC fixture checks queued and ignored events in Python and Tcl, and the
 native fixture checks admission before a Perl handler runs.
+Commit `3b6fe138eef10bd05484522ee6e9703b7832d445` is published on
+`master`. GitHub Actions CI #907 and Debian 13 #806 both passed.
+
+## MB1495 — Drain pending work before the next batch action
+
+The workshop accepts a `drain` action that uses the same event queue
+and interpreter waits as batch completion. Replies and counters remain
+cumulative. The next action uses the same channel policies and state.
+
+The Python lifecycle fixture observes a busy refusal, drains the event
+and retries a command in the same batch. The shared TOPIC fixture checks
+ordered replies on two channels in Python and Tcl. The native Perl
+fixture reads plugin state before and after the inline drain.
 Target-host acceptance is pending.
