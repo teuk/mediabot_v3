@@ -277,7 +277,7 @@ refus `package_busy`.
 
 | Champ du lot | Ce que l’atelier vérifie |
 | --- | --- |
-| `completed` | Nombre de gestionnaires terminés avec succès. Obligatoire, y compris si aucun message IRC n’est attendu. |
+| `completed` | Nombre de gestionnaires de commandes et d’événements terminés avec succès. Obligatoire, y compris si aucun message IRC n’est attendu. |
 | `dropped` | Nombre d’événements refusés à l’entrée parce que la file est pleine. Un retrait dû à un changement de politique ne modifie pas ce compteur. Vaut 0 par défaut. |
 | `package_busy` | Nombre de demandes refusées parce qu’un interpréteur du paquet tourne déjà. Vaut 0 par défaut. |
 | `replies` | Liste exacte et ordonnée des messages IRC capturés. Utilise `[]` si le lot reste silencieux. |
@@ -321,6 +321,36 @@ gestionnaire terminer avec `"completed": 1`. Sa réponse IRC est bloquée
 et `"replies": []`. Une modification de politique sur le canal d’origine
 annule le gestionnaire, avec `"completed": 0`. La modification d’un
 autre canal laisse la réponse arriver.
+
+#### Appeler une commande dans le même lot
+
+Une action `command` appelle une commande publique déclarée par le paquet.
+Elle accepte les mêmes champs `data` et `caller` qu’une étape de commande.
+Le lot utilise l’abonnement monté avec `events.subscribe`. Utilise une
+action `policy` pour activer le canal ou modifier ses réglages avant
+l’appel. L’atelier compare les réponses à la fin du lot.
+
+Avec `channel-observer-v3`, ce lot lit le dernier JOIN avant de traiter
+l’arrivée d’Ada. Une étape de commande suivante peut vérifier le nouvel
+état du plugin.
+
+```json
+{
+  "event_batch": [
+    {"policy": "#workshop"},
+    {"event": "irc.channel.join", "data": {"nick": "Ada"}},
+    {"command": "last_workshop_join"}
+  ],
+  "completed": 2,
+  "replies": [["PRIVMSG", "#workshop", "Aucune arrivée observée."]]
+}
+```
+
+Pour un paquet Python ou Tcl, place une commande après `start_event`
+pour tester le créneau partagé. Avec un événement déjà lancé, attends
+`"package_busy": 1` et la réponse de l’événement. Tu peux aussi appeler
+une commande puis simuler `disconnect` avant la fin du lot pour vérifier le
+blocage de sa réponse.
 
 ### Repérer l’exclusion d’un pseudo avec Python ou Tcl
 

@@ -2264,4 +2264,19 @@ checks that a disconnect suppresses the delayed reply, a policy change
 on a second channel leaves the active reply eligible, and an edit on
 the originating channel cancels the handler. A fresh event uses the
 updated settings.
+Commit `c96e418c43136cb3149f9352c528d64e477d4913` is published on
+`master`. GitHub Actions CI #904 and Debian 13 #803 both passed.
+
+## MB1492 — Rehearse public commands inside event batches
+
+A `command` action uses the ordinary registry and caller context under
+the current channel policy. It leaves the loop under the batch's control.
+Public commands and events share the completion and interpreter admission
+checks in the fixture. The existing standalone command step still sets
+its own policy.
+
+The Python lifecycle fixture starts an event, refuses a competing command
+on the same channel, checks suppression after a command's disconnect and
+verifies fresh delivery after reconnect. The native Perl fixture reads
+plugin state before a queued event and again after the batch drains.
 Target-host acceptance is pending.

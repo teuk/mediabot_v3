@@ -1,3 +1,8 @@
+## MB1492 — Rehearse public commands and events in the same workshop batch
+
+- Allow public commands to run under the current channel policy inside an `event_batch`.
+- Check shared interpreter admission, late command output and recovery in the offline workshop.
+
 ## MB1491 — Exercise replies from running event scripts in the plugin workshop
 
 - Add `start_event` to dispatch one queued Python or Tcl event before reading the interpreter's result.

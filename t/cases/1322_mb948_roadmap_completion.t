@@ -713,12 +713,13 @@ for my $invalid_start (
 write_fixture_1322($custom_fixture, [{
     event_batch => [
         {policy => '#workshop', config => {greeting => 'Salut'}},
+        {command => 'last_workshop_join'},
         {policy => '#atelier'},
         {event => 'irc.channel.join', data => {nick => 'Ada'}},
         {event => 'irc.channel.join', data => {channel => '#atelier', nick => 'Bob'}},
         {policy => '#atelier', mode => 'off'},
     ],
-    completed => 1, replies => [],
+    completed => 2, replies => [['PRIVMSG', '#workshop', 'Aucune arrivée observée.']],
 }, {
     command => 'last_workshop_join',
     replies => [['PRIVMSG', '#workshop', 'Salut, Ada [on]']],
@@ -726,7 +727,7 @@ write_fixture_1322($custom_fixture, [{
 ($tested, $test_report) = workshop_cli_1322(@observer, '--fixture', $custom_fixture,
     '--grant', 'events.subscribe', '--grant', 'irc.reply');
 ok($tested && $test_report =~ m{passed 2 offline API v3 command/event step},
-    'a native Perl batch counts a silent handler and the next step sees its state')
+    'a native Perl command sees the state before the queued event, then a later step sees the update')
     or diag($test_report);
 write_fixture_1322($custom_fixture, [{event => 'irc.channel.topic', replies => []}]);
 ($tested, $test_report) = workshop_cli_1322(

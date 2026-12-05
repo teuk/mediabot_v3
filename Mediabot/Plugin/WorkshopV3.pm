@@ -213,12 +213,10 @@ sub _assert_storage {
     return;
 }
 
-sub _test_command_step {
-    my ($bot, $manager, $loop, $processes, $name, $number, $step) = @_;
+sub _command_input {
+    my ($bot, $name, $number, $step) = @_;
     my $command = $step->{command};
     die "Step $number: command must be a scalar\n" unless defined($command) && !ref($command);
-    my %fields = map { $_ => 1 } qw(command mode config data caller expect replies failure);
-    die "Step $number: unknown field\n" if grep { !$fields{$_} } keys %$step;
     my $registration = $bot->command_registry->command_for($command, 'public');
     die "Step $number: command is not registered by '$name'\n"
         unless $registration && ($registration->{plugin} // '') eq $name;
@@ -235,6 +233,24 @@ sub _test_command_step {
         unless defined($channel) && !ref($channel) && is_channel($channel)
             && defined($nick) && !ref($nick) && $nick =~ /\A[^\s\x00,:]+\z/
             && ref($arguments) eq 'ARRAY' && !grep { !defined($_) || ref($_) } @$arguments;
+    return ($registration, \%input);
+}
+
+sub _workshop_command_context {
+    my ($bot, $number, $step, $input) = @_;
+    my ($channel, $nick) = @$input{qw(channel nick)};
+    my $message = exists($step->{caller})
+        ? _caller_message($bot, $step->{caller}, $number, $nick, $channel) : undef;
+    return Mediabot::Context->new(
+        %$input, bot => $bot, command => $step->{command}, message => $message);
+}
+
+sub _test_command_step {
+    my ($bot, $manager, $loop, $processes, $name, $number, $step) = @_;
+    my %fields = map { $_ => 1 } qw(command mode config data caller expect replies failure);
+    die "Step $number: unknown field\n" if grep { !$fields{$_} } keys %$step;
+    my ($registration, $input) = _command_input($bot, $name, $number, $step);
+    my $channel = $input->{channel};
     my $mode = _step_mode($step, $number);
     my $default_expect = $mode eq 'off' ? 'off' : 'ran';
     $default_expect = 'disabled' unless $manager->is_enabled($name);
@@ -249,14 +265,12 @@ sub _test_command_step {
 
     local $bot->{_user_cache} = {};
     local $bot->{_user_cache_ts} = {};
-    my $message = exists($step->{caller})
-        ? _caller_message($bot, $step->{caller}, $number, $nick, $channel) : undef;
+    my $ctx = _workshop_command_context($bot, $number, $step, $input);
     _configure_policy($manager, $name, $channel, $mode, $step);
     _mark_script_channel_joined($bot, $processes, $channel);
     my $before = $manager->v3_failure_report($name);
     my $labels = { plugin => $name, command => $registration->{name} };
     my $before_denied = $bot->{metrics}->get($denied_metric, $labels) // 0;
-    my $ctx = Mediabot::Context->new(%input, bot => $bot, command => $command, message => $message);
     $registration->{handler}->($ctx);
     die "Step $number: expected '$expect' but a script started\n"
         if $expect ne 'ran' && $processes && $processes->pending_count;
@@ -395,10 +409,21 @@ sub _test_event_batch {
     for my $action (@$actions) {
         my $label = "$number." . ++$index;
         my @kinds = ref($action) eq 'HASH'
-            ? grep { exists $action->{$_} } qw(event policy part disconnect start_event) : ();
-        die "Step $label: expected exactly one action (event, policy, part, disconnect or start_event)\n"
+            ? grep { exists $action->{$_} } qw(event command policy part disconnect start_event) : ();
+        die "Step $label: expected exactly one action in the batch\n"
             unless @kinds == 1;
         my ($kind) = @kinds;
+        if ($kind eq 'command') {
+            die "Step $label: unknown batch command field\n"
+                if grep { $_ ne 'command' && $_ ne 'data' && $_ ne 'caller' } keys %$action;
+            my ($registration, $input) = _command_input($bot, $name, $label, $action);
+            local $bot->{_user_cache} = {};
+            local $bot->{_user_cache_ts} = {};
+            my $ctx = _workshop_command_context($bot, $label, $action, $input);
+            _mark_script_channel_joined($bot, $processes, $input->{channel});
+            $registration->{handler}->($ctx);
+            next;
+        }
         if ($kind eq 'start_event') {
             _start_batch_event($loop, $queue, $processes, $label, $action);
             next;
@@ -430,9 +455,9 @@ sub _test_event_batch {
     }
     _wait_pending($loop, $queue, $number, 'event queue');
     _wait_pending($loop, $processes, $number, 'interpreter') if $processes;
-    my $completed = _completed_count($bot, $manager, $name, $number, $before, kind => 'event batch');
+    my $completed = _completed_count($bot, $manager, $name, $number, $before, kind => 'batch');
     for my $check (
-        ['completed events', $expected{completed}, $completed],
+        ['completed handlers', $expected{completed}, $completed],
         ['queue drops', $expected{dropped}, $queue->dropped_count - $dropped],
         ['package_busy refusals', $expected{package_busy}, ($bot->{metrics}->get(@busy) // 0) - $busy],
     ) {

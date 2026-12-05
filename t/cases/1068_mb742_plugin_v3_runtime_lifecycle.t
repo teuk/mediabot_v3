@@ -331,6 +331,11 @@ request = json.load(sys.stdin.buffer)
 assert request["protocol"] == "mediabot-script-v1"
 data = request["data"]
 event = request["event"]
+if event == "public_command":
+    assert data["command"] == "join_test" and data["handler"] == "command_greet"
+    text = "Commande : " + data["config"]["greeting"]
+    print(json.dumps({"protocol": "mediabot-script-v1", "actions": [{"type": "reply", "text": text}]}))
+    sys.exit(0)
 handlers = {"irc.channel.join": "on_join", "irc.channel.part": "on_part",
             "irc.channel.topic": "on_topic", "irc.channel.kick": "on_kick"}
 fields = {"version", "channel", "nick", "is_self", "handler", "activation", "config"}
@@ -590,6 +595,35 @@ PYTHON
         'the existing callback can dispatch work admitted into the freed queue');
 
     $manager->unregister_plugin($name);
+
+    my $command = {command => 'join_test', data => {channel => '#one', nick => 'Author'}};
+    my $fixture = "$root/mixed.test.json";
+    write_script_1068($fixture, JSON::PP->new->ascii->encode({steps => [
+        {
+            event_batch => [
+                {policy => '#one', config => {greeting => 'Un'}},
+                {event => $event, data => {channel => '#one', nick => 'Reader'}},
+                {start_event => JSON::PP::true}, $command,
+            ],
+            completed => 1, package_busy => 1,
+            replies => [['PRIVMSG', '#one', '#one'], ['NOTICE', 'Reader', 'Un']],
+        },
+        {
+            event_batch => [$command, {disconnect => JSON::PP::true}],
+            completed => 1, replies => [],
+        },
+        {
+            event_batch => [$command],
+            completed => 1, replies => [['PRIVMSG', '#one', 'Commande : Un']],
+        },
+    ]}));
+    my $mixed = eval {
+        Mediabot::Plugin::WorkshopV3::test_package(
+            directory => $root, name => $name, fixture => $fixture,
+            grants => [qw(events.subscribe irc.reply irc.notice)]);
+    };
+    $assert->is($mixed ? $mixed->{steps} : $@, 3,
+        'workshop checks command contention, stale delivery and recovery on the shared slot');
 }
 
 return sub {
