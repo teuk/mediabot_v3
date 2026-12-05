@@ -391,14 +391,18 @@ sub _test_event_batch {
         { plugin => $name, reason => 'package_busy' });
     my $busy = $bot->{metrics}->get(@busy) // 0;
     my $index = 0;
-    # Keep the normal loop idle while publishing events and changing their context.
+    # Drive the normal loop only at explicit start points and at the end of the batch.
     for my $action (@$actions) {
         my $label = "$number." . ++$index;
         my @kinds = ref($action) eq 'HASH'
-            ? grep { exists $action->{$_} } qw(event policy part disconnect) : ();
-        die "Step $label: expected exactly one action (event, policy, part or disconnect)\n"
+            ? grep { exists $action->{$_} } qw(event policy part disconnect start_event) : ();
+        die "Step $label: expected exactly one action (event, policy, part, disconnect or start_event)\n"
             unless @kinds == 1;
         my ($kind) = @kinds;
+        if ($kind eq 'start_event') {
+            _start_batch_event($loop, $queue, $processes, $label, $action);
+            next;
+        }
         if ($kind eq 'part' || $kind eq 'disconnect') {
             _change_batch_membership($bot, $processes, $label, $kind, $action);
             next;
@@ -435,6 +439,21 @@ sub _test_event_batch {
         my ($label, $want, $got) = @$check;
         die "Step $number: expected $want $label, saw $got\n" unless $want == $got;
     }
+    return;
+}
+
+sub _start_batch_event {
+    my ($loop, $queue, $processes, $label, $action) = @_;
+    die "Step $label: start_event requires a Python or Tcl package\n" unless $processes;
+    die "Step $label: start_event must be JSON true and the only field\n"
+        unless keys(%$action) == 1 && JSON::PP::is_bool($action->{start_event}) && $action->{start_event};
+    die "Step $label: start_event requires an idle interpreter\n" if $processes->pending_count;
+    die "Step $label: start_event requires exactly one queued event\n" unless $queue->pending_count == 1;
+
+    # The deferred queue runs after I/O. Stop after dispatch, before the next
+    # I/O turn can collect the child's output.
+    _wait_pending($loop, $queue, $label, 'event queue');
+    die "Step $label: queued event did not start an interpreter\n" unless $processes->pending_count == 1;
     return;
 }
 

@@ -261,7 +261,8 @@ ces valeurs et les réponses attendues pour tester tes propres sujets.
 
 ### Rejouer une rafale sur plusieurs canaux
 
-Une étape `event_batch` exécute jusqu’à 64 actions avant de traiter la file.
+Une étape `event_batch` exécute jusqu’à 64 actions. À la fin du lot,
+l’atelier traite la file et attend la fin des scripts.
 Une action `policy` fixe le mode d’un canal et peut
 modifier son `config`. Le mode par défaut est `on`. Une action `event`
 accepte `version` et `data`, et utilise la politique du canal à cet instant.
@@ -291,7 +292,7 @@ done
 ```
 
 Pour un paquet Python ou Tcl, deux actions simulent un changement de
-connexion ou de présence du bot avant le traitement de la file.
+connexion ou de présence du bot pendant un lot.
 
 | Action | Effet |
 | --- | --- |
@@ -307,6 +308,19 @@ une action `event` avec `irc.channel.part`.
 Le scénario TOPIC vérifie aussi qu’après un départ suivi d’un retour,
 `#salon` répond au nouveau changement de sujet, et qu’après une
 déconnexion seul le nouveau changement dans `#atelier` arrive au script.
+
+#### Modifier le contexte pendant l’exécution
+
+Dans un lot Python ou Tcl, place `{"start_event": true}` après un événement
+mis en file. Cette action exige un seul événement en attente et un
+interpréteur libre. Elle lance le script par la file normale, puis rend
+la main au scénario avant la lecture de sa réponse.
+
+Dans le scénario TOPIC, `disconnect` après `start_event` laisse le
+gestionnaire terminer avec `"completed": 1`. Sa réponse IRC est bloquée
+et `"replies": []`. Une modification de politique sur le canal d’origine
+annule le gestionnaire, avec `"completed": 0`. La modification d’un
+autre canal laisse la réponse arriver.
 
 ### Repérer l’exclusion d’un pseudo avec Python ou Tcl
 

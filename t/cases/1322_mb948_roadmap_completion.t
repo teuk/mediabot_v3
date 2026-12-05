@@ -651,8 +651,8 @@ for my $language (qw(python tcl)) {
     ($tested, $test_report) = workshop_cli_1322(
         '--test', "topic-watch-$language-v3", '--directory', $topic_examples,
         '--fixture', "$topic_examples/event-batch.test.json", @event_reply_grants);
-    ok($tested && $test_report =~ m{passed 5 offline API v3 command/event step},
-        "the published $language batch checks policy edits, admission and membership changes")
+    ok($tested && $test_report =~ m{passed 9 offline API v3 command/event step},
+        "the published $language batch checks pending and running event handlers")
         or diag($test_report);
 }
 my @batch_fixture = ('--test', 'topic-watch-python-v3', '--directory', $topic_examples,
@@ -697,6 +697,18 @@ for my $invalid (
     ($tested, $test_report) = workshop_cli_1322(@batch_fixture);
     ok(!$tested && $test_report =~ $invalid->[1], 'batch rejects an invalid IRC membership action')
         or diag($test_report);
+}
+for my $invalid_start (
+    [[{start_event => JSON::PP::true}], qr/Step 1\.1: start_event requires exactly one queued event/],
+    [[{policy => '#salon'}, $stale_topic, {part => '#salon'}, {start_event => JSON::PP::true}],
+        qr/Step 1\.4: queued event did not start an interpreter/],
+) {
+    write_fixture_1322($custom_fixture, [{
+        event_batch => $invalid_start->[0], completed => 0, replies => [],
+    }]);
+    ($tested, $test_report) = workshop_cli_1322(@batch_fixture);
+    ok(!$tested && $test_report =~ $invalid_start->[1],
+        'start_event fails if there is no eligible handler to start') or diag($test_report);
 }
 write_fixture_1322($custom_fixture, [{
     event_batch => [

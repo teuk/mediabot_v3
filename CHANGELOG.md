@@ -1,3 +1,8 @@
+## MB1491 — Exercise replies from running event scripts in the plugin workshop
+
+- Add `start_event` to dispatch one queued Python or Tcl event before reading the interpreter's result.
+- Extend the TOPIC fixture to check response suppression, cancellation on a policy edit and recovery with fresh settings.
+
 ## MB1490 — Simulate IRC departures and disconnects in workshop event batches
 
 - Add `part` and `disconnect` actions for Python and Tcl event fixtures.

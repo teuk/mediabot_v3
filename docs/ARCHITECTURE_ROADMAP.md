@@ -2249,4 +2249,19 @@ The [TOPIC example](../plugins/examples-v3/topic-watch/event-batch.test.json)
 checks that a departure preserves work on another channel, a rejoin
 admits fresh work on the original channel and a disconnect invalidates
 work across channels. The same fixture runs in Python and Tcl.
+Commit `16b60b1a50e5b600147a0bdff7db653a2d843446` is published on
+`master`. GitHub Actions CI #903 and Debian 13 #802 both passed.
+
+## MB1491 — Exercise delivery after an external event has started
+
+The workshop's `start_event` action requires one queued event and an idle
+interpreter slot. It drives the normal event queue until dispatch and
+verifies that the interpreter is active. The next fixture action runs
+before the workshop reads the interpreter's output.
+
+The [TOPIC example](../plugins/examples-v3/topic-watch/event-batch.test.json)
+checks that a disconnect suppresses the delayed reply, a policy change
+on a second channel leaves the active reply eligible, and an edit on
+the originating channel cancels the handler. A fresh event uses the
+updated settings.
 Target-host acceptance is pending.

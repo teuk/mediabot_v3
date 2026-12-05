@@ -47,6 +47,41 @@
       ],
       "completed": 1,
       "replies": [["PRIVMSG", "#atelier", "Sujet à compléter. Texte attendu : État"]]
+    },
+    {
+      "event_batch": [
+        {"event": "irc.channel.topic", "data": {"channel": "#salon", "topic": ""}},
+        {"start_event": true},
+        {"disconnect": true}
+      ],
+      "completed": 1,
+      "replies": []
+    },
+    {
+      "event_batch": [
+        {"event": "irc.channel.topic", "data": {"channel": "#atelier", "topic": ""}},
+        {"start_event": true},
+        {"policy": "#salon", "mode": "off"}
+      ],
+      "completed": 1,
+      "replies": [["PRIVMSG", "#atelier", "Sujet effacé. Texte attendu : État"]]
+    },
+    {
+      "event_batch": [
+        {"policy": "#salon"},
+        {"event": "irc.channel.topic", "data": {"channel": "#salon", "topic": ""}},
+        {"start_event": true},
+        {"policy": "#salon", "config": {"required_text": "Programme"}}
+      ],
+      "completed": 0,
+      "replies": []
+    },
+    {
+      "event_batch": [
+        {"event": "irc.channel.topic", "data": {"channel": "#salon", "topic": ""}}
+      ],
+      "completed": 1,
+      "replies": [["PRIVMSG", "#salon", "Sujet effacé. Texte attendu : Programme"]]
     }
   ]
 }
