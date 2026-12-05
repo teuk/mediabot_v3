@@ -1,3 +1,8 @@
+## MB1498 — Preserve word boundaries in Open Library excerpts
+
+- Keep paragraphs, line breaks, headings and list items separated in `!book details` and `!livre détails`.
+- Remove inline formatting while preserving the original words.
+
 ## MB1497 — Exclude future speech from active and streak
 
 - Keep future-dated speech out of active counts and the hourly silent-nick comparison.

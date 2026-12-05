@@ -98,6 +98,8 @@ sub _details {
     $summary = $summary->{value} if ref($summary) eq 'HASH';
     if (defined($summary) && !ref($summary)) {
         $summary = decode_entities($summary);
+        # Preserve text boundaries when block markup is flattened for IRC.
+        $summary =~ s{<(?=/?(?:p|div|br|hr|li|ul|ol|dl|dt|dd|h[1-6]|blockquote|pre)[\s/>])[^<>]{1,150}>}{ }gi;
         $summary =~ s{<[^<>]{1,150}>}{}g;
         $summary =~ s{\[([^\]\r\n]{1,150})\]\(https?://[^\s()]+\)}{$1}ig;
         $summary =~ s{https?://\S+}{}ig;

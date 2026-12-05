@@ -201,4 +201,24 @@ my $book_reply = '📚 L’Étranger · Albert Camus · 1942 · 192 p. (médiane
     is $cache{new}{expires}, 965, 'A hit is cached for fifteen minutes';
 }
 
+{
+    my $work_key = '/works/OL1021268W';
+    my $http = bless { work_url => "https://openlibrary.org$work_key.json" }, 'MB1461::HTTP';
+    for my $example (
+        ['<p>Premier paragraphe.</p><P class="suite">Deuxième paragraphe.</P>',
+            'Premier paragraphe. Deuxième paragraphe.', 'adjacent paragraphs stay separate'],
+        ['Ligne une<br/>Ligne deux<BR />Ligne trois',
+            'Ligne une Ligne deux Ligne trois', 'line breaks keep their word boundaries'],
+        ['<h3>Titre</h3><ul><li>Premier</li><li>Second</li></ul>',
+            'Titre Premier Second', 'headings and list items stay separate'],
+        ['<div>re<em>lecture</em> et mot<a href="https://example.test/">s</a>.</div>',
+            'relecture et mots.', 'inline styling preserves the spelling inside a word'],
+    ) {
+        my ($html, $expected, $name) = @$example;
+        $http->{work} = payload({ key => $work_key, description => { value => $html } });
+        is_deeply Mediabot::External::OpenLibrary::_details($http, 'OL1021268W'),
+            { summary => $expected, subjects => [] }, $name;
+    }
+}
+
 done_testing();
