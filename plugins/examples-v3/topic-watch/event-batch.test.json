@@ -4,8 +4,10 @@
       "event_batch": [
         {"policy": "#salon"},
         {"policy": "#atelier", "config": {"required_text": "État"}},
-        {"event": "irc.channel.topic", "data": {"channel": "#salon", "topic": ""}},
-        {"event": "irc.channel.topic", "data": {"channel": "#atelier", "topic": ""}},
+        {"policy": "#silence", "mode": "off"},
+        {"event": "irc.channel.topic", "data": {"channel": "#silence", "topic": ""}, "expect": "ignored"},
+        {"event": "irc.channel.topic", "data": {"channel": "#salon", "topic": ""}, "expect": "queued"},
+        {"event": "irc.channel.topic", "data": {"channel": "#atelier", "topic": ""}, "expect": "queued"},
         {"policy": "#salon", "config": {"required_text": "Agenda"}}
       ],
       "completed": 1,

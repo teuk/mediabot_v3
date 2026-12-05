@@ -1,3 +1,8 @@
+## MB1494 — Assert event queue admission in workshop batches
+
+- Add optional `expect` values `queued`, `dropped` and `ignored` to batch event actions.
+- Diagnose the exact event when its queue admission differs from the fixture.
+
 ## MB1493 — Assert command admission in workshop batches
 
 - Add optional `expect` values `accepted`, `denied` and `package_busy` to batch command actions.

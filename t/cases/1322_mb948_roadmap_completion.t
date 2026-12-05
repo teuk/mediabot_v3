@@ -662,9 +662,11 @@ my $other_topic = {event => 'irc.channel.topic', data => {channel => '#atelier',
 my $saturated_batch = {
     event_batch => [
         {policy => '#salon'}, {policy => '#atelier'},
-        (map { $stale_topic } 1..32),
-        $stale_topic,
-        {policy => '#SALON', mode => 'off'}, $other_topic,
+        (map { {%$stale_topic, expect => 'queued'} } 1..32),
+        {%$stale_topic, expect => 'dropped'},
+        {event => 'irc.channel.topic', data => {channel => '#off', topic => ''}, expect => 'ignored'},
+        {policy => '#SALON', mode => 'off'},
+        {%$other_topic, expect => 'queued'},
     ],
     completed => 1,
     dropped => 1,
@@ -679,6 +681,12 @@ write_fixture_1322($custom_fixture, [{%$saturated_batch, dropped => 0}]);
 ($tested, $test_report) = workshop_cli_1322(@batch_fixture);
 ok(!$tested && $test_report =~ /expected 0 queue drops, saw 1/,
     'an unexpected full-queue rejection fails the batch explicitly') or diag($test_report);
+my @wrong_admission = @{ $saturated_batch->{event_batch} };
+$wrong_admission[34] = {%{ $wrong_admission[34] }, expect => 'ignored'};
+write_fixture_1322($custom_fixture, [{%$saturated_batch, event_batch => \@wrong_admission}]);
+($tested, $test_report) = workshop_cli_1322(@batch_fixture);
+ok(!$tested && $test_report =~ /Step 1\.35: event 'irc\.channel\.topic' expected 'ignored', saw 'dropped'/,
+    'a matching batch total cannot hide the wrong admission for one event') or diag($test_report);
 write_fixture_1322($custom_fixture, [{
     event_batch => [{policy => '#salon'}, {%$stale_topic, mode => 'on'}],
     completed => 0, replies => [],
@@ -715,7 +723,7 @@ write_fixture_1322($custom_fixture, [{
         {policy => '#workshop', config => {greeting => 'Salut'}},
         {command => 'last_workshop_join', expect => 'accepted'},
         {policy => '#atelier'},
-        {event => 'irc.channel.join', data => {nick => 'Ada'}},
+        {event => 'irc.channel.join', data => {nick => 'Ada'}, expect => 'queued'},
         {event => 'irc.channel.join', data => {channel => '#atelier', nick => 'Bob'}},
         {policy => '#atelier', mode => 'off'},
     ],

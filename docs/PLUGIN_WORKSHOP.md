@@ -282,6 +282,20 @@ refus `package_busy`.
 | `package_busy` | Nombre de demandes refusées parce qu’un interpréteur du paquet tourne déjà. Vaut 0 par défaut. |
 | `replies` | Liste exacte et ordonnée des messages IRC capturés. Utilise `[]` si le lot reste silencieux. |
 
+Chaque action `event` peut aussi préciser `expect` pour vérifier son
+résultat au moment de la publication.
+
+| Valeur | Résultat attendu |
+| --- | --- |
+| `queued` | L’événement entre dans la file. |
+| `dropped` | La file est pleine et son compteur de rejets augmente. |
+| `ignored` | L’événement est filtré, par exemple sur un canal en mode `off`. |
+
+Un événement `queued` peut ensuite être invalidé par une modification
+de politique. Le scénario TOPIC vérifie ainsi la mise en file sur
+`#salon` et la livraison finale sur `#atelier`. En cas d’écart, l’atelier
+indique le numéro précis de l’action.
+
 ```bash
 for language in python tcl; do
   perl tools/plugin_v3_workshop.pl --test "topic-watch-$language-v3" \

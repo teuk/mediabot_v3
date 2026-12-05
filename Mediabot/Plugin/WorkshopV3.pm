@@ -421,6 +421,32 @@ sub _test_event_step {
     return;
 }
 
+sub _test_batch_event {
+    my ($bot, $entry, $processes, $queue, $label, $action) = @_;
+    die "Step $label: unknown batch event field\n"
+        if grep { $_ ne 'event' && $_ ne 'version' && $_ ne 'data' && $_ ne 'expect' } keys %$action;
+    my $expect = $action->{expect};
+    die "Step $label: event expect must be queued, dropped or ignored\n"
+        if exists($action->{expect})
+            && !(defined($expect) && !ref($expect) && $expect =~ /\A(?:queued|dropped|ignored)\z/);
+
+    my ($schema, $raw) = _event_input($entry, $processes, $label, $action);
+    _mark_script_channel_joined($bot, $processes, $raw->{channel});
+    my $pending = $queue->pending_count;
+    my $dropped = $queue->dropped_count;
+    _publish_event($bot, $label, $action->{event}, $schema, $raw);
+    return unless defined $expect;
+
+    # Publication is synchronous. The loop drains only after the action.
+    my @outcomes;
+    push @outcomes, 'queued' if $queue->pending_count > $pending;
+    push @outcomes, 'dropped' if $queue->dropped_count > $dropped;
+    my $seen = @outcomes ? join(', ', @outcomes) : 'ignored';
+    die "Step $label: event '$action->{event}' expected '$expect', saw '$seen'\n"
+        unless $seen eq $expect;
+    return;
+}
+
 sub _test_event_batch {
     my ($bot, $manager, $loop, $processes, $entry, $number, $step) = @_;
     my %fields = map { $_ => 1 } qw(event_batch completed dropped package_busy replies);
@@ -481,11 +507,7 @@ sub _test_event_batch {
             next;
         }
 
-        die "Step $label: unknown batch event field\n"
-            if grep { $_ ne 'event' && $_ ne 'version' && $_ ne 'data' } keys %$action;
-        my ($schema, $raw) = _event_input($entry, $processes, $label, $action);
-        _mark_script_channel_joined($bot, $processes, $raw->{channel});
-        _publish_event($bot, $label, $action->{event}, $schema, $raw);
+        _test_batch_event($bot, $entry, $processes, $queue, $label, $action);
     }
     _wait_pending($loop, $queue, $number, 'event queue');
     _wait_pending($loop, $processes, $number, 'interpreter') if $processes;

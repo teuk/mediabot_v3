@@ -2294,4 +2294,19 @@ the interpreter. It checks an access denial for one caller and a busy
 refusal for the authorized caller. Replacing the busy expectation with
 an access denial fails at that action. The native Perl fixture checks
 `accepted` for an inline handler.
+Commit `9e29396c547f3cdec739e5e86525d63643bf8003` is published on
+`master`. GitHub Actions CI #906 and Debian 13 #805 both passed.
+
+## MB1494 — Assert queue admission on individual batch events
+
+An event action can assert `queued`, `dropped` or `ignored` at publication.
+The workshop checks the queue and drop counters before the next action.
+The batch still checks completion, interpreter refusals and captured
+IRC replies after it drains.
+
+The saturation fixture checks the 33rd event's drop, an ignored event
+on an inactive channel and a new admission after policy invalidation.
+Changing only the 33rd event's expectation fails at that action. The
+TOPIC fixture checks queued and ignored events in Python and Tcl, and the
+native fixture checks admission before a Perl handler runs.
 Target-host acceptance is pending.
