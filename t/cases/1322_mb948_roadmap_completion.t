@@ -713,7 +713,7 @@ for my $invalid_start (
 write_fixture_1322($custom_fixture, [{
     event_batch => [
         {policy => '#workshop', config => {greeting => 'Salut'}},
-        {command => 'last_workshop_join'},
+        {command => 'last_workshop_join', expect => 'accepted'},
         {policy => '#atelier'},
         {event => 'irc.channel.join', data => {nick => 'Ada'}},
         {event => 'irc.channel.join', data => {channel => '#atelier', nick => 'Bob'}},

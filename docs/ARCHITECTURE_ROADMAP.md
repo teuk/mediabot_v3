@@ -2279,4 +2279,19 @@ The Python lifecycle fixture starts an event, refuses a competing command
 on the same channel, checks suppression after a command's disconnect and
 verifies fresh delivery after reconnect. The native Perl fixture reads
 plugin state before a queued event and again after the batch drains.
+Commit `de0cdb45536d9e3ee12a82b36e6b29f9b49bbc85` is published on
+`master`. GitHub Actions CI #905 and Debian 13 #804 both passed.
+
+## MB1493 — Assert admission on individual batch commands
+
+A batch command can assert `accepted`, `denied` or `package_busy` before
+the loop advances. The workshop uses the registered command's permission
+counter, the package admission counter and the immediate execution state.
+The batch still checks terminal completions and IRC replies.
+
+The lifecycle case tries an alias with two roles while an event holds
+the interpreter. It checks an access denial for one caller and a busy
+refusal for the authorized caller. Replacing the busy expectation with
+an access denial fails at that action. The native Perl fixture checks
+`accepted` for an inline handler.
 Target-host acceptance is pending.

@@ -284,6 +284,47 @@ sub _test_command_step {
     return;
 }
 
+sub _test_batch_command {
+    my ($bot, $manager, $processes, $name, $label, $action, $busy_metric) = @_;
+    die "Step $label: unknown batch command field\n"
+        if grep { $_ ne 'command' && $_ ne 'data' && $_ ne 'caller' && $_ ne 'expect' } keys %$action;
+    my @outcomes = qw(accepted denied package_busy);
+    my $expect = $action->{expect};
+    die "Step $label: command expect must be accepted, denied or package_busy\n"
+        if exists($action->{expect})
+            && !(defined($expect) && !ref($expect) && grep { $_ eq $expect } @outcomes);
+
+    my ($registration, $input) = _command_input($bot, $name, $label, $action);
+    local $bot->{_user_cache} = {};
+    local $bot->{_user_cache_ts} = {};
+    my $ctx = _workshop_command_context($bot, $label, $action, $input);
+    _mark_script_channel_joined($bot, $processes, $input->{channel});
+    if (!defined($expect)) {
+        $registration->{handler}->($ctx);
+        return;
+    }
+
+    my $metrics = $bot->{metrics};
+    my $denied_labels = { plugin => $name, command => $registration->{name} };
+    my $sample = sub {
+        return {
+            # Native handlers finish inline. A script holds its slot until the loop runs.
+            accepted => $processes ? $processes->pending_count
+                : $manager->v3_failure_report($name)->{total_successes},
+            denied => $metrics->get($denied_metric, $denied_labels) // 0,
+            package_busy => $metrics->get(@$busy_metric) // 0,
+        };
+    };
+    my $before = $sample->();
+    $registration->{handler}->($ctx);
+    my $after = $sample->();
+    my @seen = grep { $after->{$_} > $before->{$_} } @outcomes;
+    return if @seen == 1 && $seen[0] eq $expect;
+
+    my $seen = @seen ? join(', ', @seen) : 'no tracked outcome';
+    die "Step $label: command '$action->{command}' expected '$expect', saw '$seen'\n";
+}
+
 sub _event_input {
     my ($entry, $processes, $number, $step) = @_;
     my $name = $entry->{name};
@@ -414,14 +455,7 @@ sub _test_event_batch {
             unless @kinds == 1;
         my ($kind) = @kinds;
         if ($kind eq 'command') {
-            die "Step $label: unknown batch command field\n"
-                if grep { $_ ne 'command' && $_ ne 'data' && $_ ne 'caller' } keys %$action;
-            my ($registration, $input) = _command_input($bot, $name, $label, $action);
-            local $bot->{_user_cache} = {};
-            local $bot->{_user_cache_ts} = {};
-            my $ctx = _workshop_command_context($bot, $label, $action, $input);
-            _mark_script_channel_joined($bot, $processes, $input->{channel});
-            $registration->{handler}->($ctx);
+            _test_batch_command($bot, $manager, $processes, $name, $label, $action, \@busy);
             next;
         }
         if ($kind eq 'start_event') {

@@ -321,6 +321,9 @@ sub script_channel_events_1068 {
         { name => 'irc.channel.part', version => 1, handler => 'on_part' },
         { name => 'irc.channel.topic', version => 1, handler => 'on_topic' },
         { name => 'irc.channel.kick', version => 1, handler => 'on_kick' };
+    $manifest->{commands}{join_admin} = {
+        %{ $manifest->{commands}{join_test} }, level => 'master', aliases => ['admin_join'],
+    };
     write_script_1068($path, JSON::PP->new->encode($manifest));
     write_script_1068("$root/$name/lib/greeting.py", <<'PYTHON');
 import json
@@ -596,14 +599,20 @@ PYTHON
 
     $manager->unregister_plugin($name);
 
-    my $command = {command => 'join_test', data => {channel => '#one', nick => 'Author'}};
+    my $command = {command => 'join_test', data => {channel => '#one', nick => 'Author'},
+        expect => 'accepted'};
+    my $competing = {command => 'admin_join', data => $command->{data},
+        caller => {role => 'master', authenticated => JSON::PP::true}, expect => 'package_busy'};
     my $fixture = "$root/mixed.test.json";
-    write_script_1068($fixture, JSON::PP->new->ascii->encode({steps => [
+    my $scenario = {steps => [
         {
             event_batch => [
                 {policy => '#one', config => {greeting => 'Un'}},
                 {event => $event, data => {channel => '#one', nick => 'Reader'}},
-                {start_event => JSON::PP::true}, $command,
+                {start_event => JSON::PP::true},
+                {%$competing, caller => {role => 'user', authenticated => JSON::PP::true},
+                    expect => 'denied'},
+                $competing,
             ],
             completed => 1, package_busy => 1,
             replies => [['PRIVMSG', '#one', '#one'], ['NOTICE', 'Reader', 'Un']],
@@ -616,14 +625,22 @@ PYTHON
             event_batch => [$command],
             completed => 1, replies => [['PRIVMSG', '#one', 'Commande : Un']],
         },
-    ]}));
-    my $mixed = eval {
-        Mediabot::Plugin::WorkshopV3::test_package(
+    ]};
+    my $run = sub {
+        write_script_1068($fixture, JSON::PP->new->ascii->encode($scenario));
+        return Mediabot::Plugin::WorkshopV3::test_package(
             directory => $root, name => $name, fixture => $fixture,
             grants => [qw(events.subscribe irc.reply irc.notice)]);
     };
+    my $mixed = eval { $run->() };
     $assert->is($mixed ? $mixed->{steps} : $@, 3,
         'workshop checks command contention, stale delivery and recovery on the shared slot');
+
+    $competing->{expect} = 'denied';
+    my $matched = eval { $run->(); 1 };
+    $assert->like($matched ? '' : $@,
+        qr/Step 1\.5: command 'admin_join' expected 'denied', saw 'package_busy'/,
+        'a busy interpreter cannot satisfy an access-denied expectation on the command alias');
 }
 
 return sub {

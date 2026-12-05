@@ -1,3 +1,8 @@
+## MB1493 — Assert command admission in workshop batches
+
+- Add optional `expect` values `accepted`, `denied` and `package_busy` to batch command actions.
+- Diagnose failures at the numbered action using command authorization and interpreter admission counters.
+
 ## MB1492 — Rehearse public commands and events in the same workshop batch
 
 - Allow public commands to run under the current channel policy inside an `event_batch`.

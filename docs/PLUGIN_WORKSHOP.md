@@ -339,7 +339,7 @@ l’arrivée d’Ada. Une étape de commande suivante peut vérifier le nouvel
   "event_batch": [
     {"policy": "#workshop"},
     {"event": "irc.channel.join", "data": {"nick": "Ada"}},
-    {"command": "last_workshop_join"}
+    {"command": "last_workshop_join", "expect": "accepted"}
   ],
   "completed": 2,
   "replies": [["PRIVMSG", "#workshop", "Aucune arrivée observée."]]
@@ -351,6 +351,20 @@ pour tester le créneau partagé. Avec un événement déjà lancé, attends
 `"package_busy": 1` et la réponse de l’événement. Tu peux aussi appeler
 une commande puis simuler `disconnect` avant la fin du lot pour vérifier le
 blocage de sa réponse.
+
+Chaque action `command` du lot peut vérifier son résultat immédiat avec
+`expect`.
+
+| Valeur | Résultat attendu |
+| --- | --- |
+| `accepted` | L’interpréteur Python ou Tcl démarre, ou le gestionnaire Perl se termine dans le même tour. |
+| `denied` | Le contrôle des droits refuse l’appelant. |
+| `package_busy` | L’appelant est autorisé et un autre script du paquet occupe déjà l’interpréteur. |
+
+Utilise `"expect": "package_busy"` sur la commande concurrente et
+`"package_busy": 1` sur le lot pour vérifier le motif à cet appel et le
+total. L’atelier indique l’action en cause si le résultat diffère.
+`completed` et `replies` vérifient ensuite la fin du traitement.
 
 ### Repérer l’exclusion d’un pseudo avec Python ou Tcl
 
