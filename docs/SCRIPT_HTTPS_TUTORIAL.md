@@ -26,6 +26,10 @@ status and a body, runs the interpreter and compares the captured IRC
 messages. The fixture covers a good response, HTTP 503, HTTP 200 without the
 marker, `observe` and `off`. It runs without a network or an IRC connection.
 
+To try a different response body before deciding what the test should expect,
+use `--try` with a JSON request containing `http_response`. The
+[workshop example][trial] shows how to capture the resulting fixture step.
+
 ## 2. Follow the data through the code
 
 | Where | What to look for |
@@ -121,3 +125,4 @@ for the next phase today, with its own API, cache and bundled calendar.
 [lunar-sample]: ../plugins/examples-v3/lune-http/README.md
 [lune]: LUNE_TCL_TUTORIAL.md
 [toolkit]: SCRIPT_DEVELOPER_TOOLKIT.md
+[trial]: PLUGIN_WORKSHOP.md#rejouer-une-commande-et-créer-un-scénario

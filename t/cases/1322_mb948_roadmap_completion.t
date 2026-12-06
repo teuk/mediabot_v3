@@ -3,6 +3,7 @@ use warnings;
 use utf8;
 use Test::More;
 use DBI;
+use Encode qw(encode_utf8);
 use File::Temp qw(tempdir);
 use File::Spec;
 use JSON::PP;
@@ -221,6 +222,15 @@ my ($tested, $test_report) = workshop_cli_1322('--test', 'first-v3',
 ok($tested, 'generated Perl package passes its editable default fixture');
 like($test_report, qr/passed 4 offline API v3 command step/, 'fixture exercises on, observe and off');
 
+my ($tried, $trial) = workshop_cli_1322('--try', 'first-v3', '--directory', $tmp,
+    '--command', 'first_greeting', '--grant', 'irc.reply');
+ok($tried, 'one native command can run without an existing fixture') or diag($trial);
+is_deeply(eval { decode_json($trial) }, {
+    outcome => 'ran', http_requests => 0,
+    step => {command => 'first_greeting', data => {args => []},
+        replies => [['PRIVMSG', '#workshop', 'Hello from this channel.']]},
+}, 'native rehearsal exports the captured IRC message');
+
 my $python = Mediabot::Plugin::ScaffoldV3::create(
     directory => $tmp, name => 'test-python', language => 'python');
 ($tested, $test_report) = workshop_cli_1322('--test', 'test-python',
@@ -229,6 +239,20 @@ ok($tested && $test_report =~ /passed 4 offline API v3 command step/,
     'Python package runs its generated Unicode fixture through the subprocess runtime');
 
 my $custom_fixture = "$tmp/alternate.test.json";
+($tried, $trial) = workshop_cli_1322('--try', 'test-python', '--directory', $tmp,
+    '--command', 'test_python', '--arg', encode_utf8('Élodie'), '--grant', 'irc.reply');
+my $unicode_trial = eval { decode_json($trial) };
+is_deeply($unicode_trial && $unicode_trial->{step},
+    {command => 'test_python', data => {args => ['Élodie']},
+        replies => [['PRIVMSG', '#workshop', 'Bonjour, Élodie!']]},
+    'repeatable argument options feed UTF-8 input to the real interpreter') or diag($trial);
+if ($tried && $unicode_trial) {
+    write_fixture_1322($custom_fixture, [$unicode_trial->{step}]);
+    my ($roundtrip, $report) = workshop_cli_1322('--test', 'test-python',
+        '--directory', $tmp, '--fixture', $custom_fixture, '--grant', 'irc.reply');
+    ok($roundtrip && $report =~ /passed 1 offline API v3 command step/,
+        'the generated step can become a regular regression test') or diag($report);
+}
 write_fixture_1322($custom_fixture, [{command => 'test_python',
     data => {nick => 'Karo', channel => '#chosen'},
     replies => [['PRIVMSG', '#chosen', 'Bonjour, Karo!']]}]);
@@ -274,6 +298,16 @@ close $guard_write or die $!;
 
 my $master = {role => 'Master', authenticated => JSON::PP::true};
 my $owner = {role => 'Owner', authenticated => JSON::PP::true};
+($tried, $trial) = workshop_cli_1322('--try', 'guard-python', '--directory', $tmp,
+    '--command', 'guard_alias', '--grant', 'irc.reply');
+is_deeply(eval { decode_json($trial) }, {
+    outcome => 'denied', http_requests => 0,
+    step => {command => 'guard_alias', data => {args => []}, expect => 'denied', replies => []},
+}, 'a refused command has a distinct outcome and exports the access assertion') or diag($trial);
+
+($tried, $trial) = workshop_cli_1322('--try', 'guard-python', '--directory', $tmp,
+    '--command', 'guard_alias', '--request', $custom_fixture);
+ok(!$tried && $trial =~ /Usage:/, 'rehearsal rejects simultaneous command and request options');
 my @access = ('--test', 'guard-python', '--directory', $tmp,
     '--fixture', $custom_fixture, '--grant', 'irc.reply');
 write_fixture_1322($custom_fixture, [

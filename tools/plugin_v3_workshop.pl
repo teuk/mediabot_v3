@@ -3,9 +3,11 @@ use strict;
 use warnings;
 use FindBin qw($Bin);
 use lib "$Bin/..";
+use Encode qw(decode FB_CROAK);
 use File::Spec ();
 use Getopt::Long qw(GetOptions);
 use File::Temp qw(tempdir);
+use JSON::PP ();
 use Mediabot::Plugin::ManifestV3 ();
 use Mediabot::Plugin::ScaffoldV3;
 my $usage = <<'USAGE';
@@ -18,6 +20,8 @@ Usage:
   perl tools/plugin_v3_workshop.pl --inspect NAME [--directory DIR]
   perl tools/plugin_v3_workshop.pl --validate NAME [--grant CAPABILITY ...] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --test NAME [--fixture FILE] [--grant CAPABILITY ...] [--directory DIR]
+  perl tools/plugin_v3_workshop.pl --try NAME --command NAME [--arg TEXT ...] [--grant CAPABILITY ...] [--directory DIR]
+  perl tools/plugin_v3_workshop.pl --try NAME --request FILE|- [--grant CAPABILITY ...] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --create-script NAME [--language perl|python|tcl] [--command NAME] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --test-script RELATIVE_PATH [--fixture FILE] [--directory DIR]
 
@@ -25,6 +29,8 @@ Usage:
 --inspect reads the manifest without loading plugin code.
 HTTPS and event templates create a default-off handler and fixture (Python by default).
 --test runs trusted local API v3 fixtures with commands, events, jobs, lifecycle and simulated restarts.
+--try runs one public command and prints its captured replies as a reusable JSON fixture step.
+--request takes a JSON command step without replies or expect. Use - to read it from standard input.
 --directory is the package root (plugins for API v3, plugins/scripts for API v2 scripts).
 --test-script runs trusted local code against the fixture beside the script by default.
 USAGE
@@ -32,7 +38,7 @@ USAGE
 my ($check, $name, $package, $command, $help) = (0);
 my $list_templates = 0;
 my ($directory, $script_name, $test_script, $test_package, $inspect, $language, $fixture, $template);
-my @grants;
+my ($try_package, $request, @grants, @arguments);
 GetOptions(
     'check'       => \$check,
     'list-templates' => \$list_templates,
@@ -40,6 +46,9 @@ GetOptions(
     'validate=s'  => \$package,
     'inspect=s'   => \$inspect,
     'test=s'      => \$test_package,
+    'try=s'       => \$try_package,
+    'request=s'   => \$request,
+    'arg=s@'      => \@arguments,
     'create-script=s' => \$script_name,
     'test-script=s'   => \$test_script,
     'language=s'  => \$language,
@@ -55,14 +64,18 @@ if ($help) {
     exit 0;
 }
 my $mode_count = $check + $list_templates + defined($name) + defined($package)
-    + defined($script_name) + defined($test_script) + defined($test_package) + defined($inspect);
+    + defined($script_name) + defined($test_script) + defined($test_package) + defined($inspect)
+    + defined($try_package);
 die $usage if @ARGV || $mode_count != 1
-    || (defined($command) && !defined($name) && !defined($script_name))
-    || (@grants && !defined($package) && !defined($test_package))
+    || (defined($command) && !defined($name) && !defined($script_name) && !defined($try_package))
+    || (@grants && !defined($package) && !defined($test_package) && !defined($try_package))
     || (defined($language) && !defined($name) && !defined($script_name))
     || (defined($template) && !defined($name))
     || ($list_templates && defined($directory))
-    || (defined($fixture) && !defined($test_script) && !defined($test_package));
+    || (defined($fixture) && !defined($test_script) && !defined($test_package))
+    || ((defined($request) || @arguments) && !defined($try_package))
+    || (defined($try_package) && (defined($command) == defined($request)))
+    || (defined($request) && @arguments);
 
 if ($list_templates) {
     printf "%-8s %-19s %-17s %s\n", qw(Template Resource Languages Grants);
@@ -120,6 +133,26 @@ if (defined $test_package) {
     $kind .= '/restart' if $report->{restart_steps};
     $kind .= '/lifecycle' if $report->{lifecycle_steps};
     print "[OK] $test_package passed $report->{steps} offline API v3 $kind step(s).\n";
+    exit 0;
+}
+
+if (defined $try_package) {
+    require Mediabot::Plugin::WorkshopV3;
+    my $step = defined($request)
+        ? Mediabot::Plugin::WorkshopFixture::read_request($request)
+        : { command => $command, data => { args => [
+            map { utf8::is_utf8($_) ? $_ : decode('UTF-8', $_, FB_CROAK | Encode::LEAVE_SRC) } @arguments
+        ] } };
+    my $result;
+    {
+        # A native plugin may print diagnostics directly while it runs.
+        local *STDOUT;
+        open STDOUT, '>&', \*STDERR or die "Cannot redirect plugin diagnostics: $!\n";
+        $result = Mediabot::Plugin::WorkshopV3::try_command(
+            name => $try_package, directory => $directory, grants => \@grants, step => $step);
+    }
+    binmode STDOUT, ':raw' or die "Cannot set standard output to byte mode: $!\n";
+    print JSON::PP->new->utf8->canonical->pretty->encode($result);
     exit 0;
 }
 

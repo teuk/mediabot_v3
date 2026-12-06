@@ -29,6 +29,11 @@ IRC capturés. Le scénario vérifie le succès, HTTP 503, HTTP 200 avec un
 contenu sans marqueur, puis les politiques `observe` et `off`. Tout
 l’essai se fait hors ligne.
 
+Pour essayer un autre corps avant de définir le résultat attendu, utilise
+`--try` avec une requête JSON qui contient `http_response`. Le
+[Workshop][trial] montre comment récupérer l’étape à insérer dans ton
+scénario.
+
 ## 2. Suivre la réponse dans le code
 
 | Où | Ce que fait le code |
@@ -127,3 +132,4 @@ et son calendrier embarqué.
 [lunar-sample]: ../plugins/examples-v3/lune-http/README.md
 [lune]: LUNE_TCL_TUTORIAL_FR.md
 [toolkit]: SCRIPT_DEVELOPER_TOOLKIT_FR.md
+[trial]: PLUGIN_WORKSHOP.md#rejouer-une-commande-et-créer-un-scénario

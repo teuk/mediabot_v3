@@ -40,12 +40,33 @@ fichier public. Pour lire ta propre API, modifie `http_get` dans
 `http_response` et `replies` dans `workshop.test.json`. Garde au moins
 un scénario où la réponse est utilisable et un scénario d’échec.
 
+## Essayer une commande avant d’écrire le test
+
+L’atelier peut jouer une commande seule et montrer la réponse capturée.
+L’exemple utilise une syntaxe volontairement invalide, de sorte que le
+plugin Lune renvoie sa notice d’usage avant toute recherche de phase.
+
+```bash
+perl tools/plugin_v3_workshop.pl --try lune-tcl-v3 --command lune \
+  --arg demain --grant irc.reply --grant irc.notice
+```
+
+Dans le résultat, `outcome: "ran"` confirme l’exécution.
+`step.replies` contient `["NOTICE", "Pablo", "Syntaxe : !lune [pleine]"]`.
+Une fois la réponse relue, copie l’objet `step` dans le tableau `steps`
+de `workshop.test.json` et lance `--test` pour figer ce comportement.
+
+`--request fichier.json` remplace `--command` et `--arg` quand tu veux
+simuler un canal, un réglage, un appelant identifié ou une réponse HTTPS.
+L’exemple détaillé se trouve dans le [guide du Workshop][try-workshop].
+
 ## Choisir le bon contrôle
 
 | Outil | Ce qu’il vérifie |
 | --- | --- |
 | `--inspect PAQUET` | Affiche l’interpréteur, les capacités demandées, les commandes et alias, les événements, les tâches, les types de réglage et le scénario par défaut. Il lit le manifeste sans exécuter le plugin. |
 | `--validate PAQUET --grant …` | Monte le paquet de confiance désactivé dans un runtime hors ligne. Il vérifie l’enregistrement puis le déchargement. |
+| `--try PAQUET --command …` | Joue une commande, capture le résultat IRC et rend une étape JSON à vérifier puis ajouter au scénario. |
 | `--test PAQUET --grant …` | Joue les vrais gestionnaires et compare les messages IRC, les autorisations et les politiques de canal. Un scénario HTTPS fournit le statut et le corps sans interroger le réseau. |
 | `.plugins doctor PAQUET` | Affiche l’état du paquet chargé, les capacités, les politiques et l’exécution observée sur cette instance. |
 | `.plugins failures PAQUET` | Affiche le motif enregistré lorsqu’un gestionnaire échoue sur l’instance. |
@@ -92,3 +113,4 @@ utilise `.plugins doctor status-check-v3`. Termine l’essai par
 [examples]: ../plugins/examples-v3/README.md
 [counter]: ../plugins/examples-v3/counter-v3/
 [native-http]: ../plugins/short-content-v3/lib/ShortContent.pm
+[try-workshop]: PLUGIN_WORKSHOP.md#rejouer-une-commande-et-créer-un-scénario

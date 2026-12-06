@@ -2402,3 +2402,14 @@ It reports the declared resources without starting the bot or executing
 the handler. The [English](SCRIPT_DEVELOPER_TOOLKIT.md) and
 [French](SCRIPT_DEVELOPER_TOOLKIT_FR.md) developer guides explain when to
 inspect, mount, test and activate a package.
+
+## MB1506 — Rehearse a command before asserting its reply
+
+The workshop's `--try` runs one public API v3 command with the same offline
+registry, authorization and replies as the existing fixture runner. A
+short argument form is enough for the first invocation. A JSON command
+request can add channel configuration, an authenticated caller or a
+managed HTTPS response. The output distinguishes execution, access denial
+and disabled channel policy and includes a step ready to review and reuse
+in a test. The developer toolkit and Workshop show the path in both
+languages.

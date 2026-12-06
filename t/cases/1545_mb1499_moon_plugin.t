@@ -7,7 +7,7 @@ use File::Spec;
 use File::Temp qw(tempdir);
 use FindBin qw($Bin);
 use IPC::Open3 qw(open3);
-use JSON::PP qw(encode_json);
+use JSON::PP qw(decode_json encode_json);
 use POSIX qw(strftime);
 use Symbol qw(gensym);
 use Test::More;
@@ -174,6 +174,30 @@ like($err, qr/curl: \(28\) Simulated timeout/, 'Explicit refresh preserves the c
 
 my $managed = "$root/plugins/examples-v3/lune-http";
 unlink $ENV{MB1499_API_CALLED};
+my @try_workshop = ($EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl", '--try');
+($status, $out, $err) = run('', @try_workshop, 'lune-tcl-v3',
+    '--directory', "$root/plugins", '--command', 'lune', '--arg', 'demain',
+    '--grant', 'irc.reply', '--grant', 'irc.notice');
+my $notice = eval { decode_json($out) };
+is($status, 0, 'Rehearsal runs the Tcl usage check') or diag $out, $err;
+is_deeply($notice && $notice->{step}{replies},
+    [['NOTICE', 'Pablo', 'Syntaxe : !lune [pleine]']],
+    'Rehearsal captures a private notice separately from channel replies');
+
+($status, $out, $err) = run('', $EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl",
+    '--create', 'noisy-perl', '--directory', $temp);
+is($status, 0, 'Create a native command to check rehearsal diagnostics') or diag $out, $err;
+open my $diagnostic, '>>:raw', "$temp/noisy-perl/lib/Greeting.pm" or die $!;
+print {$diagnostic} "print qq(Native plugin diagnostic\n);\n1;\n" or die $!;
+close $diagnostic or die $!;
+($status, $out, $err) = run('', @try_workshop, 'noisy-perl', '--directory', $temp,
+    '--command', 'noisy_perl', '--grant', 'irc.reply');
+my $native_trial = eval { decode_json($out) };
+is_deeply($native_trial && $native_trial->{step}{replies},
+    [['PRIVMSG', '#workshop', 'Hello from this channel.']],
+    'Standard output remains JSON when native code prints during loading');
+like($err, qr/^Native plugin diagnostic$/m, 'Native output goes to standard error');
+
 my $read_json = sub {
     open my $input, '<:raw', $_[0] or die "$_[0]: $!";
     local $/;
@@ -190,6 +214,39 @@ ok(scalar(grep {
     $_->{phase} eq $sample->{phase}
         && sprintf('%04d-%02d-%02d %s', @{$_}{qw(year month day time)}) eq $sample->{at_utc}
 } @{ $usno_calendar->{phasedata} }), 'The tutorial sample phase belongs to the bundled USNO calendar');
+
+my @try_http = (@try_workshop, 'lune-http-python-v3', '--directory', $managed,
+    '--request', '-', '--grant', 'irc.reply', '--grant', 'http.fetch');
+my $request = {
+    command => 'lune_http_demo',
+    data => {channel => '#atelier', nick => 'Léa'},
+    http_response => {status => 200, body => $sample_body},
+};
+for my $mode (qw(on observe off)) {
+    ($status, $out, $err) = run(
+        JSON::PP->new->encode({%$request, mode => $mode}), @try_http);
+    my $trial = eval { decode_json($out) };
+    is($status, 0, "One managed HTTPS command can be tried in $mode mode") or diag $out, $err;
+    is_deeply($trial, {
+        outcome => $mode eq 'off' ? 'off' : 'ran',
+        http_requests => $mode eq 'off' ? 0 : 1,
+        step => {
+            command => $request->{command}, data => $request->{data}, mode => $mode,
+            ($mode eq 'off' ? () : (http_response => $request->{http_response})),
+            replies => $mode eq 'on'
+                ? [['PRIVMSG', '#atelier', 'USNO sample 2026-12-06 | New Moon 2026-12-09 00:52 UTC | HTTPS 200']]
+                : [],
+        },
+    }, "Rehearsal reports the HTTPS use and actual replies in $mode mode");
+}
+($status, $out, $err) = run(
+    JSON::PP->new->encode({%$request, replies => []}), @try_http);
+ok($status && $out eq '' && $err =~ /Command request must declare command/,
+    'Rehearsal rejects assertion fields rather than silently ignoring them');
+($status, $out, $err) = run(' ' x 65537, @try_http);
+ok($status && $out eq '' && $err =~ /Command request exceeds 65536 bytes/,
+    'Standard input uses the same bounded JSON reader as fixture files');
+
 for my $language (qw(python tcl)) {
     ($status, $out, $err) = run('', $EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl",
         '--test', "lune-http-$language-v3", '--directory', $managed,

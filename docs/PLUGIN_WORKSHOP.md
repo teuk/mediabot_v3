@@ -140,6 +140,59 @@ repart avec sa propre identité simulée. Le registre contrôle la permission et
 l’atelier vérifie le refus effectif, y compris en mode `observe`.
 Ces scénarios couvrent les rôles globaux avec des utilisateurs simulés.
 
+## Rejouer une commande et créer un scénario
+
+`--try` exécute une commande publique sans lire de scénario existant. Il
+utilise le même registre et les mêmes vérifications de droits que
+`--test`. Commence par les arguments de la commande. Répète `--arg`
+pour chaque argument, dans l’ordre.
+
+```bash
+perl tools/plugin_v3_workshop.pl --try lune-tcl-v3 --command lune \
+  --arg demain --grant irc.reply --grant irc.notice
+```
+
+Pour renseigner `data.channel`, `data.nick`, `config` ou un `caller`
+de test, passe un objet JSON avec `--request fichier.json`. Le tiret
+`-` lit cet objet depuis l’entrée standard. Les champs sont ceux d’une
+étape de commande avant l’ajout de ses assertions.
+
+Essaie une réponse HTTPS simulée en partant de la sonde Python.
+
+```bash
+perl tools/plugin_v3_workshop.pl --try http-probe-python-v3 \
+  --directory plugins/examples-v3/http-check \
+  --grant http.fetch --grant irc.reply --request - <<'JSON'
+{
+  "command": "httpcheck_python",
+  "data": {"channel": "#atelier", "nick": "Léa"},
+  "http_response": {"status": 200, "body": "Contact: https://example.org\n"}
+}
+JSON
+```
+
+| Dans le résultat | Ce que tu peux vérifier |
+| --- | --- |
+| `outcome` | `ran` indique une exécution réussie, `denied` un refus d’accès et `off` une politique qui empêche l’appel. Une erreur de script est signalée par un code de sortie non nul. |
+| `http_requests` | Nombre d’appels au service HTTPS simulé. Le paquet peut exploiter le corps fourni dans `http_response`. |
+| `step` | L’objet à relire avant de l’ajouter à `steps` dans un scénario. Il inclut les messages capturés et `expect: "denied"` si l’appel a été refusé. |
+
+L’exemple donne `ran`, un appel HTTPS simulé et un `PRIVMSG` dans
+`#atelier` avec `HTTPS 200` et `Contact OK`. Ajoute `"mode": "observe"`
+à l’objet pour vérifier que l’appel peut réussir avec `replies: []`.
+En mode `off`, la sortie indique `off` et zéro appel HTTPS. L’étape
+rendue retire une réponse simulée restée inutilisée.
+
+Compare ce que tu vois au comportement que tu souhaites, puis copie
+`step` dans ton scénario et relance `--test` avec les mêmes capacités.
+Si tu as enregistré la sortie dans `essai.json` et que tu as `jq`,
+`jq '{steps: [.step]}' essai.json` construit un scénario d’une étape.
+
+L’atelier simule IRC et le service HTTPS géré. Il exécute du code local
+de confiance, donc un script qui lance lui-même une requête réseau a
+besoin de sa propre simulation ou d’un cas qui évite l’appel. Pour les
+événements et les tâches, utilise les scénarios `--test` ci-dessous.
+
 ## Tester les événements API v3 d’un canal
 
 ### Créer un plugin à partir d’un modèle d’événement

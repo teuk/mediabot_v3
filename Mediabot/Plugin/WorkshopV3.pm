@@ -30,39 +30,29 @@ sub offline_runtime {
     return ($bot, $manager, $loop);
 }
 
-sub test_package {
-    my (%args) = @_;
-    my ($name, $directory, $grants) = @args{qw(name directory grants)};
+sub _validate_package_options {
+    my ($name, $grants) = @_;
     my %allowed_grants = map { $_ => 1 } qw(irc.reply irc.notice irc.channel_message events.subscribe scheduler.jobs storage.kv http.fetch);
     for my $grant (@$grants) {
         die "Unsupported fixture grant '$grant'\n"
             unless $allowed_grants{$grant};
     }
     die "Invalid package name\n" unless $name =~ /\A[a-z0-9][a-z0-9-]{0,47}\z/;
+}
+
+sub test_package {
+    my (%args) = @_;
+    my ($name, $directory, $grants) = @args{qw(name directory grants)};
+    _validate_package_options($name, $grants);
     my $fixture = $args{fixture}
         // File::Spec->catfile($directory, $name, 'workshop.test.json');
     die "Test fixture '$fixture' is not a file; select one with --fixture\n" unless -f $fixture;
     my $steps = Mediabot::Plugin::WorkshopFixture::read_steps(
         $fixture, max_bytes => 65536, max_steps => 32);
 
-    my ($bot, $manager, $loop) = offline_runtime($directory);
-    require Mediabot::Metrics;
-    bless $bot, 'Mediabot::Plugin::WorkshopV3::Bot';
-    $bot->{logger} = bless {}, 'Mediabot::Plugin::WorkshopV3::Log';
-    $bot->{metrics} = Mediabot::Metrics->new(enabled => 1);
-    $bot->{_user_level_cache} = { %role_level };
-    if (grep { $_ eq 'scheduler.jobs' } @$grants) {
-        # Job timers live on a loop the workshop never drives. Command children
-        # and deferred events keep using the normal offline bot loop.
-        $bot->{scheduler} = Mediabot::Plugin::WorkshopV3::JobScheduler->new(
-            loop => IO::Async::Loop->really_new, logger => $bot->{logger});
-    }
-    my $entry = $manager->load_package_v3($name, grants => $grants);
-    my $processes = $entry->{metadata}{external_script}
-        ? $manager->v3_runtime->script_processes : undef;
-    my ($count, $events, $jobs, $restarts, $lifecycle) = (0, 0, 0, 0, 0);
-    my $ok = eval {
-        $manager->enable($name) or die "Could not enable '$name' in the workshop\n";
+    return _with_package($name, $directory, $grants, sub {
+        my ($bot, $manager, $loop, $entry, $processes) = @_;
+        my ($count, $events, $jobs, $restarts, $lifecycle) = (0, 0, 0, 0, 0);
         for my $step (@$steps) {
             $count++;
             my @kinds = ref($step) eq 'HASH'
@@ -102,6 +92,55 @@ sub test_package {
                 $count, $step->{replies}, $bot->{workshop_replies});
             _assert_storage($manager, $name, $count, $storage) if $storage;
         }
+        return {
+            steps => $count, event_steps => $events, job_steps => $jobs,
+            restart_steps => $restarts, lifecycle_steps => $lifecycle,
+        };
+    });
+}
+
+sub try_command {
+    my (%args) = @_;
+    my ($name, $directory, $grants, $step) = @args{qw(name directory grants step)};
+    _validate_package_options($name, $grants);
+    my %fields = map { $_ => 1 } qw(command mode config data caller http_response);
+    die "Command request must declare command and may include mode, config, data, caller or http_response\n"
+        unless ref($step) eq 'HASH' && defined($step->{command}) && !ref($step->{command})
+            && length($step->{command}) && !grep { !$fields{$_} } keys %$step;
+
+    return _with_package($name, $directory, $grants, sub {
+        my ($bot, $manager, $loop, undef, $processes) = @_;
+        $bot->{workshop_replies} = [];
+        my $result = _test_command_step($bot, $manager, $loop, $processes, $name, 1, $step, 1);
+        $result->{step} = { %$step, replies => $bot->{workshop_replies} };
+        $result->{step}{expect} = 'denied' if $result->{outcome} eq 'denied';
+        # A regular fixture requires a supplied HTTP response to be consumed.
+        delete $result->{step}{http_response} unless $result->{http_requests};
+        return $result;
+    });
+}
+
+sub _with_package {
+    my ($name, $directory, $grants, $run) = @_;
+    my ($bot, $manager, $loop) = offline_runtime($directory);
+    require Mediabot::Metrics;
+    bless $bot, 'Mediabot::Plugin::WorkshopV3::Bot';
+    $bot->{logger} = bless {}, 'Mediabot::Plugin::WorkshopV3::Log';
+    $bot->{metrics} = Mediabot::Metrics->new(enabled => 1);
+    $bot->{_user_level_cache} = { %role_level };
+    if (grep { $_ eq 'scheduler.jobs' } @$grants) {
+        # Job timers live on a loop the workshop never drives. Command children
+        # and deferred events keep using the normal offline bot loop.
+        $bot->{scheduler} = Mediabot::Plugin::WorkshopV3::JobScheduler->new(
+            loop => IO::Async::Loop->really_new, logger => $bot->{logger});
+    }
+    my $entry = $manager->load_package_v3($name, grants => $grants);
+    my $result;
+    my $ok = eval {
+        my $processes = $entry->{metadata}{external_script}
+            ? $manager->v3_runtime->script_processes : undef;
+        $manager->enable($name) or die "Could not enable '$name' in the workshop\n";
+        $result = $run->($bot, $manager, $loop, $entry, $processes);
         1;
     };
     my $error = $@;
@@ -111,10 +150,7 @@ sub test_package {
     die $error unless $ok;
     die($unload_error || "Could not unload '$name' in the workshop\n") unless $unloaded;
     die($@ || "Workshop script cleanup incomplete\n") unless $stopped;
-    return {
-        steps => $count, event_steps => $events, job_steps => $jobs,
-        restart_steps => $restarts, lifecycle_steps => $lifecycle,
-    };
+    return $result;
 }
 
 sub _test_lifecycle_step {
@@ -248,7 +284,7 @@ sub _workshop_command_context {
 }
 
 sub _test_command_step {
-    my ($bot, $manager, $loop, $processes, $name, $number, $step) = @_;
+    my ($bot, $manager, $loop, $processes, $name, $number, $step, $capture) = @_;
     my %fields = map { $_ => 1 } qw(command mode config data caller expect replies failure http_response);
     die "Step $number: unknown field\n" if grep { !$fields{$_} } keys %$step;
     my ($registration, $input) = _command_input($bot, $name, $number, $step);
@@ -279,13 +315,21 @@ sub _test_command_step {
         ? _fixture_http_response($step->{http_response}, $number) : undef;
     $registration->{handler}->($ctx);
     die "Step $number: HTTP fixture was not used exactly once\n"
-        if $http->{response} && $http->{calls} != 1;
+        if $http->{response} && $http->{calls} != 1 && (!$capture || $http->{calls});
     die "Step $number: expected '$expect' but a script started\n"
-        if $expect ne 'ran' && $processes && $processes->pending_count;
+        if !$capture && $expect ne 'ran' && $processes && $processes->pending_count;
     _wait_pending($loop, $processes, $number, 'interpreter') if $processes;
     my $ran = _completed_count($bot, $manager, $name, $number, $before,
         kind => 'command', resource => $registration->{name}, failure => $failure);
     my $denied = ($bot->{metrics}->get($denied_metric, $labels) // 0) - $before_denied;
+    if ($capture) {
+        my $outcome = $mode eq 'off' && !$ran && !$denied ? 'off'
+            : $mode ne 'off' && $ran == 1 && !$denied ? 'ran'
+            : $mode ne 'off' && !$ran && $denied == 1 ? 'denied' : undef;
+        die "Step $number: unexpected command outcome in '$mode', saw $ran execution(s) and $denied access denial(s)\n"
+            unless defined $outcome;
+        return { outcome => $outcome, http_requests => $http->{calls} };
+    }
     die "Step $number: expected '$expect' in '$mode', saw $ran execution(s) and $denied access denial(s)\n"
         unless $ran == ($expect eq 'ran' && !$failure ? 1 : 0)
             && $denied == ($expect eq 'denied' ? 1 : 0);

@@ -1,3 +1,9 @@
+## MB1506 — Rehearse one plugin command and capture a fixture step
+
+- Run an API v3 public command with `--try` and capture the outcome and IRC replies in JSON.
+- Accept a command request file with simulated role, channel settings and managed HTTPS input.
+- Walk through reviewing the captured result and turning it into an offline test.
+
 ## MB1505 — Generate and inspect HTTPS workshop packages
 
 - Generate default-off Tcl and Python HTTPS examples with a manifest and an offline fixture.

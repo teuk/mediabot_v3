@@ -38,12 +38,33 @@ file. To read your own API, edit `http_get` in `plugin.json`, change the
 parser under `lib/` and update `http_response` and `replies` in
 `workshop.test.json`. Keep both a successful response and a failure case.
 
+## Try one command before writing the test
+
+The workshop can run a single command and capture the message it would send.
+This example passes an invalid argument so Lune returns its usage notice
+before attempting to look up a phase.
+
+```bash
+perl tools/plugin_v3_workshop.pl --try lune-tcl-v3 --command moon \
+  --arg tomorrow --grant irc.reply --grant irc.notice
+```
+
+`outcome: "ran"` means the handler completed. `step.replies` contains
+`["NOTICE", "Pablo", "Usage: !moon [full]"]`. Review the captured reply,
+then copy the `step` object into the `steps` array of `workshop.test.json`
+and run `--test` to make it a regression check.
+
+Use `--request file.json` instead of `--command` and `--arg` to simulate
+a channel configuration, an authenticated caller or a managed HTTPS
+response. See the [complete workshop example][try-workshop].
+
 ## Use the right check at each step
 
 | Tool | What it tells you |
 | --- | --- |
 | `--inspect PACKAGE` | Shows the manifest's runtime, requested grants, commands and aliases, events, jobs, config types and the default fixture. It reads files without executing plugin code. |
 | `--validate PACKAGE --grant …` | Mounts the trusted package disabled in an offline runtime. It checks registration and unloading. |
+| `--try PACKAGE --command …` | Runs one command, captures its IRC output and returns a JSON step you can review and add to a fixture. |
 | `--test PACKAGE --grant …` | Runs the actual handlers against the fixture and checks IRC replies, access and channel policies. An HTTPS fixture supplies a status and body without network access. |
 | `.plugins doctor PACKAGE` | Shows the runtime state, grants, channel policy and recorded execution on the running bot. |
 | `.plugins failures PACKAGE` | Gives the recorded reason when the handler fails on the running bot. |
@@ -90,3 +111,4 @@ the channel stays silent. Finish the trial with
 [examples]: ../plugins/examples-v3/README.md
 [counter]: ../plugins/examples-v3/counter-v3/
 [native-http]: ../plugins/short-content-v3/lib/ShortContent.pm
+[try-workshop]: PLUGIN_WORKSHOP.md#rejouer-une-commande-et-créer-un-scénario

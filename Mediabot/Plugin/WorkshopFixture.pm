@@ -12,20 +12,38 @@ sub offline_config {
     return bless { data_dir => $directory }, 'Mediabot::Plugin::WorkshopFixture::Config';
 }
 
-sub read_steps {
-    my ($path, %limits) = @_;
-    open my $handle, '<:raw', $path or die "Cannot read test fixture '$path': $!\n";
+sub _read_json {
+    my ($path, $label, $max, $from_stdin) = @_;
+    my $handle;
+    if ($from_stdin) {
+        open $handle, '<&', \*STDIN or die "Cannot read $label from standard input: $!\n";
+        binmode $handle, ':raw' or die "Cannot set standard input to byte mode: $!\n";
+    } else {
+        open $handle, '<:raw', $path or die "Cannot read $label '$path': $!\n";
+    }
     my $bytes;
-    if (my $max = $limits{max_bytes}) {
+    if ($max) {
         my $read = read($handle, $bytes, $max + 1);
-        die "Cannot read test fixture '$path': $!\n" unless defined $read;
-        die "Test fixture exceeds $max bytes\n" if $read > $max;
+        die "Cannot read $label '$path': $!\n" unless defined $read;
+        die ucfirst($label) . " exceeds $max bytes\n" if $read > $max;
     } else {
         local $/;
         $bytes = <$handle>;
     }
-    close $handle or die "Cannot close test fixture '$path': $!\n";
-    my $fixture = eval { JSON::PP->new->utf8->decode($bytes) };
+    close $handle or die "Cannot close $label '$path': $!\n";
+    return eval { JSON::PP->new->utf8->decode($bytes) };
+}
+
+sub read_request {
+    my ($path) = @_;
+    my $request = _read_json($path, 'command request', 65536, $path eq '-');
+    die "Command request must be a JSON object\n" unless ref($request) eq 'HASH';
+    return $request;
+}
+
+sub read_steps {
+    my ($path, %limits) = @_;
+    my $fixture = _read_json($path, 'test fixture', $limits{max_bytes}, 0);
     die "Test fixture must be a JSON object with a non-empty steps array\n"
         unless ref($fixture) eq 'HASH' && ref($fixture->{steps}) eq 'ARRAY'
             && @{ $fixture->{steps} };
