@@ -15,6 +15,9 @@ utilise `--ready` pour retester le résultat et obtenir le plan IRC.
 
 Pour transmettre le paquet et ses tests, termine par
 [`--pack` et `--unpack`](PLUGIN_ICEBREAKER_LAB_FR.md#7-partage-ton-plugin-et-ses-tests).
+[`--check-bundle`](PLUGIN_ICEBREAKER_LAB_FR.md#8-vérifie-le-zip-reçu-en-une-commande)
+rejoue les scénarios du ZIP reçu dans un dossier temporaire et permet de garder
+un rapport pour la CI.
 
 Le [catalogue API v3](../plugins/examples-v3/README.md) donne les exemples
 pour chaque besoin, du NOTICE jusqu’au stockage et aux tâches périodiques.

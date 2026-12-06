@@ -311,6 +311,37 @@ the received dialogue. This last trial checks that the plugin works
 after handover.
 
 
+## 8. Check the received ZIP in one command
+
+After reviewing the code, check the ZIP itself. The command verifies
+its integrity and executes the plugin scenarios in a temporary
+directory. Use it with packages whose code you intend to run. The
+check uses the grants declared in the bundle.
+
+```bash
+controle=$(mktemp -d)
+perl "$workshop" --check-bundle "$archive" --sha256 "$digest" \
+  --report "$controle/validation.json"
+```
+
+Expect ten steps from the package scenario and five from the recorded
+dialogue. The `validation.json` file shows the digest of the checked ZIP,
+which fixtures were replayed, the outcome of each step, and the expected
+and captured replies.
+
+| In the report | Where to look |
+| --- | --- |
+| `phase: "archive"` | Check the ZIP, its digest or its contents. |
+| `phase: "staging"` | The temporary test workspace could not be prepared. |
+| `phase: "replay"` | Look at the entries in `fixtures` for the relevant scenario and attempted steps. |
+| `phase: "complete"` | The scenarios passed. |
+
+Use the same command in CI on the archive you intend to distribute.
+A failure returns a nonzero exit status and the report records what
+happened. Keep the report when the job fails. Use a fresh report path
+for each run.
+
+
 [translation]: PLUGIN_ICEBREAKER_LAB_FR.md
 [first]: WRITE_A_MEDIABOT_PLUGIN.md
 [setup]: DEVELOPING.md#2-prepare-perl-dependencies

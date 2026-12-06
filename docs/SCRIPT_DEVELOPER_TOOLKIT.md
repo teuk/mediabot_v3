@@ -9,6 +9,9 @@ Use `--start` to create and test the starter, edit the code, then use
 To hand off the work, [create and import the workshop ZIP](PLUGIN_ICEBREAKER_LAB.md#7-share-your-plugin-and-its-tests).
 The recipient can review the code and replay the same scenarios.
 
+To [verify the received ZIP](PLUGIN_ICEBREAKER_LAB.md#8-check-the-received-zip-in-one-command), run `--check-bundle`.
+Add `--report` to see which fixture and step failed.
+
 ## Choose an API and a language
 
 | What you want to build | Starting point |

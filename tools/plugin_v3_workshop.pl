@@ -17,6 +17,7 @@ Usage:
   perl tools/plugin_v3_workshop.pl --ready NAME [--channel #test] [--directory DIR] [--grant CAPABILITY ...] [--fixture FILE]
   perl tools/plugin_v3_workshop.pl --pack NAME [--output FILE] [--directory DIR] [--grant CAPABILITY ...] [--include RELATIVE ...] [--fixture FILE]
   perl tools/plugin_v3_workshop.pl --unpack ZIP [--directory DIR] [--sha256 HEX]
+  perl tools/plugin_v3_workshop.pl --check-bundle ZIP [--sha256 HEX] [--report FILE]
   perl tools/plugin_v3_workshop.pl --list-templates
   perl tools/plugin_v3_workshop.pl --create NAME [--language perl|python|tcl] [--command NAME] [--directory DIR] [--verify]
   perl tools/plugin_v3_workshop.pl --create NAME --template https [--language python|tcl] [--command NAME] [--directory DIR] [--verify]
@@ -37,6 +38,7 @@ Usage:
 --ready runs the package fixture and an optional extra fixture, then prints a development IRC plan.
 --pack tests the selected files in a clean workspace and writes a shareable ZIP.
 --unpack verifies the ZIP and imports its files for review into a private workspace by default.
+--check-bundle verifies and executes the fixtures in a trusted ZIP in a temporary workspace.
 --inspect reads the manifest without loading plugin code.
 HTTPS and event templates create a default-off handler and fixture (Python by default).
 --create with --verify also runs the generated fixture offline using the template's grants.
@@ -60,6 +62,7 @@ my ($list_steps, $through, $report_file);
 my ($try_package, $chat_package, $request, $record, @grants, @arguments);
 my ($start_package, $ready_package, $channel);
 my ($pack_package, $unpack_zip, $output, $sha256, @include);
+my $check_zip;
 GetOptions(
     'check'       => \$check,
     'list-templates' => \$list_templates,
@@ -67,6 +70,7 @@ GetOptions(
     'ready=s'     => \$ready_package,
     'pack=s'      => \$pack_package,
     'unpack=s'    => \$unpack_zip,
+    'check-bundle=s' => \$check_zip,
     'output=s'    => \$output,
     'sha256=s'    => \$sha256,
     'include=s@'  => \@include,
@@ -101,7 +105,8 @@ if ($help) {
 my $mode_count = $check + $list_templates + defined($name) + defined($package)
     + defined($script_name) + defined($test_script) + defined($test_package) + defined($inspect)
     + defined($try_package) + defined($chat_package) + defined($list_steps)
-    + defined($start_package) + defined($ready_package) + defined($pack_package) + defined($unpack_zip);
+    + defined($start_package) + defined($ready_package) + defined($pack_package)
+    + defined($unpack_zip) + defined($check_zip);
 die $usage if @ARGV || $mode_count != 1
     || (defined($command) && !defined($name) && !defined($script_name)
         && !defined($try_package) && !defined($start_package))
@@ -111,13 +116,15 @@ die $usage if @ARGV || $mode_count != 1
     || (defined($language) && !defined($name) && !defined($script_name) && !defined($start_package))
     || (defined($channel) && !defined($ready_package))
     || ((defined($output) || @include) && !defined($pack_package))
-    || (defined($sha256) && !defined($unpack_zip))
+    || (defined($sha256) && !defined($unpack_zip) && !defined($check_zip))
+    || (defined($directory) && defined($check_zip))
     || (defined($template) && !defined($name))
     || ($verify && !defined($name))
     || ($list_templates && defined($directory))
     || (defined($fixture) && !defined($test_script) && !defined($test_package)
         && !defined($list_steps) && !defined($ready_package) && !defined($pack_package))
-    || ((defined($through) || defined($report_file)) && !defined($test_package))
+    || (defined($through) && !defined($test_package))
+    || (defined($report_file) && !defined($test_package) && !defined($check_zip))
     || ((defined($request) || @arguments) && !defined($try_package))
     || (defined($record) && !defined($try_package) && !defined($chat_package))
     || (defined($try_package) && (defined($command) == defined($request)))
@@ -166,6 +173,22 @@ if (defined $unpack_zip) {
         Mediabot::Plugin::WorkshopGuide::ready_command(
             name => $import->{name}, directory => $import->{directory},
             grants => $import->{grants}, fixture => $import->{extra}), "\n";
+    exit 0;
+}
+
+if (defined $check_zip) {
+    require Mediabot::Plugin::WorkshopBundle;
+    require Mediabot::Plugin::WorkshopFixture;
+    my $details = { version => 1, kind => 'bundle', fixtures => [] };
+    my $run = sub {
+        return Mediabot::Plugin::WorkshopBundle::check(
+            archive => $check_zip, sha256 => $sha256, report => $details);
+    };
+    defined($report_file) ? run_with_report($details, $report_file, $run) : $run->();
+    print "[OK] Bundle $details->{package} verified (SHA-256 $details->{sha256}).\n";
+    for my $fixture (@{ $details->{fixtures} }) {
+        printf "[OK] %s passed %d offline steps.\n", $fixture->{name}, $fixture->{selected_steps};
+    }
     exit 0;
 }
 
@@ -256,14 +279,21 @@ sub print_test_summary {
 
 sub test_with_report {
     my ($test, $path) = @_;
+    my $details = { version => 1, package => $test->{name}, steps => [] };
+    return run_with_report($details, $path, sub {
+        return Mediabot::Plugin::WorkshopV3::test_package(%$test, report => $details);
+    });
+}
+
+sub run_with_report {
+    my ($details, $path, $run) = @_;
     die "--report needs a file path\n" unless length($path) && $path ne '-';
     {
         local $!;
         die "Workshop report '$path' already exists\n" if -e $path || -l $path;
     }
 
-    my $details = { version => 1, package => $test->{name}, steps => [] };
-    my $summary = eval { Mediabot::Plugin::WorkshopV3::test_package(%$test, report => $details) };
+    my $summary = eval { $run->() };
     my ($test_error, $test_errno, $test_child_status) = ($@, 0 + $!, $?);
     $details->{status} = $summary ? 'passed' : 'failed';
     $details->{error} = "$test_error" unless $summary;

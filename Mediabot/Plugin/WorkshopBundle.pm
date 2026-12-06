@@ -60,17 +60,7 @@ sub pack {
     };
     _validate_index($index, \%files);
 
-    # Test the selected bytes in a clean directory, then archive those same bytes.
-    my $stage = File::Temp->newdir('mediabot-pack-XXXXXX', TMPDIR => 1);
-    my $staged_root = realpath($stage->dirname) or die "Cannot resolve bundle staging directory\n";
-    my $staged_package = _write_package($staged_root, $name, \%files);
-    require Mediabot::Plugin::WorkshopV3;
-    my %test = (name => $name, directory => $staged_root, grants => $grants);
-    my $baseline = Mediabot::Plugin::WorkshopV3::test_package(%test);
-    my $extra = exists($files{+EXTRA})
-        ? Mediabot::Plugin::WorkshopV3::test_package(%test, fixture => File::Spec->catfile($staged_package, EXTRA))
-        : undef;
-
+    my ($baseline, $extra) = _test_files($index, \%files);
     my $bytes = _encode_zip($index, \%files);
     _publish($output, $bytes);
     return { path => $output, sha256 => sha256_hex($bytes), steps => $baseline->{steps},
@@ -79,12 +69,7 @@ sub pack {
 
 sub unpack {
     my (%args) = @_;
-    my $expected = $args{sha256};
-    die "--sha256 expects 64 hexadecimal digits\n"
-        if defined($expected) && $expected !~ /\A[0-9a-fA-F]{64}\z/;
-    my $bytes = _read_regular($args{archive}, MAX_ZIP);
-    die "Bundle SHA-256 mismatch\n" if defined($expected) && sha256_hex($bytes) ne lc($expected);
-    my ($index, $files) = _decode_zip($bytes);
+    my ($index, $files) = _read_bundle(@args{qw(archive sha256)});
     my $name = $index->{package};
     my $directory = $args{directory};
     my $temporary = !defined $directory;
@@ -100,6 +85,61 @@ sub unpack {
     }
     return { name => $name, directory => $directory, path => $path,
         grants => $index->{grants}, extra => exists($files->{+EXTRA}) ? File::Spec->catfile($path, EXTRA) : undef };
+}
+
+sub check {
+    my (%args) = @_;
+    my $report = $args{report};
+    $report->{phase} = 'archive';
+    my ($index, $files) = _read_bundle(@args{qw(archive sha256)}, $report);
+    $report->{package} = $index->{package};
+    $report->{grants} = $index->{grants};
+    _test_files($index, $files, $report);
+    $report->{phase} = 'complete';
+    return $report;
+}
+
+sub _read_bundle {
+    my ($archive, $expected, $report) = @_;
+    die "--sha256 expects 64 hexadecimal digits\n"
+        if defined($expected) && $expected !~ /\A[0-9a-fA-F]{64}\z/;
+    my $bytes = _read_regular($archive, MAX_ZIP);
+    my $sha256 = sha256_hex($bytes);
+    $report->{sha256} = $sha256 if $report;
+    die "Bundle SHA-256 mismatch\n" if defined($expected) && $sha256 ne lc($expected);
+    return _decode_zip($bytes);
+}
+
+sub _test_files {
+    my ($index, $files, $report) = @_;
+    my @fixtures = map { { name => $_, status => 'not_run', steps => [] } }
+        ('workshop.test.json', (exists($files->{+EXTRA}) ? EXTRA : ()));
+    if ($report) {
+        $report->{phase} = 'staging';
+        $report->{fixtures} = \@fixtures;
+    }
+
+    # Test the selected bytes in a clean directory.
+    my $stage = File::Temp->newdir('mediabot-bundle-check-XXXXXX', TMPDIR => 1);
+    my $root = realpath($stage->dirname) or die "Cannot resolve bundle staging directory\n";
+    my $package = _write_package($root, $index->{package}, $files);
+    require Mediabot::Plugin::WorkshopV3;
+    $report->{phase} = 'replay' if $report;
+
+    my @summaries;
+    for my $fixture (@fixtures) {
+        $fixture->{status} = 'failed';
+        my $summary = eval {
+            Mediabot::Plugin::WorkshopV3::test_package(name => $index->{package},
+                directory => $root, grants => $index->{grants},
+                fixture => File::Spec->catfile($package, $fixture->{name}),
+                report => $report ? $fixture : undef);
+        };
+        die "$fixture->{name}: $@" unless $summary;
+        $fixture->{status} = 'passed';
+        push @summaries, $summary;
+    }
+    return @summaries;
 }
 
 sub _relative_file {

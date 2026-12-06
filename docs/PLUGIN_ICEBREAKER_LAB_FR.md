@@ -319,6 +319,37 @@ paquet et les cinq étapes du dialogue reçu. Ce dernier essai montre
 que ton plugin fonctionne une fois transmis.
 
 
+## 8. Vérifie le ZIP reçu en une commande
+
+Après relecture du code, lance un contrôle du ZIP lui-même. Cette
+commande vérifie son intégrité et exécute les scénarios du plugin dans
+un dossier temporaire. Réserve-la aux paquets dont tu veux exécuter le
+code. Le contrôle utilise les capacités indiquées dans le paquet.
+
+```bash
+controle=$(mktemp -d)
+perl "$workshop" --check-bundle "$archive" --sha256 "$digest" \
+  --report "$controle/validation.json"
+```
+
+Tu devrais voir les dix étapes du scénario principal puis les cinq
+étapes du dialogue. Le fichier `validation.json` indique l’empreinte
+du ZIP contrôlé, les scénarios rejoués, le résultat de chaque étape
+et les réponses attendues et capturées.
+
+| Dans le rapport | Où regarder |
+| --- | --- |
+| `phase: "archive"` | L’erreur concerne la lecture du ZIP, son empreinte ou son contenu. |
+| `phase: "staging"` | La préparation du dossier de test a échoué. |
+| `phase: "replay"` | Ouvre les entrées de `fixtures` pour voir le scénario concerné et les étapes tentées. |
+| `phase: "complete"` | Les scénarios ont réussi. |
+
+Utilise la même commande en CI sur l’archive à distribuer. Un échec
+renvoie un code de sortie non nul et le rapport d’échec indique ce qui
+s’est passé. Conserve le rapport même si le job échoue. Pour relancer
+le contrôle, choisis un nouveau chemin de rapport.
+
+
 [translation]: PLUGIN_ICEBREAKER_LAB.md
 [first]: WRITE_A_MEDIABOT_PLUGIN_FR.md
 [setup]: DEVELOPING.md#2-prepare-perl-dependencies

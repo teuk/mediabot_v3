@@ -1,3 +1,9 @@
+## MB1516 — Check a received plugin ZIP in one command
+
+- Add `--check-bundle` to validate and replay a trusted archive in a temporary workspace.
+- Let `--report` capture the archive digest, fixture results and attempted steps on success or failure.
+- Show how to verify the exact handoff file and retain the result in CI in both Icebreaker tutorials.
+
 ## MB1515 — Share a plugin and its tested scenarios
 
 - Add `--pack` to test the selected package files in a clean workspace and publish a ZIP with file checksums.

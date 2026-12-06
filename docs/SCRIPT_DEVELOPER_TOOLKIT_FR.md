@@ -9,6 +9,9 @@ utilise `--ready` pour vérifier tes tests et obtenir le plan IRC.
 Pour transmettre ton travail, [fabrique puis importe le ZIP de l’atelier](PLUGIN_ICEBREAKER_LAB_FR.md#7-partage-ton-plugin-et-ses-tests).
 Le destinataire peut relire le code et rejouer les mêmes scénarios.
 
+Pour [vérifier le ZIP reçu](PLUGIN_ICEBREAKER_LAB_FR.md#8-vérifie-le-zip-reçu-en-une-commande), lance `--check-bundle`.
+Ajoute `--report` pour retrouver le scénario et l’étape qui échouent.
+
 ## Choisir une API et un langage
 
 | Ce que tu veux faire | Point de départ |

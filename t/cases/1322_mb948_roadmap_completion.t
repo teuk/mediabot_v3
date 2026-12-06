@@ -3,6 +3,7 @@ use warnings;
 use utf8;
 use Test::More;
 use DBI;
+use Digest::SHA qw(sha256_hex);
 use Encode qw(encode_utf8);
 use File::Temp qw(tempdir);
 use File::Spec;
@@ -837,6 +838,26 @@ PYTHON
     my ($signature) = $status =~ /SHA-256: ([0-9a-f]{64})/;
     ok($built && $signature && $status =~ /Staged package passed 10 offline steps.*Staged extra fixture passed 2 offline steps/s,
         "export tests the selected $language files and the extra fixture") or diag($status);
+    my $bundle_report = "$tmp/bundle-$language.json";
+    my $disposable = "$tmp/check-$language";
+    mkdir $disposable or die $!;
+    {
+        local $ENV{TMPDIR} = $disposable;
+        my ($checked, $log) = workshop_cli_1322('--check-bundle', $archive,
+            '--sha256', $signature // '', '--report', $bundle_report);
+        ok($checked && $log =~ /Bundle $name verified.*workshop\.test\.json passed 10.*workshop\.extra\.test\.json passed 2/s,
+            "the recipient tests both $language scenarios directly from the ZIP") or diag($log);
+    }
+    my $checked_bundle = Mediabot::Plugin::WorkshopFixture::read_request($bundle_report);
+    is_deeply([@{$checked_bundle}{qw(kind package sha256 phase status)},
+            map { @{$_}{qw(name status total_steps)} } @{ $checked_bundle->{fixtures} }],
+        ['bundle', $name, $signature, 'complete', 'passed',
+            'workshop.test.json', 'passed', 10, 'workshop.extra.test.json', 'passed', 2],
+        "the $language report names both fixtures, step counts and the checked archive");
+    opendir my $workspace, $disposable or die $!;
+    my @left = grep { $_ ne '.' && $_ ne '..' } readdir $workspace;
+    closedir $workspace or die $!;
+    is_deeply(\@left, [], "the $language check removes its temporary workspaces");
     my ($imported, $receipt) = workshop_cli_1322('--unpack', $archive, '--directory', $received,
         '--sha256', $signature // '');
     ok($imported && $receipt =~ /file checksums verified.*--ready $name.*workshop\.extra\.test\.json/s,
@@ -883,6 +904,45 @@ PYTHON
         ($imported, $receipt) = workshop_cli_1322('--unpack', $changed, '--directory', $bad_parent);
         ok(!$imported && $receipt =~ /member checksum mismatch/ && !-e "$bad_parent/changed-v3",
             'a changed package member fails the internal inventory check before import');
+
+        my $bad_digest_report = "$tmp/bad-digest.json";
+        my ($checked, $log) = workshop_cli_1322('--check-bundle', $archive,
+            '--sha256', '0' x 64, '--report', $bad_digest_report);
+        ok(!$checked && $log =~ /Bundle SHA-256 mismatch/,
+            'checking a wrong ZIP digest fails before running fixtures');
+        my $bad_digest = Mediabot::Plugin::WorkshopFixture::read_request($bad_digest_report);
+        is_deeply([@{$bad_digest}{qw(phase status sha256 fixtures)}],
+            ['archive', 'failed', $signature, []], 'the digest failure report contains no runtime attempts');
+
+        ($checked, $log) = workshop_cli_1322('--check-bundle', $archive, '--report', $bundle_report);
+        ok(!$checked && $log =~ /already exists/,
+            'checking with an existing report destination fails closed');
+        is_deeply(Mediabot::Plugin::WorkshopFixture::read_request($bundle_report), $checked_bundle,
+            'an existing bundle report is preserved');
+
+        require Mediabot::Plugin::WorkshopBundle;
+        my ($index, $files) = Mediabot::Plugin::WorkshopBundle::_read_bundle($archive);
+        my $extra_path = 'workshop.extra.test.json';
+        my $extra_test = decode_json($files->{$extra_path});
+        $extra_test->{steps}[1]{replies}[0][2] = 'An intentionally different reply.';
+        $files->{$extra_path} = encode_json($extra_test);
+        $index->{files}{$extra_path} = sha256_hex($files->{$extra_path});
+        my $regression = "$tmp/reply-regression.zip";
+        open my $zip_file, '>:raw', $regression or die $!;
+        print {$zip_file} Mediabot::Plugin::WorkshopBundle::_encode_zip($index, $files) or die $!;
+        close $zip_file or die $!;
+        my $failure_report = "$tmp/bad-reply.json";
+        ($checked, $log) = workshop_cli_1322('--check-bundle', $regression, '--report', $failure_report);
+        ok(!$checked && $log =~ /workshop\.extra\.test\.json: Step 2 reply mismatch/,
+            'an internally valid archive can fail on an identified fixture and step');
+        my $regressed = Mediabot::Plugin::WorkshopFixture::read_request($failure_report);
+        is_deeply([@{$regressed}{qw(phase status)}, map { $_->{status} } @{ $regressed->{fixtures} }],
+            ['replay', 'failed', 'passed', 'failed'], 'the report retains the successful baseline');
+        my $failed_step = $regressed->{fixtures}[1]{steps}[1];
+        is_deeply([$failed_step->{number}, $failed_step->{expected_replies}[0][2],
+            $failed_step->{captured_replies}[0][2]],
+            [2, 'An intentionally different reply.', 'Topics: games, music. Pick question 1 or 2.'],
+            'the report contains both sides of the failing assertion');
     }
     next unless $language eq 'perl';
 

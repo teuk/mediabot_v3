@@ -2480,3 +2480,11 @@ scenario and any chosen extra scenario, then archives the tested bytes.
 `--unpack` validates the archive inventory, checksums and manifest
 before importing into a new workspace for review. The handoff preserves
 the chosen tests and grants for a fresh `--ready` run by the recipient.
+
+## MB1516 — Qualify the received archive directly
+
+`--check-bundle` verifies the archive and replays its fixtures in a
+disposable workspace. Packing and checking share the same staging and
+replay logic. An optional JSON report binds the result to the archive
+SHA-256 and identifies failed fixture steps with expected and captured
+replies, for developers and CI jobs.
