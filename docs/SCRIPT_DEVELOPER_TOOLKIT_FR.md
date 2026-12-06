@@ -71,6 +71,7 @@ arrivée sur un canal et rejouer le scénario enregistré.
 | `--try PAQUET … --record FICHIER` | Joue une commande ou un événement, capture les messages IRC et peut écrire un scénario neuf. |
 | `--list-steps PAQUET` | Affiche l’ordre des étapes et le nombre d’actions par lot à partir du fichier de scénario. |
 | `--test PAQUET --grant …` | Joue les vrais gestionnaires et compare les messages IRC, les autorisations et les politiques de canal. Un scénario HTTPS fournit le statut et le corps sans interroger le réseau. |
+| `--test PAQUET --report FICHIER` | Enregistre le résultat, les étapes tentées et leurs réponses IRC, y compris sur un échec. |
 | `.plugins doctor PAQUET` | Affiche l’état du paquet chargé, les capacités, les politiques et l’exécution observée sur cette instance. |
 | `.plugins failures PAQUET` | Affiche le motif enregistré lorsqu’un gestionnaire échoue sur l’instance. |
 
@@ -85,6 +86,10 @@ Quand un scénario reproduit un état sur plusieurs étapes, utilise
 `--list-steps` pour retrouver le numéro, puis `--test --through N`
 pour rejouer les étapes 1 à N avec les mêmes assertions. Le [cas du
 redémarrage][replay] donne un exemple complet.
+
+Pour conserver ces informations après un essai, ajoute `--report`
+avec un nouveau chemin. Le [guide des rapports][reports] montre
+comment garder le JSON et le code de sortie du test en CI.
 
 ## Faire un essai sur un canal de développement
 
@@ -123,3 +128,4 @@ utilise `.plugins doctor status-check-v3`. Termine l’essai par
 [native-http]: ../plugins/short-content-v3/lib/ShortContent.pm
 [try-workshop]: PLUGIN_WORKSHOP.md#rejouer-une-commande-et-créer-un-scénario
 [replay]: PLUGIN_WORKSHOP.md#repérer-et-rejouer-les-étapes-dun-scénario
+[reports]: PLUGIN_WORKSHOP.md#conserver-le-rapport-dun-test

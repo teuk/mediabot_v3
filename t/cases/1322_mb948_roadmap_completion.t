@@ -175,7 +175,7 @@ sub workshop_cli_1322 {
     }
     my $output = do { local $/; <$child> };
     my $ok = close $child;
-    return ($ok, $output // '');
+    return ($ok, $output // '', $?);
 }
 
 sub validate_workshop_1322 {
@@ -215,6 +215,14 @@ sub write_fixture_1322 {
     open my $fixture, '>:raw', $path or die $!;
     print {$fixture} encode_json({steps => $steps}) or die $!;
     close $fixture or die $!;
+}
+
+sub read_report_1322 {
+    my ($path) = @_;
+    open my $report, '<:raw', $path or die "$path: $!";
+    my $contents = do { local $/; <$report> };
+    close $report or die $!;
+    return decode_json($contents);
 }
 
 my ($tested, $test_report) = workshop_cli_1322('--test', 'first-v3',
@@ -533,12 +541,57 @@ close $restart_input or die $!;
 $restart_steps->[6]{replies}[0][2] = 'Deliberately incorrect expected reply.';
 write_fixture_1322($custom_fixture, $restart_steps);
 my @limited_restart = (@observer, '--fixture', $custom_fixture, @restart_grants);
-($tested, $test_report) = workshop_cli_1322(@limited_restart, '--through', 6);
+my $passed_report = "$tmp/passed-report.json";
+($tested, $test_report) = workshop_cli_1322(@limited_restart, '--through', 6, '--report', $passed_report);
 ok($tested && $test_report =~ /passed 6 offline API v3 command\/event\/job\/restart step.*\(steps 1-6 of 10\)/,
     'prefix replay restores and verifies storage after restart before stopping') or diag($test_report);
-($tested, $test_report) = workshop_cli_1322(@limited_restart, '--through', 7);
+my $passed_run = read_report_1322($passed_report);
+is_deeply([@{$passed_run}{qw(version package status total_steps selected_steps)}],
+    [1, 'channel-observer-v3', 'passed', 10, 6], 'a successful report identifies the fixture range');
+is_deeply([map { [$_->{number}, $_->{status}] } @{ $passed_run->{steps} }],
+    [map { [$_, 'passed'] } 1..6], 'the report lists only the six executed steps');
+is_deeply($passed_run->{steps}[5],
+    {number => 6, kind => 'restart', status => 'passed', expected_replies => [], captured_replies => []},
+    'a simulated restart receives its own report entry');
+
+my $failed_report = "$tmp/failed-report.json";
+my (undef, $bare_error, $bare_status) = workshop_cli_1322(@limited_restart, '--through', 8);
+my $reported_status;
+($tested, $test_report, $reported_status) = workshop_cli_1322(
+    @limited_restart, '--through', 8, '--report', $failed_report);
 ok(!$tested && $test_report =~ /Step 7 reply mismatch.*Deliberately incorrect expected reply/s,
-    'the next prefix reports the bad assertion at its original step number') or diag($test_report);
+    'writing the report preserves the failing exit status and original diagnostic') or diag($test_report);
+is_deeply([$reported_status, $test_report], [$bare_status, $bare_error],
+    'reporting preserves the exact process status and diagnostic of the same failed execution');
+my $failed_run = read_report_1322($failed_report);
+is_deeply([@{$failed_run}{qw(status total_steps selected_steps)}, scalar @{ $failed_run->{steps} }],
+    ['failed', 10, 8, 7], 'the report separates the selected range from the steps attempted');
+like($failed_run->{error}, qr/Step 7 reply mismatch/, 'the report retains the original error');
+is_deeply($failed_run->{steps}[-1], {
+    number => 7, kind => 'command', status => 'failed',
+    expected_replies => [['PRIVMSG', '#relance', 'Deliberately incorrect expected reply.']],
+    captured_replies => [['PRIVMSG', '#relance', 'Aucune arrivée observée.']],
+}, 'expected and captured replies remain machine-readable on a mismatch');
+
+($tested, $test_report) = workshop_cli_1322(@limited_restart, '--through', 6, '--report', $failed_report);
+ok(!$tested && $test_report =~ /Workshop report .* already exists/,
+    'reusing a report path is refused before running the test') or diag($test_report);
+is_deeply(read_report_1322($failed_report), $failed_run, 'an earlier failure report is preserved');
+
+my $setup_report = "$tmp/setup-report.json";
+($tested, $test_report) = workshop_cli_1322(@observer, '--fixture', "$tmp/missing.test.json",
+    '--report', $setup_report);
+ok(!$tested && $test_report =~ /Test fixture .* is not a file/, 'a missing fixture still fails the test');
+my $setup_run = read_report_1322($setup_report);
+ok($setup_run->{status} eq 'failed' && @{ $setup_run->{steps} } == 0
+    && $setup_run->{error} =~ /Test fixture .* is not a file/,
+    'a setup failure is present in the report without inventing steps');
+
+($tested, $test_report) = workshop_cli_1322(@limited_restart, '--through', 7,
+    '--report', "$tmp/missing-directory/report.json");
+ok(!$tested && $test_report =~ /Step 7 reply mismatch.*missing-directory/s,
+    'a report write error retains the original scenario failure') or diag($test_report);
+
 for my $invalid ('0', '11', '2.5') {
     ($tested, $test_report) = workshop_cli_1322(@limited_restart, '--through', $invalid);
     ok(!$tested && $test_report =~ /--through must be a step number from 1 to 10/,

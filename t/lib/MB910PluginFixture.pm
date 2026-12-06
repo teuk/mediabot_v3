@@ -4,7 +4,7 @@ use warnings;
 use File::Temp qw(tempdir);
 use File::Path qw(make_path);
 use JSON::PP ();
-use Time::HiRes ();
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use IO::Async::Loop;
 use IO::Async::Timer::Countdown;
 use Mediabot::CommandRegistry;
@@ -95,8 +95,14 @@ sub _context {
     return ($m,$bot,$control);
 }
 sub _pump {
-    my ($c)=@_;my $until=Time::HiRes::time()+0.025;
-    while (Time::HiRes::time()<$until) {$c->{loop}->loop_once(0.005)}
+    my ($c, $ready) = @_;
+    my $started = clock_gettime(CLOCK_MONOTONIC);
+    my $now;
+    do {
+        $c->{loop}->loop_once(0.005);
+        $now = clock_gettime(CLOCK_MONOTONIC);
+    } while $now - $started < 0.025
+        || ($ready && !$ready->() && $now - $started < 1);
 }
 sub _one {
     my ($case)=@_;my ($m,$bot,$c)=_context($case);
@@ -116,9 +122,10 @@ sub _one {
     };
     my $enabled=$case eq 'load_enable_failure'?$loaded:eval {$m->enable($name);1};
     my $error=$case eq 'load_enable_failure'?$load_error:$@;
+    my $activation_ready = sub { $c->{ticks} && $c->{jobs} };
     my $ok;
     if ($case eq 'nominal_success' || $case eq 'false_return_nominal') {
-        $c->{bus}->emit('mb910_probe');_pump($c);
+        $c->{bus}->emit('mb910_probe');_pump($c, $activation_ready);
         my $ctx=bless {replies=>0},'MB910::Command';
         $bot->{registry}->handler_for('probe','public')->($ctx);
         my $before=$c->{ticks};$m->disable($name);$m->disable($name);
@@ -142,7 +149,7 @@ sub _one {
                 && !exists($bot->{scheduler}{_tasks}{$task});
         }
         if ($case eq 'retry_after_failure') {
-            $c->{start_fail}=0;$m->enable($name);$c->{bus}->emit('mb910_probe');_pump($c);
+            $c->{start_fail}=0;$m->enable($name);$c->{bus}->emit('mb910_probe');_pump($c, $activation_ready);
             my $one=$c->{ticks}==1 && $c->{events}==1 && $c->{jobs}==1
                 && $o->{starts}==2 && $o->{stops}==1;
             $m->disable($name);

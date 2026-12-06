@@ -2432,3 +2432,11 @@ replays from step 1 with the same assertions up to a nominated step.
 The restart exercise verifies storage carried across a simulated restart
 and reproduces a later reply mismatch at the original step number. The
 English and French Workshop guides use the same fixture.
+
+## MB1509 — Keep an offline workshop report for later diagnosis
+
+`--test --report FILE` writes a versioned JSON result with the selected
+range and attempted steps. It keeps both sides of the IRC reply assertions
+and records the diagnostic on failure. A failed test remains a failing
+process after its report has been saved. The bilingual Workshop guide
+shows how to keep the report in CI.

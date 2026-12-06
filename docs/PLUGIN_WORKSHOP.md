@@ -271,6 +271,47 @@ désigne la quatrième action de l’étape 2. Une fois la correction
 vérifiée, relance le scénario entier avec la même commande en retirant
 `--through`.
 
+## Conserver le rapport d’un test
+
+`--test --report FICHIER` écrit un compte rendu JSON, y compris si une
+assertion échoue. Le fichier du rapport doit être neuf. Le Workshop
+conserve le diagnostic et le code de sortie de l’exécution.
+
+```bash
+rapport=$(mktemp -d)/lune.json
+perl tools/plugin_v3_workshop.pl --test lune-tcl-v3 --through 2 \
+  --grant irc.reply --grant irc.notice --report "$rapport"
+cat -- "$rapport"
+```
+
+Le scénario de Lune contient quatre étapes. Le rapport en sélectionne
+deux et capture les notices IRC de `lune` et `moon`.
+
+| Champ | Ce qu’il contient |
+| --- | --- |
+| `version`, `package`, `status` | La version du format, le nom du paquet et le résultat global `passed` ou `failed`. |
+| `total_steps`, `selected_steps` | La taille du scénario lu et le nombre choisi avec `--through`, ou toutes les étapes par défaut. Les compteurs apparaissent une fois ces informations validées. |
+| `steps` | Les étapes tentées avec leur numéro, leur type lorsqu’il est identifiable et leur résultat. `expected_replies` et `captured_replies` donnent les triplets IRC attendus et reçus. |
+| `error` | Le diagnostic du Workshop en cas d’échec. Si la préparation échoue, `steps` peut être vide. |
+
+En CI, conserve le JSON parmi les fichiers de l’exécution même quand le
+test échoue. Par exemple, ce bloc affiche le rapport et transmet le code
+du test. Le chemin parent doit être accessible en écriture.
+
+```bash
+rapport=$(mktemp -d)/workshop.json
+code=0
+perl tools/plugin_v3_workshop.pl --test lune-tcl-v3 \
+  --grant irc.reply --grant irc.notice --report "$rapport" || code=$?
+if test -f "$rapport"; then
+  cat -- "$rapport"
+fi
+exit "$code"
+```
+
+`--fixture` désigne le scénario à tester et `--report` écrit le résultat
+de son exécution. Relis les réponses capturées avant de partager un rapport.
+
 ## Tester les événements API v3 d’un canal
 
 ### Créer un plugin à partir d’un modèle d’événement

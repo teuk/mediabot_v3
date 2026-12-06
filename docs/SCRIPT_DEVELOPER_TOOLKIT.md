@@ -69,6 +69,7 @@ and a recorded step you can replay.
 | `--try PACKAGE … --record FILE` | Runs a command or channel event, captures the IRC output and can write a new fixture. |
 | `--list-steps PACKAGE` | Reads the fixture and shows the order of its steps and the number of actions in each batch. |
 | `--test PACKAGE --grant …` | Runs the actual handlers against the fixture and checks IRC replies, access and channel policies. An HTTPS fixture supplies a status and body without network access. |
+| `--test PACKAGE --report FILE` | Saves the result, the attempted steps and their IRC replies, including on failure. |
 | `.plugins doctor PACKAGE` | Shows the runtime state, grants, channel policy and recorded execution on the running bot. |
 | `.plugins failures PACKAGE` | Gives the recorded reason when the handler fails on the running bot. |
 
@@ -82,6 +83,10 @@ When a scenario builds state across several steps, use `--list-steps`
 to find the number and `--test --through N` to replay steps 1 to N
 with the same assertions. See the [restart exercise][replay] for a
 complete example.
+
+To keep this information after an offline run, add `--report` with a
+fresh path. The [reporting guide][reports] shows how to retain the JSON
+and the test's exit status in CI.
 
 ## Try it on a development channel
 
@@ -121,3 +126,4 @@ the channel stays silent. Finish the trial with
 [native-http]: ../plugins/short-content-v3/lib/ShortContent.pm
 [try-workshop]: PLUGIN_WORKSHOP.md#rejouer-une-commande-et-créer-un-scénario
 [replay]: PLUGIN_WORKSHOP.md#repérer-et-rejouer-les-étapes-dun-scénario
+[reports]: PLUGIN_WORKSHOP.md#conserver-le-rapport-dun-test

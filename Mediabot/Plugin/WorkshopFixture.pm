@@ -50,17 +50,28 @@ sub record_step {
     my $bytes = JSON::PP->new->utf8->canonical->pretty->encode({ steps => [$step] });
     die "Test fixture exceeds " . MAX_V3_FIXTURE_BYTES . " bytes\n"
         if length($bytes) > MAX_V3_FIXTURE_BYTES;
+    return _publish_json($path, $bytes, 'test fixture');
+}
 
+sub record_report {
+    my ($path, $report) = @_;
+    my $bytes = JSON::PP->new->utf8->canonical->pretty->encode($report);
+    return _publish_json($path, $bytes, 'workshop report');
+}
+
+sub _publish_json {
+    my ($path, $bytes, $label) = @_;
     my $temporary = File::Temp->new(
-        TEMPLATE => '.workshop-fixture-XXXXXX', DIR => dirname($path), UNLINK => 1);
-    binmode $temporary, ':raw' or die "Cannot set fixture output to byte mode: $!\n";
-    print {$temporary} $bytes or die "Cannot write fixture '$path': $!\n";
-    close $temporary or die "Cannot close fixture '$path': $!\n";
+        TEMPLATE => '.workshop-output-XXXXXX', DIR => dirname($path), UNLINK => 1);
+    binmode $temporary, ':raw' or die "Cannot set $label output to byte mode: $!\n";
+    print {$temporary} $bytes or die "Cannot write $label '$path': $!\n";
+    close $temporary or die "Cannot close $label '$path': $!\n";
     # Publish only a complete file and let link refuse existing destinations.
     unless (link($temporary->filename, $path)) {
-        die "Test fixture '$path' already exists\n" if $! == EEXIST;
-        die "Cannot create fixture '$path': $!\n";
+        die ucfirst($label) . " '$path' already exists\n" if $! == EEXIST;
+        die "Cannot create $label '$path': $!\n";
     }
+    return;
 }
 
 sub read_steps {

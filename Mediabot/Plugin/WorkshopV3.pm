@@ -78,12 +78,14 @@ sub list_steps {
 
 sub test_package {
     my (%args) = @_;
-    my ($name, $directory, $grants) = @args{qw(name directory grants)};
+    my ($name, $directory, $grants, $report) = @args{qw(name directory grants report)};
     my $steps = _read_package_fixture($name, $directory, $args{fixture}, $grants);
     my $total = @$steps;
+    $report->{total_steps} = $total if $report;
     my $limit = $args{through} // $total;
     die "--through must be a step number from 1 to $total\n"
         unless !ref($limit) && $limit =~ /\A[1-9][0-9]?\z/ && $limit <= $total;
+    $report->{selected_steps} = 0 + $limit if $report;
 
     return _with_package($name, $directory, $grants, sub {
         my ($bot, $manager, $loop, $entry, $processes) = @_;
@@ -91,7 +93,19 @@ sub test_package {
         for my $step (@$steps) {
             last if $count == $limit;
             $count++;
+            $bot->{workshop_replies} = [];
+            delete $bot->{logger}{error};
+            my $attempt;
+            if ($report) {
+                # The shared reply array remains available if an assertion dies.
+                $attempt = { number => $count, status => 'failed', captured_replies => $bot->{workshop_replies} };
+                push @{ $report->{steps} }, $attempt;
+            }
             my $kind = _step_kind($step, $count);
+            if ($attempt) {
+                $attempt->{kind} = $kind;
+                $attempt->{expected_replies} = $step->{replies};
+            }
             my $storage;
             if (exists $step->{storage}) {
                 die "Step $count: storage assertions require --grant storage.kv\n"
@@ -99,8 +113,6 @@ sub test_package {
                 $step = { %$step };
                 $storage = _storage_expectations(delete $step->{storage}, $count);
             }
-            $bot->{workshop_replies} = [];
-            delete $bot->{logger}{error};
             if ($kind eq 'restart') {
                 $entry = _test_restart_step($manager, $name, $count, $step);
                 $processes = $entry->{metadata}{external_script}
@@ -124,6 +136,7 @@ sub test_package {
             Mediabot::Plugin::WorkshopFixture::assert_replies(
                 $count, $step->{replies}, $bot->{workshop_replies});
             _assert_storage($manager, $name, $count, $storage) if $storage;
+            $attempt->{status} = 'passed' if $attempt;
         }
         return {
             steps => $count, event_steps => $events, job_steps => $jobs,

@@ -20,7 +20,7 @@ Usage:
   perl tools/plugin_v3_workshop.pl --inspect NAME [--directory DIR]
   perl tools/plugin_v3_workshop.pl --validate NAME [--grant CAPABILITY ...] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --list-steps NAME [--fixture FILE] [--directory DIR]
-  perl tools/plugin_v3_workshop.pl --test NAME [--fixture FILE] [--through N] [--grant CAPABILITY ...] [--directory DIR]
+  perl tools/plugin_v3_workshop.pl --test NAME [--fixture FILE] [--through N] [--report FILE] [--grant CAPABILITY ...] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --try NAME --command NAME [--arg TEXT ...] [--grant CAPABILITY ...] [--directory DIR] [--record FILE]
   perl tools/plugin_v3_workshop.pl --try NAME --request FILE|- [--grant CAPABILITY ...] [--directory DIR] [--record FILE]
   perl tools/plugin_v3_workshop.pl --create-script NAME [--language perl|python|tcl] [--command NAME] [--directory DIR]
@@ -32,6 +32,7 @@ HTTPS and event templates create a default-off handler and fixture (Python by de
 --test runs trusted local API v3 fixtures with commands, events, jobs, lifecycle and simulated restarts.
 --list-steps reads the fixture and lists its numbered top-level steps without loading the plugin.
 --through runs and checks steps 1 to N, including their setup and state changes.
+--report saves the test outcome and attempted steps as JSON, including on failure.
 --try rehearses one public command or one channel event and prints the captured replies.
 --request takes a JSON command or event without assertions. Use - to read it from standard input.
 --record writes a new one-step workshop fixture and refuses an existing destination.
@@ -42,7 +43,7 @@ USAGE
 my ($check, $name, $package, $command, $help) = (0);
 my $list_templates = 0;
 my ($directory, $script_name, $test_script, $test_package, $inspect, $language, $fixture, $template);
-my ($list_steps, $through);
+my ($list_steps, $through, $report_file);
 my ($try_package, $request, $record, @grants, @arguments);
 GetOptions(
     'check'       => \$check,
@@ -53,6 +54,7 @@ GetOptions(
     'test=s'      => \$test_package,
     'list-steps=s' => \$list_steps,
     'through=s'   => \$through,
+    'report=s'    => \$report_file,
     'try=s'       => \$try_package,
     'request=s'   => \$request,
     'record=s'    => \$record,
@@ -81,7 +83,7 @@ die $usage if @ARGV || $mode_count != 1
     || (defined($template) && !defined($name))
     || ($list_templates && defined($directory))
     || (defined($fixture) && !defined($test_script) && !defined($test_package) && !defined($list_steps))
-    || (defined($through) && !defined($test_package))
+    || ((defined($through) || defined($report_file)) && !defined($test_package))
     || ((defined($request) || defined($record) || @arguments) && !defined($try_package))
     || (defined($try_package) && (defined($command) == defined($request)))
     || (defined($request) && @arguments);
@@ -150,9 +152,11 @@ if (defined $list_steps) {
 
 if (defined $test_package) {
     require Mediabot::Plugin::WorkshopV3;
-    my $report = Mediabot::Plugin::WorkshopV3::test_package(
+    my %test = (
         name => $test_package, directory => $directory, grants => \@grants,
         fixture => $fixture, through => $through);
+    my $report = defined($report_file) ? test_with_report(\%test, $report_file)
+        : Mediabot::Plugin::WorkshopV3::test_package(%test);
     my $kind = 'command';
     $kind .= '/event' if $report->{event_steps};
     $kind .= '/job' if $report->{job_steps};
@@ -162,6 +166,32 @@ if (defined $test_package) {
         ? " (steps 1-$report->{steps} of $report->{fixture_steps})" : '';
     print "[OK] $test_package passed $report->{steps} offline API v3 $kind step(s)$range.\n";
     exit 0;
+}
+
+sub test_with_report {
+    my ($test, $path) = @_;
+    die "--report needs a file path\n" unless length($path) && $path ne '-';
+    {
+        local $!;
+        die "Workshop report '$path' already exists\n" if -e $path || -l $path;
+    }
+
+    my $details = { version => 1, package => $test->{name}, steps => [] };
+    my $summary = eval { Mediabot::Plugin::WorkshopV3::test_package(%$test, report => $details) };
+    my ($test_error, $test_errno, $test_child_status) = ($@, 0 + $!, $?);
+    $details->{status} = $summary ? 'passed' : 'failed';
+    $details->{error} = "$test_error" unless $summary;
+
+    my $saved = eval { Mediabot::Plugin::WorkshopFixture::record_report($path, $details); 1 };
+    my $write_error = $@;
+    if (!$summary) {
+        # Perl uses errno and the last child status to choose die's exit code.
+        $! = $test_errno;
+        $? = $test_child_status;
+        die $saved ? $test_error : "$test_error$write_error";
+    }
+    die $write_error unless $saved;
+    return $summary;
 }
 
 if (defined $try_package) {

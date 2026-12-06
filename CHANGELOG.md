@@ -1,3 +1,10 @@
+## MB1509 — Save a Workshop report on success or failure
+
+- Record the selected range, attempted steps and expected and captured IRC replies as JSON.
+- Keep the original test diagnostic and failing exit status after saving the report.
+- Document and verify retaining a report in a CI job.
+- Wait for observed timer and job activation in the lifecycle regression fixture.
+
 ## MB1508 — Find and replay numbered workshop steps
 
 - List API v3 fixture steps without loading the plugin.
