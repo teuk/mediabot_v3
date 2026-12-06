@@ -3,22 +3,27 @@ use strict;
 use warnings;
 use FindBin qw($Bin);
 use lib "$Bin/..";
+use File::Spec ();
 use Getopt::Long qw(GetOptions);
 use File::Temp qw(tempdir);
+use Mediabot::Plugin::ManifestV3 ();
 use Mediabot::Plugin::ScaffoldV3;
 my $usage = <<'USAGE';
 Usage:
   perl tools/plugin_v3_workshop.pl --check
   perl tools/plugin_v3_workshop.pl --list-templates
   perl tools/plugin_v3_workshop.pl --create NAME [--language perl|python|tcl] [--command NAME] [--directory DIR]
+  perl tools/plugin_v3_workshop.pl --create NAME --template https [--language python|tcl] [--command NAME] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --create NAME --template join|part|topic|kick [--language python|tcl] [--directory DIR]
+  perl tools/plugin_v3_workshop.pl --inspect NAME [--directory DIR]
   perl tools/plugin_v3_workshop.pl --validate NAME [--grant CAPABILITY ...] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --test NAME [--fixture FILE] [--grant CAPABILITY ...] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --create-script NAME [--language perl|python|tcl] [--command NAME] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --test-script RELATIVE_PATH [--fixture FILE] [--directory DIR]
 
 --validate mounts a trusted API v3 package in a disposable, disabled runtime.
-Event templates create a default-off handler and local test fixture (Python by default).
+--inspect reads the manifest without loading plugin code.
+HTTPS and event templates create a default-off handler and fixture (Python by default).
 --test runs trusted local API v3 fixtures with commands, events, jobs, lifecycle and simulated restarts.
 --directory is the package root (plugins for API v3, plugins/scripts for API v2 scripts).
 --test-script runs trusted local code against the fixture beside the script by default.
@@ -26,13 +31,14 @@ USAGE
 
 my ($check, $name, $package, $command, $help) = (0);
 my $list_templates = 0;
-my ($directory, $script_name, $test_script, $test_package, $language, $fixture, $template);
+my ($directory, $script_name, $test_script, $test_package, $inspect, $language, $fixture, $template);
 my @grants;
 GetOptions(
     'check'       => \$check,
     'list-templates' => \$list_templates,
     'create=s'    => \$name,
     'validate=s'  => \$package,
+    'inspect=s'   => \$inspect,
     'test=s'      => \$test_package,
     'create-script=s' => \$script_name,
     'test-script=s'   => \$test_script,
@@ -49,7 +55,7 @@ if ($help) {
     exit 0;
 }
 my $mode_count = $check + $list_templates + defined($name) + defined($package)
-    + defined($script_name) + defined($test_script) + defined($test_package);
+    + defined($script_name) + defined($test_script) + defined($test_package) + defined($inspect);
 die $usage if @ARGV || $mode_count != 1
     || (defined($command) && !defined($name) && !defined($script_name))
     || (@grants && !defined($package) && !defined($test_package))
@@ -99,6 +105,11 @@ if (defined $package) {
     exit 0;
 }
 
+if (defined $inspect) {
+    inspect_package($inspect, $directory);
+    exit 0;
+}
+
 if (defined $test_package) {
     require Mediabot::Plugin::WorkshopV3;
     my $report = Mediabot::Plugin::WorkshopV3::test_package(
@@ -110,6 +121,39 @@ if (defined $test_package) {
     $kind .= '/lifecycle' if $report->{lifecycle_steps};
     print "[OK] $test_package passed $report->{steps} offline API v3 $kind step(s).\n";
     exit 0;
+}
+
+sub inspect_package {
+    my ($name, $directory) = @_;
+    my ($path, $manifest) = Mediabot::Plugin::ManifestV3->load_package($directory, $name);
+    my $runtime = $manifest->{runtime};
+    my $fixture = File::Spec->catfile($path, 'workshop.test.json');
+    my $entrypoint = eval { Mediabot::Plugin::ManifestV3->resolve_entrypoint($path, $manifest) };
+    print "API v3 package $name $manifest->{version} (manifest only)\n";
+    print "  Runtime: $runtime->{kind} ($runtime->{entrypoint})",
+        ($entrypoint ? '' : ' [missing or unsafe file]'), "\n";
+    print "  Default activation: $manifest->{activation}{default}\n";
+    print "  Requested grants: ", (@{ $manifest->{capabilities} }
+        ? join(', ', @{ $manifest->{capabilities} }) : 'none'), "\n";
+    print "  Workshop fixture: ", (-f $fixture ? 'workshop.test.json' : 'none'), "\n";
+    my $commands = $manifest->{commands};
+    for my $command (sort keys %$commands) {
+        my $spec = $commands->{$command};
+        print "  Command $command ($spec->{source}, level $spec->{level}) -> $spec->{handler}\n";
+        print "    Managed HTTPS input: data.http\n" if exists $spec->{http_get};
+        print "    Aliases: ", join(', ', @{ $spec->{aliases} }), "\n" if @{ $spec->{aliases} || [] };
+    }
+    for my $event (@{ $manifest->{events} }) {
+        print "  Event $event->{name} v$event->{version} -> $event->{handler}\n";
+    }
+    my $jobs = $manifest->{jobs} || {};
+    for my $job (sort keys %$jobs) {
+        print "  Job $job ($jobs->{$job}{interval_seconds}s) -> $jobs->{$job}{handler}\n";
+    }
+    my $config = $manifest->{config_schema} || {};
+    for my $key (sort keys %$config) {
+        print "  Config $key ($config->{$key}{type})\n";
+    }
 }
 
 sub validate_package {

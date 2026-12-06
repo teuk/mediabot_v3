@@ -4,7 +4,6 @@ use strict;
 use warnings;
 use utf8;
 
-use Cwd qw(realpath);
 use File::Spec;
 use JSON::PP ();
 use Scalar::Util qw(blessed weaken);
@@ -43,40 +42,9 @@ sub shutdown_scripts {
     return !$self->{script_processes} || $self->{script_processes}->shutdown;
 }
 
-sub _root {
-    my ($self) = @_;
-    my $root = realpath($self->{plugin_dir});
-    die "Plugin API v3 runtime: plugin directory does not exist\n"
-        unless defined($root) && -d $root && !-l $self->{plugin_dir};
-    return $root;
-}
-
-sub _package {
-    my ($self, $name) = @_;
-    die "Plugin API v3 runtime: package name must be a lowercase slug\n"
-        unless defined($name) && !ref($name)
-            && $name =~ /\A[a-z0-9][a-z0-9-]{0,47}\z/;
-
-    my $root = $self->_root;
-    my $dir = File::Spec->catdir($root, $name);
-    die "Plugin API v3 runtime: package '$name' is not a regular directory\n"
-        unless -d $dir && !-l $dir;
-    my $real_dir = realpath($dir);
-    die "Plugin API v3 runtime: package '$name' escapes the plugin directory\n"
-        unless defined($real_dir)
-            && ($real_dir eq $root || index($real_dir, "$root/") == 0);
-
-    my $manifest_path = File::Spec->catfile($real_dir, 'plugin.json');
-    my $manifest = Mediabot::Plugin::ManifestV3->load_file(
-        $manifest_path,
-        expected_name => $name,
-    );
-    return ($real_dir, $manifest);
-}
-
 sub discover_packages {
     my ($self) = @_;
-    my $root = $self->_root;
+    my $root = Mediabot::Plugin::ManifestV3->package_root($self->{plugin_dir});
 
     opendir my $dh, $root
         or die "Plugin API v3 runtime: cannot open plugin directory: $!\n";
@@ -91,7 +59,7 @@ sub discover_packages {
 
     my @packages;
     for my $name (@names) {
-        my ($dir, $manifest) = $self->_package($name);
+        my ($dir, $manifest) = Mediabot::Plugin::ManifestV3->load_package($self->{plugin_dir}, $name);
         push @packages, {
             name         => $name,
             version      => $manifest->{version},
@@ -112,7 +80,7 @@ sub load_package {
     die "Plugin API v3 runtime: package '$name' is already registered\n"
         if $manager->is_registered($name);
 
-    my ($dir, $manifest) = $self->_package($name);
+    my ($dir, $manifest) = Mediabot::Plugin::ManifestV3->load_package($self->{plugin_dir}, $name);
     my %requested = map { $_ => 1 } @{ $manifest->{capabilities} };
     my $grants = ref($opts{grants}) eq 'ARRAY' ? $opts{grants} : [];
     my %seen_grant;
@@ -136,15 +104,7 @@ sub load_package {
             ? $opts{channel_policies} : {}),
     );
 
-    my $entrypoint = File::Spec->catfile(
-        $dir,
-        split('/', $manifest->{runtime}{entrypoint}),
-    );
-    die "Plugin API v3 runtime: entrypoint must be a regular non-symlink file\n"
-        unless -f $entrypoint && !-l $entrypoint;
-    my $real_entrypoint = realpath($entrypoint);
-    die "Plugin API v3 runtime: entrypoint escapes package '$name'\n"
-        unless defined($real_entrypoint) && index($real_entrypoint, "$dir/") == 0;
+    my $real_entrypoint = Mediabot::Plugin::ManifestV3->resolve_entrypoint($dir, $manifest);
 
     my $external = $manifest->{runtime}{kind} ne 'perl';
     my $class;

@@ -2388,3 +2388,17 @@ Lune plugin keeps the live calendar workflow and gains an offline
 `--status` for the cache and bundled coverage. The workshop checks the
 JSON path offline. The live sample URL needs the published repository
 file before it can return the sample to an IRC instance.
+
+The operator verified both `lune` and `lune_http_demo` from the
+development IRC channel, including HTTP 200 on the published sample.
+
+## MB1505 — Generate and inspect HTTPS workshop packages
+
+The `https` template generates a default-off Tcl or Python package with a
+manifest, handler, offline fixture and README. It reuses the working
+transport examples and gives the generated command its own name.
+`--inspect` shares manifest and entrypoint checks with package loading.
+It reports the declared resources without starting the bot or executing
+the handler. The [English](SCRIPT_DEVELOPER_TOOLKIT.md) and
+[French](SCRIPT_DEVELOPER_TOOLKIT_FR.md) developer guides explain when to
+inspect, mount, test and activate a package.

@@ -42,12 +42,16 @@ integrations. [All tutorials in English](https://github.com/teuk/mediabot_v3/wik
 
 | Wiki guide | English | Français |
 | --- | --- | --- |
+| Script developer toolkit | [English](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit) | [Français](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit-FR) |
 | Create your first API v3 plugin | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3-FR) |
 | Deploy Lune, a Tcl plugin that uses an API | [English](https://github.com/teuk/mediabot_v3/wiki/Deploy-the-Lune-Tcl-plugin) | [Français](https://github.com/teuk/mediabot_v3/wiki/Deploy-the-Lune-Tcl-plugin-FR) |
 | Read an HTTPS response in Tcl or Python | [English](https://github.com/teuk/mediabot_v3/wiki/Read-HTTPS-in-a-Mediabot-script) | [Français](https://github.com/teuk/mediabot_v3/wiki/Read-HTTPS-in-a-Mediabot-script-FR) |
 | Write a script with API v2 | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script-EN) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script) |
 | Five commands to try and adapt | [English](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes-EN) | [Français](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes) |
 | Diagnose a script offline | [English](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline) | [Français](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline-FR) |
+
+The developer toolkit links templates, tests and Partyline diagnostics.
+[English](docs/SCRIPT_DEVELOPER_TOOLKIT.md) · [Français](docs/SCRIPT_DEVELOPER_TOOLKIT_FR.md)
 
 In a checkout, open the first-plugin tutorial in [English](docs/WRITE_A_MEDIABOT_PLUGIN.md)
 or [French](docs/WRITE_A_MEDIABOT_PLUGIN_FR.md) and browse the

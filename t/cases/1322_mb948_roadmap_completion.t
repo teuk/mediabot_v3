@@ -545,6 +545,7 @@ ok($listed, 'the workshop lists available templates') or diag($catalog);
 my (undef, @catalog_rows) = split /\n/, $catalog;
 is_deeply([map { [split /\s{2,}/] } @catalog_rows], [
     ['command', 'public command', 'perl/python/tcl', 'irc.reply'],
+    ['https', 'HTTPS command', 'python/tcl', 'http.fetch, irc.reply'],
     ['join', 'irc.channel.join', 'python/tcl', 'events.subscribe, irc.notice'],
     ['kick', 'irc.channel.kick', 'python/tcl', 'events.subscribe, irc.reply'],
     ['part', 'irc.channel.part', 'python/tcl', 'events.subscribe, irc.reply'],
@@ -554,6 +555,56 @@ my ($mixed_mode, $mixed_report) = workshop_cli_1322(
     '--list-templates', '--create', 'unexpected-package', '--directory', $tmp);
 ok(!$mixed_mode && $mixed_report =~ /Usage:/ && !-e "$tmp/unexpected-package",
     'listing refuses a create operation in the same invocation');
+
+for my $language (qw(python tcl)) {
+    my $name = "created-https-$language";
+    my $command = $language eq 'tcl' ? 'mon_https' : 'created_https_python';
+    my @create = ('--create', $name, '--template', 'https', '--directory', $tmp,
+        ($language eq 'tcl' ? ('--language', 'tcl', '--command', $command) : ()));
+    my ($created, $report) = workshop_cli_1322(@create);
+    ok($created && $report =~ /default-off package $name; command $command\./,
+        "HTTPS template generates a default-off $language package") or diag($report);
+    my ($inspected, $summary) = workshop_cli_1322('--inspect', $name, '--directory', $tmp);
+    my @expected = ('manifest only', "Runtime: $language", 'Default activation: off',
+        'Requested grants: http.fetch, irc.reply', 'Workshop fixture: workshop.test.json',
+        "Command $command", 'Managed HTTPS input: data.http');
+    ok($inspected && !(grep { index($summary, $_) < 0 } @expected),
+        "the $language report describes the generated command and its fixture") or diag($summary);
+    ($tested, $test_report) = workshop_cli_1322('--test', $name, '--directory', $tmp,
+        '--grant', 'irc.reply', '--grant', 'http.fetch');
+    ok($tested && $test_report =~ /passed 5 offline API v3 command step/,
+        "the generated $language fixture exercises the renamed HTTPS command") or diag($test_report);
+    ($created, $report) = workshop_cli_1322(@create);
+    ok(!$created && $report =~ /Destination exists/,
+        "repeating $language generation preserves the existing package") or diag($report);
+}
+for my $invalid (
+    [['--language', 'perl'], qr/https template supports Python or Tcl/],
+    [['--command', 'a' x 25], qr/invalid command name/],
+) {
+    my ($created, $report) = workshop_cli_1322('--create', 'bad-https', '--template', 'https',
+        '--directory', $tmp, @{ $invalid->[0] });
+    ok(!$created && $report =~ $invalid->[1] && !-e "$tmp/bad-https",
+        'invalid HTTPS creation arguments leave no package') or diag($report);
+}
+my $inspect_package = Mediabot::Plugin::ScaffoldV3::create(
+    directory => $tmp, name => 'inspect-only', language => 'perl');
+my $inspect_script = "$inspect_package->{directory}/lib/Greeting.pm";
+open my $invalid_code, '>', $inspect_script or die $!;
+print {$invalid_code} "die qq(The workshop must not load this file);\n";
+close $invalid_code or die $!;
+my ($inspected, $summary) = workshop_cli_1322('--inspect', 'inspect-only', '--directory', $tmp);
+ok($inspected && $summary =~ /Runtime: perl .*Config greeting \(string\)/s,
+    'inspect reads a native manifest without importing the plugin') or diag($summary);
+unlink $inspect_script or die $!;
+($inspected, $summary) = workshop_cli_1322('--inspect', 'inspect-only', '--directory', $tmp);
+ok($inspected && $summary =~ /missing or unsafe file/, 'inspect reports a missing entrypoint');
+($inspected, $summary) = workshop_cli_1322('--inspect', '../inspect-only', '--directory', $tmp);
+ok(!$inspected && $summary =~ /package name must be a lowercase slug/,
+    'inspect shares the runtime package-name check');
+($inspected, $summary) = workshop_cli_1322('--inspect', 'inspect-only',
+    '--directory', $tmp, '--grant', 'irc.reply');
+ok(!$inspected && $summary =~ /Usage:/, 'inspect refuses runtime-only grant options');
 
 my $join_examples = 'plugins/examples-v3/join-notice';
 for my $language (qw(python tcl)) {

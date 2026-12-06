@@ -2,7 +2,8 @@
 
 Commence par [écrire ton premier plugin][first-fr] ou lis le [tutoriel en
 anglais][first-en]. Les exemples `lienscanal` permettent de suivre le même
-exercice dans le langage de ton choix.
+exercice dans le langage de ton choix. La [boîte à outils](../../docs/SCRIPT_DEVELOPER_TOOLKIT_FR.md)
+réunit les modèles, les tests et les diagnostics en Partyline.
 
 | Si tu veux… | Exemple | Langage |
 | --- | --- | --- |

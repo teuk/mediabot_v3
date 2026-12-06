@@ -13,15 +13,18 @@ my $examples = File::Spec->rel2abs(File::Spec->catdir(
     dirname(__FILE__), '..', '..', 'plugins', 'examples-v3'));
 my %event_templates = (join => 'join-notice', part => 'part-watch',
     topic => 'topic-watch', kick => 'kick-watch');
-my @event_languages = qw(python tcl);
+my @script_languages = qw(python tcl);
 
 sub template_catalog {
     my @catalog = ({ name => 'command', resource => 'public command',
         languages => [qw(perl python tcl)], grants => ['irc.reply'] });
+    my (undef, $https) = _https_example('python');
+    push @catalog, { name => 'https', resource => 'HTTPS command',
+        languages => [@script_languages], grants => $https->{capabilities} };
     for my $template (sort keys %event_templates) {
         my (undef, undef, $manifest) = _event_example($template, 'python');
         push @catalog, { name => $template, resource => $manifest->{events}[0]{name},
-            languages => [@event_languages], grants => $manifest->{capabilities} };
+            languages => [@script_languages], grants => $manifest->{capabilities} };
     }
     return @catalog;
 }
@@ -33,19 +36,23 @@ sub create {
         && $name =~ /\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/ && length($name)<=48;
     my $template = $args{template} // 'command';
     die "Unknown package template. Use --list-templates to see available templates\n"
-        unless !ref($template) && ($template eq 'command' || exists $event_templates{$template});
-    if ($template ne 'command') {
-        die "--command belongs to the command template\n" if defined $command;
+        unless !ref($template) && ($template eq 'command' || $template eq 'https'
+            || exists $event_templates{$template});
+    if (exists $event_templates{$template}) {
+        die "--command belongs to the command template or the https template\n" if defined $command;
         return _create_event($parent, $name, $template, $args{language} // 'python');
     }
+
+    $command //= $name =~ s/-/_/gr;
+    die "Invalid command name\n" unless !ref($command) && $command =~ /\A[a-z][a-z0-9_]*\z/;
+    return _create_https($parent, $name, $command, $args{language} // 'python')
+        if $template eq 'https';
 
     my $language = $args{language} // 'perl';
     my %entrypoint = (perl => 'lib/Greeting.pm', python => 'lib/greeting.py',
         tcl => 'lib/greeting.tcl');
     die "Package language must be perl, python or tcl\n"
         unless !ref($language) && exists $entrypoint{$language};
-    $command //= $name =~ s/-/_/gr;
-    die "Invalid command name\n" unless !ref($command) && $command =~ /\A[a-z][a-z0-9_]*\z/;
     my $class='Mediabot::Plugin::V3::'.join('',map {ucfirst($_)} split /-/,$name);
     my $native = $language eq 'perl';
     my $manifest={api=>3,name=>$name,version=>'0.1.0',description=>'A small explicit channel greeting.',
@@ -88,6 +95,71 @@ sub create {
     return {directory=>$dest,name=>$name,command=>$command};
 }
 
+sub _https_example {
+    my ($language) = @_;
+    my $example = "http-probe-$language-v3";
+    my $source = File::Spec->catdir($examples, 'http-check', $example);
+    my $manifest = Mediabot::Plugin::ManifestV3->load_file(
+        File::Spec->catfile($source, 'plugin.json'), expected_name => $example);
+    my @commands = keys %{ $manifest->{commands} };
+    die "Invalid HTTPS example for $language\n"
+        unless $manifest->{runtime}{kind} eq $language && @commands == 1
+            && exists $manifest->{commands}{$commands[0]}{http_get};
+    return ($source, $manifest, $commands[0]);
+}
+
+sub _create_https {
+    my ($parent, $name, $command, $language) = @_;
+    die "The https template supports Python or Tcl\n"
+        unless !ref($language) && grep { $_ eq $language } @script_languages;
+    my ($source, $manifest, $example_command) = _https_example($language);
+    my $entrypoint = $manifest->{runtime}{entrypoint};
+    $manifest->{name} = $name;
+    $manifest->{commands}{$command} = delete $manifest->{commands}{$example_command};
+    Mediabot::Plugin::ManifestV3->validate($manifest, expected_name => $name);
+
+    my $json = JSON::PP->new->utf8->canonical->pretty;
+    my $fixture = $json->decode(_read_template(File::Spec->catfile($source, 'workshop.test.json')));
+    for my $step (@{ $fixture->{steps} }) {
+        die "Unexpected command in the HTTPS template fixture\n"
+            unless ($step->{command} // '') eq $example_command;
+        $step->{command} = $command;
+    }
+
+    my $readme = <<"README";
+# $name
+
+This default-off API v3 package starts with a public HTTPS probe.
+From the Mediabot checkout, check the manifest and run the offline fixture.
+Add --directory with the same parent if you created it outside plugins.
+
+    perl tools/plugin_v3_workshop.pl --inspect $name
+    perl tools/plugin_v3_workshop.pl --test $name --grant http.fetch --grant irc.reply
+
+To adapt it, edit http_get in plugin.json, the response parser in
+$entrypoint and the expected replies in workshop.test.json.
+The fixture supplies an HTTP status and body without contacting the endpoint.
+
+From the development bot's Partyline as an Owner, use a joined test channel.
+
+    .plugins loadv3 $name http.fetch,irc.reply
+    .plugins policy $name #test on
+    .plugins enable $name
+
+On #test, invoke !$command with your instance's actual prefix.
+See docs/SCRIPT_HTTPS_TUTORIAL.md for the Tcl and Python walkthrough.
+README
+
+    my %files = (
+        'plugin.json' => $json->encode($manifest),
+        'workshop.test.json' => $json->encode($fixture),
+        $entrypoint => _read_template(File::Spec->catfile($source, $entrypoint)),
+        'README.md' => encode_utf8($readme),
+    );
+    my $dest = Mediabot::Plugin::ScaffoldFiles::write_package($parent, $name, \%files, 'lib');
+    return {directory => $dest, name => $name, command => $command};
+}
+
 sub _event_example {
     my ($template, $language) = @_;
     my $slug = $event_templates{$template};
@@ -105,7 +177,7 @@ sub _event_example {
 sub _create_event {
     my ($parent, $name, $template, $language) = @_;
     die "The $template template supports Python or Tcl\n"
-        unless !ref($language) && grep { $_ eq $language } @event_languages;
+        unless !ref($language) && grep { $_ eq $language } @script_languages;
     my ($directory, $source, $manifest) = _event_example($template, $language);
     my $entrypoint = $manifest->{runtime}{entrypoint};
     my $event = $manifest->{events}[0]{name};

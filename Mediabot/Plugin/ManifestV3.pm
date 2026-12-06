@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use utf8;
 
+use Cwd qw(realpath);
 use File::Spec;
 use JSON::PP ();
 use Mediabot::Plugin::EventCatalogV3 ();
@@ -249,6 +250,45 @@ sub validate {
     Mediabot::Plugin::ConfigSchemaV3->validate_definition($config_schema);
 
     return $manifest;
+}
+
+sub package_root {
+    my ($class, $root_dir) = @_;
+    my $root = _plain_scalar($root_dir) && length($root_dir) ? realpath($root_dir) : undef;
+    die "Plugin API v3 runtime: plugin directory does not exist\n"
+        unless defined($root) && -d $root && !-l $root_dir;
+    return $root;
+}
+
+sub load_package {
+    my ($class, $root_dir, $name) = @_;
+    die "Plugin API v3 runtime: package name must be a lowercase slug\n"
+        unless defined($name) && !ref($name)
+            && $name =~ /\A[a-z0-9][a-z0-9-]{0,47}\z/;
+
+    my $root = $class->package_root($root_dir);
+    my $dir = File::Spec->catdir($root, $name);
+    die "Plugin API v3 runtime: package '$name' is not a regular directory\n"
+        unless -d $dir && !-l $dir;
+    my $real_dir = realpath($dir);
+    die "Plugin API v3 runtime: package '$name' escapes the plugin directory\n"
+        unless defined($real_dir)
+            && ($real_dir eq $root || index($real_dir, "$root/") == 0);
+
+    my $manifest = $class->load_file(
+        File::Spec->catfile($real_dir, 'plugin.json'), expected_name => $name);
+    return ($real_dir, $manifest);
+}
+
+sub resolve_entrypoint {
+    my ($class, $dir, $manifest) = @_;
+    my $entrypoint = File::Spec->catfile($dir, split('/', $manifest->{runtime}{entrypoint}));
+    die "Plugin API v3 runtime: entrypoint must be a regular non-symlink file\n"
+        unless -f $entrypoint && !-l $entrypoint;
+    my $real_entrypoint = realpath($entrypoint);
+    die "Plugin API v3 runtime: entrypoint escapes package '$manifest->{name}'\n"
+        unless defined($real_entrypoint) && index($real_entrypoint, "$dir/") == 0;
+    return $real_entrypoint;
 }
 
 sub load_file {

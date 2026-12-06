@@ -27,6 +27,28 @@ paquet exécute déjà une commande ou si les quatre places du bot sont occupée
 Le [diagnostic opérateur](PLUGIN_OPERATIONS_V3.md#why-did-a-script-command-stay-silent)
 permet de distinguer ces refus des erreurs d’exécution.
 
+## Préparer puis inspecter un paquet
+
+La [boîte à outils](SCRIPT_DEVELOPER_TOOLKIT_FR.md) regroupe les parcours
+Perl, Python et Tcl. `--list-templates` donne les modèles, leurs
+langages et les capacités demandées. Le modèle `https` génère un
+manifeste avec une URL publique d’exemple, un script et un scénario de
+cinq étapes.
+
+```bash
+perl tools/plugin_v3_workshop.pl --create status-check-v3 \
+  --template https --language python --command status_check
+perl tools/plugin_v3_workshop.pl --inspect status-check-v3
+perl tools/plugin_v3_workshop.pl --test status-check-v3 \
+  --grant http.fetch --grant irc.reply
+```
+
+`--inspect` lit le manifeste, vérifie le chemin du fichier d’entrée et
+résume les ressources déclarées. Utilise `--validate` pour tenter le
+montage hors ligne, puis `--test` pour exécuter le scénario. L’option
+`--directory` choisit le répertoire parent du paquet pour les quatre
+opérations.
+
 ## Écrire une commande API v3 en Python ou Tcl
 
 ```bash

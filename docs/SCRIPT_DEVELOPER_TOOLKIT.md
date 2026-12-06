@@ -1,0 +1,92 @@
+# Mediabot script developer toolkit
+
+[Lire en français][translation] · [Working examples][examples]
+
+## Choose an API and a language
+
+| What you want to build | Starting point |
+| --- | --- |
+| A new command with its own channel policy | [API v3 first plugin][first]. Use native Perl, Python or Tcl. |
+| A command that reads a fixed HTTPS endpoint | [Managed HTTPS tutorial][https]. Use the `https` template for Python or Tcl. Native Perl uses [the HTTPS service][perl-http] from its handler. See [ShortContent][native-http]. |
+| A handler for JOIN, PART, TOPIC or KICK | [Event exercise][events]. Start with the Python or Tcl template for that event. |
+| A job or channel storage | [API v3 examples][examples]. Start from a native Perl plugin with a job or [a counter][counter]. |
+| An existing script with an adjacent manifest | [API v2 workflow][legacy]. Use `--create-script` and `--test-script` with Perl, Python or Tcl. |
+
+Install the [development dependencies][setup], then work from the checkout
+root. Python examples use the standard library. Tcl examples use Tcllib's
+`json` and `json::write`.
+
+## Create a working HTTPS command
+
+Use `--list-templates` to see the languages and grants for each template.
+This exercise creates a Tcl plugin in a temporary directory. Replace
+`tcl` with `python` to generate the same exercise for Python.
+
+```bash
+lab=$(mktemp -d)
+lab=$(cd "$lab" && pwd -P)
+perl tools/plugin_v3_workshop.pl --create status-check-v3 \
+  --template https --language tcl --command status_check --directory "$lab"
+perl tools/plugin_v3_workshop.pl --inspect status-check-v3 --directory "$lab"
+perl tools/plugin_v3_workshop.pl --test status-check-v3 --directory "$lab" \
+  --grant http.fetch --grant irc.reply
+```
+
+Look for `Command status_check`, `Managed HTTPS input: data.http` and five
+passing steps. The template checks a `Contact:` line in a small public
+file. To read your own API, edit `http_get` in `plugin.json`, change the
+parser under `lib/` and update `http_response` and `replies` in
+`workshop.test.json`. Keep both a successful response and a failure case.
+
+## Use the right check at each step
+
+| Tool | What it tells you |
+| --- | --- |
+| `--inspect PACKAGE` | Shows the manifest's runtime, requested grants, commands and aliases, events, jobs, config types and the default fixture. It reads files without executing plugin code. |
+| `--validate PACKAGE --grant …` | Mounts the trusted package disabled in an offline runtime. It checks registration and unloading. |
+| `--test PACKAGE --grant …` | Runs the actual handlers against the fixture and checks IRC replies, access and channel policies. An HTTPS fixture supplies a status and body without network access. |
+| `.plugins doctor PACKAGE` | Shows the runtime state, grants, channel policy and recorded execution on the running bot. |
+| `.plugins failures PACKAGE` | Gives the recorded reason when the handler fails on the running bot. |
+
+When an offline test fails, start with the numbered step and compare
+`Expected` with `Captured`. Each reply is `[verb, target, text]`. A
+`NOTICE` goes to the caller and a public `PRIVMSG` goes to the channel.
+For an external script, keep the JSON response on STDOUT and diagnostic
+messages on STDERR. For more cases, open the [workshop reference][workshop].
+
+## Try it on a development channel
+
+Copy the reviewed package into the development checkout's `plugins/`
+directory. The example below assumes that name is available and the bot
+has joined `#test`.
+
+```bash
+test ! -e plugins/status-check-v3 && test ! -L plugins/status-check-v3 &&
+  cp -a -- "$lab/status-check-v3" plugins/
+```
+
+Use the development Partyline as an Owner.
+
+```text
+.plugins loadv3 status-check-v3 http.fetch,irc.reply
+.plugins policy status-check-v3 #test on
+.plugins enable status-check-v3
+```
+
+Invoke `status_check` with the bot's public prefix. For the starter, expect
+`HTTPS 200` and `Contact OK`. Use `.plugins doctor status-check-v3` if
+the channel stays silent. Finish the trial with
+`.plugins policy status-check-v3 #test off` and
+`.plugins unload status-check-v3`.
+
+[translation]: SCRIPT_DEVELOPER_TOOLKIT_FR.md
+[setup]: DEVELOPING.md
+[first]: WRITE_A_MEDIABOT_PLUGIN.md
+[https]: SCRIPT_HTTPS_TUTORIAL.md
+[perl-http]: PLUGIN_API_V3.md#shared-https-service
+[events]: PLUGIN_WORKSHOP.md#tester-les-événements-api-v3-dun-canal
+[legacy]: PLUGIN_WORKSHOP.md#écrire-et-tester-un-script-api-v2-en-perl-python-ou-tcl
+[workshop]: PLUGIN_WORKSHOP.md
+[examples]: ../plugins/examples-v3/README.md
+[counter]: ../plugins/examples-v3/counter-v3/
+[native-http]: ../plugins/short-content-v3/lib/ShortContent.pm

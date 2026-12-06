@@ -47,10 +47,10 @@ provides a UTF-8 body of up to 2048 bytes. Put your JSON response on STDOUT
 and diagnostics on STDERR. Perl packages can call the [native HTTPS service][perl-http]
 from a handler.
 
-**Try a change.** Copy a package under a new name. Change its directory,
-`name`, command key and `command` in the fixture together. Choose a public,
-small HTTPS endpoint, then replace the text marker or parse its JSON. Update
-both a success step and a failure step before running `--test` again.
+**Try a change.** Follow the [developer toolkit][toolkit] to create a
+package with `--template https` and your own command name. Choose a small
+public HTTPS response, then replace the text marker or parse its JSON.
+Update a success step and a failure step before running `--test` again.
 
 ## 3. Check both interpreters on a development channel
 
@@ -120,3 +120,4 @@ for the next phase today, with its own API, cache and bundled calendar.
 [perl-http]: PLUGIN_API_V3.md#shared-https-service
 [lunar-sample]: ../plugins/examples-v3/lune-http/README.md
 [lune]: LUNE_TCL_TUTORIAL.md
+[toolkit]: SCRIPT_DEVELOPER_TOOLKIT.md
