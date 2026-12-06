@@ -46,16 +46,22 @@ return sub {
     my $manager = Mediabot::PluginManager->new(
         bot => $bot, plugin_dir => 'plugins');
     my $initial = $manager->v3_portfolio_report;
-    $assert->is($initial->{summary}{discovered}, 7,
-        'portfolio discovers the seven installed API v3 packages');
+    $assert->is($initial->{summary}{discovered}, 8,
+        'portfolio discovers the eight installed API v3 packages');
     $assert->is($initial->{summary}{loaded}, 0,
         'discovery does not load a package');
-    $assert->is($initial->{summary}{entries}, 7,
+    $assert->is($initial->{summary}{entries}, 8,
         'portfolio returns one bounded row per installed package');
     $assert->is($initial->{summary}{maximum_entries}, 64,
         'portfolio publishes its fixed output bound');
     $assert->is($initial->{summary}{truncated}, 0,
         'reviewed package set fits inside the output bound');
+
+    my ($cold_moon) = grep {
+        $_->{name} eq 'lune-tcl-v3'
+    } @{ $initial->{packages} };
+    $assert->is($cold_moon->{lifecycle}, 'unloaded',
+        'installed lunar phase package begins unloaded');
 
     my ($cold_factoids) = grep {
         $_->{name} eq 'factoids-v3'

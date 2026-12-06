@@ -1,0 +1,137 @@
+use strict;
+use warnings;
+use utf8;
+use Encode qw(encode_utf8);
+use English qw(-no_match_vars);
+use File::Spec;
+use File::Temp qw(tempdir);
+use FindBin qw($Bin);
+use IPC::Open3 qw(open3);
+use JSON::PP qw(encode_json);
+use POSIX qw(strftime);
+use Symbol qw(gensym);
+use Test::More;
+
+my $root = File::Spec->rel2abs("$Bin/../..");
+my $package = "$root/plugins/lune-tcl-v3";
+my $temp = tempdir(CLEANUP => 1);
+my $shim = "$temp/bin";
+mkdir $shim or die "mkdir $shim: $!";
+open my $curl, '>', "$shim/curl" or die "open fake curl: $!";
+print {$curl} "#!/bin/sh\n: > \"\$MB1499_API_CALLED\"\nexit 1\n";
+close $curl or die "close fake curl: $!";
+chmod 0700, "$shim/curl" or die "chmod fake curl: $!";
+
+local $ENV{MB1499_API_CALLED} = "$temp/network-attempt";
+local $ENV{MB1499_SCRIPT} = "$package/lib/moon.tcl";
+local $ENV{XDG_CACHE_HOME} = $temp;
+local $ENV{PATH} = "$shim:$ENV{PATH}";
+
+sub run {
+    my ($input, @argv) = @_;
+    my ($in, $out, $err) = (undef, undef, gensym());
+    my $pid = open3($in, $out, $err, @argv);
+    print {$in} encode_utf8($input);
+    close $in or die "close test input: $!";
+    local $/;
+    my $output = <$out> // '';
+    my $errors = <$err> // '';
+    waitpid($pid, 0);
+    return ($CHILD_ERROR, $output, $errors);
+}
+
+my @phase_names = ('New Moon', 'First Quarter', 'Full Moon', 'Last Quarter');
+my @december = (
+    [9, 12, 2026, '00:52'], [17, 12, 2026, '05:42'],
+    [24, 12, 2026, '01:28'], [30, 12, 2026, '18:59'],
+    [7, 1, 2027, '20:24'], [15, 1, 2027, '20:34'],
+    [22, 1, 2027, '12:17'], [29, 1, 2027, '10:55'],
+);
+sub payload {
+    my ($dates) = @_;
+    return encode_json({ phasedata => [
+        map { +{ phase => $phase_names[$_ % 4], day => $dates->[$_][0], month => $dates->[$_][1],
+            year => $dates->[$_][2], time => $dates->[$_][3] } } 0 .. $#$dates
+    ] });
+}
+local $ENV{MB1499_BODY} = payload(\@december);
+my ($status, $out, $err) = run(<<'TCL', 'tclsh', '/dev/stdin');
+source $::env(MB1499_SCRIPT)
+proc expect {actual wanted label} {
+    if {$actual ne $wanted} { error "$label: expected <$wanted>, got <$actual>" }
+    puts "ok $label"
+}
+set now [clock scan "2026-12-06 00:00" -format {%Y-%m-%d %H:%M} -gmt 1]
+set cache [::moon::cache_path]
+set calls 0
+proc fixture_fetch {now} { incr ::calls; return $::env(MB1499_BODY) }
+proc outage {now} { incr ::calls; error "offline" }
+proc broken {now} { incr ::calls; return {{"error":"unavailable"}} }
+set french {handler moon_fr args {}}
+set english {handler moon_en args {FULL}}
+expect [::moon::command $french $now $cache fixture_fetch] \
+    [list reply {🌑 Nouvelle lune · 2026-12-09 à 00:52 UTC · USNO}] {first lookup}
+file mtime $cache $now
+expect [::moon::command $english $now $cache outage] \
+    [list reply {🌕 Full Moon · 2026-12-24 at 01:28 UTC · USNO}] {full moon from cache}
+expect $calls 1 {fresh cache avoids the request}
+set boundary [clock scan "2026-12-24 01:28" -format {%Y-%m-%d %H:%M} -gmt 1]
+expect [lindex [::moon::lookup $boundary 1 $cache outage] 0] $boundary {inclusive phase boundary}
+expect [clock format [lindex [::moon::lookup [expr {$boundary + 1}] 1 $cache outage] 0] \
+    -gmt 1 -format {%Y-%m-%d}] 2027-01-22 {roll into next year}
+file mtime $cache [expr {$now - 86400}]
+set saved [::moon::read_cache $cache]
+expect [::moon::command $english $now $cache broken] \
+    [list reply {🌕 Full Moon · 2026-12-24 at 01:28 UTC · USNO}] {invalid refresh preserves usable prediction}
+expect [::moon::read_cache $cache] $saved {failed refresh preserves cache bytes}
+file mtime $cache [expr {$now + 1}]
+expect [::moon::command $french $now $cache outage] \
+    [list notice {Phases lunaires temporairement indisponibles.}] {future-dated cache is ignored}
+expect [::moon::command $english $now "" outage] \
+    [list notice {Lunar phases are temporarily unavailable.}] {outage without cache}
+set impossible [string map [list {"day":9} {"day":32}] $::env(MB1499_BODY)]
+expect [catch {::moon::parse $impossible}] 1 {invalid provider date}
+set missing [string map [list {"First Quarter"} {"Bad Phase"}] $::env(MB1499_BODY)]
+expect [catch {::moon::parse $missing}] 1 {unknown phase}
+set jump [string map [list {"phase":"New Moon"} {"phase":"First Quarter"}] $::env(MB1499_BODY)]
+expect [catch {::moon::parse $jump}] 1 {incomplete phase sequence}
+TCL
+is($status, 0, 'Tcl command, validation and cache tests pass') or diag $err, $out;
+like($out, qr/ok incomplete phase sequence/, 'Tcl assertions ran through the end');
+is($err, '', 'Tcl tests have no interpreter errors');
+
+($status, $out, $err) = run('', $EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl",
+    '--test', 'lune-tcl-v3', '--directory', "$root/plugins", '--grant', 'irc.reply', '--grant', 'irc.notice');
+is($status, 0, 'The shipped offline workshop fixture passes') or diag $out, $err;
+like($out, qr/passed 4 offline API v3 command step\(s\)/, 'The fixture checks both commands and silent channel modes');
+
+# Seed a fresh synthetic calendar for a full dispatch through the script
+# process and IRC action validator, using future dates on any test host.
+my $now = time;
+my @calendar = map {
+    my @stamp = gmtime($now + ($_ + 1) * 7 * 86400);
+    [$stamp[3], $stamp[4] + 1, $stamp[5] + 1900, '12:00']
+} 0 .. 7;
+my $cache = "$temp/mediabot/lune-tcl-v3/phases.json";
+open my $file, '>:raw', $cache or die "seed cache: $!";
+print {$file} payload(\@calendar);
+close $file or die "close cache: $!";
+my ($y0, $m0, $d0) = @{$calendar[0]}[2, 1, 0];
+my ($y2, $m2, $d2) = @{$calendar[2]}[2, 1, 0];
+my $next = sprintf('🌑 Nouvelle lune · %04d-%02d-%02d à 12:00 UTC · USNO', $y0, $m0, $d0);
+my $full = sprintf('🌕 Full Moon · %04d-%02d-%02d at 12:00 UTC · USNO', $y2, $m2, $d2);
+my $fixture = "$temp/replies.json";
+open $file, '>:raw', $fixture or die "write fixture: $!";
+print {$file} encode_json({ steps => [
+    {command => 'lune', replies => [['PRIVMSG', '#workshop', $next]]},
+    {command => 'moon', data => {args => ['full']}, replies => [['PRIVMSG', '#workshop', $full]]},
+] });
+close $file or die "close fixture: $!";
+($status, $out, $err) = run('', $EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl",
+    '--test', 'lune-tcl-v3', '--directory', "$root/plugins", '--fixture', $fixture,
+    '--grant', 'irc.reply', '--grant', 'irc.notice');
+is($status, 0, 'Both real interpreter commands publish the expected IRC reply') or diag $out, $err;
+like($out, qr/passed 2 offline API v3 command step\(s\)/, 'Both language variants reach the workshop output');
+ok(!-e $ENV{MB1499_API_CALLED}, 'All workshop tests run offline');
+
+done_testing();

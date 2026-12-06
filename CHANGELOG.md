@@ -1,3 +1,8 @@
+## MB1499 — Add a Tcl plugin for the next lunar phase
+
+- Add `!lune [pleine]` and `!moon [full]` using USNO lunar phase data.
+- Cache validated phase forecasts locally and cover English, French and outage behavior offline.
+
 ## MB1498 — Preserve word boundaries in Open Library excerpts
 
 - Keep paragraphs, line breaks, headings and list items separated in `!book details` and `!livre détails`.

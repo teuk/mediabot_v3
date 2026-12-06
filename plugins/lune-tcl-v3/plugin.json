@@ -1,0 +1,25 @@
+{
+  "api": 3,
+  "name": "lune-tcl-v3",
+  "version": "0.1.0",
+  "description": "Look up the next lunar phase from the US Naval Observatory.",
+  "runtime": {"kind": "tcl", "entrypoint": "lib/moon.tcl"},
+  "activation": {"default": "off"},
+  "capabilities": ["irc.reply", "irc.notice"],
+  "commands": {
+    "lune": {
+      "source": "public",
+      "level": 0,
+      "handler": "moon_fr",
+      "help": "lune [pleine] - donne la prochaine phase lunaire ou pleine lune."
+    },
+    "moon": {
+      "source": "public",
+      "level": 0,
+      "handler": "moon_en",
+      "help": "moon [full] - show the next lunar phase or full moon."
+    }
+  },
+  "events": [],
+  "jobs": {}
+}

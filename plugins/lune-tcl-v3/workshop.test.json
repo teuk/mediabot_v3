@@ -1,0 +1,26 @@
+{
+  "steps": [
+    {
+      "command": "lune",
+      "data": {"args": ["demain"]},
+      "replies": [["NOTICE", "Pablo", "Syntaxe : !lune [pleine]"]]
+    },
+    {
+      "command": "moon",
+      "data": {"args": ["full", "tomorrow"], "nick": "Nadia"},
+      "replies": [["NOTICE", "Nadia", "Usage: !moon [full]"]]
+    },
+    {
+      "command": "moon",
+      "mode": "observe",
+      "data": {"args": ["demain"]},
+      "replies": []
+    },
+    {
+      "command": "lune",
+      "mode": "off",
+      "data": {"args": ["pleine"]},
+      "replies": []
+    }
+  ]
+}
