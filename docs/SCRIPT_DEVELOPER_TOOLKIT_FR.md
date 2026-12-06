@@ -6,7 +6,7 @@
 
 | Ce que tu veux faire | Point de départ |
 | --- | --- |
-| Une nouvelle commande avec sa propre politique par canal | [Premier plugin API v3][first], en Perl natif, Python ou Tcl. |
+| Une première commande en Perl, Python ou Tcl | [Premier plugin API v3][first]. Crée la commande, modifie sa réponse et rejoue le test. |
 | Une commande qui lit une adresse HTTPS fixe | [Tutoriel HTTPS][https] et modèle `https` pour Python ou Tcl. Depuis Perl natif, appelle le [service HTTPS][perl-http] dans ton gestionnaire. Voir [ShortContent][native-http]. |
 | Une action sur un JOIN, PART, TOPIC ou KICK | [Atelier des événements][events] et modèle Python ou Tcl correspondant. |
 | Une tâche périodique ou du stockage par canal | [Exemples API v3][examples]. Pars d’un plugin Perl natif avec une tâche ou du [compteur][counter]. |

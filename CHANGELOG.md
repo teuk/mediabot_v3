@@ -1,3 +1,8 @@
+## MB1510 — Create and verify a first plugin in Perl, Python or Tcl
+
+- Run a generated API v3 fixture offline with `--create --verify`.
+- Walk through editing the handler, rehearsing one command and updating the expected JSON replies in both languages of the tutorial.
+
 ## MB1509 — Save a Workshop report on success or failure
 
 - Record the selected range, attempted steps and expected and captured IRC replies as JSON.

@@ -669,15 +669,29 @@ my ($mixed_mode, $mixed_report) = workshop_cli_1322(
     '--list-templates', '--create', 'unexpected-package', '--directory', $tmp);
 ok(!$mixed_mode && $mixed_report =~ /Usage:/ && !-e "$tmp/unexpected-package",
     'listing refuses a create operation in the same invocation');
+($mixed_mode, $mixed_report) = workshop_cli_1322('--list-templates', '--verify');
+ok(!$mixed_mode && $mixed_report =~ /Usage:/, 'verification requires creation');
+
+my $starter_dir = "$tmp/first workshop";
+mkdir $starter_dir or die "mkdir $starter_dir: $!";
+for my $language (qw(perl python tcl)) {
+    my $name = "quickstart-$language";
+    my ($created, $report) = workshop_cli_1322('--create', $name, '--language', $language,
+        '--directory', $starter_dir, '--verify');
+    ok($created && $report =~ /Created default-off package $name.*passed 4 offline API v3 command step/s,
+        "create and verify a $language starter in a directory with spaces") or diag($report);
+}
 
 for my $language (qw(python tcl)) {
     my $name = "created-https-$language";
     my $command = $language eq 'tcl' ? 'mon_https' : 'created_https_python';
-    my @create = ('--create', $name, '--template', 'https', '--directory', $tmp,
+    my @create = ('--create', $name, '--template', 'https', '--directory', $tmp, '--verify',
         ($language eq 'tcl' ? ('--language', 'tcl', '--command', $command) : ()));
     my ($created, $report) = workshop_cli_1322(@create);
     ok($created && $report =~ /default-off package $name; command $command\./,
         "HTTPS template generates a default-off $language package") or diag($report);
+    like($report, qr/passed 5 offline API v3 command step/,
+        "HTTPS template uses its declared grants and offline HTTP fixture in $language");
     my ($inspected, $summary) = workshop_cli_1322('--inspect', $name, '--directory', $tmp);
     my @expected = ('manifest only', "Runtime: $language", 'Default activation: off',
         'Requested grants: http.fetch, irc.reply', 'Workshop fixture: workshop.test.json',
@@ -735,12 +749,14 @@ for my $language (qw(python tcl)) {
         or diag($test_report);
 
     my $name = "created-join-$language";
-    my @create_join = ('--create', $name, '--template', 'join', '--directory', $tmp,
+    my @create_join = ('--create', $name, '--template', 'join', '--directory', $tmp, '--verify',
         ($language eq 'tcl' ? ('--language', 'tcl') : ()));
     my ($created, $create_report) = workshop_cli_1322(@create_join);
     ok($created && $create_report =~ /default-off package $name; event irc\.channel\.join/,
         "the workshop generates a $language JOIN package")
         or diag($create_report);
+    like($create_report, qr{passed 10 offline API v3 command/event/lifecycle step},
+        "JOIN template verifies the generated $language event handler with both grants");
     ($valid, $validation) = validate_workshop_1322($name, '--directory', $tmp,
         '--grant', 'events.subscribe', '--grant', 'irc.notice');
     ok($valid && $validation =~ m{loaded disabled and unloaded.*commands: 0/0 mounted.*events: 1/1 mounted}s,

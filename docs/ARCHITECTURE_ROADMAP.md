@@ -2440,3 +2440,11 @@ range and attempted steps. It keeps both sides of the IRC reply assertions
 and records the diagnostic on failure. A failed test remains a failing
 process after its report has been saved. The bilingual Workshop guide
 shows how to keep the report in CI.
+
+## MB1510 — Start from a verified plugin template
+
+The Workshop can run the generated fixture immediately after creation.
+It supplies the scaffold's declared grants to the ordinary offline
+runtime. Authors can change the handler, inspect its reply with `--try`
+and replay the fixture with `--test`. The English and French tutorials
+walk through this exercise in each of Perl, Python and Tcl.

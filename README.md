@@ -35,15 +35,16 @@ Undernet X authentication and recovery: [XAUTH_UNDERNET.md](docs/XAUTH_UNDERNET.
 
 ## Build plugins in Perl, Python or Tcl
 
-Write your first API v3 package with the same channel-link command and offline
-tests in all three languages. The script guides cover existing API v2
+Create and test your first API v3 command with `--create --verify` in Perl,
+Python or Tcl. Follow the first-plugin tutorial to edit the reply and update
+its offline test. The script guides cover existing API v2
 integrations. [All tutorials in English](https://github.com/teuk/mediabot_v3/wiki/Tutorials)
 · [Tous les tutoriels en français](https://github.com/teuk/mediabot_v3/wiki/Tutorials-FR)
 
 | Wiki guide | English | Français |
 | --- | --- | --- |
 | Script developer toolkit | [English](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit) | [Français](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit-FR) |
-| Create your first API v3 plugin | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3-FR) |
+| Create, edit and test your first API v3 plugin | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3-FR) |
 | Deploy Lune, a Tcl plugin that uses an API | [English](https://github.com/teuk/mediabot_v3/wiki/Deploy-the-Lune-Tcl-plugin) | [Français](https://github.com/teuk/mediabot_v3/wiki/Deploy-the-Lune-Tcl-plugin-FR) |
 | Read an HTTPS response in Tcl or Python | [English](https://github.com/teuk/mediabot_v3/wiki/Read-HTTPS-in-a-Mediabot-script) | [Français](https://github.com/teuk/mediabot_v3/wiki/Read-HTTPS-in-a-Mediabot-script-FR) |
 | Write a script with API v2 | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script-EN) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script) |

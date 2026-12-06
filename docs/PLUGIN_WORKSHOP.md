@@ -4,8 +4,9 @@ L’atelier génère des paquets API v3 en Perl, Python et Tcl. Les scripts à
 manifeste adjacent API v2 en Perl, Python et Tcl gardent leur parcours de test.
 Les deux formats de scripts utilisent le protocole `mediabot-script-v1`.
 
-Pour ton premier paquet, suis le tutoriel `!lienscanal` dans le langage de
-ton choix. [Français](WRITE_A_MEDIABOT_PLUGIN_FR.md) · [English](WRITE_A_MEDIABOT_PLUGIN.md)
+Pour ton premier paquet, le tutoriel explique comment créer une commande
+avec `--create --verify`, modifier son code et ajuster son scénario de
+test. [Français](WRITE_A_MEDIABOT_PLUGIN_FR.md) · [English](WRITE_A_MEDIABOT_PLUGIN.md)
 
 Le [catalogue API v3](../plugins/examples-v3/README.md) donne les exemples
 pour chaque besoin, du NOTICE jusqu’au stockage et aux tâches périodiques.
@@ -34,6 +35,10 @@ Perl, Python et Tcl. `--list-templates` donne les modèles, leurs
 langages et les capacités demandées. Le modèle `https` génère un
 manifeste avec une URL publique d’exemple, un script et un scénario de
 cinq étapes.
+
+Ajoute `--verify` à `--create` pour rejouer immédiatement le scénario
+généré avec les capacités du modèle. Après une modification, relance
+`--test` avec les capacités explicites comme dans l’exemple ci-dessous.
 
 ```bash
 perl tools/plugin_v3_workshop.pl --create status-check-v3 \

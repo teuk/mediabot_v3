@@ -92,7 +92,8 @@ sub create {
         'README.md' => $readme,
     );
     my $dest = Mediabot::Plugin::ScaffoldFiles::write_package($parent, $name, \%files, 'lib');
-    return {directory=>$dest,name=>$name,command=>$command};
+    return {directory => $dest, name => $name, command => $command,
+        grants => $manifest->{capabilities}};
 }
 
 sub _https_example {
@@ -157,7 +158,8 @@ README
         'README.md' => encode_utf8($readme),
     );
     my $dest = Mediabot::Plugin::ScaffoldFiles::write_package($parent, $name, \%files, 'lib');
-    return {directory => $dest, name => $name, command => $command};
+    return {directory => $dest, name => $name, command => $command,
+        grants => $manifest->{capabilities}};
 }
 
 sub _event_example {
@@ -224,7 +226,8 @@ README
         'README.md' => encode_utf8($readme),
     );
     my $dest = Mediabot::Plugin::ScaffoldFiles::write_package($parent, $name, \%files, 'lib');
-    return {directory => $dest, name => $name, event => $event};
+    return {directory => $dest, name => $name, event => $event,
+        grants => $manifest->{capabilities}};
 }
 
 sub _read_template {

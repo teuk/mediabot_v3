@@ -14,9 +14,9 @@ my $usage = <<'USAGE';
 Usage:
   perl tools/plugin_v3_workshop.pl --check
   perl tools/plugin_v3_workshop.pl --list-templates
-  perl tools/plugin_v3_workshop.pl --create NAME [--language perl|python|tcl] [--command NAME] [--directory DIR]
-  perl tools/plugin_v3_workshop.pl --create NAME --template https [--language python|tcl] [--command NAME] [--directory DIR]
-  perl tools/plugin_v3_workshop.pl --create NAME --template join|part|topic|kick [--language python|tcl] [--directory DIR]
+  perl tools/plugin_v3_workshop.pl --create NAME [--language perl|python|tcl] [--command NAME] [--directory DIR] [--verify]
+  perl tools/plugin_v3_workshop.pl --create NAME --template https [--language python|tcl] [--command NAME] [--directory DIR] [--verify]
+  perl tools/plugin_v3_workshop.pl --create NAME --template join|part|topic|kick [--language python|tcl] [--directory DIR] [--verify]
   perl tools/plugin_v3_workshop.pl --inspect NAME [--directory DIR]
   perl tools/plugin_v3_workshop.pl --validate NAME [--grant CAPABILITY ...] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --list-steps NAME [--fixture FILE] [--directory DIR]
@@ -29,6 +29,7 @@ Usage:
 --validate mounts a trusted API v3 package in a disposable, disabled runtime.
 --inspect reads the manifest without loading plugin code.
 HTTPS and event templates create a default-off handler and fixture (Python by default).
+--create with --verify also runs the generated fixture offline using the template's grants.
 --test runs trusted local API v3 fixtures with commands, events, jobs, lifecycle and simulated restarts.
 --list-steps reads the fixture and lists its numbered top-level steps without loading the plugin.
 --through runs and checks steps 1 to N, including their setup and state changes.
@@ -42,6 +43,7 @@ USAGE
 
 my ($check, $name, $package, $command, $help) = (0);
 my $list_templates = 0;
+my $verify = 0;
 my ($directory, $script_name, $test_script, $test_package, $inspect, $language, $fixture, $template);
 my ($list_steps, $through, $report_file);
 my ($try_package, $request, $record, @grants, @arguments);
@@ -49,6 +51,7 @@ GetOptions(
     'check'       => \$check,
     'list-templates' => \$list_templates,
     'create=s'    => \$name,
+    'verify'      => \$verify,
     'validate=s'  => \$package,
     'inspect=s'   => \$inspect,
     'test=s'      => \$test_package,
@@ -81,6 +84,7 @@ die $usage if @ARGV || $mode_count != 1
     || (@grants && !defined($package) && !defined($test_package) && !defined($try_package))
     || (defined($language) && !defined($name) && !defined($script_name))
     || (defined($template) && !defined($name))
+    || ($verify && !defined($name))
     || ($list_templates && defined($directory))
     || (defined($fixture) && !defined($test_script) && !defined($test_package) && !defined($list_steps))
     || ((defined($through) || defined($report_file)) && !defined($test_package))
@@ -121,6 +125,12 @@ if (defined $name) {
         language => $language, template => $template);
     my $resource = $r->{event} ? "event $r->{event}" : "command $r->{command}";
     print "[OK] Created default-off package $r->{name}; $resource. No bot was loaded or changed.\n";
+    if ($verify) {
+        require Mediabot::Plugin::WorkshopV3;
+        my $report = Mediabot::Plugin::WorkshopV3::test_package(
+            name => $r->{name}, directory => $directory, grants => $r->{grants});
+        print_test_summary($r->{name}, $report);
+    }
     exit 0;
 }
 
@@ -157,6 +167,12 @@ if (defined $test_package) {
         fixture => $fixture, through => $through);
     my $report = defined($report_file) ? test_with_report(\%test, $report_file)
         : Mediabot::Plugin::WorkshopV3::test_package(%test);
+    print_test_summary($test_package, $report);
+    exit 0;
+}
+
+sub print_test_summary {
+    my ($name, $report) = @_;
     my $kind = 'command';
     $kind .= '/event' if $report->{event_steps};
     $kind .= '/job' if $report->{job_steps};
@@ -164,8 +180,7 @@ if (defined $test_package) {
     $kind .= '/lifecycle' if $report->{lifecycle_steps};
     my $range = exists($report->{fixture_steps})
         ? " (steps 1-$report->{steps} of $report->{fixture_steps})" : '';
-    print "[OK] $test_package passed $report->{steps} offline API v3 $kind step(s)$range.\n";
-    exit 0;
+    print "[OK] $name passed $report->{steps} offline API v3 $kind step(s)$range.\n";
 }
 
 sub test_with_report {
