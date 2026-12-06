@@ -264,6 +264,53 @@ Finish with `.plugins unload briseglace-lab-v3`.
 Write your own cards or adapt the idea to a channel event next. The
 [example catalog][examples] covers settings, events, jobs and storage.
 
+## 7. Share your plugin and its tests
+
+Your plugin is ready to hand to someone with their own Mediabot
+checkout. Create a ZIP with the package scenario and the dialogue
+you recorded in step 5.
+
+```bash
+archive="$atelier/$package.zip"
+perl "$workshop" --pack "$package" --directory "$atelier" --output "$archive" \
+  --grant irc.reply --grant irc.notice --fixture "$atelier/dialogue.test.json"
+```
+
+The workshop copies the selected files into a clean directory and
+replays both scenarios. Once they pass, it creates the ZIP and prints
+its SHA-256 digest. The other developer gets the same files that passed
+your tests.
+
+| In the ZIP | Purpose |
+| --- | --- |
+| `plugin.json`, the entrypoint and any README or license | The files for reading and running the plugin. |
+| `workshop.test.json` | The package scenario. |
+| `workshop.extra.test.json` | The scenario you selected with `--fixture`. |
+| `workshop-bundle.json` | The file inventory and checksums. |
+
+If your script reads a helper file, add `--include lib/helper.py` with
+the actual path. Repeat that option for each source file or resource you
+want to share. Pick a sample dialogue you are comfortable sharing.
+The ZIP accepts up to 64 package files and 1 MiB of expanded package data.
+
+Play the recipient on your own machine by importing the ZIP into a new
+directory. For a real transfer, get the expected SHA-256 digest from the
+author.
+
+```bash
+reception=$(mktemp -d)
+reception=$(cd "$reception" && pwd -P)
+digest=$(sha256sum -- "$archive" | cut -d ' ' -f 1)
+perl "$workshop" --unpack "$archive" --directory "$reception" --sha256 "$digest"
+```
+
+Import checks the ZIP, inventory and manifest before copying the files.
+Review the code in the printed directory, then run the suggested
+`--ready` command to replay the ten package steps and the five steps in
+the received dialogue. This last trial checks that the plugin works
+after handover.
+
+
 [translation]: PLUGIN_ICEBREAKER_LAB_FR.md
 [first]: WRITE_A_MEDIABOT_PLUGIN.md
 [setup]: DEVELOPING.md#2-prepare-perl-dependencies

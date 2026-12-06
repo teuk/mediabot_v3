@@ -2472,3 +2472,11 @@ It leaves the author with editable files and the next commands.
 `--ready` checks the current package and an optional additional fixture
 before printing the copy and Partyline steps for a development channel.
 The French and English Icebreaker labs follow this workflow.
+
+## MB1515 — Hand off a verified plugin bundle
+
+`--pack` stages the files selected for delivery, replays the main
+scenario and any chosen extra scenario, then archives the tested bytes.
+`--unpack` validates the archive inventory, checksums and manifest
+before importing into a new workspace for review. The handoff preserves
+the chosen tests and grants for a fresh `--ready` run by the recipient.

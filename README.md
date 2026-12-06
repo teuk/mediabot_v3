@@ -46,12 +46,14 @@ perl tools/plugin_v3_workshop.pl --start my-first-plugin-v3 --language python --
 ```
 
 Type `!hello`, try `!hello help`, then type `:quit`. The Icebreaker lab
-below shows how to change the code, add a test and prepare an IRC trial.
+below shows how to change the code, add a test, prepare an IRC trial and
+share a ZIP that another developer can verify and replay.
 
 | What you want to do | English | Français |
 | --- | --- | --- |
 | Create, edit and test your first API v3 plugin | [First plugin](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3) | [Premier plugin](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3-FR) |
 | Go from a working script to a tested plugin on a development channel | [Icebreaker lab](https://github.com/teuk/mediabot_v3/wiki/Icebreaker-plugin-lab) | [Atelier Brise-glace](https://github.com/teuk/mediabot_v3/wiki/Icebreaker-plugin-lab-FR) |
+| Share a tested plugin as a ZIP | [Share a plugin](https://github.com/teuk/mediabot_v3/wiki/Icebreaker-plugin-lab#7-share-your-plugin-and-its-tests) | [Partager un plugin](https://github.com/teuk/mediabot_v3/wiki/Icebreaker-plugin-lab-FR#7-partage-ton-plugin-et-ses-tests) |
 | Follow the code line by line in Perl, Python or Tcl | [Code and JSON](https://github.com/teuk/mediabot_v3/wiki/Plugin-code-and-JSON) | [Code et JSON](https://github.com/teuk/mediabot_v3/wiki/Plugin-code-and-JSON-FR) |
 | Rehearse an IRC dialogue, replay tests and save a report | [Plugin workshop](https://github.com/teuk/mediabot_v3/wiki/Plugin-workshop) | [Atelier des plugins](https://github.com/teuk/mediabot_v3/wiki/Plugin-workshop-FR) |
 | Choose a template or find the right tool | [Developer toolkit](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit) | [Boîte à outils](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit-FR) |

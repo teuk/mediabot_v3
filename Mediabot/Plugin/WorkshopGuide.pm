@@ -53,7 +53,7 @@ sub start {
     print "\nReopen the console after editing:\n  ",
         _shell_line('perl', 'tools/plugin_v3_workshop.pl', '--chat', $name, @location, @grant_options),
         "\n\nCheck your edits and print the development IRC plan:\n  ",
-        _shell_line('perl', 'tools/plugin_v3_workshop.pl', '--ready', $name, @location, @grant_options),
+        ready_command(name => $name, directory => $directory, grants => $starter->{grants}),
         "\n\nFollow docs/PLUGIN_ICEBREAKER_LAB.md or docs/PLUGIN_ICEBREAKER_LAB_FR.md.\n";
     return;
 }
@@ -98,6 +98,14 @@ sub ready {
     print "Switch this channel to on and repeat the trial:\n  .plugins policy $name $channel on\n";
     print "Finish the trial:\n  .plugins unload $name\n";
     return;
+}
+
+sub ready_command {
+    my (%args) = @_;
+    return _shell_line('perl', 'tools/plugin_v3_workshop.pl', '--ready', $args{name},
+        '--directory', File::Spec->rel2abs($args{directory}),
+        (map { ('--grant', $_) } @{ $args{grants} }),
+        (defined($args{fixture}) ? ('--fixture', $args{fixture}) : ()));
 }
 
 sub _check_fixture {

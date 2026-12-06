@@ -271,6 +271,54 @@ Tu peux ensuite écrire tes propres cartes ou transposer l’idée en aide
 pour un événement du canal. Le [catalogue d’exemples][examples] donne des
 points de départ pour les réglages, les événements, les tâches et le stockage.
 
+## 7. Partage ton plugin et ses tests
+
+Le plugin est prêt à être transmis à quelqu’un qui a son propre
+checkout Mediabot. Crée un ZIP avec le scénario du paquet et le
+dialogue enregistré à l’étape 5.
+
+```bash
+archive="$atelier/$package.zip"
+perl "$workshop" --pack "$package" --directory "$atelier" --output "$archive" \
+  --grant irc.reply --grant irc.notice --fixture "$atelier/dialogue.test.json"
+```
+
+L’atelier copie les fichiers sélectionnés dans un dossier propre et
+rejoue les deux scénarios. Si tout passe, il crée le ZIP et affiche son
+SHA-256. Tu peux donc remettre à l’autre développeur les mêmes fichiers
+que ceux qui ont passé les tests.
+
+| Dans le ZIP | Rôle |
+| --- | --- |
+| `plugin.json`, le fichier d’entrée et le README ou la licence s’ils existent | Ce qui permet de lire et de lancer le plugin. |
+| `workshop.test.json` | Le scénario principal. |
+| `workshop.extra.test.json` | Le scénario que tu as choisi avec `--fixture`. |
+| `workshop-bundle.json` | L’inventaire des fichiers et leurs empreintes. |
+
+Si ton script utilise un fichier auxiliaire, ajoute
+`--include lib/helper.py` en remplaçant le chemin par celui de ton
+fichier. Répète l’option pour chaque source ou ressource à embarquer.
+Choisis un dialogue de démonstration que tu peux partager. Le ZIP
+accepte jusqu’à 64 fichiers de paquet, pour 1 Mio décompressé au total.
+
+Pour jouer le rôle du destinataire sur ta machine, importe le ZIP dans
+un dossier neuf. Lors d’un vrai transfert, récupère le SHA-256 attendu
+auprès de l’auteur.
+
+```bash
+reception=$(mktemp -d)
+reception=$(cd "$reception" && pwd -P)
+digest=$(sha256sum -- "$archive" | cut -d ' ' -f 1)
+perl "$workshop" --unpack "$archive" --directory "$reception" --sha256 "$digest"
+```
+
+L’import vérifie le ZIP, son inventaire et le manifeste avant de
+copier les fichiers. Relis le code dans le dossier affiché, puis
+exécute la commande `--ready` proposée pour rejouer les dix étapes du
+paquet et les cinq étapes du dialogue reçu. Ce dernier essai montre
+que ton plugin fonctionne une fois transmis.
+
+
 [translation]: PLUGIN_ICEBREAKER_LAB.md
 [first]: WRITE_A_MEDIABOT_PLUGIN_FR.md
 [setup]: DEVELOPING.md#2-prepare-perl-dependencies

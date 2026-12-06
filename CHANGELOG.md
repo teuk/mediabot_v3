@@ -1,3 +1,9 @@
+## MB1515 — Share a plugin and its tested scenarios
+
+- Add `--pack` to test the selected package files in a clean workspace and publish a ZIP with file checksums.
+- Add `--unpack` to verify and import the ZIP for review, then show the exact command to replay its tests.
+- Walk through handing off the Icebreaker plugin and recorded dialogue in the French and English lab.
+
 ## MB1514 — Take a first plugin from a working starter to an IRC trial
 
 - Add `--start` to create a working Perl, Python or Tcl package, run its tests, record its first offline conversation and replay it.

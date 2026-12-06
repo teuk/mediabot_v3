@@ -804,6 +804,86 @@ for my $language (qw(perl python tcl)) {
         "the $language guide checks both scenarios before printing the requested channel plan")
         or diag($plan);
     ok(!-e "plugins/$name", "the $language guide leaves the bot's plugins directory alone");
+
+    my $archive = "$tmp/$name.zip";
+    my $received = "$tmp/received $language";
+    mkdir $received or die $!;
+    my @pack = ('--pack', $name, '--directory', $guide_directory, '--output', $archive,
+        '--grant', 'irc.reply', '--grant', 'irc.notice', '--fixture', $session);
+    my @include;
+    if ($language eq 'python') {
+        my $lib = "$guide_directory/$name/lib";
+        open my $asset, '>:raw', "$lib/card.txt" or die $!;
+        print {$asset} 'card' or die $!;
+        close $asset or die $!;
+        open my $entry, '<:raw', "$lib/icebreaker.py" or die $!;
+        my $source = do { local $/; <$entry> };
+        close $entry or die $!;
+        open $entry, '>:raw', "$lib/icebreaker.py" or die $!;
+        print {$entry} <<'PYTHON', $source or die $!;
+from pathlib import Path
+directory = Path(__file__).parent
+assert (directory / "card.txt").read_text() == "card"
+(directory / "ran.txt").write_text("tested")
+PYTHON
+        close $entry or die $!;
+        my ($built, $status) = workshop_cli_1322(@pack);
+        ok(!$built && !-e $archive, 'export rejects a package that depends on a file omitted from the ZIP')
+            or diag($status);
+        @include = ('--include', 'lib/card.txt');
+    }
+
+    my ($built, $status) = workshop_cli_1322(@pack, @include);
+    my ($signature) = $status =~ /SHA-256: ([0-9a-f]{64})/;
+    ok($built && $signature && $status =~ /Staged package passed 10 offline steps.*Staged extra fixture passed 2 offline steps/s,
+        "export tests the selected $language files and the extra fixture") or diag($status);
+    my ($imported, $receipt) = workshop_cli_1322('--unpack', $archive, '--directory', $received,
+        '--sha256', $signature // '');
+    ok($imported && $receipt =~ /file checksums verified.*--ready $name.*workshop\.extra\.test\.json/s,
+        "import verifies the $language archive and prints the command for its extra fixture")
+        or diag($receipt);
+    my ($rerun, $result) = workshop_cli_1322('--ready', $name, '--directory', $received,
+        '--grant', 'irc.reply', '--grant', 'irc.notice',
+        '--fixture', "$received/$name/workshop.extra.test.json");
+    ok($rerun && $result =~ /passed 10 offline steps.*passed 2 offline steps.*Development IRC plan/s,
+        "the imported $language package passes both scenarios") or diag($result);
+    if ($language eq 'python') {
+        ok(!-e "$guide_directory/$name/lib/ran.txt",
+            'export uses a staged copy and leaves the original source directory untouched');
+        ok(-f "$received/$name/lib/card.txt" && !-e "$received/$name/workshop.session.json",
+            'the selected helper is included and the original session file is left out');
+        my $pristine = "$tmp/imported without execution";
+        mkdir $pristine or die $!;
+        ($imported, $receipt) = workshop_cli_1322('--unpack', $archive, '--directory', $pristine);
+        ok($imported && !-e "$pristine/$name/lib/ran.txt",
+            'importing files does not execute the plugin');
+        ($imported, $receipt) = workshop_cli_1322('--unpack', $archive, '--directory', $pristine);
+        ok(!$imported && $receipt =~ /Destination exists/ && -f "$pristine/$name/lib/card.txt",
+            'repeated import preserves the existing package');
+        my $bad_parent = "$tmp/wrong digest";
+        mkdir $bad_parent or die $!;
+        ($imported, $receipt) = workshop_cli_1322('--unpack', $archive, '--directory', $bad_parent,
+            '--sha256', '0' x 64);
+        ok(!$imported && $receipt =~ /SHA-256 mismatch/ && !-e "$bad_parent/$name",
+            'a wrong archive checksum prevents importing any files');
+        ($built, $status) = workshop_cli_1322(@pack, @include);
+        ok(!$built && $status =~ /already exists/ && -f $archive,
+            'repeated export preserves the existing archive');
+
+        require IO::Compress::Zip;
+        my $changed = "$tmp/changed bundle.zip";
+        my $zip = IO::Compress::Zip->new($changed, Name => 'workshop-bundle.json') or die 'ZIP open';
+        $zip->print(encode_json({
+            format => 'mediabot-workshop-zip-v1', package => 'changed-v3', grants => [],
+            files => { 'plugin.json' => ('0' x 64) },
+        })) or die 'ZIP index';
+        $zip->newStream(Name => 'changed-v3/plugin.json') or die 'ZIP member';
+        $zip->print('{}') or die 'ZIP contents';
+        $zip->close or die 'ZIP close';
+        ($imported, $receipt) = workshop_cli_1322('--unpack', $changed, '--directory', $bad_parent);
+        ok(!$imported && $receipt =~ /member checksum mismatch/ && !-e "$bad_parent/changed-v3",
+            'a changed package member fails the internal inventory check before import');
+    }
     next unless $language eq 'perl';
 
     ($started, $progress) = workshop_process_1322($guide_input, @create);

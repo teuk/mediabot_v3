@@ -6,6 +6,9 @@ The [Icebreaker lab](PLUGIN_ICEBREAKER_LAB.md) goes from a first reply to an IRC
 Use `--start` to create and test the starter, edit the code, then use
 `--ready` to run your checks and print the development IRC plan.
 
+To hand off the work, [create and import the workshop ZIP](PLUGIN_ICEBREAKER_LAB.md#7-share-your-plugin-and-its-tests).
+The recipient can review the code and replay the same scenarios.
+
 ## Choose an API and a language
 
 | What you want to build | Starting point |

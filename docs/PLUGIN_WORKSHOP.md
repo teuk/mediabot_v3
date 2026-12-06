@@ -13,6 +13,9 @@ et ouvre la console. Modifie le script dans le dossier affiché, puis
 utilise `--ready` pour retester le résultat et obtenir le plan IRC.
 [Français](PLUGIN_ICEBREAKER_LAB_FR.md) · [English](PLUGIN_ICEBREAKER_LAB.md)
 
+Pour transmettre le paquet et ses tests, termine par
+[`--pack` et `--unpack`](PLUGIN_ICEBREAKER_LAB_FR.md#7-partage-ton-plugin-et-ses-tests).
+
 Le [catalogue API v3](../plugins/examples-v3/README.md) donne les exemples
 pour chaque besoin, du NOTICE jusqu’au stockage et aux tâches périodiques.
 Le tutoriel Lune explique comment tester hors ligne une commande Tcl qui
