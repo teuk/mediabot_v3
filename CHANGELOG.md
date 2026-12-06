@@ -1,3 +1,8 @@
+## MB1502 — Document the first deployment of the Tcl lunar plugin
+
+- Add English and French tutorials covering the command JSON, offline tests,
+  outage fallback and activation on one development channel.
+
 ## MB1501 — Explain API v3 plugin execution and release mismatches
 
 - Report plugin configuration and observed execution separately in Partyline.

@@ -2,6 +2,9 @@
 
 [Français](#français) · [English](#english)
 
+Tutoriel de déploiement · [Français](../../docs/LUNE_TCL_TUTORIAL_FR.md)
+· [English](../../docs/LUNE_TCL_TUTORIAL.md)
+
 ## Français
 
 `!lune` affiche la prochaine des quatre phases principales.

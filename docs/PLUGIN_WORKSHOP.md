@@ -9,6 +9,9 @@ ton choix. [Français](WRITE_A_MEDIABOT_PLUGIN_FR.md) · [English](WRITE_A_MEDIA
 
 Le [catalogue API v3](../plugins/examples-v3/README.md) donne les exemples
 pour chaque besoin, du NOTICE jusqu’au stockage et aux tâches périodiques.
+Le tutoriel Lune explique comment tester hors ligne une commande Tcl qui
+consulte une API, puis la déployer sur un canal. [Français](LUNE_TCL_TUTORIAL_FR.md)
+· [English](LUNE_TCL_TUTORIAL.md)
 
 Sur une instance IRC, une commande Python ou Tcl peut être refusée si son
 paquet exécute déjà une commande ou si les quatre places du bot sont occupées.

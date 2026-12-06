@@ -2350,3 +2350,11 @@ identifies that older call signature before starting an interpreter.
 Offline checks exercise the Luna package's configuration, failure and
 recovery reports and real script-process failure categories.
 Target-host acceptance of the diagnostics is pending.
+
+## MB1502 — Walk through the first deployment of the lunar plugin
+
+The [English](LUNE_TCL_TUTORIAL.md) and [French](LUNE_TCL_TUTORIAL_FR.md)
+walkthroughs follow the Tcl package from JSON input to a supervised IRC
+trial. They replay a usage notice, exercise the offline workshop and use a
+fixed date to verify the USNO fallback. The README, workshop, example
+catalogue and Wiki tutorials link to this exercise.

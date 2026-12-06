@@ -43,6 +43,7 @@ integrations. [All tutorials in English](https://github.com/teuk/mediabot_v3/wik
 | Wiki guide | English | Français |
 | --- | --- | --- |
 | Create your first API v3 plugin | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3-FR) |
+| Deploy Lune, a Tcl plugin that uses an API | [English](https://github.com/teuk/mediabot_v3/wiki/Deploy-the-Lune-Tcl-plugin) | [Français](https://github.com/teuk/mediabot_v3/wiki/Deploy-the-Lune-Tcl-plugin-FR) |
 | Write a script with API v2 | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script-EN) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script) |
 | Five commands to try and adapt | [English](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes-EN) | [Français](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes) |
 | Diagnose a script offline | [English](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline) | [Français](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline-FR) |
@@ -50,6 +51,8 @@ integrations. [All tutorials in English](https://github.com/teuk/mediabot_v3/wik
 In a checkout, open the first-plugin tutorial in [English](docs/WRITE_A_MEDIABOT_PLUGIN.md)
 or [French](docs/WRITE_A_MEDIABOT_PLUGIN_FR.md) and browse the
 [API v3 examples by task](plugins/examples-v3/README.md).
+The Lune walkthrough is also available in [English](docs/LUNE_TCL_TUTORIAL.md)
+and [French](docs/LUNE_TCL_TUTORIAL_FR.md).
 
 ## Clone and contribute
 
