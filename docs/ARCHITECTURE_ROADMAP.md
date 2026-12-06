@@ -2423,3 +2423,12 @@ fixture, publishing it only after the JSON is complete and leaving any
 existing destination intact. The developer toolkit and the bilingual
 Workshop walk through a simulated JOIN, a reviewed IRC notice and a
 `--test` run on the saved file.
+
+## MB1508 — Locate and replay a step in a stateful workshop fixture
+
+`--list-steps` shows the original step numbers, their declared resources
+and the size of event batches without mounting a package. `--test --through`
+replays from step 1 with the same assertions up to a nominated step.
+The restart exercise verifies storage carried across a simulated restart
+and reproduces a later reply mismatch at the original step number. The
+English and French Workshop guides use the same fixture.

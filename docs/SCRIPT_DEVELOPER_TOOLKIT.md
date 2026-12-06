@@ -67,6 +67,7 @@ and a recorded step you can replay.
 | `--inspect PACKAGE` | Shows the manifest's runtime, requested grants, commands and aliases, events, jobs, config types and the default fixture. It reads files without executing plugin code. |
 | `--validate PACKAGE --grant …` | Mounts the trusted package disabled in an offline runtime. It checks registration and unloading. |
 | `--try PACKAGE … --record FILE` | Runs a command or channel event, captures the IRC output and can write a new fixture. |
+| `--list-steps PACKAGE` | Reads the fixture and shows the order of its steps and the number of actions in each batch. |
 | `--test PACKAGE --grant …` | Runs the actual handlers against the fixture and checks IRC replies, access and channel policies. An HTTPS fixture supplies a status and body without network access. |
 | `.plugins doctor PACKAGE` | Shows the runtime state, grants, channel policy and recorded execution on the running bot. |
 | `.plugins failures PACKAGE` | Gives the recorded reason when the handler fails on the running bot. |
@@ -76,6 +77,11 @@ When an offline test fails, start with the numbered step and compare
 `NOTICE` goes to the caller and a public `PRIVMSG` goes to the channel.
 For an external script, keep the JSON response on STDOUT and diagnostic
 messages on STDERR. For more cases, open the [workshop reference][workshop].
+
+When a scenario builds state across several steps, use `--list-steps`
+to find the number and `--test --through N` to replay steps 1 to N
+with the same assertions. See the [restart exercise][replay] for a
+complete example.
 
 ## Try it on a development channel
 
@@ -114,3 +120,4 @@ the channel stays silent. Finish the trial with
 [counter]: ../plugins/examples-v3/counter-v3/
 [native-http]: ../plugins/short-content-v3/lib/ShortContent.pm
 [try-workshop]: PLUGIN_WORKSHOP.md#rejouer-une-commande-et-créer-un-scénario
+[replay]: PLUGIN_WORKSHOP.md#repérer-et-rejouer-les-étapes-dun-scénario

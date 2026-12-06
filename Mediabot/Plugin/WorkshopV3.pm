@@ -40,26 +40,58 @@ sub _validate_package_options {
     die "Invalid package name\n" unless $name =~ /\A[a-z0-9][a-z0-9-]{0,47}\z/;
 }
 
+sub _read_package_fixture {
+    my ($name, $directory, $fixture, $grants) = @_;
+    _validate_package_options($name, $grants);
+    $fixture //= File::Spec->catfile($directory, $name, 'workshop.test.json');
+    die "Test fixture '$fixture' is not a file; select one with --fixture\n" unless -f $fixture;
+    return Mediabot::Plugin::WorkshopFixture::read_steps(
+        $fixture, max_bytes => Mediabot::Plugin::WorkshopFixture::MAX_V3_FIXTURE_BYTES,
+        max_steps => 32);
+}
+
+sub _step_kind {
+    my ($step, $number) = @_;
+    my @kinds = ref($step) eq 'HASH'
+        ? grep { exists $step->{$_} } qw(command event job restart lifecycle event_batch) : ();
+    die "Step $number must declare one command, event, job, restart, lifecycle or event_batch and a replies array\n"
+        unless @kinds == 1 && ref($step->{replies}) eq 'ARRAY';
+    return $kinds[0];
+}
+
+sub list_steps {
+    my (%args) = @_;
+    my $steps = _read_package_fixture(@args{qw(name directory fixture)}, []);
+    my @listed;
+    for my $step (@$steps) {
+        my $number = @listed + 1;
+        my $kind = _step_kind($step, $number);
+        my $resource = $step->{$kind};
+        my $info = { number => $number, kind => $kind };
+        $info->{resource} = $resource if defined($resource) && !ref($resource) && $kind ne 'restart';
+        $info->{actions} = scalar @$resource if $kind eq 'event_batch' && ref($resource) eq 'ARRAY';
+        $info->{mode} = $step->{mode} if defined($step->{mode}) && !ref($step->{mode});
+        push @listed, $info;
+    }
+    return \@listed;
+}
+
 sub test_package {
     my (%args) = @_;
     my ($name, $directory, $grants) = @args{qw(name directory grants)};
-    _validate_package_options($name, $grants);
-    my $fixture = $args{fixture}
-        // File::Spec->catfile($directory, $name, 'workshop.test.json');
-    die "Test fixture '$fixture' is not a file; select one with --fixture\n" unless -f $fixture;
-    my $steps = Mediabot::Plugin::WorkshopFixture::read_steps(
-        $fixture, max_bytes => Mediabot::Plugin::WorkshopFixture::MAX_V3_FIXTURE_BYTES,
-        max_steps => 32);
+    my $steps = _read_package_fixture($name, $directory, $args{fixture}, $grants);
+    my $total = @$steps;
+    my $limit = $args{through} // $total;
+    die "--through must be a step number from 1 to $total\n"
+        unless !ref($limit) && $limit =~ /\A[1-9][0-9]?\z/ && $limit <= $total;
 
     return _with_package($name, $directory, $grants, sub {
         my ($bot, $manager, $loop, $entry, $processes) = @_;
         my ($count, $events, $jobs, $restarts, $lifecycle) = (0, 0, 0, 0, 0);
         for my $step (@$steps) {
+            last if $count == $limit;
             $count++;
-            my @kinds = ref($step) eq 'HASH'
-                ? grep { exists $step->{$_} } qw(command event job restart lifecycle event_batch) : ();
-            die "Step $count must declare one command, event, job, restart, lifecycle or event_batch and a replies array\n"
-                unless @kinds == 1 && ref($step->{replies}) eq 'ARRAY';
+            my $kind = _step_kind($step, $count);
             my $storage;
             if (exists $step->{storage}) {
                 die "Step $count: storage assertions require --grant storage.kv\n"
@@ -69,21 +101,21 @@ sub test_package {
             }
             $bot->{workshop_replies} = [];
             delete $bot->{logger}{error};
-            if ($kinds[0] eq 'restart') {
+            if ($kind eq 'restart') {
                 $entry = _test_restart_step($manager, $name, $count, $step);
                 $processes = $entry->{metadata}{external_script}
                     ? $manager->v3_runtime->script_processes : undef;
                 $restarts++;
-            } elsif ($kinds[0] eq 'lifecycle') {
+            } elsif ($kind eq 'lifecycle') {
                 _test_lifecycle_step($manager, $entry, $count, $step);
                 $lifecycle++;
-            } elsif ($kinds[0] eq 'job') {
+            } elsif ($kind eq 'job') {
                 _test_job_step($bot, $manager, $entry, $count, $step);
                 $jobs++;
-            } elsif ($kinds[0] eq 'event') {
+            } elsif ($kind eq 'event') {
                 _test_event_step($bot, $manager, $loop, $processes, $entry, $count, $step);
                 $events++;
-            } elsif ($kinds[0] eq 'event_batch') {
+            } elsif ($kind eq 'event_batch') {
                 _test_event_batch($bot, $manager, $loop, $processes, $entry, $count, $step);
                 $events++;
             } else {
@@ -96,6 +128,7 @@ sub test_package {
         return {
             steps => $count, event_steps => $events, job_steps => $jobs,
             restart_steps => $restarts, lifecycle_steps => $lifecycle,
+            ($count < $total ? (fixture_steps => $total) : ()),
         };
     });
 }

@@ -51,7 +51,8 @@ integrations. [All tutorials in English](https://github.com/teuk/mediabot_v3/wik
 | Diagnose a script offline | [English](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline) | [Français](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline-FR) |
 
 The developer toolkit follows a command from a template to an IRC reply and
-shows how to record and replay a command or channel event offline.
+shows how to record a command or event, then replay an entire scenario or
+stop at a chosen step.
 [English](docs/SCRIPT_DEVELOPER_TOOLKIT.md) · [Français](docs/SCRIPT_DEVELOPER_TOOLKIT_FR.md)
 
 In a checkout, open the first-plugin tutorial in [English](docs/WRITE_A_MEDIABOT_PLUGIN.md)

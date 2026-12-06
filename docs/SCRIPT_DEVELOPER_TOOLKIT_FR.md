@@ -69,6 +69,7 @@ arrivée sur un canal et rejouer le scénario enregistré.
 | `--inspect PAQUET` | Affiche l’interpréteur, les capacités demandées, les commandes et alias, les événements, les tâches, les types de réglage et le scénario par défaut. Il lit le manifeste sans exécuter le plugin. |
 | `--validate PAQUET --grant …` | Monte le paquet de confiance désactivé dans un runtime hors ligne. Il vérifie l’enregistrement puis le déchargement. |
 | `--try PAQUET … --record FICHIER` | Joue une commande ou un événement, capture les messages IRC et peut écrire un scénario neuf. |
+| `--list-steps PAQUET` | Affiche l’ordre des étapes et le nombre d’actions par lot à partir du fichier de scénario. |
 | `--test PAQUET --grant …` | Joue les vrais gestionnaires et compare les messages IRC, les autorisations et les politiques de canal. Un scénario HTTPS fournit le statut et le corps sans interroger le réseau. |
 | `.plugins doctor PAQUET` | Affiche l’état du paquet chargé, les capacités, les politiques et l’exécution observée sur cette instance. |
 | `.plugins failures PAQUET` | Affiche le motif enregistré lorsqu’un gestionnaire échoue sur l’instance. |
@@ -79,6 +80,11 @@ Quand un test échoue, pars du numéro d’étape et compare `Expected` avec
 script externe, réserve la sortie standard au JSON et envoie les
 diagnostics sur la sortie d’erreur. Le [guide de l’atelier][workshop]
 décrit les autres scénarios.
+
+Quand un scénario reproduit un état sur plusieurs étapes, utilise
+`--list-steps` pour retrouver le numéro, puis `--test --through N`
+pour rejouer les étapes 1 à N avec les mêmes assertions. Le [cas du
+redémarrage][replay] donne un exemple complet.
 
 ## Faire un essai sur un canal de développement
 
@@ -116,3 +122,4 @@ utilise `.plugins doctor status-check-v3`. Termine l’essai par
 [counter]: ../plugins/examples-v3/counter-v3/
 [native-http]: ../plugins/short-content-v3/lib/ShortContent.pm
 [try-workshop]: PLUGIN_WORKSHOP.md#rejouer-une-commande-et-créer-un-scénario
+[replay]: PLUGIN_WORKSHOP.md#repérer-et-rejouer-les-étapes-dun-scénario

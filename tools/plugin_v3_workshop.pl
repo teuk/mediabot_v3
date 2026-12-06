@@ -19,7 +19,8 @@ Usage:
   perl tools/plugin_v3_workshop.pl --create NAME --template join|part|topic|kick [--language python|tcl] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --inspect NAME [--directory DIR]
   perl tools/plugin_v3_workshop.pl --validate NAME [--grant CAPABILITY ...] [--directory DIR]
-  perl tools/plugin_v3_workshop.pl --test NAME [--fixture FILE] [--grant CAPABILITY ...] [--directory DIR]
+  perl tools/plugin_v3_workshop.pl --list-steps NAME [--fixture FILE] [--directory DIR]
+  perl tools/plugin_v3_workshop.pl --test NAME [--fixture FILE] [--through N] [--grant CAPABILITY ...] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --try NAME --command NAME [--arg TEXT ...] [--grant CAPABILITY ...] [--directory DIR] [--record FILE]
   perl tools/plugin_v3_workshop.pl --try NAME --request FILE|- [--grant CAPABILITY ...] [--directory DIR] [--record FILE]
   perl tools/plugin_v3_workshop.pl --create-script NAME [--language perl|python|tcl] [--command NAME] [--directory DIR]
@@ -29,6 +30,8 @@ Usage:
 --inspect reads the manifest without loading plugin code.
 HTTPS and event templates create a default-off handler and fixture (Python by default).
 --test runs trusted local API v3 fixtures with commands, events, jobs, lifecycle and simulated restarts.
+--list-steps reads the fixture and lists its numbered top-level steps without loading the plugin.
+--through runs and checks steps 1 to N, including their setup and state changes.
 --try rehearses one public command or one channel event and prints the captured replies.
 --request takes a JSON command or event without assertions. Use - to read it from standard input.
 --record writes a new one-step workshop fixture and refuses an existing destination.
@@ -39,6 +42,7 @@ USAGE
 my ($check, $name, $package, $command, $help) = (0);
 my $list_templates = 0;
 my ($directory, $script_name, $test_script, $test_package, $inspect, $language, $fixture, $template);
+my ($list_steps, $through);
 my ($try_package, $request, $record, @grants, @arguments);
 GetOptions(
     'check'       => \$check,
@@ -47,6 +51,8 @@ GetOptions(
     'validate=s'  => \$package,
     'inspect=s'   => \$inspect,
     'test=s'      => \$test_package,
+    'list-steps=s' => \$list_steps,
+    'through=s'   => \$through,
     'try=s'       => \$try_package,
     'request=s'   => \$request,
     'record=s'    => \$record,
@@ -67,14 +73,15 @@ if ($help) {
 }
 my $mode_count = $check + $list_templates + defined($name) + defined($package)
     + defined($script_name) + defined($test_script) + defined($test_package) + defined($inspect)
-    + defined($try_package);
+    + defined($try_package) + defined($list_steps);
 die $usage if @ARGV || $mode_count != 1
     || (defined($command) && !defined($name) && !defined($script_name) && !defined($try_package))
     || (@grants && !defined($package) && !defined($test_package) && !defined($try_package))
     || (defined($language) && !defined($name) && !defined($script_name))
     || (defined($template) && !defined($name))
     || ($list_templates && defined($directory))
-    || (defined($fixture) && !defined($test_script) && !defined($test_package))
+    || (defined($fixture) && !defined($test_script) && !defined($test_package) && !defined($list_steps))
+    || (defined($through) && !defined($test_package))
     || ((defined($request) || defined($record) || @arguments) && !defined($try_package))
     || (defined($try_package) && (defined($command) == defined($request)))
     || (defined($request) && @arguments);
@@ -125,16 +132,35 @@ if (defined $inspect) {
     exit 0;
 }
 
+if (defined $list_steps) {
+    require Mediabot::Plugin::WorkshopV3;
+    my $steps = Mediabot::Plugin::WorkshopV3::list_steps(
+        name => $list_steps, directory => $directory, fixture => $fixture);
+    printf "Workshop fixture for %s (%d steps)\n", $list_steps, scalar @$steps;
+    my $json = JSON::PP->new->ascii->allow_nonref;
+    for my $step (@$steps) {
+        my @details;
+        push @details, $json->encode($step->{resource}) if exists $step->{resource};
+        push @details, "$step->{actions} action(s)" if exists $step->{actions};
+        push @details, 'mode=' . $json->encode($step->{mode}) if exists $step->{mode};
+        printf "  %2d  %s\n", $step->{number}, join(' ', $step->{kind}, @details);
+    }
+    exit 0;
+}
+
 if (defined $test_package) {
     require Mediabot::Plugin::WorkshopV3;
     my $report = Mediabot::Plugin::WorkshopV3::test_package(
-        name => $test_package, directory => $directory, grants => \@grants, fixture => $fixture);
+        name => $test_package, directory => $directory, grants => \@grants,
+        fixture => $fixture, through => $through);
     my $kind = 'command';
     $kind .= '/event' if $report->{event_steps};
     $kind .= '/job' if $report->{job_steps};
     $kind .= '/restart' if $report->{restart_steps};
     $kind .= '/lifecycle' if $report->{lifecycle_steps};
-    print "[OK] $test_package passed $report->{steps} offline API v3 $kind step(s).\n";
+    my $range = exists($report->{fixture_steps})
+        ? " (steps 1-$report->{steps} of $report->{fixture_steps})" : '';
+    print "[OK] $test_package passed $report->{steps} offline API v3 $kind step(s)$range.\n";
     exit 0;
 }
 

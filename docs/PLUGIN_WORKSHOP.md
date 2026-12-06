@@ -233,6 +233,44 @@ bloqué par la politique. `self-event` indique un PART ou un KICK du bot
 filtré par le runtime des scripts externes. Dans le catalogue des
 exemples, `join-notice-python-v3` accepte la même entrée.
 
+## Repérer et rejouer les étapes d’un scénario
+
+Dans un scénario long, `--list-steps` affiche les numéros utilisés par
+les diagnostics, le type d’étape et sa commande, son événement ou sa
+tâche. Pour un `event_batch`, il indique le nombre d’actions. Cette
+lecture du JSON se fait sans charger le paquet. Utilise `--directory`
+et `--fixture` comme avec `--test`.
+
+```bash
+directory=plugins/examples-v3
+scenario="$directory/channel-observer-v3/restart.test.json"
+perl tools/plugin_v3_workshop.pl --list-steps channel-observer-v3 \
+  --directory "$directory" --fixture "$scenario"
+```
+
+Le scénario contient dix étapes. L’événement JOIN est à l’étape 3,
+la tâche `pulse` à l’étape 5 et le redémarrage simulé à l’étape 6.
+Pour examiner ce qui se passe jusqu’au redémarrage, utilise
+`--through 6`. L’atelier exécute et vérifie les étapes 1 à 6 dans le
+même environnement de test, ce qui conserve les écritures et la
+configuration qui précèdent le redémarrage.
+
+```bash
+grants=(--grant events.subscribe --grant irc.reply --grant irc.channel_message
+        --grant scheduler.jobs --grant storage.kv)
+perl tools/plugin_v3_workshop.pl --test channel-observer-v3 \
+  --directory "$directory" --fixture "$scenario" --through 6 "${grants[@]}"
+```
+
+La sortie indique `steps 1-6 of 10`. L’étape 6 vérifie les valeurs
+`Café` et `Thé` après redémarrage. Si le test échoue à `Step 7`,
+compare `--through 6` et `--through 7`. Le premier résultat qui échoue
+montre à quelle étape une assertion diverge. Les actions d’un lot
+forment une seule étape pour `--through`. Un diagnostic `Step 2.4`
+désigne la quatrième action de l’étape 2. Une fois la correction
+vérifiée, relance le scénario entier avec la même commande en retirant
+`--through`.
+
 ## Tester les événements API v3 d’un canal
 
 ### Créer un plugin à partir d’un modèle d’événement

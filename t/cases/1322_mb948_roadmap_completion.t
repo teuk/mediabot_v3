@@ -515,11 +515,38 @@ write_fixture_1322($custom_fixture, [
 ok($tested && $test_report =~ /passed 2 offline API v3 command\/event\/job step/,
     'the same read-only storage assertions work on event and job steps');
 
-($tested, $test_report) = workshop_cli_1322(@observer,
-    '--fixture', 'plugins/examples-v3/channel-observer-v3/restart.test.json',
-    '--grant', 'events.subscribe', '--grant', 'irc.reply', @job_grants, @storage_grant);
+my $restart_fixture = 'plugins/examples-v3/channel-observer-v3/restart.test.json';
+my @restart_grants = ('--grant', 'events.subscribe', '--grant', 'irc.reply', @job_grants, @storage_grant);
+($tested, $test_report) = workshop_cli_1322(@observer, '--fixture', $restart_fixture, @restart_grants);
 ok($tested && $test_report =~ /passed 10 offline API v3 command\/event\/job\/restart step/,
     'restart restores persisted policy and storage, renews jobs and resumes event and command dispatch');
+
+my ($steps_listed, $step_list) = workshop_cli_1322('--list-steps', 'channel-observer-v3',
+    '--directory', 'plugins/examples-v3', '--fixture', $restart_fixture);
+ok($steps_listed && $step_list =~ /\(10\s+steps\).*^\s*3\s+event\s+"irc\.channel\.join".*
+    ^\s*5\s+job\s+"pulse".*^\s*6\s+restart.*^\s*10\s+command\s+"workshop_remember"/msx,
+    'listing an explicit fixture identifies the event, job and restart by original number') or diag($step_list);
+
+open my $restart_input, '<:raw', $restart_fixture or die $!;
+my $restart_steps = decode_json(do { local $/; <$restart_input> })->{steps};
+close $restart_input or die $!;
+$restart_steps->[6]{replies}[0][2] = 'Deliberately incorrect expected reply.';
+write_fixture_1322($custom_fixture, $restart_steps);
+my @limited_restart = (@observer, '--fixture', $custom_fixture, @restart_grants);
+($tested, $test_report) = workshop_cli_1322(@limited_restart, '--through', 6);
+ok($tested && $test_report =~ /passed 6 offline API v3 command\/event\/job\/restart step.*\(steps 1-6 of 10\)/,
+    'prefix replay restores and verifies storage after restart before stopping') or diag($test_report);
+($tested, $test_report) = workshop_cli_1322(@limited_restart, '--through', 7);
+ok(!$tested && $test_report =~ /Step 7 reply mismatch.*Deliberately incorrect expected reply/s,
+    'the next prefix reports the bad assertion at its original step number') or diag($test_report);
+for my $invalid ('0', '11', '2.5') {
+    ($tested, $test_report) = workshop_cli_1322(@limited_restart, '--through', $invalid);
+    ok(!$tested && $test_report =~ /--through must be a step number from 1 to 10/,
+        "prefix limit $invalid is rejected") or diag($test_report);
+}
+($steps_listed, $step_list) = workshop_cli_1322('--list-steps', 'channel-observer-v3',
+    '--directory', 'plugins/examples-v3', '--fixture', $restart_fixture, '--through', 6);
+ok(!$steps_listed && $step_list =~ /Usage:/, 'listing refuses an execution-only prefix limit');
 
 write_fixture_1322($custom_fixture, [
     {restart => JSON::PP::false, replies => []},
@@ -630,6 +657,10 @@ close $invalid_code or die $!;
 my ($inspected, $summary) = workshop_cli_1322('--inspect', 'inspect-only', '--directory', $tmp);
 ok($inspected && $summary =~ /Runtime: perl .*Config greeting \(string\)/s,
     'inspect reads a native manifest without importing the plugin') or diag($summary);
+($steps_listed, $step_list) = workshop_cli_1322('--list-steps', 'inspect-only', '--directory', $tmp);
+ok($steps_listed && $step_list =~ /\(4\s+steps\).*^\s*1\s+command\s+"inspect_only".*
+    ^\s*3\s+command\s+"inspect_only"\s+mode="observe".*^\s*4\s+command\s+"inspect_only"\s+mode="off"/msx,
+    'listing reads the default fixture without importing even invalid plugin code') or diag($step_list);
 unlink $inspect_script or die $!;
 ($inspected, $summary) = workshop_cli_1322('--inspect', 'inspect-only', '--directory', $tmp);
 ok($inspected && $summary =~ /missing or unsafe file/, 'inspect reports a missing entrypoint');
@@ -726,6 +757,10 @@ for my $language (qw(python tcl)) {
 }
 
 my $topic_examples = 'plugins/examples-v3/topic-watch';
+($steps_listed, $step_list) = workshop_cli_1322('--list-steps', 'topic-watch-python-v3',
+    '--directory', $topic_examples, '--fixture', "$topic_examples/event-batch.test.json");
+ok($steps_listed && $step_list =~ /\(9 steps\).*^\s*1\s+event_batch 7 action\(s\).*^\s*2\s+event_batch 2 action\(s\)/ms,
+    'batch actions are counted without changing the enclosing fixture step number') or diag($step_list);
 for my $language (qw(python tcl)) {
     ($tested, $test_report) = workshop_cli_1322(
         '--test', "topic-watch-$language-v3", '--directory', $topic_examples,

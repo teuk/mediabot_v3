@@ -1,3 +1,9 @@
+## MB1508 — Find and replay numbered workshop steps
+
+- List API v3 fixture steps without loading the plugin.
+- Replay through a chosen step while retaining previous state and assertions.
+- Document the diagnosis of a failure around a simulated restart.
+
 ## MB1507 — Rehearse channel events and record playable workshop fixtures
 
 - Rehearse a single channel event with the same dispatch and policy checks as a fixture.
