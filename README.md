@@ -35,34 +35,37 @@ Undernet X authentication and recovery: [XAUTH_UNDERNET.md](docs/XAUTH_UNDERNET.
 
 ## Build plugins in Perl, Python or Tcl
 
-Create and test your first API v3 command with `--create --verify` in Perl,
-Python or Tcl. Follow the first-plugin tutorial to edit the reply and update
-its offline test. The script guides cover existing API v2
-integrations. [All tutorials in English](https://github.com/teuk/mediabot_v3/wiki/Tutorials)
-· [Tous les tutoriels en français](https://github.com/teuk/mediabot_v3/wiki/Tutorials-FR)
+**Start here** · [Tutorials in English](https://github.com/teuk/mediabot_v3/wiki/Tutorials)
+· [Tutoriels en français](https://github.com/teuk/mediabot_v3/wiki/Tutorials-FR)
 
-| Wiki guide | English | Français |
+The first-plugin tutorial starts with `--create --verify` in Perl,
+Python or Tcl, then shows how to edit the reply and update its offline test.
+Choose the API v2 guide for a script with a separate `.manifest.json` file.
+
+| What you want to do | English | Français |
 | --- | --- | --- |
-| Script developer toolkit | [English](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit) | [Français](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit-FR) |
-| Create, edit and test your first API v3 plugin | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3-FR) |
-| Deploy Lune, a Tcl plugin that uses an API | [English](https://github.com/teuk/mediabot_v3/wiki/Deploy-the-Lune-Tcl-plugin) | [Français](https://github.com/teuk/mediabot_v3/wiki/Deploy-the-Lune-Tcl-plugin-FR) |
-| Read an HTTPS response in Tcl or Python | [English](https://github.com/teuk/mediabot_v3/wiki/Read-HTTPS-in-a-Mediabot-script) | [Français](https://github.com/teuk/mediabot_v3/wiki/Read-HTTPS-in-a-Mediabot-script-FR) |
-| Write a script with API v2 | [English](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script-EN) | [Français](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script) |
-| Five commands to try and adapt | [English](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes-EN) | [Français](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes) |
-| Diagnose a script offline | [English](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline) | [Français](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline-FR) |
+| Create, edit and test your first API v3 plugin | [First plugin](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3) | [Premier plugin](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3-FR) |
+| Follow the code line by line in Perl, Python or Tcl | [Code and JSON](https://github.com/teuk/mediabot_v3/wiki/Plugin-code-and-JSON) | [Code et JSON](https://github.com/teuk/mediabot_v3/wiki/Plugin-code-and-JSON-FR) |
+| Rehearse a command or event, replay tests and save a report | [Plugin workshop](https://github.com/teuk/mediabot_v3/wiki/Plugin-workshop) | [Atelier des plugins](https://github.com/teuk/mediabot_v3/wiki/Plugin-workshop-FR) |
+| Choose a template or find the right tool | [Developer toolkit](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit) | [Boîte à outils](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit-FR) |
+| Read an HTTPS response in Tcl or Python | [HTTPS tutorial](https://github.com/teuk/mediabot_v3/wiki/Read-HTTPS-in-a-Mediabot-script) | [Tutoriel HTTPS](https://github.com/teuk/mediabot_v3/wiki/Read-HTTPS-in-a-Mediabot-script-FR) |
+| Deploy Lune, a Tcl plugin that uses an API | [Deploy Lune](https://github.com/teuk/mediabot_v3/wiki/Deploy-the-Lune-Tcl-plugin) | [Déployer Lune](https://github.com/teuk/mediabot_v3/wiki/Deploy-the-Lune-Tcl-plugin-FR) |
+| Write a script with API v2 | [First API v2 script](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script-EN) | [Premier script API v2](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-script) |
+| Find an API v2 example to adapt | [Five script recipes](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes-EN) | [Cinq recettes de scripts](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes) |
+| Diagnose an API v2 script offline | [Debug a script](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline) | [Déboguer un script](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline-FR) |
 
-The developer toolkit follows a command from a template to an IRC reply and
-shows how to replay an entire scenario, stop at a chosen step and save
-the result for review.
-[English](docs/SCRIPT_DEVELOPER_TOOLKIT.md) · [Français](docs/SCRIPT_DEVELOPER_TOOLKIT_FR.md)
+**In the repository** · [Runnable API v3 examples by task](plugins/examples-v3/README.md)
+· The same channel-link command in
+[Perl](plugins/examples-v3/lienscanal/lienscanal-perl-v3/lib/ChannelLinks.pm),
+[Python](plugins/examples-v3/lienscanal/lienscanal-python-v3/lib/channel_links.py)
+and [Tcl](plugins/examples-v3/lienscanal/lienscanal-tcl-v3/lib/channel_links.tcl).
 
-In a checkout, open the first-plugin tutorial in [English](docs/WRITE_A_MEDIABOT_PLUGIN.md)
-or [French](docs/WRITE_A_MEDIABOT_PLUGIN_FR.md) and browse the
-[API v3 examples by task](plugins/examples-v3/README.md).
-The Lune walkthrough is also available in [English](docs/LUNE_TCL_TUTORIAL.md)
-and [French](docs/LUNE_TCL_TUTORIAL_FR.md).
-The managed HTTPS walkthrough is available in [English](docs/SCRIPT_HTTPS_TUTORIAL.md)
-and [French](docs/SCRIPT_HTTPS_TUTORIAL_FR.md).
+| Guides in a checkout | English | Français |
+| --- | --- | --- |
+| First plugin | [English](docs/WRITE_A_MEDIABOT_PLUGIN.md) | [Français](docs/WRITE_A_MEDIABOT_PLUGIN_FR.md) |
+| Developer toolkit | [English](docs/SCRIPT_DEVELOPER_TOOLKIT.md) | [Français](docs/SCRIPT_DEVELOPER_TOOLKIT_FR.md) |
+| HTTPS tutorial | [English](docs/SCRIPT_HTTPS_TUTORIAL.md) | [Français](docs/SCRIPT_HTTPS_TUTORIAL_FR.md) |
+| Lune walkthrough | [English](docs/LUNE_TCL_TUTORIAL.md) | [Français](docs/LUNE_TCL_TUTORIAL_FR.md) |
 
 ## Clone and contribute
 
