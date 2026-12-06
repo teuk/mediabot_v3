@@ -494,11 +494,21 @@ sub run {
         my $policies = $report->{policies};
         my $runtime = $report->{runtime};
         my $failures = $report->{failures};
+        my $execution = $report->{execution};
         my $quarantine = $report->{quarantine};
         my $missing = @{ $permissions->{missing} || [] }
             ? join(',', @{ $permissions->{missing} }) : 'none';
         $stream->write("Plugin doctor '$report->{plugin}': "
-            . "$report->{status} ($report->{reason}).\r\n");
+            . "configuration=$report->{status} ($report->{reason}).\r\n");
+        my $reason = $execution->{last_failure_reason} // '-';
+        $stream->write("  execution: $execution->{status} successes=$execution->{successes}"
+            . " last_failure=$reason\r\n");
+        if (my $version = $services{version_status}) {
+            my $release = $version->();
+            $stream->write("  core: boot=" . ($release->{boot} // '-')
+                . " disk=" . ($release->{disk} // '-')
+                . " status=$release->{status}\r\n");
+        }
         $stream->write("  lifecycle: $report->{lifecycle}\r\n");
         $stream->write("  permissions: $permissions->{status} missing=$missing\r\n");
         $stream->write("  policies: total=$policies->{total} active=$policies->{active}"
@@ -544,6 +554,7 @@ sub run {
             $stream->write("  $failure->{kind} $failure->{resource}"
                 . " channel=$channel at=$failure->{occurred_at}"
                 . " fingerprint=$failure->{fingerprint}"
+                . " reason=$failure->{reason}"
                 . " streak=$failure->{streak}\r\n");
         }
         return;

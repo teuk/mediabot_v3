@@ -2337,3 +2337,16 @@ The saturation fixture verifies that an incorrect intermediate drop
 count fails even with the correct final total. The native Perl fixture
 checks the state after a drain inside its batch.
 Target-host acceptance is pending.
+
+## MB1501 — Show observed plugin execution in Partyline
+
+The Tcl lunar plugin reproduced the same error when the manager from
+before MB1480 called the current adapter. A restart of the development
+instance restored replies. Partyline now reports the execution state
+separately from configured readiness, shows an allowlisted failure reason
+and compares the boot release with the installed release. The adapter
+identifies that older call signature before starting an interpreter.
+
+Offline checks exercise the Luna package's configuration, failure and
+recovery reports and real script-process failure categories.
+Target-host acceptance of the diagnostics is pending.

@@ -199,6 +199,9 @@ sub report {
         ? $failures->{active_streaks} : [];
     my $last_failure_at = @$recent
         ? ($recent->[-1]{occurred_at} // 0) : 0;
+    my $successes = int($failures->{total_successes} // 0);
+    my $execution = @$active_streaks ? 'failing'
+        : $successes ? 'succeeded' : 'untested';
 
     return {
         plugin      => "$entry->{name}",
@@ -233,6 +236,11 @@ sub report {
             affected_resources => int($failures->{affected_resources} // 0),
             active_streaks     => scalar(@$active_streaks),
             last_failure_at    => int($last_failure_at),
+        },
+        execution => {
+            status              => $execution,
+            successes           => $successes,
+            last_failure_reason => @$recent ? $recent->[-1]{reason} : undef,
         },
         quarantine => {
             total       => int($quarantine->{total} // 0),

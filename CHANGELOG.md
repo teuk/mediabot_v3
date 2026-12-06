@@ -1,3 +1,8 @@
+## MB1501 — Explain API v3 plugin execution and release mismatches
+
+- Report plugin configuration and observed execution separately in Partyline.
+- Show fixed failure reasons and flag differences between the boot and installed releases.
+
 ## MB1500 — Keep lunar commands available during USNO outages
 
 - Fall back to the bundled 2026–2027 USNO calendar when a live refresh fails.

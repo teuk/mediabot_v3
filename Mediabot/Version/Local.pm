@@ -50,4 +50,19 @@ sub getLocalVersion {
     return 'Undefined';
 }
 
+sub runtime_status {
+    my ($boot_version, $path) = @_;
+    my $disk_version = Mediabot::Version::Local::read(undef, $path);
+    for ($boot_version, $disk_version) {
+        $_ = undef unless defined($_) && !ref($_) && length($_) <= 64
+            && Mediabot::Version::Format::_version_parts($_);
+    }
+    return {
+        boot   => $boot_version,
+        disk   => $disk_version,
+        status => !defined($boot_version) || !defined($disk_version) ? 'unknown'
+            : $boot_version ne $disk_version ? 'restart_required' : 'same_version',
+    };
+}
+
 1;

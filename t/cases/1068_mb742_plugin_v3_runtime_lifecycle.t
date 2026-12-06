@@ -164,20 +164,29 @@ if mode == "twice":
     actions.append({"type": "reply", "text": "second reply"})
 print(json.dumps({"protocol": "mediabot-script-v1", "actions": actions}))
 PYTHON
-    $manager->load_package_v3($name, grants => ['irc.reply']);
+    my $script_entry = $manager->load_package_v3($name, grants => ['irc.reply']);
     $manager->enable($name);
     $manager->set_v3_channel_policy($name, '#v3', mode => 'on');
     my $handler = $bot->{registry}->handler_for('hello_python', 'public');
     my $processes = $manager->v3_runtime->script_processes;
-    for my $case (['bad', qr/actions were refused/],
-                   ['large', qr/output exceeds the byte limit/],
-                   ['slow', qr/script timed out/]) {
-        my ($mode, $failure) = @$case;
+    my $legacy = eval {
+        $script_entry->{object}->dispatch($processes,
+            $script_entry->{metadata}{plugin_context}, undef, 'command_greet', sub {});
+        1;
+    };
+    $assert->like($legacy ? '' : $@, qr/script dispatcher signature mismatch; restart Mediabot/,
+        'the pre-MB1480 signature gives a restart diagnostic before launching a child');
+    for my $case (['bad', qr/actions were refused/, 'script_actions_refused'],
+                   ['large', qr/output exceeds the byte limit/, 'script_output_limit'],
+                   ['slow', qr/script timed out/, 'script_timeout']) {
+        my ($mode, $failure, $reason) = @$case;
         my $ctx = T1068::Context->new(channel => '#v3', nick => 'Tangy', args => [$mode]);
         $handler->($ctx);
         drain_script_1068($bot, $processes);
         $assert->is(scalar @{ $ctx->{replies} }, 0, "$mode script response cannot leak a partial reply");
         $assert->like($bot->{logger}{lines}[-1] // '', $failure, "$mode script failure is reported");
+        $assert->is($manager->v3_diagnostic_report($name)->{execution}{last_failure_reason},
+            $reason, "$mode script failure has a fixed operator reason");
         if ($mode ne 'slow') {
             $ctx->{args} = ['valid'];
             $handler->($ctx);

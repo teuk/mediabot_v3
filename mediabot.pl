@@ -2096,6 +2096,7 @@ if ( $MAIN_PROG_CHECK_CONFIG != 0 ) {
 # MB389: startup must be deterministic and independent of DNS/GitHub.
 # Remote release checks are performed only by the explicit `version` command.
 $MAIN_PROG_VERSION = $mediabot->getLocalVersion();
+$mediabot->{boot_version} = $MAIN_PROG_VERSION;
 $MAIN_GIT_VERSION  = 'Undefined';
 
 

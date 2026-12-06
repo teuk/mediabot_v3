@@ -68,6 +68,18 @@ database. Previous failures do not change readiness. MB752 adds a quarantine
 aggregate; an otherwise-ready package with one or more isolated resources is
 `limited (quarantined_resources)`.
 
+The `execution` line describes work observed by this loaded package. It shows
+`untested` before an observed result, `failing` while a resource has a
+consecutive-failure streak, and `succeeded` after a successful handler
+completion with no active streak. A completed observe-mode handler still
+counts, even though its IRC output is suppressed. The latest failure reason
+is historical and can still be displayed after recovery.
+
+The `core` line compares the release read at process startup with the
+current `VERSION` file. If it says `restart_required`, restart the affected
+instance to load its installed release. `same_version` compares the release
+labels. It cannot verify edits that did not update `VERSION`.
+
 ## What failed recently?
 
 ```text
@@ -80,6 +92,8 @@ Each record contains only:
 - runtime kind and bounded resource name;
 - current policy channel, or `-` when none applies;
 - integer timestamp and consecutive-failure streak;
+- a fixed reason such as `script_timeout`, `script_output_limit` or
+  `script_actions_refused`;
 - a 16-hex-character, instance-salted SHA-256 fingerprint.
 
 The package ledger retains at most 16 recent records and 128 resource states;

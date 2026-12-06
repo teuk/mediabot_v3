@@ -34,6 +34,9 @@ sub policy_changed {
 
 sub dispatch {
     my ($self, $processes, $context, $invocation, $handler, $event, $complete) = @_;
+    # Before MB1480 the caller put the completion callback in the event slot.
+    die "script dispatcher signature mismatch; restart Mediabot\n"
+        if ref($event) eq 'CODE' && !defined($complete);
     my $runner = $self->{runner};
     my $entrypoint = $self->{entrypoint};
     my $data = {

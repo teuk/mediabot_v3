@@ -22,10 +22,10 @@ return sub {
     );
     $ledger->record_failure(
         kind => 'command', resource => 'roll', channel => '#test',
-        error => "secret-token=first\nprivate path");
+        error => "secret-token=first\nprivate path", reason => 'script_timeout');
     $ledger->record_failure(
         kind => 'command', resource => 'roll', channel => '#test',
-        error => 'secret-token=second');
+        error => 'secret-token=second', reason => 'secret-token=invalid');
 
     my $report = $ledger->report;
     $assert->is($report->{total_failures}, 2,
@@ -34,6 +34,9 @@ return sub {
         'same resource accumulates one active failure streak');
     $assert->like($report->{recent}[0]{fingerprint}, qr/\A[0-9a-f]{16}\z/,
         'failure identity is a short deterministic SHA-256 fingerprint');
+    $assert->is(join(',', map { $_->{reason} } @{ $report->{recent} }),
+        'script_timeout,handler_failed',
+        'ledger exposes only an allowlisted failure reason or its fallback');
     $assert->unlike(JSON::PP->new->encode($report), qr/secret-token|private path/,
         'detached report contains no raw exception text');
 

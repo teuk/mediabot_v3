@@ -13,6 +13,12 @@ my %RUNTIME_KIND = map { $_ => 1 } qw(
     http_callback
     job
 );
+my %FAILURE_REASON = map { $_ => 1 } qw(
+    handler_failed dispatch_failed dispatcher_mismatch
+    script_start_failed script_process_failed script_timeout
+    script_input_failed script_output_failed script_output_limit
+    invalid_script_response script_actions_refused
+);
 
 sub new {
     my ($class, %args) = @_;
@@ -143,6 +149,9 @@ sub record_failure {
     my $channel = _channel($args{channel});
     my $occurred_at = $self->_timestamp($args{occurred_at});
     my $fingerprint = $self->_error_fingerprint($args{error});
+    my $reason = $args{reason};
+    $reason = 'handler_failed' unless defined($reason) && !ref($reason)
+        && $FAILURE_REASON{$reason};
     my $state = $self->_resource_state($kind, $resource, $channel);
 
     $self->{total_failures}++;
@@ -158,6 +167,7 @@ sub record_failure {
         resource    => $state->{resource},
         channel     => $state->{channel},
         fingerprint => $fingerprint,
+        reason      => $reason,
         streak      => $state->{consecutive_failures},
     };
     push @{ $self->{recent} }, $record;

@@ -625,6 +625,10 @@ sub _cmd_plugins {
         autoload => $bot && $bot->can('plugin_autoload_enabled')
             ? sub { $bot->plugin_autoload_enabled } : undef,
         metrics => sub { $bot->{metrics} },
+        version_status => sub {
+            require Mediabot::Version::Local;
+            return Mediabot::Version::Local::runtime_status($bot->{boot_version});
+        },
     );
 }
 
