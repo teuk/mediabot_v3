@@ -3,8 +3,12 @@ package Mediabot::Plugin::WorkshopFixture;
 use strict;
 use warnings;
 use Cwd qw(realpath);
+use Errno qw(EEXIST);
+use File::Basename qw(dirname);
 use File::Temp qw(tempdir);
 use JSON::PP ();
+
+use constant MAX_V3_FIXTURE_BYTES => 65536;
 
 sub offline_config {
     my $directory = realpath(tempdir('mediabot-workshop-XXXXXX', TMPDIR => 1, CLEANUP => 1))
@@ -36,9 +40,27 @@ sub _read_json {
 
 sub read_request {
     my ($path) = @_;
-    my $request = _read_json($path, 'command request', 65536, $path eq '-');
-    die "Command request must be a JSON object\n" unless ref($request) eq 'HASH';
+    my $request = _read_json($path, 'workshop request', MAX_V3_FIXTURE_BYTES, $path eq '-');
+    die "Workshop request must be a JSON object\n" unless ref($request) eq 'HASH';
     return $request;
+}
+
+sub record_step {
+    my ($path, $step) = @_;
+    my $bytes = JSON::PP->new->utf8->canonical->pretty->encode({ steps => [$step] });
+    die "Test fixture exceeds " . MAX_V3_FIXTURE_BYTES . " bytes\n"
+        if length($bytes) > MAX_V3_FIXTURE_BYTES;
+
+    my $temporary = File::Temp->new(
+        TEMPLATE => '.workshop-fixture-XXXXXX', DIR => dirname($path), UNLINK => 1);
+    binmode $temporary, ':raw' or die "Cannot set fixture output to byte mode: $!\n";
+    print {$temporary} $bytes or die "Cannot write fixture '$path': $!\n";
+    close $temporary or die "Cannot close fixture '$path': $!\n";
+    # Publish only a complete file and let link refuse existing destinations.
+    unless (link($temporary->filename, $path)) {
+        die "Test fixture '$path' already exists\n" if $! == EEXIST;
+        die "Cannot create fixture '$path': $!\n";
+    }
 }
 
 sub read_steps {

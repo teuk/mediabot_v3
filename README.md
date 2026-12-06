@@ -50,8 +50,8 @@ integrations. [All tutorials in English](https://github.com/teuk/mediabot_v3/wik
 | Five commands to try and adapt | [English](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes-EN) | [Français](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-recipes) |
 | Diagnose a script offline | [English](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline) | [Français](https://github.com/teuk/mediabot_v3/wiki/Debug-a-script-offline-FR) |
 
-The developer toolkit follows a command from a template to a captured IRC
-reply, an offline test and Partyline diagnostics.
+The developer toolkit follows a command from a template to an IRC reply and
+shows how to record and replay a command or channel event offline.
 [English](docs/SCRIPT_DEVELOPER_TOOLKIT.md) · [Français](docs/SCRIPT_DEVELOPER_TOOLKIT_FR.md)
 
 In a checkout, open the first-plugin tutorial in [English](docs/WRITE_A_MEDIABOT_PLUGIN.md)

@@ -52,11 +52,13 @@ perl tools/plugin_v3_workshop.pl --try lune-tcl-v3 --command moon \
 `outcome: "ran"` means the handler completed. `step.replies` contains
 `["NOTICE", "Pablo", "Usage: !moon [full]"]`. Review the captured reply,
 then copy the `step` object into the `steps` array of `workshop.test.json`
-and run `--test` to make it a regression check.
+or save a new fixture with `--record`. Run `--test` to make it a
+regression check.
 
 Use `--request file.json` instead of `--command` and `--arg` to simulate
 a channel configuration, an authenticated caller or a managed HTTPS
-response. See the [complete workshop example][try-workshop].
+response. See the [complete workshop example][try-workshop] for a channel JOIN rehearsal
+and a recorded step you can replay.
 
 ## Use the right check at each step
 
@@ -64,7 +66,7 @@ response. See the [complete workshop example][try-workshop].
 | --- | --- |
 | `--inspect PACKAGE` | Shows the manifest's runtime, requested grants, commands and aliases, events, jobs, config types and the default fixture. It reads files without executing plugin code. |
 | `--validate PACKAGE --grant …` | Mounts the trusted package disabled in an offline runtime. It checks registration and unloading. |
-| `--try PACKAGE --command …` | Runs one command, captures its IRC output and returns a JSON step you can review and add to a fixture. |
+| `--try PACKAGE … --record FILE` | Runs a command or channel event, captures the IRC output and can write a new fixture. |
 | `--test PACKAGE --grant …` | Runs the actual handlers against the fixture and checks IRC replies, access and channel policies. An HTTPS fixture supplies a status and body without network access. |
 | `.plugins doctor PACKAGE` | Shows the runtime state, grants, channel policy and recorded execution on the running bot. |
 | `.plugins failures PACKAGE` | Gives the recorded reason when the handler fails on the running bot. |

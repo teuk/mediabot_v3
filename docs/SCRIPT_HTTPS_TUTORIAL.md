@@ -28,7 +28,8 @@ marker, `observe` and `off`. It runs without a network or an IRC connection.
 
 To try a different response body before deciding what the test should expect,
 use `--try` with a JSON request containing `http_response`. The
-[workshop example][trial] shows how to capture the resulting fixture step.
+[workshop example][trial] shows how to write a new fixture with `--record`
+and replay it with `--test`.
 
 ## 2. Follow the data through the code
 

@@ -142,9 +142,9 @@ Ces scénarios couvrent les rôles globaux avec des utilisateurs simulés.
 
 ## Rejouer une commande et créer un scénario
 
-`--try` exécute une commande publique sans lire de scénario existant. Il
-utilise le même registre et les mêmes vérifications de droits que
-`--test`. Commence par les arguments de la commande. Répète `--arg`
+`--try` essaie une commande publique ou un événement de canal. Il
+utilise le même runtime que `--test`. Pour une commande, commence par
+ses arguments. Répète `--arg`
 pour chaque argument, dans l’ordre.
 
 ```bash
@@ -183,15 +183,55 @@ L’exemple donne `ran`, un appel HTTPS simulé et un `PRIVMSG` dans
 En mode `off`, la sortie indique `off` et zéro appel HTTPS. L’étape
 rendue retire une réponse simulée restée inutilisée.
 
-Compare ce que tu vois au comportement que tu souhaites, puis copie
-`step` dans ton scénario et relance `--test` avec les mêmes capacités.
-Si tu as enregistré la sortie dans `essai.json` et que tu as `jq`,
-`jq '{steps: [.step]}' essai.json` construit un scénario d’une étape.
+Après avoir relu `step`, ajoute-le à un scénario existant ou utilise
+`--record fichier.test.json` pendant l’essai pour créer un scénario d’une
+étape. L’atelier refuse toute destination déjà présente. Rejoue le
+fichier avec `--test --fixture fichier.test.json` et les mêmes capacités.
 
 L’atelier simule IRC et le service HTTPS géré. Il exécute du code local
 de confiance, donc un script qui lance lui-même une requête réseau a
 besoin de sa propre simulation ou d’un cas qui évite l’appel. Pour les
-événements et les tâches, utilise les scénarios `--test` ci-dessous.
+séquences, les tâches et le stockage, utilise les scénarios `--test`.
+
+### Simuler une arrivée et enregistrer le résultat
+
+Avec `--request`, choisis `command` ou `event` à la racine du JSON.
+Pour un événement, `version` vaut `1` par défaut. Le paquet doit déclarer
+l’événement et recevoir `events.subscribe`. Le handler utilise les
+champs de `data`, ici le nom du canal et le pseudo. `config.greeting`
+teste le message personnalisé du canal.
+
+```bash
+atelier=$(mktemp -d)
+essai="$atelier/arrivee.test.json"
+perl tools/plugin_v3_workshop.pl --try join-notice-tcl-v3 \
+  --directory plugins/examples-v3/join-notice \
+  --grant events.subscribe --grant irc.notice --record "$essai" --request - <<'JSON'
+{
+  "event": "irc.channel.join",
+  "mode": "on",
+  "data": {"channel": "#atelier", "nick": "Élodie"},
+  "config": {"greeting": "Salut"}
+}
+JSON
+cat -- "$essai"
+```
+
+Le handler renvoie `["NOTICE", "Élodie", "Salut, Élodie !"]`, placé
+dans le tableau `replies` du fichier. Relis le message avant de faire
+du scénario un test de référence.
+
+```bash
+perl tools/plugin_v3_workshop.pl --test join-notice-tcl-v3 \
+  --directory plugins/examples-v3/join-notice \
+  --grant events.subscribe --grant irc.notice --fixture "$essai"
+```
+
+Attends une étape réussie. Dans un nouveau fichier, essaie `observe`
+pour obtenir `ran` et `replies: []`, puis `off` pour voir un événement
+bloqué par la politique. `self-event` indique un PART ou un KICK du bot
+filtré par le runtime des scripts externes. Dans le catalogue des
+exemples, `join-notice-python-v3` accepte la même entrée.
 
 ## Tester les événements API v3 d’un canal
 

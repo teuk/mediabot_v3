@@ -2413,3 +2413,13 @@ managed HTTPS response. The output distinguishes execution, access denial
 and disabled channel policy and includes a step ready to review and reuse
 in a test. The developer toolkit and Workshop show the path in both
 languages.
+
+## MB1507 — Record a workshop rehearsal and replay it as a test
+
+The workshop accepts one channel event in a JSON `--request`. It reuses
+event schema validation, policy and queue dispatch from the fixture runner.
+The `--record` option writes the captured command or event as a one-step
+fixture, publishing it only after the JSON is complete and leaving any
+existing destination intact. The developer toolkit and the bilingual
+Workshop walk through a simulated JOIN, a reviewed IRC notice and a
+`--test` run on the saved file.

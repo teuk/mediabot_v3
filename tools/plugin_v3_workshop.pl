@@ -20,8 +20,8 @@ Usage:
   perl tools/plugin_v3_workshop.pl --inspect NAME [--directory DIR]
   perl tools/plugin_v3_workshop.pl --validate NAME [--grant CAPABILITY ...] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --test NAME [--fixture FILE] [--grant CAPABILITY ...] [--directory DIR]
-  perl tools/plugin_v3_workshop.pl --try NAME --command NAME [--arg TEXT ...] [--grant CAPABILITY ...] [--directory DIR]
-  perl tools/plugin_v3_workshop.pl --try NAME --request FILE|- [--grant CAPABILITY ...] [--directory DIR]
+  perl tools/plugin_v3_workshop.pl --try NAME --command NAME [--arg TEXT ...] [--grant CAPABILITY ...] [--directory DIR] [--record FILE]
+  perl tools/plugin_v3_workshop.pl --try NAME --request FILE|- [--grant CAPABILITY ...] [--directory DIR] [--record FILE]
   perl tools/plugin_v3_workshop.pl --create-script NAME [--language perl|python|tcl] [--command NAME] [--directory DIR]
   perl tools/plugin_v3_workshop.pl --test-script RELATIVE_PATH [--fixture FILE] [--directory DIR]
 
@@ -29,8 +29,9 @@ Usage:
 --inspect reads the manifest without loading plugin code.
 HTTPS and event templates create a default-off handler and fixture (Python by default).
 --test runs trusted local API v3 fixtures with commands, events, jobs, lifecycle and simulated restarts.
---try runs one public command and prints its captured replies as a reusable JSON fixture step.
---request takes a JSON command step without replies or expect. Use - to read it from standard input.
+--try rehearses one public command or one channel event and prints the captured replies.
+--request takes a JSON command or event without assertions. Use - to read it from standard input.
+--record writes a new one-step workshop fixture and refuses an existing destination.
 --directory is the package root (plugins for API v3, plugins/scripts for API v2 scripts).
 --test-script runs trusted local code against the fixture beside the script by default.
 USAGE
@@ -38,7 +39,7 @@ USAGE
 my ($check, $name, $package, $command, $help) = (0);
 my $list_templates = 0;
 my ($directory, $script_name, $test_script, $test_package, $inspect, $language, $fixture, $template);
-my ($try_package, $request, @grants, @arguments);
+my ($try_package, $request, $record, @grants, @arguments);
 GetOptions(
     'check'       => \$check,
     'list-templates' => \$list_templates,
@@ -48,6 +49,7 @@ GetOptions(
     'test=s'      => \$test_package,
     'try=s'       => \$try_package,
     'request=s'   => \$request,
+    'record=s'    => \$record,
     'arg=s@'      => \@arguments,
     'create-script=s' => \$script_name,
     'test-script=s'   => \$test_script,
@@ -73,7 +75,7 @@ die $usage if @ARGV || $mode_count != 1
     || (defined($template) && !defined($name))
     || ($list_templates && defined($directory))
     || (defined($fixture) && !defined($test_script) && !defined($test_package))
-    || ((defined($request) || @arguments) && !defined($try_package))
+    || ((defined($request) || defined($record) || @arguments) && !defined($try_package))
     || (defined($try_package) && (defined($command) == defined($request)))
     || (defined($request) && @arguments);
 
@@ -137,6 +139,10 @@ if (defined $test_package) {
 }
 
 if (defined $try_package) {
+    if (defined $record) {
+        die "--record needs a file path\n" unless length($record) && $record ne '-';
+        die "Test fixture '$record' already exists\n" if -e $record || -l $record;
+    }
     require Mediabot::Plugin::WorkshopV3;
     my $step = defined($request)
         ? Mediabot::Plugin::WorkshopFixture::read_request($request)
@@ -148,9 +154,11 @@ if (defined $try_package) {
         # A native plugin may print diagnostics directly while it runs.
         local *STDOUT;
         open STDOUT, '>&', \*STDERR or die "Cannot redirect plugin diagnostics: $!\n";
-        $result = Mediabot::Plugin::WorkshopV3::try_command(
-            name => $try_package, directory => $directory, grants => \@grants, step => $step);
+        my $try = exists($step->{event}) ? \&Mediabot::Plugin::WorkshopV3::try_event
+            : \&Mediabot::Plugin::WorkshopV3::try_command;
+        $result = $try->(name => $try_package, directory => $directory, grants => \@grants, step => $step);
     }
+    Mediabot::Plugin::WorkshopFixture::record_step($record, $result->{step}) if defined $record;
     binmode STDOUT, ':raw' or die "Cannot set standard output to byte mode: $!\n";
     print JSON::PP->new->utf8->canonical->pretty->encode($result);
     exit 0;

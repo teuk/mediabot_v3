@@ -244,8 +244,62 @@ for my $mode (qw(on observe off)) {
 ok($status && $out eq '' && $err =~ /Command request must declare command/,
     'Rehearsal rejects assertion fields rather than silently ignoring them');
 ($status, $out, $err) = run(' ' x 65537, @try_http);
-ok($status && $out eq '' && $err =~ /Command request exceeds 65536 bytes/,
+ok($status && $out eq '' && $err =~ /Workshop request exceeds 65536 bytes/,
     'Standard input uses the same bounded JSON reader as fixture files');
+
+my $recorded = "$temp/captured-http.test.json";
+($status, $out, $err) = run(JSON::PP->new->encode($request), @try_http, '--record', $recorded);
+my $capture = eval { decode_json($out) };
+is($status, 0, 'A managed HTTPS rehearsal records a new fixture') or diag $out, $err;
+my $original = $read_json->($recorded);
+is_deeply($original, {steps => [$capture->{step}]},
+    'Recording preserves the HTTP response and captured replies in the fixture format');
+($status, $out, $err) = run(JSON::PP->new->encode($request), @try_http, '--record', $recorded);
+ok($status && $err =~ /already exists/, 'Recording refuses an existing fixture');
+is_deeply($read_json->($recorded), $original, 'Refusal preserves the first fixture');
+my $linked = "$temp/local-link.test.json";
+symlink "$temp/untouched.json", $linked or die $!;
+($status, $out, $err) = run(JSON::PP->new->encode($request), @try_http, '--record', $linked);
+ok($status && $err =~ /already exists/ && -l $linked && !-e "$temp/untouched.json",
+    'Recording leaves a dangling symlink and its target untouched');
+my $rejected = "$temp/invalid-command.test.json";
+($status, $out, $err) = run(JSON::PP->new->encode({%$request, command => 'unknown_captured_command'}),
+    @try_http, '--record', $rejected);
+ok($status && $err =~ /command is not registered/ && !-e $rejected,
+    'A failed rehearsal never publishes a fixture');
+
+my $joins = "$root/plugins/examples-v3/join-notice";
+my @try_join = (@try_workshop, 'join-notice-tcl-v3', '--directory', $joins,
+    '--request', '-', '--grant', 'irc.notice', '--grant', 'events.subscribe');
+my $join = {
+    event => 'irc.channel.join',
+    version => 1,
+    data => {channel => '#atelier', nick => 'Élodie'},
+    config => {greeting => 'Salut'},
+};
+for my $mode (qw(on observe off)) {
+    my $step = {%$join, mode => $mode};
+    my $destination = "$temp/captured-join-$mode.test.json";
+    ($status, $out, $err) = run(JSON::PP->new->encode($step), @try_join,
+        '--record', $destination);
+    my $result = eval { decode_json($out) };
+    is($status, 0, "A Tcl JOIN can be rehearsed in $mode mode") or diag $out, $err;
+    is_deeply($result, {
+        outcome => $mode eq 'off' ? 'off' : 'ran',
+        http_requests => 0,
+        step => { %$step, replies => $mode eq 'on'
+            ? [['NOTICE', 'Élodie', 'Salut, Élodie !']] : [] },
+    }, "The JSON report reflects JOIN delivery in $mode mode");
+    is_deeply($read_json->($destination), {steps => [$result->{step}]},
+        "Recording serializes the $mode result as a regular fixture");
+    ($status, $out, $err) = run('', $EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl",
+        '--test', 'join-notice-tcl-v3', '--directory', $joins, '--fixture', $destination,
+        '--grant', 'irc.notice', '--grant', 'events.subscribe');
+    is($status, 0, "The recorded $mode event can be replayed as a test") or diag $out, $err;
+}
+($status, $out, $err) = run(JSON::PP->new->encode({%$join, command => 'lune'}), @try_join);
+ok($status && $err =~ /Event request must declare event/,
+    'A single rehearsal rejects a mixture of command and event');
 
 for my $language (qw(python tcl)) {
     ($status, $out, $err) = run('', $EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl",

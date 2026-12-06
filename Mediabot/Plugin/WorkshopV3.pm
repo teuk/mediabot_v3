@@ -48,7 +48,8 @@ sub test_package {
         // File::Spec->catfile($directory, $name, 'workshop.test.json');
     die "Test fixture '$fixture' is not a file; select one with --fixture\n" unless -f $fixture;
     my $steps = Mediabot::Plugin::WorkshopFixture::read_steps(
-        $fixture, max_bytes => 65536, max_steps => 32);
+        $fixture, max_bytes => Mediabot::Plugin::WorkshopFixture::MAX_V3_FIXTURE_BYTES,
+        max_steps => 32);
 
     return _with_package($name, $directory, $grants, sub {
         my ($bot, $manager, $loop, $entry, $processes) = @_;
@@ -117,6 +118,28 @@ sub try_command {
         # A regular fixture requires a supplied HTTP response to be consumed.
         delete $result->{step}{http_response} unless $result->{http_requests};
         return $result;
+    });
+}
+
+sub try_event {
+    my (%args) = @_;
+    my ($name, $directory, $grants, $step) = @args{qw(name directory grants step)};
+    _validate_package_options($name, $grants);
+    my %fields = map { $_ => 1 } qw(event version mode config data);
+    die "Event request must declare event and may include version, mode, config or data\n"
+        unless ref($step) eq 'HASH' && defined($step->{event}) && !ref($step->{event})
+            && length($step->{event}) && !grep { !$fields{$_} } keys %$step;
+
+    return _with_package($name, $directory, $grants, sub {
+        my ($bot, $manager, $loop, $entry, $processes) = @_;
+        $bot->{workshop_replies} = [];
+        my $http = $manager->v3_http_service;
+        local $http->{calls} = 0;
+        my $outcome = _test_event_step($bot, $manager, $loop, $processes, $entry, 1, $step);
+        return {
+            outcome => $outcome, http_requests => $http->{calls},
+            step => { %$step, replies => $bot->{workshop_replies} },
+        };
     });
 }
 
@@ -481,7 +504,7 @@ sub _test_event_step {
     $expected-- if $failure;
     die "Step $number: expected $expected execution(s) for event '$event' in '$gate', saw $ran\n"
         unless $ran == $expected;
-    return;
+    return $ran ? 'ran' : $gate;
 }
 
 sub _test_batch_event {

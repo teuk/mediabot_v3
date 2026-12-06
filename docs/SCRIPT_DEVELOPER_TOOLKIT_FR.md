@@ -54,11 +54,13 @@ perl tools/plugin_v3_workshop.pl --try lune-tcl-v3 --command lune \
 Dans le résultat, `outcome: "ran"` confirme l’exécution.
 `step.replies` contient `["NOTICE", "Pablo", "Syntaxe : !lune [pleine]"]`.
 Une fois la réponse relue, copie l’objet `step` dans le tableau `steps`
-de `workshop.test.json` et lance `--test` pour figer ce comportement.
+de `workshop.test.json` ou utilise `--record` pour écrire un scénario
+neuf. Lance ensuite `--test` pour figer ce comportement.
 
 `--request fichier.json` remplace `--command` et `--arg` quand tu veux
 simuler un canal, un réglage, un appelant identifié ou une réponse HTTPS.
-L’exemple détaillé se trouve dans le [guide du Workshop][try-workshop].
+Le [guide du Workshop][try-workshop] montre aussi comment simuler une
+arrivée sur un canal et rejouer le scénario enregistré.
 
 ## Choisir le bon contrôle
 
@@ -66,7 +68,7 @@ L’exemple détaillé se trouve dans le [guide du Workshop][try-workshop].
 | --- | --- |
 | `--inspect PAQUET` | Affiche l’interpréteur, les capacités demandées, les commandes et alias, les événements, les tâches, les types de réglage et le scénario par défaut. Il lit le manifeste sans exécuter le plugin. |
 | `--validate PAQUET --grant …` | Monte le paquet de confiance désactivé dans un runtime hors ligne. Il vérifie l’enregistrement puis le déchargement. |
-| `--try PAQUET --command …` | Joue une commande, capture le résultat IRC et rend une étape JSON à vérifier puis ajouter au scénario. |
+| `--try PAQUET … --record FICHIER` | Joue une commande ou un événement, capture les messages IRC et peut écrire un scénario neuf. |
 | `--test PAQUET --grant …` | Joue les vrais gestionnaires et compare les messages IRC, les autorisations et les politiques de canal. Un scénario HTTPS fournit le statut et le corps sans interroger le réseau. |
 | `.plugins doctor PAQUET` | Affiche l’état du paquet chargé, les capacités, les politiques et l’exécution observée sur cette instance. |
 | `.plugins failures PAQUET` | Affiche le motif enregistré lorsqu’un gestionnaire échoue sur l’instance. |

@@ -1,3 +1,9 @@
+## MB1507 — Rehearse channel events and record playable workshop fixtures
+
+- Rehearse a single channel event with the same dispatch and policy checks as a fixture.
+- Use `--record` to create a one-step command or event fixture without replacing an existing file.
+- Document and verify the journey from one simulated JOIN to a replayable test.
+
 ## MB1506 — Rehearse one plugin command and capture a fixture step
 
 - Run an API v3 public command with `--try` and capture the outcome and IRC replies in JSON.
