@@ -1,3 +1,8 @@
+## MB1500 — Keep lunar commands available during USNO outages
+
+- Fall back to the bundled 2026–2027 USNO calendar when a live refresh fails.
+- Delay repeated provider attempts after a failure and report the failing refresh step to operators.
+
 ## MB1499 — Add a Tcl plugin for the next lunar phase
 
 - Add `!lune [pleine]` and `!moon [full]` using USNO lunar phase data.

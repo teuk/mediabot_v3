@@ -10,10 +10,12 @@ namespace eval ::moon {
     }
     variable max_bytes 16384
     variable fresh_seconds 86400
+    variable retry_seconds 300
+    variable calendar [file join [file dirname [file normalize [info script]]] .. data usno-phases-2026-2027.json]
 }
 
 # Work in UTC from the USNO calendar through to the IRC reply.
-proc ::moon::parse {body} {
+proc ::moon::parse {body {max_phases 8}} {
     variable names
     variable max_bytes
     if {[string bytelength $body] > $max_bytes} {
@@ -24,7 +26,7 @@ proc ::moon::parse {body} {
         error "Moon data request failed"
     }
     set phases [dict get $data phasedata]
-    if {[llength $phases] != 8} {
+    if {[llength $phases] < 8 || [llength $phases] > $max_phases} {
         error "Incomplete moon data"
     }
     set events {}
@@ -73,13 +75,17 @@ proc ::moon::next_phase {events now full} {
     return {}
 }
 
-proc ::moon::fetch {now {timeout 2.2} {connect_timeout 1.4}} {
+proc ::moon::fetch {now {timeout 2.2} {connect_timeout 1.4} {verbose 0}} {
     variable max_bytes
     set date [clock format $now -format {%Y-%m-%d} -gmt 1]
     set url "https://aa.usno.navy.mil/api/moon/phases/date?date=$date&nump=8"
     # Curl's own deadline leaves time for Tcl to render before Mediabot's limit.
-    set response [open [list | curl -q --silent --fail --proto =https --connect-timeout $connect_timeout \
-        --max-time $timeout --max-filesize $max_bytes -- $url] r]
+    set command [list | curl -q --silent --fail --proto =https --connect-timeout $connect_timeout \
+        --max-time $timeout --max-filesize $max_bytes]
+    if {$verbose} {
+        lappend command --show-error
+    }
+    set response [open [list {*}$command -- $url] r]
     try {
         fconfigure $response -encoding utf-8
         return [read $response [expr {$max_bytes + 1}]]
@@ -132,8 +138,21 @@ proc ::moon::write_cache {path body} {
     }
 }
 
+proc ::moon::bundled_phase {now full} {
+    variable calendar
+    if {[catch {set events [parse [read_cache $calendar] 128]}]} {
+        return {}
+    }
+    set first_year [clock format [lindex $events 0 0] -gmt 1 -format %Y]
+    if {[clock format $now -gmt 1 -format %Y] < $first_year} {
+        return {}
+    }
+    return [next_phase $events $now $full]
+}
+
 proc ::moon::lookup {now full path {fetch_command ::moon::fetch}} {
     variable fresh_seconds
+    variable retry_seconds
     set cached {}
     if {![catch {
         set age [expr {$now - [file mtime $path]}]
@@ -144,21 +163,28 @@ proc ::moon::lookup {now full path {fetch_command ::moon::fetch}} {
         return $cached
     }
 
-    if {[catch {
-        set body [{*}$fetch_command $now]
-        set event [next_phase [parse $body] $now $full]
-        if {$event eq {}} {
-            error "No upcoming lunar phase"
+    set retry [expr {$path eq "" ? "" : "$path.retry"}]
+    set postponed [expr {$retry ne "" && ![catch {set age [expr {$now - [file mtime $retry]}]}]
+        && $age >= 0 && $age < $retry_seconds}]
+    if {!$postponed} {
+        if {![catch {
+            set body [{*}$fetch_command $now]
+            set event [next_phase [parse $body] $now $full]
+        }] && $event ne {}} {
+            if {$path ne ""} {
+                catch {write_cache $path $body}
+                catch {file delete -- $retry}
+            }
+            return $event
         }
-    }]} {
-        # The catalog describes predicted phases. A cached event can still be
-        # used during an outage as long as it is still ahead of the query time.
+        if {$retry ne ""} {
+            catch {write_cache $retry ""}
+        }
+    }
+    if {$cached ne {}} {
         return $cached
     }
-    if {$path ne ""} {
-        catch {write_cache $path $body}
-    }
-    return $event
+    return [bundled_phase $now $full]
 }
 
 proc ::moon::command {data now path {fetch_command ::moon::fetch}} {
@@ -199,24 +225,42 @@ proc ::moon::main {} {
         ok true actions [json::write array $action]]
 }
 
+proc ::moon::refresh {} {
+    set now [clock seconds]
+    set path [cache_path]
+    if {$path eq ""} {
+        error "configure XDG_CACHE_HOME or HOME to locate the cache."
+    }
+    if {[catch {set body [fetch $now 20 8 1]} message options]} {
+        set code [dict get $options -errorcode]
+        if {[lindex $code 0] eq "CHILDSTATUS"} {
+            set diagnostic "HTTPS request failed (curl exit code [lindex $code 2])."
+            if {[regexp -line {^curl: \([0-9]+\) [^\r\n]+} $message detail]} {
+                append diagnostic "\n" [string range $detail 0 239]
+            }
+            error $diagnostic
+        }
+        error "HTTPS request could not run ($message)."
+    }
+    if {[catch {set next [next_phase [parse $body] $now 0]}] || $next eq {}} {
+        error "USNO returned an invalid calendar or no upcoming phase."
+    }
+    if {[catch {write_cache $path $body} message]} {
+        error "could not write the cache ($message)."
+    }
+    catch {file delete -- "$path.retry"}
+    puts "USNO lunar phase cache refreshed."
+}
+
 if {[file normalize [info script]] eq [file normalize $::argv0]} {
     if {$::argv eq {--refresh}} {
-        if {[catch {
-            set now [clock seconds]
-            set path [::moon::cache_path]
-            if {$path eq ""} {
-                error "A cache directory is required"
+        if {[catch {::moon::refresh} message]} {
+            puts stderr "USNO cache refresh: $message"
+            if {[::moon::bundled_phase [clock seconds] 0] ne {}} {
+                puts stderr "The bundled USNO calendar has upcoming phases."
             }
-            set body [::moon::fetch $now 10 4]
-            if {[::moon::next_phase [::moon::parse $body] $now 0] eq {}} {
-                error "No upcoming lunar phase"
-            }
-            ::moon::write_cache $path $body
-        }]} {
-            puts stderr "Unable to refresh the USNO lunar phase cache."
             exit 1
         }
-        puts "USNO lunar phase cache refreshed."
     } else {
         ::moon::main
     }

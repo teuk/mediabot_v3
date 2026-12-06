@@ -76,6 +76,7 @@ snap_mediabot*.sh
 !plugins/API_V3_EVENTS.json
 !plugins/*/plugin.json
 !plugins/lune-tcl-v3/workshop.test.json
+!plugins/lune-tcl-v3/data/usno-phases-2026-2027.json
 
 # The checked-in API v3 workshop examples.
 !plugins/examples-v3/join-notice/*/plugin.json

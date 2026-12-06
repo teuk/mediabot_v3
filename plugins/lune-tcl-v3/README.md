@@ -15,12 +15,15 @@ certificats CA du système. La requête HTTPS vers l’Observatoire naval améri
 récupère huit phases. Le code Tcl contrôle le calendrier et retient la
 première phase à venir. Le cache JSON se trouve sous
 `${XDG_CACHE_HOME:-$HOME/.cache}/mediabot/lune-tcl-v3/phases.json`.
-Il évite un nouvel appel pendant 24 heures. Si une actualisation échoue,
-une phase encore à venir peut être servie depuis le cache.
+Une réponse validée reste fraîche pendant 24 heures. Après un échec,
+les commandes IRC attendent cinq minutes avant de réessayer et peuvent
+répondre avec une phase encore à venir dans le cache ou dans le
+calendrier USNO 2026–2027 livré avec le plugin.
 
 Depuis la racine du dépôt, tu peux préparer le cache avec l’utilisateur
 qui exécute Mediabot. Cette commande dispose d’un délai plus long que
-les demandes issues d’IRC.
+les demandes issues d’IRC et indique si l’échec vient de la requête
+HTTPS, du calendrier reçu ou de l’écriture du cache.
 
 ```bash
 tclsh plugins/lune-tcl-v3/lib/moon.tcl --refresh
@@ -51,11 +54,12 @@ CA certificates. The Tcl process fetches eight phases from the US Naval
 Observatory, validates the calendar and selects the next matching
 event. It stores a JSON cache at
 `${XDG_CACHE_HOME:-$HOME/.cache}/mediabot/lune-tcl-v3/phases.json`.
-The cache is fresh for 24 hours. An upcoming cached phase can still be
-shown if a refresh fails.
+The cache is fresh for 24 hours. After a failed refresh, IRC commands
+wait five minutes before retrying and can use an upcoming phase from
+the cache or the bundled 2026–2027 USNO calendar.
 
 Run `tclsh plugins/lune-tcl-v3/lib/moon.tcl --refresh` as the bot user
-to populate the cache before a trial. In the development Partyline as
+to populate the cache or see where a live refresh fails. In the development Partyline as
 an Owner, load and enable the package and set the channel policy to
 `on` using the commands above. Then try `!moon` or `!moon full` in
 that channel. Set its policy to `off` or unload the package to stop.
@@ -66,7 +70,7 @@ that channel. Set its policy to `off` or unload the package to stop.
 can give them. `lib/moon.tcl` reads Mediabot’s request from STDIN and
 returns a JSON action on STDOUT. `workshop.test.json` exercises usage
 and channel policy. The repository test adds successful replies using
-a temporary cache, invalid data, an outage and a year boundary.
+a temporary cache, invalid data, an outage, fallback expiry and a year boundary.
 
 ```bash
 perl tools/plugin_v3_workshop.pl --test lune-tcl-v3 \
@@ -74,4 +78,9 @@ perl tools/plugin_v3_workshop.pl --test lune-tcl-v3 \
 perl t/test_commands.pl --filter '1545_mb1499_moon_plugin' --progress
 ```
 
-Source data and contract are published by the [US Naval Observatory](https://aa.usno.navy.mil/data/api).
+The bundled calendar combines the annual USNO API tables for [2026][usno-2026]
+and [2027][usno-2027]. The [API reference][usno-api] describes the fields and UTC dates.
+
+[usno-api]: https://aa.usno.navy.mil/data/api
+[usno-2026]: https://aa.usno.navy.mil/api/moon/phases/year?year=2026
+[usno-2027]: https://aa.usno.navy.mil/api/moon/phases/year?year=2027

@@ -18,7 +18,16 @@ my $temp = tempdir(CLEANUP => 1);
 my $shim = "$temp/bin";
 mkdir $shim or die "mkdir $shim: $!";
 open my $curl, '>', "$shim/curl" or die "open fake curl: $!";
-print {$curl} "#!/bin/sh\n: > \"\$MB1499_API_CALLED\"\nexit 1\n";
+print {$curl} <<'SH';
+#!/bin/sh
+: > "$MB1499_API_CALLED"
+for arg do
+    if [ "$arg" = --show-error ]; then
+        printf '%s\n' 'curl: (28) Simulated timeout' >&2
+    fi
+done
+exit 28
+SH
 close $curl or die "close fake curl: $!";
 chmod 0700, "$shim/curl" or die "chmod fake curl: $!";
 
@@ -84,11 +93,24 @@ set saved [::moon::read_cache $cache]
 expect [::moon::command $english $now $cache broken] \
     [list reply {🌕 Full Moon · 2026-12-24 at 01:28 UTC · USNO}] {invalid refresh preserves usable prediction}
 expect [::moon::read_cache $cache] $saved {failed refresh preserves cache bytes}
-file mtime $cache [expr {$now + 1}]
-expect [::moon::command $french $now $cache outage] \
-    [list notice {Phases lunaires temporairement indisponibles.}] {future-dated cache is ignored}
-expect [::moon::command $english $now "" outage] \
-    [list notice {Lunar phases are temporarily unavailable.}] {outage without cache}
+set later [clock scan "2026-12-10 12:00" -format {%Y-%m-%d %H:%M} -gmt 1]
+file mtime $cache [expr {$later + 1}]
+file mtime "$cache.retry" $later
+set before $calls
+expect [::moon::command $french $later $cache outage] \
+    [list reply {🌓 Premier quartier · 2026-12-17 à 05:42 UTC · USNO}] {bundled phases during the retry delay}
+expect $calls $before {retry delay skips HTTPS}
+set after [expr {$later + 300}]
+expect [::moon::command $english $after "" outage] \
+    [list reply {🌕 Full Moon · 2026-12-24 at 01:28 UTC · USNO}] {cold cache uses the bundled full moon}
+set january [clock scan "2027-01-01" -format {%Y-%m-%d} -gmt 1]
+expect [::moon::command $english $january "" outage] \
+    [list reply {🌕 Full Moon · 2027-01-22 at 12:17 UTC · USNO}] {bundled full moon across years}
+set expired [clock scan "2028-01-01" -format {%Y-%m-%d} -gmt 1]
+expect [::moon::command $english $expired "" outage] \
+    [list notice {Lunar phases are temporarily unavailable.}] {expired calendar yields no date}
+set before_calendar [clock scan "2025-12-30" -format {%Y-%m-%d} -gmt 1]
+expect [::moon::bundled_phase $before_calendar 0] {} {bundled calendar has a starting boundary}
 set impossible [string map [list {"day":9} {"day":32}] $::env(MB1499_BODY)]
 expect [catch {::moon::parse $impossible}] 1 {invalid provider date}
 set missing [string map [list {"First Quarter"} {"Bad Phase"}] $::env(MB1499_BODY)]
@@ -133,5 +155,11 @@ close $file or die "close fixture: $!";
 is($status, 0, 'Both real interpreter commands publish the expected IRC reply') or diag $out, $err;
 like($out, qr/passed 2 offline API v3 command step\(s\)/, 'Both language variants reach the workshop output');
 ok(!-e $ENV{MB1499_API_CALLED}, 'All workshop tests run offline');
+
+($status, $out, $err) = run('', 'tclsh', "$package/lib/moon.tcl", '--refresh');
+is($status >> 8, 1, 'A failed explicit refresh exits unsuccessfully');
+like($err, qr/USNO cache refresh: HTTPS request failed \(curl exit code 28\)\./,
+    'Refresh reports the stage and curl exit code');
+like($err, qr/curl: \(28\) Simulated timeout/, 'Explicit refresh preserves the curl diagnostic');
 
 done_testing();
