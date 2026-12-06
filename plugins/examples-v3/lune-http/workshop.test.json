@@ -2,26 +2,106 @@
   "steps": [
     {
       "command": "lune_http_demo",
-      "data": {"args": ["ignored-argument"]},
-      "http_response": {"status": 200, "body": "{\"phasedata\":[{\"phase\":\"New Moon\"}]}"},
-      "replies": [["PRIVMSG", "#workshop", "USNO sample from 2026-12-06: New Moon."]]
+      "data": {
+        "args": [
+          "ignored-argument"
+        ]
+      },
+      "http_response": {
+        "status": 200,
+        "body": "{\n  \"source\": \"USNO\",\n  \"sample_date\": \"2026-12-06\",\n  \"phase\": \"New Moon\",\n  \"at_utc\": \"2026-12-09 00:52\"\n}\n"
+      },
+      "replies": [
+        [
+          "PRIVMSG",
+          "#workshop",
+          "USNO sample 2026-12-06 | New Moon 2026-12-09 00:52 UTC | HTTPS 200"
+        ]
+      ]
     },
     {
       "command": "lune_http_demo",
-      "http_response": {"status": 503, "body": ""},
-      "replies": [["PRIVMSG", "#workshop", "USNO is unavailable for this sample."]]
+      "http_response": {
+        "status": 200,
+        "body": "{\n  \"source\": \"USNO\",\n  \"sample_date\": \"2026-12-06\",\n  \"phase\": \"First Quarter\",\n  \"at_utc\": \"2026-12-17 05:42\"\n}\n"
+      },
+      "replies": [
+        [
+          "PRIVMSG",
+          "#workshop",
+          "USNO sample 2026-12-06 | First Quarter 2026-12-17 05:42 UTC | HTTPS 200"
+        ]
+      ]
     },
     {
       "command": "lune_http_demo",
-      "http_response": {"status": 200, "body": "{}"},
-      "replies": [["PRIVMSG", "#workshop", "USNO returned an invalid lunar sample."]]
+      "http_response": {
+        "status": 503,
+        "body": ""
+      },
+      "replies": [
+        [
+          "PRIVMSG",
+          "#workshop",
+          "USNO sample 2026-12-06 | New Moon 2026-12-09 00:52 UTC | local reference (HTTPS 503, request_failed)"
+        ]
+      ]
+    },
+    {
+      "command": "lune_http_demo",
+      "http_response": {
+        "status": 200,
+        "body": "{}"
+      },
+      "replies": [
+        [
+          "PRIVMSG",
+          "#workshop",
+          "USNO sample 2026-12-06 | New Moon 2026-12-09 00:52 UTC | local reference (HTTPS 200, invalid sample)"
+        ]
+      ]
+    },
+    {
+      "command": "lune_http_demo",
+      "http_response": {
+        "status": 200,
+        "body": "{\n  \"source\": \"USNO\",\n  \"sample_date\": \"2026-12-06\",\n  \"phase\": \"New Moon\",\n  \"at_utc\": \"2026-12-32 00:52\"\n}\n"
+      },
+      "replies": [
+        [
+          "PRIVMSG",
+          "#workshop",
+          "USNO sample 2026-12-06 | New Moon 2026-12-09 00:52 UTC | local reference (HTTPS 200, invalid sample)"
+        ]
+      ]
+    },
+    {
+      "command": "lune_http_demo",
+      "http_response": {
+        "status": 200,
+        "body": "{\n  \"source\": \"USNO\",\n  \"sample_date\": \"2026-12-06\",\n  \"phase\": \"New Moon\",\n  \"at_utc\": \"2026-12-01 00:52\"\n}\n"
+      },
+      "replies": [
+        [
+          "PRIVMSG",
+          "#workshop",
+          "USNO sample 2026-12-06 | New Moon 2026-12-09 00:52 UTC | local reference (HTTPS 200, invalid sample)"
+        ]
+      ]
     },
     {
       "command": "lune_http_demo",
       "mode": "observe",
-      "http_response": {"status": 200, "body": "{\"phasedata\":[{\"phase\":\"Full Moon\"}]}"},
+      "http_response": {
+        "status": 200,
+        "body": "{\n  \"source\": \"USNO\",\n  \"sample_date\": \"2026-12-06\",\n  \"phase\": \"New Moon\",\n  \"at_utc\": \"2026-12-09 00:52\"\n}\n"
+      },
       "replies": []
     },
-    {"command": "lune_http_demo", "mode": "off", "replies": []}
+    {
+      "command": "lune_http_demo",
+      "mode": "off",
+      "replies": []
+    }
   ]
 }

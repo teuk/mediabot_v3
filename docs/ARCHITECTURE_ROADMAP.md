@@ -2371,4 +2371,20 @@ the same envelope.
 The [fixed-date USNO sample](../plugins/examples-v3/lune-http/) shares
 one offline scenario between the two languages. Tests exercise grants,
 the body cap, observe/off, and revocation when disabling, editing policy
-or rejoining. Target-host acceptance of the pilot is pending.
+or rejoining. The HTTPS probe on the development host confirmed a live
+HTTP 200 and a cache hit for both interpreters on the GitHub text endpoint.
+
+## MB1504 — Make managed HTTPS a reusable workshop exercise
+
+The [Tcl and Python probes](../plugins/examples-v3/http-check/) expose
+distinct commands and run both success and failure cases in the workshop.
+The bilingual [English](SCRIPT_HTTPS_TUTORIAL.md) and
+[French](SCRIPT_HTTPS_TUTORIAL_FR.md) walkthroughs follow the manifest,
+the command input and the resulting IRC action.
+
+The lunar demo now reads a small sample published with the repository
+and includes the HTTP status when using a local reference. The operational
+Lune plugin keeps the live calendar workflow and gains an offline
+`--status` for the cache and bundled coverage. The workshop checks the
+JSON path offline. The live sample URL needs the published repository
+file before it can return the sample to an IRC instance.

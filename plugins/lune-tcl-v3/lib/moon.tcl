@@ -138,9 +138,16 @@ proc ::moon::write_cache {path body} {
     }
 }
 
-proc ::moon::bundled_phase {now full} {
+proc ::moon::bundled_events {} {
     variable calendar
     if {[catch {set events [parse [read_cache $calendar] 128]}]} {
+        return {}
+    }
+    return $events
+}
+
+proc ::moon::next_bundled_phase {events now full} {
+    if {$events eq {}} {
         return {}
     }
     set first_year [clock format [lindex $events 0 0] -gmt 1 -format %Y]
@@ -150,16 +157,23 @@ proc ::moon::bundled_phase {now full} {
     return [next_phase $events $now $full]
 }
 
+proc ::moon::bundled_phase {now full} {
+    return [next_bundled_phase [bundled_events] $now $full]
+}
+
+proc ::moon::cached_phase {now full path} {
+    if {[catch {set age [expr {$now - [file mtime $path]}]}] || $age < 0
+        || [catch {set events [parse [read_cache $path]]}]} {
+        return [list {} 0]
+    }
+    return [list [next_phase $events $now $full] $age]
+}
+
 proc ::moon::lookup {now full path {fetch_command ::moon::fetch}} {
     variable fresh_seconds
     variable retry_seconds
-    set cached {}
-    if {![catch {
-        set age [expr {$now - [file mtime $path]}]
-        if {$age >= 0} {
-            set cached [next_phase [parse [read_cache $path]] $now $full]
-        }
-    }] && $cached ne {} && $age >= 0 && $age < $fresh_seconds} {
+    lassign [cached_phase $now $full $path] cached age
+    if {$cached ne {} && $age < $fresh_seconds} {
         return $cached
     }
 
@@ -252,6 +266,36 @@ proc ::moon::refresh {} {
     puts "USNO lunar phase cache refreshed."
 }
 
+proc ::moon::summarize_phase {event} {
+    lassign $event epoch phase
+    set at [clock format $epoch -gmt 1 -format {%Y-%m-%d %H:%M UTC}]
+    return "$phase on $at"
+}
+
+proc ::moon::status {now path} {
+    variable fresh_seconds
+    lassign [cached_phase $now 0 $path] cached age
+    set events [bundled_events]
+    set bundled [next_bundled_phase $events $now 0]
+
+    if {$cached eq {}} {
+        puts "Cache: no usable upcoming phase."
+    } else {
+        set state [expr {$age < $fresh_seconds ? "fresh" : "stale"}]
+        puts "Cache ($state): [summarize_phase $cached]."
+    }
+    if {$bundled eq {}} {
+        puts "Bundled USNO calendar: no upcoming phase."
+    } else {
+        puts "Bundled USNO calendar: [summarize_phase $bundled]."
+    }
+    if {$events ne {}} {
+        lassign [lindex $events end] last
+        puts "Bundled coverage ends: [clock format $last -gmt 1 -format {%Y-%m-%d %H:%M UTC}]."
+    }
+    return [expr {$cached ne {} || $bundled ne {}}]
+}
+
 if {[file normalize [info script]] eq [file normalize $::argv0]} {
     if {$::argv eq {--refresh}} {
         if {[catch {::moon::refresh} message]} {
@@ -261,6 +305,8 @@ if {[file normalize [info script]] eq [file normalize $::argv0]} {
             }
             exit 1
         }
+    } elseif {$::argv eq {--status}} {
+        exit [expr {![::moon::status [clock seconds] [::moon::cache_path]]}]
     } else {
         ::moon::main
     }

@@ -115,6 +115,18 @@ Le résultat est `reply` puis `🌕 Pleine lune · 2026-12-24 à 01:28 UTC · US
 Le [test du dépôt][test] couvre aussi la réponse en anglais, la réutilisation
 du cache et l’expiration du calendrier.
 
+Pour vérifier les données disponibles aujourd’hui, exécute cette
+commande avec le compte qui lance le bot.
+
+```bash
+tclsh plugins/lune-tcl-v3/lib/moon.tcl --status
+```
+
+Elle affiche la prochaine phase disponible dans le cache ou le
+calendrier embarqué et la fin de couverture du calendrier. Il s’agit
+d’un contrôle hors ligne. Pour écrire un script auquel Mediabot transmet
+lui-même la réponse HTTPS, suis le [tutoriel HTTPS géré][managed-http].
+
 ## 5. Activer le paquet sur un canal de développement
 
 Si tu viens de déployer le code Perl, redémarre l’instance de
@@ -156,3 +168,4 @@ détaille les diagnostics et la restauration des politiques.
 [fixture]: ../plugins/lune-tcl-v3/workshop.test.json
 [test]: ../t/cases/1545_mb1499_moon_plugin.t
 [operations]: PLUGIN_OPERATIONS_V3.md
+[managed-http]: SCRIPT_HTTPS_TUTORIAL_FR.md

@@ -181,10 +181,11 @@ is suppressed. Off prevents the request. HTTP and interpreter capacity
 remain separate. If the script pool is busy at completion, the interpreter
 admission is refused through the existing counters.
 
-The [USNO sample](../plugins/examples-v3/lune-http/) contains Tcl and Python
-variants and a shared offline fixture. The workshop uses only the simulated
-`http_response` of a command step. The script can fall back if it is absent
-or reports an upstream failure.
+The [HTTPS tutorial](SCRIPT_HTTPS_TUTORIAL.md) starts with
+[Tcl and Python transport probes](../plugins/examples-v3/http-check/).
+The [lunar sample](../plugins/examples-v3/lune-http/) shows how to check the
+JSON fields and surface an explicit local reference on failure. The workshop
+uses the simulated `http_response` of a command step.
 
 ## Handle a channel JOIN in Python or Tcl
 

@@ -114,6 +114,17 @@ Expect `reply` followed by `🌕 Full Moon · 2026-12-24 at 01:28 UTC · USNO`.
 The [repository test][test] also covers French output, cache reuse and
 calendar expiry.
 
+To check today's local data as the bot user with the command below.
+
+```bash
+tclsh plugins/lune-tcl-v3/lib/moon.tcl --status
+```
+
+This reports the next phase from the cache or bundled calendar and the
+last phase in the bundled calendar. It performs no HTTPS request.
+For a Tcl or Python script that receives a response from Mediabot's
+HTTPS service, try the [managed HTTPS tutorial][managed-http].
+
 ## 5. Enable the package on a development channel
 
 If you just deployed new Perl code, restart the development instance so
@@ -154,3 +165,4 @@ policy restoration.
 [fixture]: ../plugins/lune-tcl-v3/workshop.test.json
 [test]: ../t/cases/1545_mb1499_moon_plugin.t
 [operations]: PLUGIN_OPERATIONS_V3.md
+[managed-http]: SCRIPT_HTTPS_TUTORIAL.md

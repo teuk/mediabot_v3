@@ -111,6 +111,8 @@ expect [::moon::command $english $expired "" outage] \
     [list notice {Lunar phases are temporarily unavailable.}] {expired calendar yields no date}
 set before_calendar [clock scan "2025-12-30" -format {%Y-%m-%d} -gmt 1]
 expect [::moon::bundled_phase $before_calendar 0] {} {bundled calendar has a starting boundary}
+expect [::moon::status $now ""] 1 {status accepts the bundled calendar without a cache}
+expect [::moon::status $expired ""] 0 {status rejects an expired offline calendar}
 set impossible [string map [list {"day":9} {"day":32}] $::env(MB1499_BODY)]
 expect [catch {::moon::parse $impossible}] 1 {invalid provider date}
 set missing [string map [list {"First Quarter"} {"Bad Phase"}] $::env(MB1499_BODY)]
@@ -120,6 +122,10 @@ expect [catch {::moon::parse $jump}] 1 {incomplete phase sequence}
 TCL
 is($status, 0, 'Tcl command, validation and cache tests pass') or diag $err, $out;
 like($out, qr/ok incomplete phase sequence/, 'Tcl assertions ran through the end');
+like($out, qr/Bundled USNO calendar: New Moon on 2026-12-09 00:52 UTC/,
+    'Offline status describes the available bundled phase');
+like($out, qr/Bundled coverage ends: 2027-12-\d\d \d\d:\d\d UTC/,
+    'Offline status reports the end of bundled coverage');
 is($err, '', 'Tcl tests have no interpreter errors');
 
 ($status, $out, $err) = run('', $EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl",
@@ -154,6 +160,10 @@ close $file or die "close fixture: $!";
     '--grant', 'irc.reply', '--grant', 'irc.notice');
 is($status, 0, 'Both real interpreter commands publish the expected IRC reply') or diag $out, $err;
 like($out, qr/passed 2 offline API v3 command step\(s\)/, 'Both language variants reach the workshop output');
+($status, $out, $err) = run('', 'tclsh', "$package/lib/moon.tcl", '--status');
+is($status, 0, 'The offline status CLI succeeds with a fresh cache') or diag $out, $err;
+like($out, qr/Cache \(fresh\): New Moon on \Q$y0\E-\d\d-\d\d 12:00 UTC/,
+    'The status CLI reports the next phase from the cache');
 ok(!-e $ENV{MB1499_API_CALLED}, 'All workshop tests run offline');
 
 ($status, $out, $err) = run('', 'tclsh', "$package/lib/moon.tcl", '--refresh');
@@ -164,13 +174,36 @@ like($err, qr/curl: \(28\) Simulated timeout/, 'Explicit refresh preserves the c
 
 my $managed = "$root/plugins/examples-v3/lune-http";
 unlink $ENV{MB1499_API_CALLED};
+my $read_json = sub {
+    open my $input, '<:raw', $_[0] or die "$_[0]: $!";
+    local $/;
+    return JSON::PP::decode_json(<$input>);
+};
+my $sample = $read_json->("$managed/sample.json");
+my $sample_fixture = $read_json->("$managed/workshop.test.json");
+my $sample_body = $sample_fixture->{steps}[0]{http_response}{body};
+cmp_ok(length($sample_body), '<=', 2048, 'The sample fits the managed HTTPS budget');
+is_deeply(JSON::PP::decode_json($sample_body), $sample,
+    'The offline fixture replays the sample published over HTTPS');
+my $usno_calendar = $read_json->("$package/data/usno-phases-2026-2027.json");
+ok(scalar(grep {
+    $_->{phase} eq $sample->{phase}
+        && sprintf('%04d-%02d-%02d %s', @{$_}{qw(year month day time)}) eq $sample->{at_utc}
+} @{ $usno_calendar->{phasedata} }), 'The tutorial sample phase belongs to the bundled USNO calendar');
 for my $language (qw(python tcl)) {
     ($status, $out, $err) = run('', $EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl",
         '--test', "lune-http-$language-v3", '--directory', $managed,
         '--fixture', "$managed/workshop.test.json", '--grant', 'irc.reply', '--grant', 'http.fetch');
     is($status, 0, "Managed HTTP has an offline $language workshop scenario") or diag $out, $err;
-    like($out, qr/passed 5 offline API v3 command step\(s\)/,
+    like($out, qr/passed 8 offline API v3 command step\(s\)/,
         "$language receives success and failure and keeps observe/off silent");
+
+    ($status, $out, $err) = run('', $EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl",
+        '--test', "http-probe-$language-v3", '--directory', "$root/plugins/examples-v3/http-check",
+        '--grant', 'irc.reply', '--grant', 'http.fetch');
+    is($status, 0, "The HTTPS probe works in the $language workshop") or diag $out, $err;
+    like($out, qr/passed 5 offline API v3 command step\(s\)/,
+        "$language verifies the body, handles failure and respects observe/off");
 }
 ok(!-e $ENV{MB1499_API_CALLED}, 'The managed HTTP samples do not invoke curl');
 

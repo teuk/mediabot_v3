@@ -1,0 +1,28 @@
+{
+  "api": 3,
+  "name": "http-probe-python-v3",
+  "version": "0.1.0",
+  "description": "Verify managed HTTPS input on IRC from Python.",
+  "runtime": {
+    "kind": "python",
+    "entrypoint": "lib/http_probe.py"
+  },
+  "activation": {
+    "default": "off"
+  },
+  "capabilities": [
+    "http.fetch",
+    "irc.reply"
+  ],
+  "commands": {
+    "httpcheck_python": {
+      "source": "public",
+      "level": 0,
+      "handler": "probe",
+      "help": "Check that Python receives a real HTTPS response from Mediabot.",
+      "http_get": "https://github.com/.well-known/security.txt"
+    }
+  },
+  "events": [],
+  "jobs": {}
+}

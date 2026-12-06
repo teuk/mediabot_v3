@@ -1,0 +1,60 @@
+{
+  "steps": [
+    {
+      "command": "httpcheck_tcl",
+      "http_response": {
+        "status": 200,
+        "body": "# vérification\r\nContact: https://example.org/report\r\n"
+      },
+      "replies": [
+        [
+          "PRIVMSG",
+          "#workshop",
+          "Tcl HTTPS 200 | 54 octets | Contact OK"
+        ]
+      ]
+    },
+    {
+      "command": "httpcheck_tcl",
+      "http_response": {
+        "status": 503,
+        "body": ""
+      },
+      "replies": [
+        [
+          "PRIVMSG",
+          "#workshop",
+          "Tcl HTTPS 503 | ECHEC (request_failed)"
+        ]
+      ]
+    },
+    {
+      "command": "httpcheck_tcl",
+      "http_response": {
+        "status": 200,
+        "body": "# Contact: https://example.org/report\nContact:  \n"
+      },
+      "replies": [
+        [
+          "PRIVMSG",
+          "#workshop",
+          "Tcl HTTPS 200 | ECHEC (Contact absent)"
+        ]
+      ]
+    },
+    {
+      "command": "httpcheck_tcl",
+      "mode": "observe",
+      "http_response": {
+        "status": 200,
+        "body": "# vérification\r\nContact: https://example.org/report\r\n"
+      },
+      "replies": []
+    },
+    {
+      "command": "httpcheck_tcl",
+      "mode": "off",
+      "replies": []
+    }
+  ]
+}

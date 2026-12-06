@@ -1,3 +1,9 @@
+## MB1504 — Ship reusable Tcl and Python HTTPS exercises
+
+- Add independently activated HTTPS probes, offline fixtures and bilingual tutorials.
+- Replay a small published lunar JSON sample and label the local reference on failure.
+- Show the Lune cache and bundled calendar coverage with an offline status command.
+
 ## MB1503 — Supply managed HTTPS data to external plugin commands
 
 - Allow public Tcl and Python commands to declare a fixed HTTPS GET with

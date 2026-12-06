@@ -1,8 +1,8 @@
 {
   "api": 3,
   "name": "lune-http-tcl-v3",
-  "version": "0.1.0",
-  "description": "Read a fixed-date USNO sample through the shared HTTPS service.",
+  "version": "0.2.0",
+  "description": "Read a fixed USNO lunar sample published with Mediabot through managed HTTPS.",
   "runtime": {
     "kind": "tcl",
     "entrypoint": "lib/lunar_sample.tcl"
@@ -19,8 +19,8 @@
       "source": "public",
       "level": 0,
       "handler": "sample",
-      "help": "Show the first phase in the fixed-date USNO sample.",
-      "http_get": "https://aa.usno.navy.mil/api/moon/phases/date?date=2026-12-06&nump=8"
+      "help": "Show the reference lunar phase and whether its JSON arrived over HTTPS.",
+      "http_get": "https://raw.githubusercontent.com/teuk/mediabot_v3/master/plugins/examples-v3/lune-http/sample.json"
     }
   },
   "events": [],

@@ -328,14 +328,16 @@ sub managed_http_1068 {
     $handler->($ctx);
     drain_script_1068($bot, $processes);
     $assert->is(scalar @{ $http->{requests} }, 0, 'missing HTTP grant prevents network work');
-    $assert->is($ctx->{replies}[-1], 'USNO is unavailable for this sample.',
+    $assert->is($ctx->{replies}[-1],
+        'USNO sample 2026-12-06 | New Moon 2026-12-09 00:52 UTC | local reference (HTTPS 0, not_granted)',
         'missing HTTP grant yields the script fallback');
     $manager->unregister_plugin($name);
 
     $handler = $load->('http.fetch');
     $ctx->{replies} = [];
     my $response = Mediabot::Plugin::HTTPResponseV3->new(ok => 1, status => 200,
-        body => '{"phasedata":[{"phase":"New Moon"}]}');
+        body => '{"source":"USNO","sample_date":"2026-12-06",'
+              . '"phase":"First Quarter","at_utc":"2026-12-17 05:42"}');
     my $complete = sub {
         my $callback = shift @{ $http->{callbacks} } or die "missing managed HTTP callback\n";
         $callback->($response);
@@ -343,12 +345,13 @@ sub managed_http_1068 {
     $handler->($ctx);
     $assert->is($processes->pending_count, 0, 'the interpreter waits for the managed GET');
     $assert->is($http->{requests}[0]{url},
-        'https://aa.usno.navy.mil/api/moon/phases/date?date=2026-12-06&nump=8',
+        'https://raw.githubusercontent.com/teuk/mediabot_v3/master/plugins/examples-v3/lune-http/sample.json',
         'arguments cannot select the managed destination');
     $assert->is($http->{requests}[0]{max_bytes}, 2048, 'managed body has an explicit byte cap');
     $complete->();
     drain_script_1068($bot, $processes);
-    $assert->is($ctx->{replies}[0], 'USNO sample from 2026-12-06: New Moon.',
+    $assert->is($ctx->{replies}[0],
+        'USNO sample 2026-12-06 | First Quarter 2026-12-17 05:42 UTC | HTTPS 200',
         'the normal interpreter receives the fetched data');
 
     $handler->($ctx);

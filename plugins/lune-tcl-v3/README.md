@@ -23,6 +23,15 @@ les commandes IRC attendent cinq minutes avant de réessayer et peuvent
 répondre avec une phase encore à venir dans le cache ou dans le
 calendrier USNO 2026–2027 livré avec le plugin.
 
+Depuis la racine du dépôt, vérifie d’abord ce qui est disponible hors
+ligne. `--status` affiche le cache et le calendrier embarqué, sa dernière
+phase et la prochaine phase qu’il peut fournir. Il sort avec le code
+`1` si aucune de ces sources ne contient de phase à venir.
+
+```bash
+tclsh plugins/lune-tcl-v3/lib/moon.tcl --status
+```
+
 Depuis la racine du dépôt, tu peux préparer le cache avec l’utilisateur
 qui exécute Mediabot. Cette commande dispose d’un délai plus long que
 les demandes issues d’IRC et indique si l’échec vient de la requête
@@ -60,6 +69,10 @@ event. It stores a JSON cache at
 The cache is fresh for 24 hours. After a failed refresh, IRC commands
 wait five minutes before retrying and can use an upcoming phase from
 the cache or the bundled 2026–2027 USNO calendar.
+
+Run `tclsh plugins/lune-tcl-v3/lib/moon.tcl --status` as the bot user
+to check the cache and bundled coverage offline. Exit code `1` means
+that both local sources lack an upcoming phase.
 
 Run `tclsh plugins/lune-tcl-v3/lib/moon.tcl --refresh` as the bot user
 to populate the cache or see where a live refresh fails. In the development Partyline as
