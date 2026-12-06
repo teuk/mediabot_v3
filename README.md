@@ -38,14 +38,20 @@ Undernet X authentication and recovery: [XAUTH_UNDERNET.md](docs/XAUTH_UNDERNET.
 **Start here** · [Tutorials in English](https://github.com/teuk/mediabot_v3/wiki/Tutorials)
 · [Tutoriels en français](https://github.com/teuk/mediabot_v3/wiki/Tutorials-FR)
 
-The first-plugin tutorial starts with `--create --verify` in Perl,
-Python or Tcl, then shows how to edit the reply and update its offline test.
-Choose the API v2 guide for a script with a separate `.manifest.json` file.
+From a development checkout, create a working plugin in a temporary
+workspace and try it in the offline console.
+
+```bash
+perl tools/plugin_v3_workshop.pl --start my-first-plugin-v3 --language python --command hello
+```
+
+Type `!hello`, try `!hello help`, then type `:quit`. The Icebreaker lab
+below shows how to change the code, add a test and prepare an IRC trial.
 
 | What you want to do | English | Français |
 | --- | --- | --- |
 | Create, edit and test your first API v3 plugin | [First plugin](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3) | [Premier plugin](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3-FR) |
-| Add a question to a channel icebreaker and write its test | [Icebreaker lab](https://github.com/teuk/mediabot_v3/wiki/Icebreaker-plugin-lab) | [Atelier Brise-glace](https://github.com/teuk/mediabot_v3/wiki/Icebreaker-plugin-lab-FR) |
+| Go from a working script to a tested plugin on a development channel | [Icebreaker lab](https://github.com/teuk/mediabot_v3/wiki/Icebreaker-plugin-lab) | [Atelier Brise-glace](https://github.com/teuk/mediabot_v3/wiki/Icebreaker-plugin-lab-FR) |
 | Follow the code line by line in Perl, Python or Tcl | [Code and JSON](https://github.com/teuk/mediabot_v3/wiki/Plugin-code-and-JSON) | [Code et JSON](https://github.com/teuk/mediabot_v3/wiki/Plugin-code-and-JSON-FR) |
 | Rehearse an IRC dialogue, replay tests and save a report | [Plugin workshop](https://github.com/teuk/mediabot_v3/wiki/Plugin-workshop) | [Atelier des plugins](https://github.com/teuk/mediabot_v3/wiki/Plugin-workshop-FR) |
 | Choose a template or find the right tool | [Developer toolkit](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit) | [Boîte à outils](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit-FR) |

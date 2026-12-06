@@ -9,14 +9,21 @@ vérifies le résultat avant de l’essayer sur IRC.
 
 ## 1. Crée un plugin et fais-le parler
 
-Pars de la racine d’un checkout Mediabot qui inclut MB1512. Il te faut
+Pars de la racine d’un checkout Mediabot qui inclut MB1514. Il te faut
 les [dépendances Perl de Mediabot][setup]. Pour Python, ajoute `python3`.
 Pour Tcl, ajoute `tclsh` et les modules `json` et `json::write` de Tcllib
 (paquets `tcl` et `tcllib` sous Debian). L’atelier exécute du code local
 de confiance, avec un canal et un utilisateur simulés.
 
-Choisis `perl`, `python` ou `tcl` à la première ligne et garde le
-même terminal pour la suite.
+Pour essayer tout de suite la version Perl avec un espace de travail
+créé automatiquement, lance cette commande depuis le dépôt.
+
+```bash
+perl tools/plugin_v3_workshop.pl --start mon-plugin-v3 --command briseglace
+```
+
+Pour suivre tout le tutoriel, utilise le bloc ci-dessous. Choisis
+`perl`, `python` ou `tcl` à la première ligne et garde le même terminal.
 
 ```bash
 language=python
@@ -24,29 +31,40 @@ atelier=$(mktemp -d)
 atelier=$(cd "$atelier" && pwd -P)
 package=briseglace-lab-v3
 workshop=tools/plugin_v3_workshop.pl
-perl "$workshop" --create "$package" --template icebreaker \
-  --language "$language" --command briseglace --directory "$atelier" --verify
-printf 'Dossier du plugin : %s\n' "$atelier/$package"
+perl "$workshop" --start "$package" --language "$language" \
+  --command briseglace --directory "$atelier"
 ```
 
-Tu devrais voir `passed 10 offline API v3 command step(s).` Essaie
-maintenant une commande comme si tu étais sur IRC.
+`--start` crée le paquet, affiche le fichier à modifier, vérifie le
+scénario de départ et ouvre la console. À l’invite, tape ces trois lignes.
 
-```bash
-perl "$workshop" --try "$package" --command briseglace --arg games --arg 2 \
-  --directory "$atelier" --grant irc.reply --grant irc.notice
+```text
+!briseglace games 2
+!briseglace help
+:quit
 ```
 
-Dans `step.replies`, le triplet suivant indique le verbe IRC, la cible et
-le texte.
+Tu devrais voir les sorties ci-dessous, puis deux étapes rejouées avec
+succès dans un atelier neuf. Le fichier `workshop.session.json` contient
+ce premier dialogue.
 
-```json
-["PRIVMSG", "#workshop", "Which game world would you spend a weekend in?"]
+```text
+PRIVMSG #workshop | Which game world would you spend a weekend in?
+NOTICE Pablo | Topics: games, music. Pick question 1 or 2.
 ```
 
-Essaie la même commande avec seulement `--arg help`. La réponse
-devient un `NOTICE` pour `Pablo`, le pseudo simulé. Le plugin choisit
-l’action et Mediabot choisit le destinataire.
+Ouvre le dossier affiché par la commande `--start`.
+
+| Fichier | Ce que tu y changes |
+| --- | --- |
+| `plugin.json` | Le nom, les commandes, les capacités et les réglages de canal. |
+| Le fichier sous `lib/` | Le code qui choisit la réponse. |
+| `workshop.test.json` | Les cas d’essai et les réponses attendues. |
+| `workshop.session.json` | Le premier dialogue, à relire si tu veux en reprendre des étapes dans tes tests. |
+
+Pour continuer dans le même dossier après une modification, reprends
+la commande `--chat` affichée par l’atelier. L’étape suivante te fait
+d’abord écrire le test d’une nouvelle question.
 
 ## 2. Écris le test de ta nouvelle question
 
@@ -215,17 +233,22 @@ peut contenir jusqu’à 32 commandes et produire un fichier de 64 Kio au plus.
 
 ## 6. Essaie ton plugin sur un canal de développement
 
-Depuis la racine du checkout de développement, copie ton paquet. Choisis
-un autre nom et une autre commande à la création si `briseglace` est déjà
-utilisée sur cette instance.
+Vérifie le scénario du paquet et le dialogue que tu viens d’enregistrer.
 
 ```bash
-test ! -e "plugins/$package" && test ! -L "plugins/$package" &&
-  cp -a -- "$atelier/$package" plugins/
+perl "$workshop" --ready "$package" --directory "$atelier" --channel '#test' \
+  --grant irc.reply --grant irc.notice --fixture "$atelier/dialogue.test.json"
 ```
 
-En Partyline, avec le rôle Owner et un canal de test où le bot est présent,
-charge le paquet et commence en mode `observe`.
+Si les deux passent, `--ready` affiche le plan pour le canal choisi.
+Dans le checkout de développement, exécute la commande de copie
+indiquée. Le paquet doit avoir un nom disponible et `briseglace` doit
+être libre sur l’instance. Prépare un nouveau nom au démarrage si tu
+dois éviter une collision.
+
+En Partyline, avec le rôle Owner et le bot présent sur ce canal,
+utilise le plan pour charger le paquet. L’exemple ci-dessous ajoute le
+thème cinéma au réglage du canal et commence en mode `observe`.
 
 ```text
 .plugins loadv3 briseglace-lab-v3 irc.reply,irc.notice

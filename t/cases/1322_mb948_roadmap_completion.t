@@ -782,6 +782,53 @@ ok($chatted && $transcript =~ /No commands captured/ && !-e $no_chat_record,
 ok($chatted && $transcript =~ /Recording has 32 steps.*Recorded 32 step/s,
     'a full recording retains 32 valid steps without running another command');
 
+my $guide_directory = "$tmp/l'apprenti";
+mkdir $guide_directory or die $!;
+my $guide_input = "$tmp/guide-input";
+open my $guide_lines, '>:raw', $guide_input or die $!;
+print {$guide_lines} "!briseglace games 2\n!briseglace help\n:quit\n" or die $!;
+close $guide_lines or die $!;
+for my $language (qw(perl python tcl)) {
+    my $name = "guided-$language";
+    my @create = ('--start', $name, '--language', $language, '--command', 'briseglace',
+        '--directory', $guide_directory);
+    my ($started, $progress) = workshop_process_1322($guide_input, @create);
+    ok($started && $progress =~ /passed 10 offline steps.*NOTICE Pablo .*Recorded 2 step.*passed 2 offline steps.*--ready $name/s,
+        "the $language guided start creates, tests, chats and replays its own session")
+        or diag($progress);
+    my $session = "$guide_directory/$name/workshop.session.json";
+    my @ready = ('--ready', $name, '--directory', $guide_directory, '--channel', '#dev-test',
+        '--grant', 'irc.reply', '--grant', 'irc.notice');
+    my ($ready, $plan) = workshop_cli_1322(@ready, '--fixture', $session);
+    ok($ready && $plan =~ /passed 10 offline steps.*passed 2 offline steps.*\.plugins policy $name #dev-test observe.*\.plugins enable $name.*\.plugins policy $name #dev-test on.*\.plugins unload $name/s,
+        "the $language guide checks both scenarios before printing the requested channel plan")
+        or diag($plan);
+    ok(!-e "plugins/$name", "the $language guide leaves the bot's plugins directory alone");
+    next unless $language eq 'perl';
+
+    ($started, $progress) = workshop_process_1322($guide_input, @create);
+    ok(!$started && $progress =~ /Destination exists/,
+        'starting again preserves the edited package and session');
+    my $bad_session = "$guide_directory/bad-session.json";
+    write_fixture_1322($bad_session, [{command => 'briseglace', replies => []}]);
+    ($ready, $plan) = workshop_cli_1322(@ready, '--fixture', $bad_session);
+    ok(!$ready && $plan =~ /Step 1 reply mismatch/ && $plan !~ /Development IRC plan/,
+        'the guide withholds the IRC plan on a failing extra scenario');
+}
+{
+    local $ENV{TMPDIR} = $tmp;
+    open my $stop_input, '>:raw', $guide_input or die $!;
+    print {$stop_input} ":quit\n" or die $!;
+    close $stop_input or die $!;
+    my ($started, $progress) = workshop_process_1322($guide_input, '--start', 'hands-on-v3');
+    my ($directory) = $progress =~ /Created an offline starter at ([^\n]+)\/hands-on-v3\n/;
+    ok($started && defined($directory) && -f "$directory/hands-on-v3/plugin.json"
+            && !-e "$directory/hands-on-v3/workshop.session.json"
+            && $progress =~ /No commands captured/,
+        'the one-argument start keeps a fresh workspace even when the learner exits the console')
+        or diag($progress);
+}
+
 for my $language (qw(python tcl)) {
     my $name = "created-https-$language";
     my $command = $language eq 'tcl' ? 'mon_https' : 'created_https_python';

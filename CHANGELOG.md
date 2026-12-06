@@ -1,3 +1,9 @@
+## MB1514 — Take a first plugin from a working starter to an IRC trial
+
+- Add `--start` to create a working Perl, Python or Tcl package, run its tests, record its first offline conversation and replay it.
+- Add `--ready` to check the package and an optional extra fixture before printing a development IRC plan.
+- Make the guided path the entry point of the bilingual Icebreaker lab and link it from the project README.
+
 ## MB1513 — Rehearse IRC dialogue and turn it into a test
 
 - Add an offline `--chat` console for running a plugin's public commands with simulated channel settings and callers.

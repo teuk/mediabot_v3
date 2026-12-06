@@ -2,6 +2,10 @@
 
 [Lire en français][translation] · [Working examples][examples]
 
+The [Icebreaker lab](PLUGIN_ICEBREAKER_LAB.md) goes from a first reply to an IRC trial.
+Use `--start` to create and test the starter, edit the code, then use
+`--ready` to run your checks and print the development IRC plan.
+
 ## Choose an API and a language
 
 | What you want to build | Starting point |

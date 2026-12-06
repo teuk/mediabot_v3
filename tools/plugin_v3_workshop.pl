@@ -13,6 +13,8 @@ use Mediabot::Plugin::ScaffoldV3;
 my $usage = <<'USAGE';
 Usage:
   perl tools/plugin_v3_workshop.pl --check
+  perl tools/plugin_v3_workshop.pl --start NAME [--language perl|python|tcl] [--command NAME] [--directory DIR]
+  perl tools/plugin_v3_workshop.pl --ready NAME [--channel #test] [--directory DIR] [--grant CAPABILITY ...] [--fixture FILE]
   perl tools/plugin_v3_workshop.pl --list-templates
   perl tools/plugin_v3_workshop.pl --create NAME [--language perl|python|tcl] [--command NAME] [--directory DIR] [--verify]
   perl tools/plugin_v3_workshop.pl --create NAME --template https [--language python|tcl] [--command NAME] [--directory DIR] [--verify]
@@ -29,6 +31,8 @@ Usage:
   perl tools/plugin_v3_workshop.pl --test-script RELATIVE_PATH [--fixture FILE] [--directory DIR]
 
 --validate mounts a trusted API v3 package in a disposable, disabled runtime.
+--start creates a working starter, tests it and records your first offline chat.
+--ready runs the package fixture and an optional extra fixture, then prints a development IRC plan.
 --inspect reads the manifest without loading plugin code.
 HTTPS and event templates create a default-off handler and fixture (Python by default).
 --create with --verify also runs the generated fixture offline using the template's grants.
@@ -50,9 +54,13 @@ my $verify = 0;
 my ($directory, $script_name, $test_script, $test_package, $inspect, $language, $fixture, $template);
 my ($list_steps, $through, $report_file);
 my ($try_package, $chat_package, $request, $record, @grants, @arguments);
+my ($start_package, $ready_package, $channel);
 GetOptions(
     'check'       => \$check,
     'list-templates' => \$list_templates,
+    'start=s'     => \$start_package,
+    'ready=s'     => \$ready_package,
+    'channel=s'   => \$channel,
     'create=s'    => \$name,
     'verify'      => \$verify,
     'validate=s'  => \$package,
@@ -82,16 +90,20 @@ if ($help) {
 }
 my $mode_count = $check + $list_templates + defined($name) + defined($package)
     + defined($script_name) + defined($test_script) + defined($test_package) + defined($inspect)
-    + defined($try_package) + defined($chat_package) + defined($list_steps);
+    + defined($try_package) + defined($chat_package) + defined($list_steps)
+    + defined($start_package) + defined($ready_package);
 die $usage if @ARGV || $mode_count != 1
-    || (defined($command) && !defined($name) && !defined($script_name) && !defined($try_package))
+    || (defined($command) && !defined($name) && !defined($script_name)
+        && !defined($try_package) && !defined($start_package))
     || (@grants && !defined($package) && !defined($test_package)
-        && !defined($try_package) && !defined($chat_package))
-    || (defined($language) && !defined($name) && !defined($script_name))
+        && !defined($try_package) && !defined($chat_package) && !defined($ready_package))
+    || (defined($language) && !defined($name) && !defined($script_name) && !defined($start_package))
+    || (defined($channel) && !defined($ready_package))
     || (defined($template) && !defined($name))
     || ($verify && !defined($name))
     || ($list_templates && defined($directory))
-    || (defined($fixture) && !defined($test_script) && !defined($test_package) && !defined($list_steps))
+    || (defined($fixture) && !defined($test_script) && !defined($test_package)
+        && !defined($list_steps) && !defined($ready_package))
     || ((defined($through) || defined($report_file)) && !defined($test_package))
     || ((defined($request) || @arguments) && !defined($try_package))
     || (defined($record) && !defined($try_package) && !defined($chat_package))
@@ -123,7 +135,21 @@ if (defined($script_name) || defined($test_script)) {
     exit 0;
 }
 
+if (defined $start_package) {
+    require Mediabot::Plugin::WorkshopGuide;
+    Mediabot::Plugin::WorkshopGuide::start(name => $start_package, directory => $directory,
+        language => $language, command => $command);
+    exit 0;
+}
+
 $directory //= 'plugins';
+
+if (defined $ready_package) {
+    require Mediabot::Plugin::WorkshopGuide;
+    Mediabot::Plugin::WorkshopGuide::ready(name => $ready_package, directory => $directory,
+        channel => $channel, grants => \@grants, fixture => $fixture);
+    exit 0;
+}
 
 if (defined $name) {
     my $r = Mediabot::Plugin::ScaffoldV3::create(

@@ -9,14 +9,21 @@ before trying it on IRC.
 
 ## 1. Create a plugin and see it reply
 
-Start at the root of a Mediabot checkout that includes MB1512, with
+Start at the root of a Mediabot checkout that includes MB1514, with
 [Mediabot’s Perl dependencies][setup]. For Python, use `python3`.
 For Tcl, use `tclsh` and the `json` and `json::write` packages from Tcllib
 (`tcl` and `tcllib` on Debian). The workshop runs trusted local code with
 a simulated channel and user.
 
-Choose `perl`, `python` or `tcl` on the first line and keep the
-same terminal for the rest of the lab.
+For an immediate Perl trial with an automatically created workspace,
+run this from the checkout.
+
+```bash
+perl tools/plugin_v3_workshop.pl --start mon-plugin-v3 --command briseglace
+```
+
+For the complete lab, use the block below. Choose `perl`, `python` or
+`tcl` on the first line and keep the same terminal for the rest of the lab.
 
 ```bash
 language=python
@@ -24,28 +31,39 @@ atelier=$(mktemp -d)
 atelier=$(cd "$atelier" && pwd -P)
 package=briseglace-lab-v3
 workshop=tools/plugin_v3_workshop.pl
-perl "$workshop" --create "$package" --template icebreaker \
-  --language "$language" --command briseglace --directory "$atelier" --verify
-printf 'Plugin directory: %s\n' "$atelier/$package"
+perl "$workshop" --start "$package" --language "$language" \
+  --command briseglace --directory "$atelier"
 ```
 
-Look for `passed 10 offline API v3 command step(s).` Now rehearse
-a command as if you had typed it in IRC.
+`--start` creates the package, shows the file to edit, checks the starter
+fixture and opens the console. Type these three lines at the prompt.
 
-```bash
-perl "$workshop" --try "$package" --command briseglace --arg games --arg 2 \
-  --directory "$atelier" --grant irc.reply --grant irc.notice
+```text
+!briseglace games 2
+!briseglace help
+:quit
 ```
 
-In `step.replies`, this entry gives the IRC verb, recipient and text.
+Look for the replies below, followed by two successful steps replayed
+in a fresh workshop. `workshop.session.json` holds the first dialogue.
 
-```json
-["PRIVMSG", "#workshop", "Which game world would you spend a weekend in?"]
+```text
+PRIVMSG #workshop | Which game world would you spend a weekend in?
+NOTICE Pablo | Topics: games, music. Pick question 1 or 2.
 ```
 
-Try the same command with just `--arg help`. The reply is now a
-`NOTICE` to `Pablo`, the simulated user. The plugin chooses the action
-and Mediabot chooses the recipient.
+Open the directory shown by `--start`.
+
+| File | What to change |
+| --- | --- |
+| `plugin.json` | The name, commands, capabilities and channel settings. |
+| The file in `lib/` | The code that chooses the reply. |
+| `workshop.test.json` | Test cases and expected replies. |
+| `workshop.session.json` | The first dialogue, which you can review and draw on when writing your tests. |
+
+To keep working in the same directory after an edit, reuse the
+`--chat` command printed by the workshop. The next step starts with
+writing the test for a new question.
 
 ## 2. Write a test for your new question
 
@@ -210,17 +228,21 @@ a fixture of up to 64 KiB.
 
 ## 6. Try your plugin on a development channel
 
-From the root of your development checkout, copy the package. If the
-instance already uses `briseglace`, create a package and command with
-new names.
+Check the package fixture and the dialogue you just recorded.
 
 ```bash
-test ! -e "plugins/$package" && test ! -L "plugins/$package" &&
-  cp -a -- "$atelier/$package" plugins/
+perl "$workshop" --ready "$package" --directory "$atelier" --channel '#test' \
+  --grant irc.reply --grant irc.notice --fixture "$atelier/dialogue.test.json"
 ```
 
-In Partyline, as Owner, load it for a test channel the bot has joined.
-Start in `observe` mode.
+If both pass, `--ready` prints a plan for the selected channel.
+Run the printed copy command from the development checkout.
+Choose fresh package and command names at creation if those names are
+already in use on the instance.
+
+In Partyline, as Owner, follow the plan to load the package for a test
+channel the bot has joined. This example adds the cinema setting to the
+channel policy and starts in `observe` mode.
 
 ```text
 .plugins loadv3 briseglace-lab-v3 irc.reply,irc.notice

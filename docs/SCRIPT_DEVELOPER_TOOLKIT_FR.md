@@ -2,6 +2,10 @@
 
 [Read in English][translation] · [Catalogue d’exemples][examples]
 
+L’[atelier Brise-glace](PLUGIN_ICEBREAKER_LAB_FR.md) suit un plugin de A à Z.
+Lance `--start` pour créer et tester le paquet, modifie le code, puis
+utilise `--ready` pour vérifier tes tests et obtenir le plan IRC.
+
 ## Choisir une API et un langage
 
 | Ce que tu veux faire | Point de départ |

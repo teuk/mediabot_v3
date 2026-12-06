@@ -2463,3 +2463,12 @@ an optional development IRC trial.
 authors change the current channel, caller and policy. Command dispatch
 and reply capture use the same path as `--try`. A recording replays the
 invocations in order, including stateful steps and intentional silence.
+
+## MB1514 — Guide the whole first-plugin workflow
+
+`--start` creates a working package outside the bot's plugins directory
+by default, checks the starter's fixture and opens a recorded rehearsal.
+It leaves the author with editable files and the next commands.
+`--ready` checks the current package and an optional additional fixture
+before printing the copy and Partyline steps for a development channel.
+The French and English Icebreaker labs follow this workflow.
