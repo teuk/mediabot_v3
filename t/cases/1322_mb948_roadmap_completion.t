@@ -660,6 +660,7 @@ my (undef, @catalog_rows) = split /\n/, $catalog;
 is_deeply([map { [split /\s{2,}/] } @catalog_rows], [
     ['command', 'public command', 'perl/python/tcl', 'irc.reply'],
     ['https', 'HTTPS command', 'python/tcl', 'http.fetch, irc.reply'],
+    ['icebreaker', 'conversation cards', 'perl/python/tcl', 'irc.reply, irc.notice'],
     ['join', 'irc.channel.join', 'python/tcl', 'events.subscribe, irc.notice'],
     ['kick', 'irc.channel.kick', 'python/tcl', 'events.subscribe, irc.reply'],
     ['part', 'irc.channel.part', 'python/tcl', 'events.subscribe, irc.reply'],
@@ -680,6 +681,16 @@ for my $language (qw(perl python tcl)) {
         '--directory', $starter_dir, '--verify');
     ok($created && $report =~ /Created default-off package $name.*passed 4 offline API v3 command step/s,
         "create and verify a $language starter in a directory with spaces") or diag($report);
+}
+
+for my $language (qw(perl python tcl)) {
+    my $name = "created-icebreaker-$language";
+    my ($created, $report) = workshop_cli_1322('--create', $name,
+        '--template', 'icebreaker', '--language', $language, '--command', 'briseglace',
+        '--directory', $starter_dir, '--verify');
+    ok($created && $report =~ /$name; command briseglace.*passed 10 offline API v3 command step/s,
+        "the generated $language exercise verifies its renamed command and both reply grants")
+        or diag($report);
 }
 
 for my $language (qw(python tcl)) {

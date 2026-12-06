@@ -8,6 +8,10 @@ Pour ton premier paquet, le tutoriel explique comment créer une commande
 avec `--create --verify`, modifier son code et ajuster son scénario de
 test. [Français](WRITE_A_MEDIABOT_PLUGIN_FR.md) · [English](WRITE_A_MEDIABOT_PLUGIN.md)
 
+Dans l’atelier Brise-glace, pars du modèle `icebreaker`, ajoute des
+questions et écris un test qui vérifie ta modification.
+[Français](PLUGIN_ICEBREAKER_LAB_FR.md) · [English](PLUGIN_ICEBREAKER_LAB.md)
+
 Le [catalogue API v3](../plugins/examples-v3/README.md) donne les exemples
 pour chaque besoin, du NOTICE jusqu’au stockage et aux tâches périodiques.
 Le tutoriel Lune explique comment tester hors ligne une commande Tcl qui

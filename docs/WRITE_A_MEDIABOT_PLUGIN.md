@@ -204,6 +204,9 @@ When you start an original package, use `--create NAME --language perl|python|tc
 --command COMMAND` with the same workshop tool. Browse the [examples by
 task][catalogue] or read the [API v3 contract][api] for the next feature.
 
+Continue with the [Icebreaker lab](PLUGIN_ICEBREAKER_LAB.md) and add
+a conversation topic by writing its test first.
+
 [translation]: WRITE_A_MEDIABOT_PLUGIN_FR.md
 [setup]: DEVELOPING.md#2-prepare-perl-dependencies
 [perl]: ../plugins/examples-v3/lienscanal/lienscanal-perl-v3/lib/ChannelLinks.pm

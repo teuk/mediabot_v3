@@ -1,3 +1,8 @@
+## MB1512 — Build an IRC icebreaker in the plugin workshop
+
+- Generate and verify a conversation-card plugin in Perl, Python or Tcl with the `icebreaker` template.
+- Walk through a failing test, a new topic, channel defaults and a development IRC trial in French and English.
+
 ## MB1510 — Create and verify a first plugin in Perl, Python or Tcl
 
 - Run a generated API v3 fixture offline with `--create --verify`.

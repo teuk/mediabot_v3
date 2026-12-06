@@ -7,6 +7,7 @@ réunit les modèles, les tests et les diagnostics en Partyline.
 
 | Si tu veux… | Exemple | Langage |
 | --- | --- | --- |
+| Ajouter une carte de discussion, écrire son test et régler le thème par canal | [Atelier Brise-glace FR](../../docs/PLUGIN_ICEBREAKER_LAB_FR.md) · [EN](../../docs/PLUGIN_ICEBREAKER_LAB.md) · [Sources](icebreaker/) | Perl, Python ou Tcl |
 | Lire des arguments et proposer des liens différents selon le canal | [lienscanal](lienscanal/) | Perl, Python ou Tcl |
 | Modifier une valeur numérique typée | [estimate-v3](estimate-v3) | Python |
 | Répondre à l’appelant en NOTICE | [duty-notice-v3](duty-notice-v3) | Tcl |

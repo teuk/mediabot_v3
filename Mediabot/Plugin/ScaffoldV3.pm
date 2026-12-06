@@ -14,13 +14,17 @@ my $examples = File::Spec->rel2abs(File::Spec->catdir(
 my %event_templates = (join => 'join-notice', part => 'part-watch',
     topic => 'topic-watch', kick => 'kick-watch');
 my @script_languages = qw(python tcl);
+my @command_languages = ('perl', @script_languages);
 
 sub template_catalog {
     my @catalog = ({ name => 'command', resource => 'public command',
-        languages => [qw(perl python tcl)], grants => ['irc.reply'] });
+        languages => [@command_languages], grants => ['irc.reply'] });
     my (undef, $https) = _https_example('python');
     push @catalog, { name => 'https', resource => 'HTTPS command',
         languages => [@script_languages], grants => $https->{capabilities} };
+    my (undef, undef, $icebreaker) = _icebreaker_example('perl');
+    push @catalog, { name => 'icebreaker', resource => 'conversation cards',
+        languages => [@command_languages], grants => $icebreaker->{capabilities} };
     for my $template (sort keys %event_templates) {
         my (undef, undef, $manifest) = _event_example($template, 'python');
         push @catalog, { name => $template, resource => $manifest->{events}[0]{name},
@@ -36,10 +40,11 @@ sub create {
         && $name =~ /\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/ && length($name)<=48;
     my $template = $args{template} // 'command';
     die "Unknown package template. Use --list-templates to see available templates\n"
-        unless !ref($template) && ($template eq 'command' || $template eq 'https'
+        unless !ref($template) && ($template eq 'command' || $template eq 'https' || $template eq 'icebreaker'
             || exists $event_templates{$template});
     if (exists $event_templates{$template}) {
-        die "--command belongs to the command template or the https template\n" if defined $command;
+        die "--command belongs to the command template, the https template or the icebreaker template\n"
+            if defined $command;
         return _create_event($parent, $name, $template, $args{language} // 'python');
     }
 
@@ -47,6 +52,8 @@ sub create {
     die "Invalid command name\n" unless !ref($command) && $command =~ /\A[a-z][a-z0-9_]*\z/;
     return _create_https($parent, $name, $command, $args{language} // 'python')
         if $template eq 'https';
+    return _create_icebreaker($parent, $name, $command, $args{language} // 'perl')
+        if $template eq 'icebreaker';
 
     my $language = $args{language} // 'perl';
     my %entrypoint = (perl => 'lib/Greeting.pm', python => 'lib/greeting.py',
@@ -120,12 +127,8 @@ sub _create_https {
     Mediabot::Plugin::ManifestV3->validate($manifest, expected_name => $name);
 
     my $json = JSON::PP->new->utf8->canonical->pretty;
-    my $fixture = $json->decode(_read_template(File::Spec->catfile($source, 'workshop.test.json')));
-    for my $step (@{ $fixture->{steps} }) {
-        die "Unexpected command in the HTTPS template fixture\n"
-            unless ($step->{command} // '') eq $example_command;
-        $step->{command} = $command;
-    }
+    my $fixture = _renamed_command_fixture(
+        File::Spec->catfile($source, 'workshop.test.json'), $example_command, $command, $json);
 
     my $readme = <<"README";
 # $name
@@ -156,6 +159,78 @@ README
         'workshop.test.json' => $json->encode($fixture),
         $entrypoint => _read_template(File::Spec->catfile($source, $entrypoint)),
         'README.md' => encode_utf8($readme),
+    );
+    my $dest = Mediabot::Plugin::ScaffoldFiles::write_package($parent, $name, \%files, 'lib');
+    return {directory => $dest, name => $name, command => $command,
+        grants => $manifest->{capabilities}};
+}
+
+sub _renamed_command_fixture {
+    my ($path, $original, $command, $json) = @_;
+    my $fixture = $json->decode(_read_template($path));
+    for my $step (@{ $fixture->{steps} }) {
+        die "Unexpected command in template fixture '$path'\n"
+            unless ($step->{command} // '') eq $original;
+        $step->{command} = $command;
+    }
+    return $fixture;
+}
+
+sub _icebreaker_example {
+    my ($language) = @_;
+    my $directory = File::Spec->catdir($examples, 'icebreaker');
+    my $example = "icebreaker-$language-v3";
+    my $source = File::Spec->catdir($directory, $example);
+    my $manifest = Mediabot::Plugin::ManifestV3->load_file(
+        File::Spec->catfile($source, 'plugin.json'), expected_name => $example);
+    die "Invalid icebreaker example for $language\n"
+        unless $manifest->{runtime}{kind} eq $language
+            && keys(%{ $manifest->{commands} }) == 1 && exists $manifest->{commands}{icebreaker};
+    return ($directory, $source, $manifest);
+}
+
+sub _create_icebreaker {
+    my ($parent, $name, $command, $language) = @_;
+    die "The icebreaker template supports Perl, Python or Tcl\n"
+        unless !ref($language) && grep { $_ eq $language } @command_languages;
+    my ($directory, $source, $manifest) = _icebreaker_example($language);
+    my $entrypoint = $manifest->{runtime}{entrypoint};
+    my $code = _read_template(File::Spec->catfile($source, $entrypoint));
+    if ($language eq 'perl') {
+        my $original = $manifest->{runtime}{class};
+        my $class = 'Mediabot::Plugin::V3::WorkshopIcebreaker::' . ($name =~ tr/-/_/r);
+        $code =~ s/^package \Q$original\E;/package $class;/m
+            or die "Missing icebreaker package declaration\n";
+        $manifest->{runtime}{class} = $class;
+    }
+    $manifest->{name} = $name;
+    $manifest->{commands}{$command} = delete $manifest->{commands}{icebreaker};
+    Mediabot::Plugin::ManifestV3->validate($manifest, expected_name => $name);
+
+    my $json = JSON::PP->new->utf8->canonical->pretty;
+    my $fixture = _renamed_command_fixture(
+        File::Spec->catfile($directory, 'workshop.test.json'), 'icebreaker', $command, $json);
+    my $readme = <<"README";
+# $name
+
+This default-off API v3 package offers conversation questions.
+Try !$command or !$command games 2 on a development channel after
+granting irc.reply and irc.notice and enabling that channel.
+
+Work offline from the Mediabot checkout. Match the directory used for creation.
+
+    perl tools/plugin_v3_workshop.pl --test $name --grant irc.reply --grant irc.notice
+
+Open $entrypoint to edit the cards and workshop.test.json to update the
+expected replies. See docs/PLUGIN_ICEBREAKER_LAB.md and its French
+translation for the complete exercise.
+README
+
+    my %files = (
+        'plugin.json' => $json->encode($manifest),
+        'workshop.test.json' => $json->encode($fixture),
+        $entrypoint => $code,
+        'README.md' => $readme,
     );
     my $dest = Mediabot::Plugin::ScaffoldFiles::write_package($parent, $name, \%files, 'lib');
     return {directory => $dest, name => $name, command => $command,

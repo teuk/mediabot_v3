@@ -16,6 +16,7 @@ Usage:
   perl tools/plugin_v3_workshop.pl --list-templates
   perl tools/plugin_v3_workshop.pl --create NAME [--language perl|python|tcl] [--command NAME] [--directory DIR] [--verify]
   perl tools/plugin_v3_workshop.pl --create NAME --template https [--language python|tcl] [--command NAME] [--directory DIR] [--verify]
+  perl tools/plugin_v3_workshop.pl --create NAME --template icebreaker [--language perl|python|tcl] [--command NAME] [--directory DIR] [--verify]
   perl tools/plugin_v3_workshop.pl --create NAME --template join|part|topic|kick [--language python|tcl] [--directory DIR] [--verify]
   perl tools/plugin_v3_workshop.pl --inspect NAME [--directory DIR]
   perl tools/plugin_v3_workshop.pl --validate NAME [--grant CAPABILITY ...] [--directory DIR]
@@ -93,9 +94,9 @@ die $usage if @ARGV || $mode_count != 1
     || (defined($request) && @arguments);
 
 if ($list_templates) {
-    printf "%-8s %-19s %-17s %s\n", qw(Template Resource Languages Grants);
+    printf "%-11s %-19s %-17s %s\n", qw(Template Resource Languages Grants);
     for my $item (Mediabot::Plugin::ScaffoldV3::template_catalog()) {
-        printf "%-8s %-19s %-17s %s\n", @{$item}{qw(name resource)},
+        printf "%-11s %-19s %-17s %s\n", @{$item}{qw(name resource)},
             join('/', @{ $item->{languages} }), join(', ', @{ $item->{grants} });
     }
     exit 0;

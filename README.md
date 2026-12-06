@@ -45,6 +45,7 @@ Choose the API v2 guide for a script with a separate `.manifest.json` file.
 | What you want to do | English | Français |
 | --- | --- | --- |
 | Create, edit and test your first API v3 plugin | [First plugin](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3) | [Premier plugin](https://github.com/teuk/mediabot_v3/wiki/Writing-a-Mediabot-plugin-v3-FR) |
+| Add a question to a channel icebreaker and write its test | [Icebreaker lab](https://github.com/teuk/mediabot_v3/wiki/Icebreaker-plugin-lab) | [Atelier Brise-glace](https://github.com/teuk/mediabot_v3/wiki/Icebreaker-plugin-lab-FR) |
 | Follow the code line by line in Perl, Python or Tcl | [Code and JSON](https://github.com/teuk/mediabot_v3/wiki/Plugin-code-and-JSON) | [Code et JSON](https://github.com/teuk/mediabot_v3/wiki/Plugin-code-and-JSON-FR) |
 | Rehearse a command or event, replay tests and save a report | [Plugin workshop](https://github.com/teuk/mediabot_v3/wiki/Plugin-workshop) | [Atelier des plugins](https://github.com/teuk/mediabot_v3/wiki/Plugin-workshop-FR) |
 | Choose a template or find the right tool | [Developer toolkit](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit) | [Boîte à outils](https://github.com/teuk/mediabot_v3/wiki/Mediabot-script-developer-toolkit-FR) |
@@ -63,6 +64,7 @@ and [Tcl](plugins/examples-v3/lienscanal/lienscanal-tcl-v3/lib/channel_links.tcl
 | Guides in a checkout | English | Français |
 | --- | --- | --- |
 | First plugin | [English](docs/WRITE_A_MEDIABOT_PLUGIN.md) | [Français](docs/WRITE_A_MEDIABOT_PLUGIN_FR.md) |
+| Icebreaker lab | [English](docs/PLUGIN_ICEBREAKER_LAB.md) | [Français](docs/PLUGIN_ICEBREAKER_LAB_FR.md) |
 | Developer toolkit | [English](docs/SCRIPT_DEVELOPER_TOOLKIT.md) | [Français](docs/SCRIPT_DEVELOPER_TOOLKIT_FR.md) |
 | HTTPS tutorial | [English](docs/SCRIPT_HTTPS_TUTORIAL.md) | [Français](docs/SCRIPT_HTTPS_TUTORIAL_FR.md) |
 | Lune walkthrough | [English](docs/LUNE_TCL_TUTORIAL.md) | [Français](docs/LUNE_TCL_TUTORIAL_FR.md) |

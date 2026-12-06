@@ -209,6 +209,9 @@ Pour créer ton propre paquet, l’atelier propose `--create NAME
 --language perl|python|tcl --command COMMAND`. Pour le prochain besoin,
 consulte les [exemples par tâche][catalogue] ou le [contrat API v3][api].
 
+Poursuis avec l’[atelier Brise-glace](PLUGIN_ICEBREAKER_LAB_FR.md) et ajoute un thème
+de discussion en écrivant le test avant le code.
+
 [translation]: WRITE_A_MEDIABOT_PLUGIN.md
 [setup]: DEVELOPING.md#2-prepare-perl-dependencies
 [perl]: ../plugins/examples-v3/lienscanal/lienscanal-perl-v3/lib/ChannelLinks.pm

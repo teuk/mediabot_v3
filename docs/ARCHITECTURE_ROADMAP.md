@@ -2448,3 +2448,11 @@ It supplies the scaffold's declared grants to the ordinary offline
 runtime. Authors can change the handler, inspect its reply with `--try`
 and replay the fixture with `--test`. The English and French tutorials
 walk through this exercise in each of Perl, Python and Tcl.
+
+## MB1512 — Add a complete exercise for script authors
+
+The `icebreaker` template starts with a working public command, private
+help and a default topic per channel. All three languages share the same
+offline scenario. The bilingual lab uses a failing test to add a topic,
+then verifies channel settings and records a second regression before
+an optional development IRC trial.

@@ -1,0 +1,44 @@
+{
+  "steps": [
+    {
+      "command": "icebreaker",
+      "replies": [["PRIVMSG", "#workshop", "If your week had a soundtrack, which song would open it?"]]
+    },
+    {
+      "command": "icebreaker", "data": {"args": ["GAMES", "2"]},
+      "replies": [["PRIVMSG", "#workshop", "Which game world would you spend a weekend in?"]]
+    },
+    {
+      "command": "icebreaker", "data": {"channel": "#lounge"},
+      "config": {"default_topic": "games"},
+      "replies": [["PRIVMSG", "#lounge", "Which game would you teach a friend in five minutes?"]]
+    },
+    {
+      "command": "icebreaker", "data": {"channel": "#lounge", "args": ["music", "2"]},
+      "config": {"default_topic": "games"},
+      "replies": [["PRIVMSG", "#lounge", "Which album would you like to hear again for the first time?"]]
+    },
+    {
+      "command": "icebreaker",
+      "replies": [["PRIVMSG", "#workshop", "If your week had a soundtrack, which song would open it?"]]
+    },
+    {
+      "command": "icebreaker", "data": {"nick": "Nadia", "args": ["help"]},
+      "replies": [["NOTICE", "Nadia", "Topics: games, music. Pick question 1 or 2."]]
+    },
+    {
+      "command": "icebreaker", "data": {"args": ["music", "01"]},
+      "replies": [["NOTICE", "Pablo", "Topics: games, music. Pick question 1 or 2."]]
+    },
+    {
+      "command": "icebreaker", "data": {"args": ["music", "1", "2"]},
+      "replies": [["NOTICE", "Pablo", "Topics: games, music. Pick question 1 or 2."]]
+    },
+    {
+      "command": "icebreaker", "mode": "observe", "replies": []
+    },
+    {
+      "command": "icebreaker", "mode": "off", "data": {"args": ["help"]}, "replies": []
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "api": 3,
+  "name": "icebreaker-python-v3",
+  "version": "0.1.0",
+  "description": "Start a channel conversation with a question card.",
+  "runtime": {
+    "kind": "python",
+    "entrypoint": "lib/icebreaker.py"
+  },
+  "activation": {
+    "default": "off"
+  },
+  "capabilities": [
+    "irc.reply",
+    "irc.notice"
+  ],
+  "commands": {
+    "icebreaker": {
+      "source": "public",
+      "level": 0,
+      "handler": "command_icebreaker",
+      "help": "Pick a question by topic and optional number (1 or 2)."
+    }
+  },
+  "events": [],
+  "jobs": {},
+  "config_schema": {
+    "default_topic": {
+      "type": "string",
+      "default": "music",
+      "enum": [
+        "music",
+        "games"
+      ]
+    }
+  }
+}

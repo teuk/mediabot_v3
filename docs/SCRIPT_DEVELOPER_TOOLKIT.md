@@ -7,6 +7,7 @@
 | What you want to build | Starting point |
 | --- | --- |
 | A first command in Perl, Python or Tcl | [API v3 first plugin][first]. Create and verify it, edit its reply and replay the test. |
+| Build a command and write its first test | [Icebreaker lab](PLUGIN_ICEBREAKER_LAB.md), in Perl, Python or Tcl. |
 | A command that reads a fixed HTTPS endpoint | [Managed HTTPS tutorial][https]. Use the `https` template for Python or Tcl. Native Perl uses [the HTTPS service][perl-http] from its handler. See [ShortContent][native-http]. |
 | A handler for JOIN, PART, TOPIC or KICK | [Event exercise][events]. Start with the Python or Tcl template for that event. |
 | A job or channel storage | [API v3 examples][examples]. Start from a native Perl plugin with a job or [a counter][counter]. |

@@ -7,6 +7,7 @@
 | Ce que tu veux faire | Point de départ |
 | --- | --- |
 | Une première commande en Perl, Python ou Tcl | [Premier plugin API v3][first]. Crée la commande, modifie sa réponse et rejoue le test. |
+| Construire une commande et écrire son premier test | [Atelier Brise-glace](PLUGIN_ICEBREAKER_LAB_FR.md), en Perl, Python ou Tcl. |
 | Une commande qui lit une adresse HTTPS fixe | [Tutoriel HTTPS][https] et modèle `https` pour Python ou Tcl. Depuis Perl natif, appelle le [service HTTPS][perl-http] dans ton gestionnaire. Voir [ShortContent][native-http]. |
 | Une action sur un JOIN, PART, TOPIC ou KICK | [Atelier des événements][events] et modèle Python ou Tcl correspondant. |
 | Une tâche périodique ou du stockage par canal | [Exemples API v3][examples]. Pars d’un plugin Perl natif avec une tâche ou du [compteur][counter]. |
