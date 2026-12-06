@@ -1,0 +1,27 @@
+{
+  "steps": [
+    {
+      "command": "lune_http_demo",
+      "data": {"args": ["ignored-argument"]},
+      "http_response": {"status": 200, "body": "{\"phasedata\":[{\"phase\":\"New Moon\"}]}"},
+      "replies": [["PRIVMSG", "#workshop", "USNO sample from 2026-12-06: New Moon."]]
+    },
+    {
+      "command": "lune_http_demo",
+      "http_response": {"status": 503, "body": ""},
+      "replies": [["PRIVMSG", "#workshop", "USNO is unavailable for this sample."]]
+    },
+    {
+      "command": "lune_http_demo",
+      "http_response": {"status": 200, "body": "{}"},
+      "replies": [["PRIVMSG", "#workshop", "USNO returned an invalid lunar sample."]]
+    },
+    {
+      "command": "lune_http_demo",
+      "mode": "observe",
+      "http_response": {"status": 200, "body": "{\"phasedata\":[{\"phase\":\"Full Moon\"}]}"},
+      "replies": []
+    },
+    {"command": "lune_http_demo", "mode": "off", "replies": []}
+  ]
+}

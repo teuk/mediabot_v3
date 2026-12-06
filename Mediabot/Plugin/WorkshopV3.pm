@@ -2,6 +2,7 @@ package Mediabot::Plugin::WorkshopV3;
 
 use strict;
 use warnings;
+use Encode qw(encode_utf8);
 use File::Spec;
 use JSON::PP ();
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
@@ -24,14 +25,15 @@ sub offline_runtime {
     $bot->setLoop($loop);
     $bot->{scheduler} = Mediabot::Scheduler->new(loop => $loop);
     my $manager = $bot->{plugin_manager}
-        = Mediabot::PluginManager->new(bot => $bot, plugin_dir => $directory);
+        = Mediabot::PluginManager->new(bot => $bot, plugin_dir => $directory,
+            v3_http_service => bless({}, 'Mediabot::Plugin::WorkshopV3::HTTP'));
     return ($bot, $manager, $loop);
 }
 
 sub test_package {
     my (%args) = @_;
     my ($name, $directory, $grants) = @args{qw(name directory grants)};
-    my %allowed_grants = map { $_ => 1 } qw(irc.reply irc.notice irc.channel_message events.subscribe scheduler.jobs storage.kv);
+    my %allowed_grants = map { $_ => 1 } qw(irc.reply irc.notice irc.channel_message events.subscribe scheduler.jobs storage.kv http.fetch);
     for my $grant (@$grants) {
         die "Unsupported fixture grant '$grant'\n"
             unless $allowed_grants{$grant};
@@ -247,7 +249,7 @@ sub _workshop_command_context {
 
 sub _test_command_step {
     my ($bot, $manager, $loop, $processes, $name, $number, $step) = @_;
-    my %fields = map { $_ => 1 } qw(command mode config data caller expect replies failure);
+    my %fields = map { $_ => 1 } qw(command mode config data caller expect replies failure http_response);
     die "Step $number: unknown field\n" if grep { !$fields{$_} } keys %$step;
     my ($registration, $input) = _command_input($bot, $name, $number, $step);
     my $channel = $input->{channel};
@@ -271,7 +273,13 @@ sub _test_command_step {
     my $before = $manager->v3_failure_report($name);
     my $labels = { plugin => $name, command => $registration->{name} };
     my $before_denied = $bot->{metrics}->get($denied_metric, $labels) // 0;
+    my $http = $manager->v3_http_service;
+    local $http->{calls} = 0;
+    local $http->{response} = exists($step->{http_response})
+        ? _fixture_http_response($step->{http_response}, $number) : undef;
     $registration->{handler}->($ctx);
+    die "Step $number: HTTP fixture was not used exactly once\n"
+        if $http->{response} && $http->{calls} != 1;
     die "Step $number: expected '$expect' but a script started\n"
         if $expect ne 'ran' && $processes && $processes->pending_count;
     _wait_pending($loop, $processes, $number, 'interpreter') if $processes;
@@ -282,6 +290,17 @@ sub _test_command_step {
         unless $ran == ($expect eq 'ran' && !$failure ? 1 : 0)
             && $denied == ($expect eq 'denied' ? 1 : 0);
     return;
+}
+
+sub _fixture_http_response {
+    my ($response, $number) = @_;
+    die "Step $number: http_response needs a 200-599 status and a body of at most 2048 bytes\n"
+        unless ref($response) eq 'HASH' && keys(%$response) == 2
+            && defined($response->{status}) && !ref($response->{status})
+            && $response->{status} =~ /\A[2-5][0-9]{2}\z/
+            && defined($response->{body}) && !ref($response->{body})
+            && length(encode_utf8($response->{body})) <= 2048;
+    return $response;
 }
 
 sub _test_batch_command {
@@ -768,6 +787,20 @@ sub getUserChannelLevel { return 0 } # No per-channel privileges in the offline 
 package Mediabot::Plugin::WorkshopV3::Log;
 
 sub log { $_[0]{error} = $_[2] if $_[1] == 1; return 1 }
+
+package Mediabot::Plugin::WorkshopV3::HTTP;
+
+sub fetch {
+    my ($self, $plugin, $request, $callback) = @_;
+    require Mediabot::Plugin::HTTPResponseV3;
+    $self->{calls}++;
+    my $fixture = $self->{response} || {status => 0, body => ''};
+    $callback->(Mediabot::Plugin::HTTPResponseV3->new(
+        %$fixture, ok => $fixture->{status} >= 200 && $fixture->{status} < 300));
+    return {accepted => 1};
+}
+
+sub cancel_plugin { 0 }
 
 package Mediabot::Plugin::WorkshopV3::JobScheduler;
 

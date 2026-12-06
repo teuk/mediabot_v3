@@ -17,7 +17,7 @@ my %TOP_LEVEL = map { $_ => 1 } qw(
 
 my %RUNTIME_LEVEL = map { $_ => 1 } qw(api kind entrypoint class);
 my %ACTIVATION_LEVEL = map { $_ => 1 } qw(default);
-my %COMMAND_LEVEL = map { $_ => 1 } qw(source help level handler aliases migration);
+my %COMMAND_LEVEL = map { $_ => 1 } qw(source help level handler aliases migration http_get);
 my %EVENT_LEVEL = map { $_ => 1 } qw(name version handler);
 my %JOB_LEVEL = map { $_ => 1 } qw(handler interval_seconds first_delay_seconds);
 my %BASE_CAPABILITY = map { $_ => 1 } qw(
@@ -114,8 +114,8 @@ sub validate {
             unless _valid_capability($capability);
         die "Plugin API v3: capability '$capability' is duplicated\n"
             if $seen_capability{$capability}++;
-        die "Plugin API v3: external scripts support only irc.reply, irc.notice and events.subscribe\n"
-            if $external && $capability !~ /\A(?:irc\.reply|irc\.notice|events\.subscribe)\z/;
+        die "Plugin API v3: external scripts support only irc.reply, irc.notice, events.subscribe and http.fetch\n"
+            if $external && $capability !~ /\A(?:irc\.reply|irc\.notice|events\.subscribe|http\.fetch)\z/;
     }
 
     my $commands = $manifest->{commands};
@@ -136,6 +136,12 @@ sub validate {
                 && $spec->{source} =~ /\A(?:public|private)\z/;
         die "Plugin API v3: external scripts require public commands without a migration\n"
             if $external && ($spec->{source} ne 'public' || exists $spec->{migration});
+        if (exists $spec->{http_get}) {
+            die "Plugin API v3: http_get requires an external command declaring http.fetch\n"
+                unless $external && $seen_capability{'http.fetch'};
+            require Mediabot::Plugin::HTTPServiceV3;
+            Mediabot::Plugin::HTTPServiceV3->validate_url($spec->{http_get});
+        }
         die "Plugin API v3: command '$command' needs a short help string\n"
             unless _plain_scalar($spec->{help})
                 && length($spec->{help}) >= 1 && length($spec->{help}) <= 200;

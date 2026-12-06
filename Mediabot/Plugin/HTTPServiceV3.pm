@@ -175,6 +175,12 @@ sub _resolve_location {
     return URI->new_abs($location, $base)->as_string;
 }
 
+sub validate_url {
+    my ($class, $url) = @_;
+    my ($normalized) = _url_parts($url);
+    return $normalized;
+}
+
 sub _default_resolver {
     my ($host, $port) = @_;
     my ($error, @results) = getaddrinfo($host, $port, {

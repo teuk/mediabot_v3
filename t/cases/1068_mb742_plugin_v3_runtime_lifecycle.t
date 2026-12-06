@@ -48,6 +48,17 @@ BEGIN {
     sub is_connected { 1 }
 }
 
+{
+    package T1068::ManagedHTTP;
+    sub fetch {
+        my ($self, $package, $request, $callback) = @_;
+        push @{ $self->{requests} }, $request;
+        push @{ $self->{callbacks} }, $callback;
+        return {accepted => 1};
+    }
+    sub cancel_plugin { $_[0]{cancellations}++; 1 }
+}
+
 sub drain_script_1068 {
     my ($bot, $processes) = @_;
     my $deadline = clock_gettime(CLOCK_MONOTONIC) + 5;
@@ -288,6 +299,76 @@ PYTHON
             scalar @{$last_ctx->{replies}}, scalar @{$last_ctx->{notices}}),
         '0,1,0,1,0', 'pool and shutdown refusals emit no IRC output and record no command outcome');
     $manager->unregister_plugin($_->[0]) for @slots;
+}
+
+sub managed_http_1068 {
+    my ($assert) = @_;
+    require Mediabot::Plugin::HTTPResponseV3;
+    require Mediabot::AI::ConversationRuntimeState;
+    my $bot = T1068::Bot->new;
+    $bot->{loop} = IO::Async::Loop->new;
+    $bot->{irc} = bless {}, 'T1068::IRC';
+    my $membership = $bot->{wit_runtime_state} = Mediabot::AI::ConversationRuntimeState->new;
+    $membership->mark_connected;
+    $membership->mark_joined('#v3');
+    my $http = bless {requests => [], callbacks => [], cancellations => 0}, 'T1068::ManagedHTTP';
+    my $manager = Mediabot::PluginManager->new(bot => $bot,
+        plugin_dir => 'plugins/examples-v3/lune-http', v3_http_service => $http);
+    my $name = 'lune-http-python-v3';
+    my $processes = $manager->v3_runtime->script_processes;
+    my $ctx = T1068::Context->new(nick => 'Tangy', channel => '#v3',
+        args => ['https://example.net/ignored']);
+    my $load = sub {
+        $manager->load_package_v3($name, grants => ['irc.reply', @_]);
+        $manager->enable($name);
+        $manager->set_v3_channel_policy($name, '#v3', mode => 'on');
+        return $bot->{registry}->handler_for('lune_http_demo', 'public');
+    };
+    my $handler = $load->();
+    $handler->($ctx);
+    drain_script_1068($bot, $processes);
+    $assert->is(scalar @{ $http->{requests} }, 0, 'missing HTTP grant prevents network work');
+    $assert->is($ctx->{replies}[-1], 'USNO is unavailable for this sample.',
+        'missing HTTP grant yields the script fallback');
+    $manager->unregister_plugin($name);
+
+    $handler = $load->('http.fetch');
+    $ctx->{replies} = [];
+    my $response = Mediabot::Plugin::HTTPResponseV3->new(ok => 1, status => 200,
+        body => '{"phasedata":[{"phase":"New Moon"}]}');
+    my $complete = sub {
+        my $callback = shift @{ $http->{callbacks} } or die "missing managed HTTP callback\n";
+        $callback->($response);
+    };
+    $handler->($ctx);
+    $assert->is($processes->pending_count, 0, 'the interpreter waits for the managed GET');
+    $assert->is($http->{requests}[0]{url},
+        'https://aa.usno.navy.mil/api/moon/phases/date?date=2026-12-06&nump=8',
+        'arguments cannot select the managed destination');
+    $assert->is($http->{requests}[0]{max_bytes}, 2048, 'managed body has an explicit byte cap');
+    $complete->();
+    drain_script_1068($bot, $processes);
+    $assert->is($ctx->{replies}[0], 'USNO sample from 2026-12-06: New Moon.',
+        'the normal interpreter receives the fetched data');
+
+    $handler->($ctx);
+    $manager->set_v3_channel_policy($name, '#v3', mode => 'observe');
+    $manager->set_v3_channel_policy($name, '#v3', mode => 'on');
+    $complete->();
+    $assert->is($processes->pending_count, 0, 'a stale policy discards the fetch before script launch');
+    $handler->($ctx);
+    $membership->mark_left('#v3');
+    $membership->mark_joined('#v3');
+    $complete->();
+    $assert->is($processes->pending_count, 0, 'a rejoin revokes the outstanding fetch');
+    $handler->($ctx);
+    $manager->disable($name);
+    $manager->enable($name);
+    $complete->();
+    $assert->is($processes->pending_count, 0, 'disable and enable revoke the outstanding fetch');
+    $assert->ok($http->{cancellations}, 'lifecycle cancellation reaches the shared HTTP service');
+    $assert->is(scalar @{ $ctx->{replies} }, 1, 'stale responses add no IRC output');
+    $manager->unregister_plugin($name);
 }
 
 sub script_channel_events_1068 {
@@ -765,5 +846,6 @@ return sub {
         }
     }
     script_commands_1068($assert);
+    managed_http_1068($assert);
     script_channel_events_1068($assert);
 };

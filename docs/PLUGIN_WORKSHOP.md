@@ -13,6 +13,11 @@ Le tutoriel Lune explique comment tester hors ligne une commande Tcl qui
 consulte une API, puis la déployer sur un canal. [Français](LUNE_TCL_TUTORIAL_FR.md)
 · [English](LUNE_TCL_TUTORIAL.md)
 
+Les [exemples HTTPS gérés](../plugins/examples-v3/lune-http/) partagent
+un scénario en Tcl et Python. Dans une étape de commande, `http_response`
+fournit le statut et le corps simulés. L'atelier vérifie que le scénario
+consomme la réponse et ne contacte aucun serveur.
+
 Sur une instance IRC, une commande Python ou Tcl peut être refusée si son
 paquet exécute déjà une commande ou si les quatre places du bot sont occupées.
 Le [diagnostic opérateur](PLUGIN_OPERATIONS_V3.md#why-did-a-script-command-stay-silent)

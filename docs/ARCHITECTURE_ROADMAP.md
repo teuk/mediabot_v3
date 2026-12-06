@@ -2358,3 +2358,17 @@ walkthroughs follow the Tcl package from JSON input to a supervised IRC
 trial. They replay a usage notice, exercise the offline workshop and use a
 fixed date to verify the USNO fallback. The README, workshop, example
 catalogue and Wiki tutorials link to this exercise.
+
+## MB1503 — Pilot managed HTTPS input for external commands
+
+Public Tcl and Python commands can declare one fixed HTTPS URL with the
+`http.fetch` capability. The existing HTTP service fetches before the
+interpreter starts. The core checks the original policy, transport and
+channel membership again at completion and supplies a bounded result in
+`data.http`. Packages using the original input contract still receive
+the same envelope.
+
+The [fixed-date USNO sample](../plugins/examples-v3/lune-http/) shares
+one offline scenario between the two languages. Tests exercise grants,
+the body cap, observe/off, and revocation when disabling, editing policy
+or rejoining. Target-host acceptance of the pilot is pending.

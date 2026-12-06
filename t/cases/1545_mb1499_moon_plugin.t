@@ -162,4 +162,16 @@ like($err, qr/USNO cache refresh: HTTPS request failed \(curl exit code 28\)\./,
     'Refresh reports the stage and curl exit code');
 like($err, qr/curl: \(28\) Simulated timeout/, 'Explicit refresh preserves the curl diagnostic');
 
+my $managed = "$root/plugins/examples-v3/lune-http";
+unlink $ENV{MB1499_API_CALLED};
+for my $language (qw(python tcl)) {
+    ($status, $out, $err) = run('', $EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl",
+        '--test', "lune-http-$language-v3", '--directory', $managed,
+        '--fixture', "$managed/workshop.test.json", '--grant', 'irc.reply', '--grant', 'http.fetch');
+    is($status, 0, "Managed HTTP has an offline $language workshop scenario") or diag $out, $err;
+    like($out, qr/passed 5 offline API v3 command step\(s\)/,
+        "$language receives success and failure and keeps observe/off silent");
+}
+ok(!-e $ENV{MB1499_API_CALLED}, 'The managed HTTP samples do not invoke curl');
+
 done_testing();

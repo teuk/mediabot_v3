@@ -10,6 +10,7 @@ exercice dans le langage de ton choix.
 | Modifier une valeur numérique typée | [estimate-v3](estimate-v3) | Python |
 | Répondre à l’appelant en NOTICE | [duty-notice-v3](duty-notice-v3) | Tcl |
 | Lire la réponse d’une API, tester une panne et activer un paquet sur un canal | [Lune](../lune-tcl-v3/) · [Tutoriel FR](../../docs/LUNE_TCL_TUTORIAL_FR.md) · [EN](../../docs/LUNE_TCL_TUTORIAL.md) | Tcl |
+| Confier une requête avec une URL fixe au service HTTPS de Mediabot | [Échantillon USNO](lune-http/) | Tcl ou Python |
 | Conserver un état par canal et vérifier le redémarrage | [counter-v3](counter-v3) | Perl |
 | Observer un JOIN ou simuler une tâche périodique | [channel-observer-v3](channel-observer-v3) | Perl |
 | Envoyer un NOTICE personnalisé quand un pseudo rejoint un canal | [join-notice](join-notice/) | Python ou Tcl |

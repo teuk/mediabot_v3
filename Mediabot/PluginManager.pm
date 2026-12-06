@@ -1619,6 +1619,7 @@ sub disable {
         ? ($entry->{metadata}{api} // 1) : 1;
     $entry->{enabled} = 0;
     if ($api == 3) {
+        delete $entry->{metadata}{channel_policy_epoch};
         $self->_cancel_v3_http($entry->{name});
         $self->_cancel_v3_dictionary($entry->{name});
         $self->_clear_v3_event_queue($entry);
@@ -2558,6 +2559,18 @@ sub _mount_v3_commands {
 
                     my $policy_epoch = $external ? _v3_policy_epoch($entry, $channel) : undef;
                     my $delivery = $external ? capture_delivery_context($self->{bot}, $channel) : undef;
+                    my $scope_current = sub {
+                        return 0 unless $self->_v3_entry_is_current($key, $entry);
+                        return 0 unless $self->is_enabled($key);
+                        return 0 if $external
+                            && (!_v3_policy_epoch_current($entry, $channel, $policy_epoch)
+                                || !delivery_context_current($self->{bot}, $delivery));
+                        my $current = $self->_v3_policy_for_entry($entry, $channel);
+                        return 0 if $self->_v3_resource_quarantined($key,
+                            kind => 'command', resource => $command,
+                            channel => $current->{channel});
+                        return $current->{mode} eq $policy->{mode} ? 1 : 0;
+                    };
                     my $args = eval { $ctx->args };
                     my $invocation = Mediabot::Plugin::InvocationV3->new(
                         nick       => scalar(eval { $ctx->nick }),
@@ -2572,19 +2585,7 @@ sub _mount_v3_commands {
                         principal  => $self->_v3_principal_from_context(
                             $ctx, $channel),
                         origin_token => $self->{v3_invocation_authority},
-                        output_guard => sub {
-                            return 0 unless $self->_v3_entry_is_current($key, $entry);
-                            return 0 unless $self->is_enabled($key);
-                            return 0 if $external
-                                && (!_v3_policy_epoch_current($entry, $channel, $policy_epoch)
-                                    || !delivery_context_current($self->{bot}, $delivery));
-                            my $current = $self->_v3_policy_for_entry(
-                                $entry, $channel);
-                            return 0 if $self->_v3_resource_quarantined($key,
-                                kind => 'command', resource => $command,
-                                channel => $current->{channel});
-                            return $current->{mode} eq 'on' ? 1 : 0;
-                        },
+                        output_guard => $scope_current,
                         reply_sink => sub { $ctx->reply($_[0]) },
                         notice_sink => sub { $ctx->reply_private($_[0]) },
                     );
@@ -2594,6 +2595,10 @@ sub _mount_v3_commands {
                         { plugin => $key, kind => 'command' })
                         if $policy->{mode} eq 'observe';
                     if ($external) {
+                        if (exists $spec->{http_get}) {
+                            return $self->_dispatch_v3_http_script($key, $entry,
+                                $invocation, $method, $spec->{http_get}, $scope_current);
+                        }
                         return $self->_dispatch_v3_script($key, $entry, $invocation, $method);
                     }
                     my ($called, $result);
@@ -2661,7 +2666,7 @@ my %v3_script_failure_reason = (
 );
 
 sub _dispatch_v3_script {
-    my ($self, $key, $entry, $invocation, $handler, $event) = @_;
+    my ($self, $key, $entry, $invocation, $handler, $event, $http) = @_;
     my $kind = $event ? 'event' : 'command';
     my $resource = $event ? $event->name : $invocation->command;
     my $channel = $invocation->channel;
@@ -2679,7 +2684,7 @@ sub _dispatch_v3_script {
     my $admission;
     my $called = eval {
         $admission = $entry->{object}->dispatch($self->v3_runtime->script_processes,
-            $entry->{metadata}{plugin_context}, $invocation, $handler, $event, $complete);
+            $entry->{metadata}{plugin_context}, $invocation, $handler, $event, $complete, $http);
         1;
     };
     if (!$called) {
@@ -2688,6 +2693,40 @@ sub _dispatch_v3_script {
         _pm_metric($self->{bot}, 'mediabot_plugin_v3_script_admission_refused_total',
             { plugin => $key, reason => $admission });
     }
+    return;
+}
+
+sub _dispatch_v3_http_script {
+    my ($self, $key, $entry, $invocation, $handler, $url, $scope_current) = @_;
+    my $context = $entry->{metadata}{plugin_context};
+    my %scope = (kind => 'http_callback', resource => 'callback',
+        channel => $invocation->channel);
+    my $completed;
+    my $finish = sub {
+        my ($response, $error) = @_;
+        return if $completed++ || !$scope_current->();
+        if ($self->_v3_resource_quarantined($key, %scope)) {
+            $self->_v3_quarantine_blocked($key, 'http_callback');
+            $response = undef;
+            $error = 'quarantined';
+        }
+        my $http = $response && $response->ok
+            ? {ok => 1, status => $response->status, body => $response->body}
+            : {ok => 0, status => ($response ? $response->status : 0),
+                error => $error // 'request_failed'};
+        $self->_dispatch_v3_script($key, $entry, $invocation, $handler, undef, $http);
+        return;
+    };
+    return $finish->(undef, 'not_granted') unless $context->has_capability('http.fetch');
+    return $finish->(undef, 'quarantined') if $self->_v3_resource_quarantined($key, %scope);
+
+    # The canonical manifest supplies the entire URL. IRC arguments and script
+    # output do not participate in this GET. The native service owns the worker.
+    my $admission = eval {
+        $self->v3_http_service->fetch($key,
+            {url => $url, max_bytes => 2048}, $finish);
+    };
+    $finish->(undef, 'request_failed') unless $admission && $admission->{accepted};
     return;
 }
 

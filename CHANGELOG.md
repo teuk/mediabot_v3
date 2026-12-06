@@ -1,3 +1,9 @@
+## MB1503 — Supply managed HTTPS data to external plugin commands
+
+- Allow public Tcl and Python commands to declare a fixed HTTPS GET with
+  the `http.fetch` grant and receive a bounded response in `data.http`.
+- Add a shared offline fixture for the two fixed-date USNO sample packages.
+
 ## MB1502 — Document the first deployment of the Tcl lunar plugin
 
 - Add English and French tutorials covering the command JSON, offline tests,

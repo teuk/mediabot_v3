@@ -14,7 +14,14 @@
   "external_commands": {
     "protocol": "mediabot-script-v1",
     "source": "public",
-    "capabilities": ["irc.reply", "irc.notice"]
+    "capabilities": ["irc.reply", "irc.notice", "http.fetch"],
+    "managed_http": {
+      "manifest_command_field": "http_get",
+      "method": "GET",
+      "destination": "fixed manifest HTTPS URL",
+      "input_field": "data.http",
+      "maximum_body_bytes": 2048
+    }
   },
   "external_events": {
     "protocol": "mediabot-script-v1",

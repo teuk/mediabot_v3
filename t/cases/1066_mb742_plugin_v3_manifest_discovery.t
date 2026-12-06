@@ -105,4 +105,29 @@ return sub {
     $ok = eval { Mediabot::Plugin::ManifestV3->validate(\%bad_grant); 1 };
     $assert->like($@ // '', qr/unknown capability/,
         'undeclared capability vocabulary fails closed');
+
+    my $example = Mediabot::Plugin::ManifestV3->load_file(
+        'plugins/examples-v3/lune-http/lune-http-python-v3/plugin.json');
+    my $command = $example->{commands}{lune_http_demo};
+    my $url = $command->{http_get};
+    for my $bad ('http://example.org/moon', 'https://localhost/moon',
+            'https://example.org/moon#fragment') {
+        local $command->{http_get} = $bad;
+        eval { Mediabot::Plugin::ManifestV3->validate($example) };
+        $assert->like($@ // '', qr/HTTPS URL|local destinations|HTTPS|fragments/,
+            'managed HTTP rejects a URL outside the shared service contract');
+    }
+    {
+        local $example->{capabilities} = ['irc.reply'];
+        eval { Mediabot::Plugin::ManifestV3->validate($example) };
+        $assert->like($@ // '', qr/declaring http\.fetch/,
+            'a command cannot request managed HTTP without the capability declaration');
+    }
+    {
+        local $manifest->{capabilities} = [@{ $manifest->{capabilities} }, 'http.fetch'];
+        local $manifest->{commands}{v3hello}{http_get} = $url;
+        eval { Mediabot::Plugin::ManifestV3->validate($manifest) };
+        $assert->like($@ // '', qr/requires an external command/,
+            'native Perl continues to request HTTP through PluginContext');
+    }
 };

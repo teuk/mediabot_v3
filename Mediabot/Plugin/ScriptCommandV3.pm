@@ -33,7 +33,7 @@ sub policy_changed {
 }
 
 sub dispatch {
-    my ($self, $processes, $context, $invocation, $handler, $event, $complete) = @_;
+    my ($self, $processes, $context, $invocation, $handler, $event, $complete, $http) = @_;
     # Before MB1480 the caller put the completion callback in the event slot.
     die "script dispatcher signature mismatch; restart Mediabot\n"
         if ref($event) eq 'CODE' && !defined($complete);
@@ -54,12 +54,18 @@ sub dispatch {
     } else {
         $data->{command} = $invocation->command;
         $data->{args} = $invocation->args;
+        $data->{http} = $http if $http;
     }
-    my $plan = $runner->build_execution_plan($entrypoint, {
+    my $payload = {
         protocol => 'mediabot-script-v1',
         event => $event ? $event->name : 'public_command',
         data => $data,
-    });
+    };
+    my $plan = $runner->build_execution_plan($entrypoint, $payload);
+    if ($http && $plan->{ok} && length($plan->{stdin}) > $plan->{max_stdin_bytes}) {
+        $data->{http} = {ok => 0, status => 0, error => 'input_limit'};
+        $plan = $runner->build_execution_plan($entrypoint, $payload);
+    }
     die "script entrypoint changed or is unavailable\n"
         unless $plan->{ok} && -f $plan->{full_path} && !-l $plan->{full_path}
             && (realpath($plan->{full_path}) // '') eq $self->{resolved};

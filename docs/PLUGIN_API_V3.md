@@ -106,8 +106,10 @@ Set `runtime.kind` to `python` or `tcl` and point `runtime.entrypoint` to a
 relative `.py` or `.tcl` file inside the package. Omit `runtime.class`.
 Declare public commands with unique names and their normal levels and aliases.
 Use `irc.reply` and `irc.notice` for output and `events.subscribe` for JOIN,
-PART, TOPIC and KICK handlers. Omit `jobs` or use an empty object. Built-in command migration,
-scheduled jobs and access to core services are reserved for native modules.
+PART, TOPIC and KICK handlers. A command with `http_get` can receive data
+from the shared HTTPS service with `http.fetch`. Omit `jobs` or use an
+empty object. Built-in command migration and scheduled jobs are reserved
+for native modules.
 
 Each command sends one UTF-8 JSON object through stdin and reads one JSON
 response from stdout. A package with several commands can dispatch using
@@ -155,6 +157,34 @@ from script failures. See the [operator
 diagnostic](PLUGIN_OPERATIONS_V3.md#why-did-a-script-command-stay-silent).
 The interpreter runs trusted local code under the bot's OS account.
 Capability checks govern the API actions returned to Mediabot.
+
+### Supply a fixed HTTPS response to Python or Tcl
+
+Declare `http.fetch` and set `http_get` to an HTTPS URL in a public
+command's manifest entry. Grant `http.fetch` when loading the package.
+Mediabot performs one GET before launching the interpreter. The URL comes
+entirely from the manifest. Command arguments, channel settings and script
+output cannot choose it. The shared service applies its ordinary validation,
+cache and time limits. This form limits the remote body to 2048 bytes.
+
+The command input includes `data.http` with integer `ok` and `status`.
+A successful response includes `body` as a UTF-8 string. A failure includes
+a fixed `error` category such as `request_failed` or `not_granted`.
+Status `0` means that no upstream status is available. If embedding the
+body would exceed the interpreter's input limit, the script receives an
+`input_limit` failure instead. A command without `http_get` keeps its
+original input shape.
+
+The command starts only if its channel, policy and transport are still
+current when the request finishes. Observe can fetch and run while IRC output
+is suppressed. Off prevents the request. HTTP and interpreter capacity
+remain separate. If the script pool is busy at completion, the interpreter
+admission is refused through the existing counters.
+
+The [USNO sample](../plugins/examples-v3/lune-http/) contains Tcl and Python
+variants and a shared offline fixture. The workshop uses only the simulated
+`http_response` of a command step. The script can fall back if it is absent
+or reports an upstream failure.
 
 ## Handle a channel JOIN in Python or Tcl
 

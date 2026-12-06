@@ -1,0 +1,28 @@
+{
+  "api": 3,
+  "name": "lune-http-python-v3",
+  "version": "0.1.0",
+  "description": "Read a fixed-date USNO sample through the shared HTTPS service.",
+  "runtime": {
+    "kind": "python",
+    "entrypoint": "lib/lunar_sample.py"
+  },
+  "activation": {
+    "default": "off"
+  },
+  "capabilities": [
+    "http.fetch",
+    "irc.reply"
+  ],
+  "commands": {
+    "lune_http_demo": {
+      "source": "public",
+      "level": 0,
+      "handler": "sample",
+      "help": "Show the first phase in the fixed-date USNO sample.",
+      "http_get": "https://aa.usno.navy.mil/api/moon/phases/date?date=2026-12-06&nump=8"
+    }
+  },
+  "events": [],
+  "jobs": {}
+}
