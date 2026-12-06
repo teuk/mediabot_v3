@@ -41,6 +41,8 @@ fichier public. Pour lire ta propre API, modifie `http_get` dans
 `http_response` et `replies` dans `workshop.test.json`. Garde au moins
 un scénario où la réponse est utilisable et un scénario d’échec.
 
+Pour jouer plusieurs commandes comme sur IRC, utilise `--chat`. La [console hors ligne][chat] conserve l’état pendant la session et permet de rejouer le dialogue comme un test.
+
 ## Essayer une commande avant d’écrire le test
 
 L’atelier peut jouer une commande seule et montrer la réponse capturée.
@@ -130,3 +132,4 @@ utilise `.plugins doctor status-check-v3`. Termine l’essai par
 [try-workshop]: PLUGIN_WORKSHOP.md#rejouer-une-commande-et-créer-un-scénario
 [replay]: PLUGIN_WORKSHOP.md#repérer-et-rejouer-les-étapes-dun-scénario
 [reports]: PLUGIN_WORKSHOP.md#conserver-le-rapport-dun-test
+[chat]: PLUGIN_WORKSHOP.md#répéter-une-conversation-avec-un-plugin

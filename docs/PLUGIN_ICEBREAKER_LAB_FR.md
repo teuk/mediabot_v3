@@ -163,7 +163,57 @@ Pour en faire une régression, ajoute `--record "$atelier/cinema-default.test.js
 à la commande `--try` et rejoue ce nouveau fichier avec `--test --fixture`.
 Avant de le conserver, compare la réponse enregistrée à celle que tu voulais.
 
-## 5. Essaie ton plugin sur un canal de développement
+## 5. Joue une scène IRC, puis rejoue-la en test
+
+La console `--chat` garde le plugin chargé pendant que tu changes de
+canal, de pseudo ou de mode. Démarre-la avec le paquet modifié aux étapes
+précédentes.
+
+```bash
+perl "$workshop" --chat "$package" --directory "$atelier" \
+  --grant irc.reply --grant irc.notice --record "$atelier/dialogue.test.json"
+```
+
+Tape ces lignes dans la console. `!` lance une commande du plugin. Les
+lignes qui commencent par `:` règlent la simulation.
+
+```text
+:commands
+!briseglace
+:channel #cinema
+:config {"default_topic":"cinema"}
+:nick Nadia
+!briseglace
+!briseglace help
+:mode observe
+!briseglace
+:channel #workshop
+!briseglace music 2
+:quit
+```
+
+Sur `#cinema`, tu dois voir un `PRIVMSG` avec la première carte de
+cinéma et un `NOTICE` d’aide pour Nadia. En mode `observe`, la sortie
+`(observe, ran; no reply)` indique que le gestionnaire s’est exécuté
+en silence. De retour sur `#workshop`, la deuxième carte de musique
+arrive normalement. Les montages et les réglages de la console sont
+temporaires.
+
+Ouvre `dialogue.test.json`. Chaque commande saisie donne une étape
+avec son canal, son pseudo, son mode et ses réponses attendues, y
+compris les silences. Vérifie que le dialogue observé correspond bien
+au résultat voulu, puis rejoue-le.
+
+```bash
+perl "$workshop" --test "$package" --directory "$atelier" \
+  --grant irc.reply --grant irc.notice --fixture "$atelier/dialogue.test.json"
+```
+
+Tu dois obtenir cinq étapes validées. Pour préparer une autre version du
+dialogue, utilise un nouveau chemin avec `--record`. Une session enregistrée
+peut contenir jusqu’à 32 commandes et produire un fichier de 64 Kio au plus.
+
+## 6. Essaie ton plugin sur un canal de développement
 
 Depuis la racine du checkout de développement, copie ton paquet. Choisis
 un autre nom et une autre commande à la création si `briseglace` est déjà

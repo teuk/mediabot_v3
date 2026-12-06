@@ -32,6 +32,56 @@ paquet exécute déjà une commande ou si les quatre places du bot sont occupée
 Le [diagnostic opérateur](PLUGIN_OPERATIONS_V3.md#why-did-a-script-command-stay-silent)
 permet de distinguer ces refus des erreurs d’exécution.
 
+## Répéter une conversation avec un plugin
+
+`--chat` garde le paquet chargé dans un seul atelier hors ligne.
+On y tape des commandes publiques, comme `!v3compteur +1`. Les
+arguments sont séparés par des espaces. Pour tester un événement
+ou un argument contenant des espaces, utilise `--try --request`.
+
+Essaie deux incréments dans `#workshop`, puis lis la valeur sur
+`#club`. Le compteur demande les capacités `irc.reply` et
+`storage.kv`. Son stockage d’atelier commence vide à chaque session.
+
+```bash
+dialogue=$(mktemp -d)
+perl tools/plugin_v3_workshop.pl --chat counter-v3 \
+  --directory plugins/examples-v3 --grant irc.reply --grant storage.kv \
+  --record "$dialogue/compteur.json"
+```
+
+```text
+!v3compteur +1
+!v3compteur +1
+:channel #club
+!v3compteur
+:channel #workshop
+:mode observe
+!v3compteur +1
+:mode on
+!v3compteur
+:quit
+```
+
+Les valeurs publiques doivent être 1, 2, 0, puis 2. La commande en
+`observe` reste silencieuse et le compteur ne change pas. `:quit`
+ou la fin de l’entrée enregistre les commandes dans leur ordre
+d’exécution. Tu peux aussi fournir les lignes à la console sur son
+entrée standard pour refaire la démonstration.
+
+Relis les réponses capturées avant d’en faire une régression.
+
+```bash
+perl tools/plugin_v3_workshop.pl --test counter-v3 \
+  --directory plugins/examples-v3 --grant irc.reply --grant storage.kv \
+  --fixture "$dialogue/compteur.json"
+```
+
+Les cinq étapes doivent réussir depuis un nouvel atelier. Les réglages
+`:mode` et `:config` s’appliquent au canal courant. `:config {}`
+revient aux valeurs par défaut du manifeste. L’[atelier Brise-glace][chat-lab]
+montre la même démarche en Perl, Python ou Tcl, avec un NOTICE privé.
+
 ## Préparer puis inspecter un paquet
 
 La [boîte à outils](SCRIPT_DEVELOPER_TOOLKIT_FR.md) regroupe les parcours
@@ -964,3 +1014,5 @@ sont enregistrées. Ne pas écraser les paquets acceptés ni leur stockage.
 Pour un exemple avec événements et job, lire plugins/hello-v3 ; pour l'adoption
 réversible de commandes existantes, lire plugins/playful-v3. La documentation
 complète des services et droits reste docs/PLUGIN_API_V3.md.
+
+[chat-lab]: PLUGIN_ICEBREAKER_LAB_FR.md

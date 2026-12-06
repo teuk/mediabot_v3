@@ -9,6 +9,7 @@ use File::Spec;
 use JSON::PP;
 use Mediabot::Conversation::Profiles;
 use Mediabot::Plugin::ScaffoldV3;
+use Mediabot::Plugin::WorkshopFixture ();
 use Mediabot::ChannelCommands;
 use Mediabot::Context;
 {
@@ -166,16 +167,30 @@ for my $args (
 }
 
 sub workshop_cli_1322 {
-    my (@args) = @_;
+    return workshop_process_1322(undef, @_);
+}
+
+sub workshop_process_1322 {
+    my ($input, @args) = @_;
     my $pid = open my $child, '-|';
     die "cannot fork workshop validator: $!" unless defined $pid;
     if (!$pid) {
+        open STDIN, '<:raw', $input or die $! if defined $input;
         open STDERR, '>&STDOUT' or die $!;
         exec $^X, 'tools/plugin_v3_workshop.pl', @args or die $!;
     }
     my $output = do { local $/; <$child> };
     my $ok = close $child;
     return ($ok, $output // '', $?);
+}
+
+sub workshop_chat_1322 {
+    my ($text, @args) = @_;
+    my $input = "$tmp/workshop-chat-input";
+    open my $chat_file, '>:encoding(UTF-8)', $input or die $!;
+    print {$chat_file} $text or die $!;
+    close $chat_file or die $!;
+    return workshop_process_1322($input, '--chat', @args);
 }
 
 sub validate_workshop_1322 {
@@ -691,7 +706,81 @@ for my $language (qw(perl python tcl)) {
     ok($created && $report =~ /$name; command briseglace.*passed 10 offline API v3 command step/s,
         "the generated $language exercise verifies its renamed command and both reply grants")
         or diag($report);
+
+    my $chat_fixture = "$tmp/chat-$language.json";
+    my $chat_text = <<'CHAT';
+:channel #Lounge
+:config {"default_topic":"games"}
+:config {"default_topic":"invalid"}
+!unknown
+!briseglace
+:channel #lounge
+:nick Élodie
+!briseglace help
+CHAT
+    my ($chatted, $transcript) = workshop_chat_1322($chat_text,
+        $name, '--directory', $starter_dir, '--grant', 'irc.reply', '--grant', 'irc.notice',
+        '--record', $chat_fixture);
+    my @expected = ('Config unchanged:', 'Unknown plugin command.',
+        'PRIVMSG #Lounge | Which game would you teach a friend in five minutes?',
+        encode_utf8('NOTICE Élodie | Topics: games, music. Pick question 1 or 2.'),
+        'Recorded 2 step(s).');
+    ok($chatted && !(grep { index($transcript, $_) < 0 } @expected),
+        "chat runs $language commands through real dispatch and captures the channel and caller at EOF")
+        or diag($transcript);
+    my ($replayed, $replay) = workshop_cli_1322('--test', $name, '--directory', $starter_dir,
+        '--grant', 'irc.reply', '--grant', 'irc.notice', '--fixture', $chat_fixture);
+    ok($replayed && $replay =~ /passed 2 offline API v3 command step/,
+        "the $language chat recording replays as a Workshop fixture") or diag($replay);
 }
+
+my @counter_chat = ('counter-v3', '--directory', 'plugins/examples-v3',
+    '--grant', 'irc.reply', '--grant', 'storage.kv');
+my $chat_record = "$tmp/counter chat.json";
+my ($chatted, $transcript) = workshop_chat_1322(<<'CHAT', @counter_chat, '--record', $chat_record);
+:commands
+!v3compteur +1
+!v3compteur +1
+:channel #other
+!v3compteur
+:channel #workshop
+:mode observe
+!v3compteur +1
+:mode on
+!v3compteur
+:mode off
+!v3compteur
+:quit
+!v3compteur +1
+CHAT
+ok($chatted, 'a stateful chat records the whole dialogue') or diag($transcript);
+my @chat_replies = grep { /\A(?:PRIVMSG |\()/ } split /\n/, $transcript;
+is_deeply(\@chat_replies, [
+    'PRIVMSG #workshop | Compteur du canal : 1.',
+    'PRIVMSG #workshop | Compteur du canal : 2.',
+    'PRIVMSG #other | Compteur du canal : 0.',
+    '(observe, ran; no reply)',
+    'PRIVMSG #workshop | Compteur du canal : 2.',
+    '(off, off; no reply)',
+], 'one chat preserves state, isolates channels and captures both silent modes');
+my ($replayed, $replay) = workshop_cli_1322('--test', @counter_chat, '--fixture', $chat_record);
+ok($replayed && $replay =~ /passed 6 offline API v3 command step/,
+    'the stateful chat replays from a fresh runtime') or diag($replay);
+my $recording = Mediabot::Plugin::WorkshopFixture::read_request($chat_record);
+($chatted, $transcript) = workshop_chat_1322("!v3compteur\n", @counter_chat, '--record', $chat_record);
+ok(!$chatted && $transcript =~ /already exists/ && $transcript !~ /Offline chat/,
+    'an existing recording is refused before code runs');
+is_deeply(Mediabot::Plugin::WorkshopFixture::read_request($chat_record), $recording,
+    'the existing recording is preserved');
+
+my $no_chat_record = "$tmp/empty chat.json";
+($chatted, $transcript) = workshop_chat_1322(":quit\n", @counter_chat, '--record', $no_chat_record);
+ok($chatted && $transcript =~ /No commands captured/ && !-e $no_chat_record,
+    'leaving without a command creates no empty fixture');
+($chatted, $transcript) = workshop_chat_1322(("!v3compteur\n" x 33), @counter_chat,
+    '--record', "$tmp/full chat.json");
+ok($chatted && $transcript =~ /Recording has 32 steps.*Recorded 32 step/s,
+    'a full recording retains 32 valid steps without running another command');
 
 for my $language (qw(python tcl)) {
     my $name = "created-https-$language";

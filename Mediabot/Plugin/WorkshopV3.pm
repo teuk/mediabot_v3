@@ -47,7 +47,7 @@ sub _read_package_fixture {
     die "Test fixture '$fixture' is not a file; select one with --fixture\n" unless -f $fixture;
     return Mediabot::Plugin::WorkshopFixture::read_steps(
         $fixture, max_bytes => Mediabot::Plugin::WorkshopFixture::MAX_V3_FIXTURE_BYTES,
-        max_steps => 32);
+        max_steps => Mediabot::Plugin::WorkshopFixture::MAX_V3_FIXTURE_STEPS);
 }
 
 sub _step_kind {
@@ -157,14 +157,37 @@ sub try_command {
 
     return _with_package($name, $directory, $grants, sub {
         my ($bot, $manager, $loop, undef, $processes) = @_;
-        $bot->{workshop_replies} = [];
-        my $result = _test_command_step($bot, $manager, $loop, $processes, $name, 1, $step, 1);
-        $result->{step} = { %$step, replies => $bot->{workshop_replies} };
-        $result->{step}{expect} = 'denied' if $result->{outcome} eq 'denied';
-        # A regular fixture requires a supplied HTTP response to be consumed.
-        delete $result->{step}{http_response} unless $result->{http_requests};
-        return $result;
+        return _capture_command($bot, $manager, $loop, $processes, $name, 1, $step);
     });
+}
+
+sub command_session {
+    my (%args) = @_;
+    my ($name, $directory, $grants, $run) = @args{qw(name directory grants run)};
+    _validate_package_options($name, $grants);
+    return _with_package($name, $directory, $grants, sub {
+        my ($bot, $manager, $loop, $entry, $processes) = @_;
+        my @commands = sort map { $_->{name}, @{ $_->{aliases} } }
+            grep { ($_->{plugin} // '') eq $name } $bot->command_registry->list('public');
+        die "No public commands mounted for '$name' in the workshop\n" unless @commands;
+        my $number = 0;
+        my $capture = sub {
+            return _capture_command($bot, $manager, $loop, $processes, $name, ++$number, $_[0]);
+        };
+        return $run->($capture, \@commands, $entry->{metadata}{config_schema});
+    });
+}
+
+sub _capture_command {
+    my ($bot, $manager, $loop, $processes, $name, $number, $step) = @_;
+    $bot->{workshop_replies} = [];
+    delete $bot->{logger}{error};
+    my $result = _test_command_step($bot, $manager, $loop, $processes, $name, $number, $step, 1);
+    $result->{step} = { %$step, replies => $bot->{workshop_replies} };
+    $result->{step}{expect} = 'denied' if $result->{outcome} eq 'denied';
+    # A regular fixture requires a supplied HTTP response to be consumed.
+    delete $result->{step}{http_response} unless $result->{http_requests};
+    return $result;
 }
 
 sub try_event {

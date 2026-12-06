@@ -39,6 +39,8 @@ file. To read your own API, edit `http_get` in `plugin.json`, change the
 parser under `lib/` and update `http_response` and `replies` in
 `workshop.test.json`. Keep both a successful response and a failure case.
 
+Use `--chat` to rehearse several commands as you would on IRC. The [offline console][chat] keeps state during the session and lets you replay the dialogue as a test.
+
 ## Try one command before writing the test
 
 The workshop can run a single command and capture the message it would send.
@@ -128,3 +130,4 @@ the channel stays silent. Finish the trial with
 [try-workshop]: PLUGIN_WORKSHOP.md#rejouer-une-commande-et-créer-un-scénario
 [replay]: PLUGIN_WORKSHOP.md#repérer-et-rejouer-les-étapes-dun-scénario
 [reports]: PLUGIN_WORKSHOP.md#conserver-le-rapport-dun-test
+[chat]: PLUGIN_WORKSHOP.md#répéter-une-conversation-avec-un-plugin

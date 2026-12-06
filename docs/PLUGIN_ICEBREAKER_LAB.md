@@ -160,7 +160,55 @@ To keep that as a regression test, add `--record "$atelier/cinema-default.test.j
 to the `--try` command, then replay the new file with `--test --fixture`.
 Review the recorded reply against the result you intended to test.
 
-## 5. Try your plugin on a development channel
+## 5. Rehearse an IRC dialogue and turn it into a test
+
+The `--chat` console keeps the plugin loaded while you switch channels,
+change nicknames and try policy modes. Start it with the package you
+modified in the earlier steps.
+
+```bash
+perl "$workshop" --chat "$package" --directory "$atelier" \
+  --grant irc.reply --grant irc.notice --record "$atelier/dialogue.test.json"
+```
+
+Type these lines in the console. `!` invokes a plugin command. Lines
+starting with `:` are simulation controls.
+
+```text
+:commands
+!briseglace
+:channel #cinema
+:config {"default_topic":"cinema"}
+:nick Nadia
+!briseglace
+!briseglace help
+:mode observe
+!briseglace
+:channel #workshop
+!briseglace music 2
+:quit
+```
+
+In `#cinema`, look for a `PRIVMSG` with the first cinema card and a
+help `NOTICE` to Nadia. In observe mode, `(observe, ran; no reply)`
+shows that the handler ran silently. Back in `#workshop`, the second
+music card comes through as usual. The console uses temporary plugin
+activation and channel settings.
+
+Open `dialogue.test.json`. Each command you typed becomes a step with
+its channel, nickname, mode and expected replies, including silence.
+Review the recorded dialogue against your intended result, then replay it.
+
+```bash
+perl "$workshop" --test "$package" --directory "$atelier" \
+  --grant irc.reply --grant irc.notice --fixture "$atelier/dialogue.test.json"
+```
+
+Expect five passing steps. Choose a new path for `--record` when you
+want to record a variation. A recording accepts up to 32 commands and
+a fixture of up to 64 KiB.
+
+## 6. Try your plugin on a development channel
 
 From the root of your development checkout, copy the package. If the
 instance already uses `briseglace`, create a package and command with

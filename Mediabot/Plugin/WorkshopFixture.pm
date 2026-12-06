@@ -9,6 +9,7 @@ use File::Temp qw(tempdir);
 use JSON::PP ();
 
 use constant MAX_V3_FIXTURE_BYTES => 65536;
+use constant MAX_V3_FIXTURE_STEPS => 32;
 
 sub offline_config {
     my $directory = realpath(tempdir('mediabot-workshop-XXXXXX', TMPDIR => 1, CLEANUP => 1))
@@ -47,7 +48,14 @@ sub read_request {
 
 sub record_step {
     my ($path, $step) = @_;
-    my $bytes = JSON::PP->new->utf8->canonical->pretty->encode({ steps => [$step] });
+    return record_steps($path, [$step]);
+}
+
+sub record_steps {
+    my ($path, $steps) = @_;
+    die "Test fixture must have between 1 and " . MAX_V3_FIXTURE_STEPS . " steps\n"
+        unless @$steps && @$steps <= MAX_V3_FIXTURE_STEPS;
+    my $bytes = JSON::PP->new->utf8->canonical->pretty->encode({ steps => $steps });
     die "Test fixture exceeds " . MAX_V3_FIXTURE_BYTES . " bytes\n"
         if length($bytes) > MAX_V3_FIXTURE_BYTES;
     return _publish_json($path, $bytes, 'test fixture');

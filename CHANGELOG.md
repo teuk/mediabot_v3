@@ -1,3 +1,8 @@
+## MB1513 — Rehearse IRC dialogue and turn it into a test
+
+- Add an offline `--chat` console for running a plugin's public commands with simulated channel settings and callers.
+- Record a session as a replayable fixture. The bilingual labs walk through real channel replies, private notices, silent modes and a stateful example.
+
 ## MB1512 — Build an IRC icebreaker in the plugin workshop
 
 - Generate and verify a conversation-card plugin in Perl, Python or Tcl with the `icebreaker` template.

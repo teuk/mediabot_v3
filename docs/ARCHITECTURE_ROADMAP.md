@@ -2456,3 +2456,10 @@ help and a default topic per channel. All three languages share the same
 offline scenario. The bilingual lab uses a failing test to add a topic,
 then verifies channel settings and records a second regression before
 an optional development IRC trial.
+
+## MB1513 — Turn a conversation into a regression test
+
+`--chat` keeps one API v3 package mounted in the offline Workshop while
+authors change the current channel, caller and policy. Command dispatch
+and reply capture use the same path as `--try`. A recording replays the
+invocations in order, including stateful steps and intentional silence.
