@@ -35,8 +35,14 @@ Undernet X authentication and recovery: [XAUTH_UNDERNET.md](docs/XAUTH_UNDERNET.
 
 ## Build plugins in Perl, Python or Tcl
 
-**Start here** · [Tutorials in English](https://github.com/teuk/mediabot_v3/wiki/Tutorials)
-· [Tutoriels en français](https://github.com/teuk/mediabot_v3/wiki/Tutorials-FR)
+**Start here** · [Build your first plugin](docs/PLUGIN_START.md)
+· [Crée ton premier plugin](docs/PLUGIN_START_FR.md)
+
+Create a working command in Perl, Python or Tcl, give it an alias and check
+its reply offline. The starter and your tests stay in your own workspace.
+
+[Wiki tutorials](https://github.com/teuk/mediabot_v3/wiki/Tutorials)
+· [Tutoriels du Wiki](https://github.com/teuk/mediabot_v3/wiki/Tutorials-FR)
 
 ### Choose your plugin workshop
 
@@ -46,17 +52,6 @@ Undernet X authentication and recovery: [XAUTH_UNDERNET.md](docs/XAUTH_UNDERNET.
 | Python | [English](https://github.com/teuk/mediabot_v3/wiki/Python-plugin-lab) | [Français](https://github.com/teuk/mediabot_v3/wiki/Python-plugin-lab-FR) |
 | Tcl | [English](https://github.com/teuk/mediabot_v3/wiki/Tcl-plugin-lab) | [Français](https://github.com/teuk/mediabot_v3/wiki/Tcl-plugin-lab-FR) |
 | Package layout and JSON | [English](https://github.com/teuk/mediabot_v3/wiki/Plugin-structure-and-JSON) | [Français](https://github.com/teuk/mediabot_v3/wiki/Plugin-structure-and-JSON-FR) |
-
-From a development checkout, create a working plugin in a temporary
-workspace and try it in the offline console.
-
-```bash
-perl tools/plugin_v3_workshop.pl --start my-first-plugin-v3 --language python --command hello
-```
-
-Type `!hello`, try `!hello help`, then type `:quit`. The Icebreaker lab
-below shows how to change the code, add a test, prepare an IRC trial and
-share a ZIP that another developer can verify and replay.
 
 | What you want to do | English | Français |
 | --- | --- | --- |

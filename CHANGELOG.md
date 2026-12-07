@@ -1,3 +1,9 @@
+## MB1518 — Take a first plugin from a starter to your own test
+
+- Add an English and French entry point with a reusable workspace, a first
+  command alias, a fixture for public delivery and observe mode, and a route
+  to the Perl, Python and Tcl labs.
+
 ## MB1517 — Give each plugin language its own workshop
 
 - Add dedicated Perl, Python and Tcl workshops in English and French.

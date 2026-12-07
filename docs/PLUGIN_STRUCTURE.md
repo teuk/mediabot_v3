@@ -1,6 +1,6 @@
 # Mediabot plugin layout and the role of JSON files
 
-[Lire en français][translation]
+[Lire en français][translation] · [Your first offline run](PLUGIN_START.md)
 
 An API v3 plugin brings a declaration, code and tests together. This
 guide follows `duty-notice-v3` from start to finish. The same layout

@@ -1,6 +1,6 @@
 # Python workshop · a per-channel time estimate
 
-[Lire en français][translation] · [Package layout and JSON][structure]
+[Lire en français][translation] · [Package layout and JSON][structure] · [Your first offline run](PLUGIN_START.md)
 
 You will add two minutes of setup to `!v3estime` when a batch has more
 than one task. The per-task setting remains specific to each channel.

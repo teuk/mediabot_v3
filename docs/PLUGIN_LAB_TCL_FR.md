@@ -1,6 +1,6 @@
 # Atelier Tcl · un NOTICE privé de permanence
 
-[Read in English][translation] · [Arborescence et JSON][structure]
+[Read in English][translation] · [Arborescence et JSON][structure] · [Ton premier essai hors ligne](PLUGIN_START_FR.md)
 
 Tu vas faire accepter `heures` comme variante de `horaires` dans
 `!v3permanence`. La réponse doit arriver en NOTICE au pseudo qui a

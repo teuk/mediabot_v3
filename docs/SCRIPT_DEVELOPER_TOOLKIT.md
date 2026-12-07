@@ -2,6 +2,8 @@
 
 [Lire en français][translation] · [Working examples][examples]
 
+New to Mediabot plugins? [Create a package and write your first fixture](PLUGIN_START.md).
+
 The [Icebreaker lab](PLUGIN_ICEBREAKER_LAB.md) goes from a first reply to an IRC trial.
 Use `--start` to create and test the starter, edit the code, then use
 `--ready` to run your checks and print the development IRC plan.

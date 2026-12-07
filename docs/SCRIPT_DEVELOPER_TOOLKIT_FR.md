@@ -2,6 +2,8 @@
 
 [Read in English][translation] · [Catalogue d’exemples][examples]
 
+Tu découvres les plugins Mediabot ? [Crée un paquet et écris ton premier scénario](PLUGIN_START_FR.md).
+
 L’[atelier Brise-glace](PLUGIN_ICEBREAKER_LAB_FR.md) suit un plugin de A à Z.
 Lance `--start` pour créer et tester le paquet, modifie le code, puis
 utilise `--ready` pour vérifier tes tests et obtenir le plan IRC.

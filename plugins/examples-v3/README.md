@@ -1,8 +1,8 @@
 # Exemples de plugins API v3
 
-Commence par [écrire ton premier plugin][first-fr] ou lis le [tutoriel en
-anglais][first-en]. Les exemples `lienscanal` permettent de suivre le même
-exercice dans le langage de ton choix. La [boîte à outils](../../docs/SCRIPT_DEVELOPER_TOOLKIT_FR.md)
+Crée ton premier paquet avec le [parcours de démarrage][first-fr] ou
+le [guide en anglais][first-en]. Les exemples `lienscanal` permettent de
+suivre le même exercice dans le langage de ton choix. La [boîte à outils](../../docs/SCRIPT_DEVELOPER_TOOLKIT_FR.md)
 réunit les modèles, les tests et les diagnostics en Partyline.
 
 | Si tu veux… | Exemple | Langage |
@@ -115,5 +115,5 @@ scénarios et propose un [exercice sur les JOIN en Python ou Tcl](../../docs/PLU
 Le [contrat API v3](../../docs/PLUGIN_API_V3.md) décrit
 les capacités et les différences entre les modules natifs et les scripts.
 
-[first-en]: ../../docs/WRITE_A_MEDIABOT_PLUGIN.md
-[first-fr]: ../../docs/WRITE_A_MEDIABOT_PLUGIN_FR.md
+[first-en]: ../../docs/PLUGIN_START.md
+[first-fr]: ../../docs/PLUGIN_START_FR.md

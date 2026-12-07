@@ -1,6 +1,6 @@
 # Arborescence d’un plugin Mediabot et rôle des fichiers JSON
 
-[Read in English][translation]
+[Read in English][translation] · [Ton premier essai hors ligne](PLUGIN_START_FR.md)
 
 Un plugin API v3 réunit une déclaration, du code et des tests. Ce guide
 suit le paquet `duty-notice-v3` de bout en bout. Le même rangement

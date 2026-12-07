@@ -1,6 +1,6 @@
 # Atelier Perl · un compteur par canal
 
-[Read in English][translation] · [Arborescence et JSON][structure]
+[Read in English][translation] · [Arborescence et JSON][structure] · [Ton premier essai hors ligne](PLUGIN_START_FR.md)
 
 Tu vas modifier un plugin Perl natif qui lit une valeur et l’incrémente. L’exercice montre
 où Mediabot conserve l’état et comment vérifier qu’un autre canal garde son propre compteur.

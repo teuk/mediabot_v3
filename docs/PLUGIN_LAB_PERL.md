@@ -1,6 +1,6 @@
 # Perl workshop · a per-channel counter
 
-[Lire en français][translation] · [Package layout and JSON][structure]
+[Lire en français][translation] · [Package layout and JSON][structure] · [Your first offline run](PLUGIN_START.md)
 
 You will modify a native Perl plugin that reads and increments a value.
 The exercise shows where Mediabot keeps state and how to verify that another

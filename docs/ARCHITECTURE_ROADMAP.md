@@ -2497,3 +2497,11 @@ adds a command argument and checks private NOTICE delivery. The
 shared guide follows the package layout, manifest, invocation, JSON
 actions and fixture assertions. The README and Wiki link all four guides
 in English and French.
+
+## MB1518 — Complete the plugin author onboarding pass
+
+The common starting guide shows how to keep a local workspace, add a command
+alias and write a fixture for public delivery and observe mode. It links the
+language labs, package contract and next projects from both language editions.
+The offline path uses the existing Workshop commands from scaffolding through
+fixture replay and development plan generation.

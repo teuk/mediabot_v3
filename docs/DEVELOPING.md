@@ -1,9 +1,12 @@
 # Clone, understand and contribute to Mediabot
 
-Mediabot is a Perl IRC application. The default `master` branch is **3.6dev**;
-**3.5** remains the published stable release. Choose a development checkout for
-contributions and the [verified release](https://github.com/teuk/mediabot_v3/releases/tag/3.5)
+Mediabot is a Perl IRC application. The default `master` branch is **3.8dev**;
+**3.7** is the stable release. Choose a development checkout for contributions
+and the [verified release](https://github.com/teuk/mediabot_v3/releases/tag/3.7)
 for a production installation.
+
+For a plugin in Perl, Python or Tcl, prepare the dependencies below and then
+[build your first plugin](PLUGIN_START.md) or [suis le parcours en français](PLUGIN_START_FR.md).
 
 You can work on commands, parsers and plugins without connecting a bot to IRC,
 creating a Mediabot database or possessing provider keys. The tests below use

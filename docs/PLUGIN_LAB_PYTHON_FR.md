@@ -1,6 +1,6 @@
 # Atelier Python · une estimation réglable par canal
 
-[Read in English][translation] · [Arborescence et JSON][structure]
+[Read in English][translation] · [Arborescence et JSON][structure] · [Ton premier essai hors ligne](PLUGIN_START_FR.md)
 
 Tu vas ajouter deux minutes de préparation à `!v3estime` quand le lot contient
 plus d’une tâche. Le réglage de durée par tâche reste propre à chaque canal.

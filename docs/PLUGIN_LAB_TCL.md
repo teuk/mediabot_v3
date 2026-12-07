@@ -1,6 +1,6 @@
 # Tcl workshop · a private duty-desk NOTICE
 
-[Lire en français][translation] · [Package layout and JSON][structure]
+[Lire en français][translation] · [Package layout and JSON][structure] · [Your first offline run](PLUGIN_START.md)
 
 You will make `!v3permanence` accept `heures` as another spelling of
 `horaires`. The reply goes as a NOTICE to the caller's nickname, while
