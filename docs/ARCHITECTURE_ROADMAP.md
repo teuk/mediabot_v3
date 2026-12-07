@@ -2488,3 +2488,12 @@ disposable workspace. Packing and checking share the same staging and
 replay logic. An optional JSON report binds the result to the archive
 SHA-256 and identifies failed fixture steps with expected and captured
 replies, for developers and CI jobs.
+
+## MB1517 — Teach each runtime through its own workshop
+
+The Perl workshop follows a per-channel state change and simulated
+restart. Python traces typed settings through a calculation. Tcl
+adds a command argument and checks private NOTICE delivery. The
+shared guide follows the package layout, manifest, invocation, JSON
+actions and fixture assertions. The README and Wiki link all four guides
+in English and French.

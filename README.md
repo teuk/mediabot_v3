@@ -38,6 +38,15 @@ Undernet X authentication and recovery: [XAUTH_UNDERNET.md](docs/XAUTH_UNDERNET.
 **Start here** · [Tutorials in English](https://github.com/teuk/mediabot_v3/wiki/Tutorials)
 · [Tutoriels en français](https://github.com/teuk/mediabot_v3/wiki/Tutorials-FR)
 
+### Choose your plugin workshop
+
+| Language or guide | English | Français |
+| --- | --- | --- |
+| Perl | [English](https://github.com/teuk/mediabot_v3/wiki/Perl-plugin-lab) | [Français](https://github.com/teuk/mediabot_v3/wiki/Perl-plugin-lab-FR) |
+| Python | [English](https://github.com/teuk/mediabot_v3/wiki/Python-plugin-lab) | [Français](https://github.com/teuk/mediabot_v3/wiki/Python-plugin-lab-FR) |
+| Tcl | [English](https://github.com/teuk/mediabot_v3/wiki/Tcl-plugin-lab) | [Français](https://github.com/teuk/mediabot_v3/wiki/Tcl-plugin-lab-FR) |
+| Package layout and JSON | [English](https://github.com/teuk/mediabot_v3/wiki/Plugin-structure-and-JSON) | [Français](https://github.com/teuk/mediabot_v3/wiki/Plugin-structure-and-JSON-FR) |
+
 From a development checkout, create a working plugin in a temporary
 workspace and try it in the offline console.
 

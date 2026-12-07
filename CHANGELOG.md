@@ -1,3 +1,9 @@
+## MB1517 — Give each plugin language its own workshop
+
+- Add dedicated Perl, Python and Tcl workshops in English and French.
+- Document the package layout, manifest, external JSON protocol and test fixtures with a traced command.
+- Link the new entry points from the README and developer toolkit.
+
 ## MB1516 — Check a received plugin ZIP in one command
 
 - Add `--check-bundle` to validate and replay a trusted archive in a temporary workspace.

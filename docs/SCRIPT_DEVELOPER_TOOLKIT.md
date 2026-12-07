@@ -12,6 +12,15 @@ The recipient can review the code and replay the same scenarios.
 To [verify the received ZIP](PLUGIN_ICEBREAKER_LAB.md#8-check-the-received-zip-in-one-command), run `--check-bundle`.
 Add `--report` to see which fixture and step failed.
 
+## Build a plugin in your language
+
+| Language or guide | English | Français |
+| --- | --- | --- |
+| Perl | [English](PLUGIN_LAB_PERL.md) | [Français](PLUGIN_LAB_PERL_FR.md) |
+| Python | [English](PLUGIN_LAB_PYTHON.md) | [Français](PLUGIN_LAB_PYTHON_FR.md) |
+| Tcl | [English](PLUGIN_LAB_TCL.md) | [Français](PLUGIN_LAB_TCL_FR.md) |
+| Package layout and JSON | [English](PLUGIN_STRUCTURE.md) | [Français](PLUGIN_STRUCTURE_FR.md) |
+
 ## Choose an API and a language
 
 | What you want to build | Starting point |

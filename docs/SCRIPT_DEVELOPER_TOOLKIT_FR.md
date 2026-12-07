@@ -12,6 +12,15 @@ Le destinataire peut relire le code et rejouer les mêmes scénarios.
 Pour [vérifier le ZIP reçu](PLUGIN_ICEBREAKER_LAB_FR.md#8-vérifie-le-zip-reçu-en-une-commande), lance `--check-bundle`.
 Ajoute `--report` pour retrouver le scénario et l’étape qui échouent.
 
+## Créer un plugin dans ton langage
+
+| Langage ou guide | Français | English |
+| --- | --- | --- |
+| Perl | [Français](PLUGIN_LAB_PERL_FR.md) | [English](PLUGIN_LAB_PERL.md) |
+| Python | [Français](PLUGIN_LAB_PYTHON_FR.md) | [English](PLUGIN_LAB_PYTHON.md) |
+| Tcl | [Français](PLUGIN_LAB_TCL_FR.md) | [English](PLUGIN_LAB_TCL.md) |
+| Arborescence et JSON | [Français](PLUGIN_STRUCTURE_FR.md) | [English](PLUGIN_STRUCTURE.md) |
+
 ## Choisir une API et un langage
 
 | Ce que tu veux faire | Point de départ |
