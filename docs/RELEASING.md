@@ -3,13 +3,12 @@
 This page documents the stable release path. It is intentionally stricter than
 creating a private development snapshot.
 
-## Current development line: 3.8dev
+## Development cycle for 3.9
 
 The operator opened 3.8dev on 30 October 2026 after publication of stable 3.7.
-Use `bash ./commit.sh --development 3.8` for the opening commit. The native
-format is `3.8dev-YYYYMMDD_HHMMSS`; subsequent ordinary commits continue that
-line automatically. Keep VERSION, the Unreleased changelog, support policy
-and generated inventory aligned before testing and committing.
+The development cycle used the native `3.8dev-YYYYMMDD_HHMMSS` format.
+The 3.9 source freezes that cycle. The next development line opens separately
+after the stable release has been verified.
 
 See [3.9 release qualification](RELEASE_ACCEPTANCE_3.9.md) for the open gates
 across database migration, the updater, IRC, web and plugins.
@@ -28,9 +27,9 @@ development lines.
 The selected stable identity for the final metadata commit is:
 
 ```text
-stable version: 3.7
-Git tag:        3.7
-archive root:   mediabot_v3-3.7/
+stable version: 3.9
+Git tag:        3.9
+archive root:   mediabot_v3-3.9/
 ```
 
 Every release command must name both the intended stable version and its exact
@@ -42,7 +41,7 @@ The examples below use shell variables. Set them once, review them, and keep
 them unchanged for the complete release procedure:
 
 ```bash
-release_version='3.7'
+release_version='3.9'
 release_ref="$release_version"
 release_dest='/home/wws/downloads/mediabot'
 
@@ -258,7 +257,8 @@ Do not use normal auto mode for the stable release commit.
 ## 3. Create and push the release tag
 
 After confirming that `VERSION` is exactly `$release_version` in the pushed
-commit:
+commit, both required workflows are green on that SHA and the operator has
+approved publication:
 
 ```bash
 cd /home/mediabot/mediabot_v3 || exit 1
@@ -341,3 +341,28 @@ filenames and byte-identical artifacts; the workflow does not write to teuk.org.
 
 Do not start the next development line until the new release assets and public
 release notes have been checked.
+
+### GitHub publication for 3.9
+
+Use the [3.9 acceptance plan](RELEASE_ACCEPTANCE_3.9.md) to qualify the final
+commit. The separate `release39.yml` workflow responds to the annotated
+`3.9` tag and uses [the bilingual GitHub release body](GITHUB_RELEASE_3.9.md).
+The tagged commit must have `VERSION=3.9`, a dated 3.9 changelog heading and
+successful master-push runs of both `ci.yml` and `debian13.yml` on that SHA.
+
+Before creating or pushing the final tag, run the publisher's offline tests
+and reproduce the artifact build using the exact final commit:
+
+```bash
+node --test tools/test_github_release.cjs
+release_check=$(mktemp -d)
+bash tools/build_release_artifacts.sh --version 3.9 --ref HEAD --dest "$release_check"
+(cd "$release_check" &&
+  sha256sum --strict -c mediabot_v3-3.9-SHA256SUMS &&
+  sha512sum --strict -c mediabot_v3-3.9-SHA512SUMS)
+```
+
+The offline check uses `HEAD` as the archive's Git ref. The publication
+workflow rebuilds from the annotated `3.9` tag and requires that tag in the
+release manifest. The same six files must be present in the GitHub draft,
+with matching names, sizes and digests, before the workflow makes it public.

@@ -2523,3 +2523,12 @@ installation requires this explicit target. The updater serializes installs
 and restores the previous tree if activation cannot move the staged tree into
 place. Real local Git tests cover defaults, refuses, preserved files and rollback.
 The installed-instance restart and database restore remain separate release checks.
+
+## MB1521 — Prepare stable 3.9 publication
+
+The GitHub workflow for the annotated 3.9 tag reuses the publisher validated
+for 3.7. It checks both exact-commit CI runs before creating a draft and
+verifies all six assets before making the release public. The English and
+French release body directs readers to the installation and upgrade guides.
+The [3.9 acceptance plan](RELEASE_ACCEPTANCE_3.9.md) records the remaining gate
+on the final release commit.

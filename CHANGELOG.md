@@ -1,3 +1,19 @@
+## [3.9] — 2026-12-07
+
+### MB1522 — Freeze the Mediabot 3.9 release source
+
+- Add the original 3.9 banner to the README and release page.
+- Align release notes, installation instructions and command inventory with 3.9.
+- Keep the historical 3.7 publisher test entry point available.
+
+## MB1521 — Prepare GitHub publication for stable 3.9
+
+- Add a publisher scoped to the annotated 3.9 tag and require both green CI
+  workflows on its exact commit before opening a release draft.
+- Verify the six uploaded files before making the release public. Keep the 3.7
+  publisher covered by the same offline tests and prepare English and French
+  download and upgrade notes.
+
 ## MB1520 — Deploy the reviewed stable tag and commit
 
 - Stage a stable release before shutdown and require its exact approved SHA.
@@ -1380,8 +1396,6 @@
 - Retire changed, missing or unconfirmable authority before callbacks; preserve unchanged privileged sessions.
 - Clear pending eval confirmations, stop watches and close old streams; record login UID for reuse checks.
 - Extend native SQLite and Partyline regression coverage. No schema or service change.
-
-## [Unreleased] — 3.8dev
 
 ### MB1274 — Revoke deleted accounts after transaction commit
 

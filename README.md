@@ -3,13 +3,13 @@
 > An IRC companion for community memory, channel administration and opt-in conversation. Written in Perl, with per-channel controls and an offline test suite.
 
 <p align="center">
-  <a href="https://github.com/teuk/mediabot_v3/releases/tag/3.7">
-    <img src="docs/mediabot-3.7-github-social-preview.png" width="1280" alt="Mediabot 3.7 stable release: a luminous community chat core, Perl plugins and memory rise from an open technological grimoire.">
+  <a href="https://github.com/teuk/mediabot_v3/releases/latest">
+    <img src="docs/mediabot-3.9-github-social-preview.png" width="1280" alt="Mediabot 3.9. An owl watches over an IRC terminal and a glowing open grimoire.">
   </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/teuk/mediabot_v3/releases/tag/3.7"><img alt="Stable release 3.7" src="https://img.shields.io/badge/stable-3.7-2ea44f"></a>
+  <a href="https://github.com/teuk/mediabot_v3/releases/latest"><img alt="Latest stable release" src="https://img.shields.io/github/v/release/teuk/mediabot_v3?label=stable&amp;color=2ea44f"></a>
   <a href="https://github.com/teuk/mediabot_v3/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/teuk/mediabot_v3/actions/workflows/ci.yml/badge.svg?branch=master&event=push"></a>
   <a href="https://github.com/teuk/mediabot_v3/actions/workflows/debian13.yml"><img alt="Debian 13 fresh-install gate" src="https://github.com/teuk/mediabot_v3/actions/workflows/debian13.yml/badge.svg?branch=master&event=push"></a>
   <a href="https://github.com/teuk/mediabot_v3/actions/workflows/debian13.yml"><img alt="Tested with Perl 5.40" src="https://img.shields.io/badge/Perl-5.40-39457E?logo=perl&logoColor=white"></a>
@@ -20,7 +20,7 @@
 Mediabot helps IRC communities **run, remember and understand their channels**. It combines an event-driven IRC core, channel administration, persistent MariaDB-backed memory, community analytics, media integrations and production-oriented tooling.
 
 <p align="center">
-  <a href="https://github.com/teuk/mediabot_v3/releases/tag/3.7"><strong>Download stable 3.7</strong></a>
+  <a href="https://github.com/teuk/mediabot_v3/releases/latest"><strong>Download the latest stable release</strong></a>
   ·
   <a href="https://github.com/teuk/mediabot_v3/wiki/Installation"><strong>Installation guide</strong></a>
   ·
@@ -99,9 +99,9 @@ Start with [Trivia](Mediabot/Games/Trivia.pm),
 [plugin workshop](docs/PLUGIN_WORKSHOP.md), then follow
 [CONTRIBUTING.md](CONTRIBUTING.md) to prepare a focused change.
 
-`master` now follows the **3.8dev** development line. Use the verified, tagged
-**3.7** release artifacts for production. The completed 3.6dev line remains
-the history of the 3.7 release; new work is recorded separately under Unreleased.
+Mediabot **3.9** brings together the work from the 3.8dev cycle.
+For production, use the verified artifacts from the [latest published stable
+release](https://github.com/teuk/mediabot_v3/releases/latest).
 
 ## Development walkthroughs
 
@@ -143,24 +143,22 @@ flowchart TB
 
 | Line | Status | Recommended use |
 | --- | --- | --- |
-| **3.7** | Current stable release | Production installations from verified release artifacts |
-| **3.8dev** | Current development line | Development and supervised testing |
-| **3.6dev** | Development line completed for 3.7 | Evaluation of the preceding development snapshots |
+| **3.9** | Stable release source | Production installation from the published 3.9 artifacts |
+| **3.8dev** | Development cycle completed for 3.9 | Earlier development snapshots |
+| **3.7** | Previous stable line | Upgrade baseline for existing installations |
 
 Stable and development installations should use separate directories, configurations, systemd instances, runtime files and IRC identities.
 
 ```text
-3.7      current stable release
-3.8dev   current development line
+3.9      current stable release
 ```
 
-### Mediabot 3.7 release notes
+### Mediabot 3.9 release notes
 
-See [the 3.7 notes](docs/RELEASE_NOTES_3.7.md) for the plugin platform,
-longest-word game, French Trivia, link previews and operational fixes.
-The [acceptance sheet](docs/RELEASE_ACCEPTANCE_3.7.md) distinguishes the
-verified candidate/CI from operator-managed field checks. The banner celebrates the 3.7 release; the 3.5 qualification results below
-remain historical evidence for their original tagged source.
+Read [what changed in 3.9](docs/RELEASE_NOTES_3.9.md), including RSS
+filters, everyday IRC commands, MetaAI and the Perl, Python and Tcl plugin
+workshops. The [3.9 acceptance record](docs/RELEASE_ACCEPTANCE_3.9.md) tracks
+validation on the release source. [Mediabot 3.7 notes](docs/RELEASE_NOTES_3.7.md).
 
 ### Stable 3.5 release evidence
 
@@ -216,25 +214,25 @@ Mediabot must not run as root. Continue the remaining installation as `mediabot`
 su - mediabot
 ```
 
-### 3A. Install stable 3.7
+### 3A. Install stable 3.9
 
-Use this path for production. Download one published archive and both checksum manifests from the [3.7 release](https://github.com/teuk/mediabot_v3/releases/tag/3.7), then place them in `/home/mediabot`.
+Once 3.9 is published, download one project-built archive and both checksum manifests from the [3.9 release](https://github.com/teuk/mediabot_v3/releases/tag/3.9), then place them in `/home/mediabot`.
 
 As `mediabot`, for the `.tar.gz` archive:
 
 ```bash
 cd /home/mediabot || exit 1
 
-grep 'mediabot_v3-3.7.tar.gz$' mediabot_v3-3.7-SHA256SUMS |
+grep 'mediabot_v3-3.9.tar.gz$' mediabot_v3-3.9-SHA256SUMS |
   sha256sum -c -
-grep 'mediabot_v3-3.7.tar.gz$' mediabot_v3-3.7-SHA512SUMS |
+grep 'mediabot_v3-3.9.tar.gz$' mediabot_v3-3.9-SHA512SUMS |
   sha512sum -c -
 
-tar -xzf mediabot_v3-3.7.tar.gz
-mv mediabot_v3-3.7 mediabot_v3
+tar -xzf mediabot_v3-3.9.tar.gz
+mv mediabot_v3-3.9 mediabot_v3
 cd /home/mediabot/mediabot_v3 || exit 1
 
-test "$(tr -d '\n' < VERSION)" = '3.7'
+test "$(tr -d '\n' < VERSION)" = '3.9'
 ```
 
 For the `.tar.xz` archive, select its checksum lines and extract it with `tar -xJf`. Do not use GitHub's automatically generated source ZIP instead of the verified project release artifacts.

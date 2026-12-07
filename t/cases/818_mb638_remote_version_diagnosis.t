@@ -215,6 +215,8 @@ return sub {
     local *Mediabot::Helpers::logBot     = sub { 1 };
     local *Mediabot::Update::update_eligibility = sub { (1, undef) };
     local *Mediabot::Update::_spawn_updater     = sub { 1 };
+    # These checks exercise the development updater even in a stable checkout.
+    local *Mediabot::Update::_read_local_version = sub { '3.4dev-20260814_010040' };
     local *Mediabot::Helpers::getVersion_async = sub {
         $_[1]->('3.4dev-20260814_010040', 'Undefined', 'HTTP 599 (connect timeout)'); 1;
     };

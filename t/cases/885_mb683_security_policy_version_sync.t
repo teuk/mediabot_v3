@@ -21,26 +21,32 @@ return sub {
 
     my $readme = _slurp_885(File::Spec->catfile('.', 'README.md'));
     my $policy = _slurp_885(File::Spec->catfile('.', '.github', 'SECURITY.md'));
+    my $version = _slurp_885('VERSION');
+    $version =~ s/\s+\z//;
 
     my ($stable) = $readme =~ /^\s*(\d+\.\d+)\s+current stable release\s*$/m;
     my ($dev)    = $readme =~ /^\s*(\d+\.\d+dev)\s+current development line\s*$/m;
 
     $assert->ok(defined($stable), 'README exposes the current stable release');
-    $assert->ok(defined($dev),    'README exposes the active development line');
 
     $stable //= '';
-    $dev    //= '';
+    if ($version =~ /^(\d+\.\d+dev)(?:-|$)/) {
+        $assert->is($dev, $1, 'README exposes the active development line');
+        $assert->like(
+            $policy,
+            qr/^\|\s*\Q$dev\E\s*\|\s*Yes, development code\s*\|$/m,
+            'security policy supports the same development line as README',
+        );
+    } else {
+        $assert->is($version, $stable, 'README stable release matches the stable source');
+        $assert->ok(-f "docs/mediabot-$stable-github-social-preview.png",
+            'the stable release illustration is packaged in the repository');
+    }
 
     $assert->like(
         $policy,
         qr/^\|\s*\Q$stable\E stable\s*\|\s*Yes\s*\|$/m,
         'security policy supports the same stable version as README',
-    );
-
-    $assert->like(
-        $policy,
-        qr/^\|\s*\Q$dev\E\s*\|\s*Yes, development code\s*\|$/m,
-        'security policy supports the same development line as README',
     );
 
     $assert->like(
