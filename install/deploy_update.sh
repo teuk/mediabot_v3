@@ -15,22 +15,31 @@ CURRENT_HOST_NORM="${CURRENT_HOST_NORM%.}"
 CURRENT_USER="$(id -un)"
 
 INSTANCE_CONF="${MEDIABOT_UPDATE_CONF:-mediabot.conf}"
+RELEASE_VERSION=""
+RELEASE_COMMIT=""
+CHECK_ONLY=0
 
 usage() {
     cat <<'EOF'
 Usage:
   install/deploy_update.sh [--conf=<file>]
   install/deploy_update.sh [--conf <file>]
+  install/deploy_update.sh [--conf <file>] --release X.Y --check
+  install/deploy_update.sh [--conf <file>] --release X.Y --commit SHA
 
 Options:
   --conf <file>   Private instance config to preserve across the update.
                   Relative paths are resolved inside the current project.
                   Default: mediabot.conf
-  -h, --help      Show this help and exit.
+  --release X.Y   Select this annotated stable tag from the configured origin.
+  --commit SHA   Require the tag to resolve to this full commit SHA.
+  --check        Stage and validate a stable release without installing it.
+  -h, --help     Show this help and exit.
 
-The updater always clones the current repository's origin, validates the
-candidate before shutdown, preserves instance-local state, rotates the current
-directory to <project>.<N>, and activates the new clone at the same path.
+The updater verifies the staged candidate before stopping the bot. Stable
+installations require an explicit release and full commit SHA. Development
+installations can update from the configured origin's default branch. The
+previous source and instance-local files are kept in <project>.<N>.
 EOF
 }
 
@@ -44,6 +53,15 @@ while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] || { echo "ERROR: --conf requires a file" >&2; exit 2; }
             INSTANCE_CONF="$2"
             shift 2
+            ;;
+        --release|--commit)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || { usage >&2; exit 2; }
+            if [ "$1" = --release ]; then RELEASE_VERSION="$2"; else RELEASE_COMMIT="$2"; fi
+            shift 2
+            ;;
+        --check)
+            CHECK_ONLY=1
+            shift
             ;;
         -h|--help)
             usage
@@ -151,6 +169,7 @@ write_update_status() {
 
 status_checkpoint() {
     STATUS_PHASE="$1"
+    [ "$STATUS_STARTED" -eq 1 ] || return 0
     if ! write_update_status "running" "$STATUS_PHASE" ""; then
         echo "⚠️  Warning: could not refresh durable update status (${STATUS_PHASE})." >&2
     fi
@@ -182,6 +201,17 @@ fail() {
     exit 1
 }
 
+if [ -n "$RELEASE_VERSION" ]; then
+    [[ $RELEASE_VERSION =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+        || fail 'stable release must be a canonical X.Y tag'
+    if [ "$CHECK_ONLY" -eq 0 ] || [ -n "$RELEASE_COMMIT" ]; then
+        [[ $RELEASE_COMMIT =~ ^[0-9a-f]{40}$ ]] \
+            || fail 'stable update requires --commit with the full SHA printed by --check'
+    fi
+elif [ "$CHECK_ONLY" -eq 1 ] || [ -n "$RELEASE_COMMIT" ]; then
+    fail '--check and --commit require --release X.Y'
+fi
+
 echo "==> Host: ${CURRENT_HOST}"
 echo "==> User: ${CURRENT_USER}"
 echo "==> Script directory: ${SCRIPT_DIR}"
@@ -195,6 +225,26 @@ echo
 [ -f "${PROJECT_DIR}/mediabot.pl" ] || fail "${PROJECT_DIR}/mediabot.pl not found"
 [ -d "${PARENT_DIR}" ] || fail "parent directory ${PARENT_DIR} does not exist"
 [ -d "${PROJECT_DIR}/.git" ] || fail "${PROJECT_DIR} is not a Git working tree"
+
+if [ "$CHECK_ONLY" -eq 0 ]; then
+    UPDATE_LOCK="${PARENT_DIR}/.${PROJECT_NAME}.update.lock"
+    [ ! -L "$UPDATE_LOCK" ] || fail 'updater lock must not be a symbolic link'
+    exec {UPDATE_LOCK_FD}>>"$UPDATE_LOCK" || fail 'cannot open the updater lock'
+    flock -n "$UPDATE_LOCK_FD" || fail 'another updater holds the instance lock'
+fi
+
+STATUS_OLD_VERSION="$(head -n 1 "${PROJECT_DIR}/VERSION" 2>/dev/null | tr -d '\r\n' || true)"
+[ -n "$STATUS_OLD_VERSION" ] || fail 'cannot read the installed VERSION'
+if [ -n "$RELEASE_VERSION" ]; then
+    perl -I"$PROJECT_DIR" -MMediabot::Version::Format=_compare_mediabot_versions -e '
+        my $order = _compare_mediabot_versions(@ARGV);
+        exit !(defined($order) && $order < 0);
+    ' -- "$STATUS_OLD_VERSION" "$RELEASE_VERSION" \
+        || fail "stable target $RELEASE_VERSION must be newer than installed VERSION $STATUS_OLD_VERSION"
+    STATUS_TARGET_VERSION="$RELEASE_VERSION"
+elif [[ $STATUS_OLD_VERSION =~ ^[[:space:]]*[0-9]+\.[0-9]+[[:space:]]*$ ]]; then
+    fail 'stable installation requires --release X.Y and --commit SHA (use --check first)'
+fi
 
 # MB960: clone the configured URL, not `remote get-url`'s rewritten transport.
 # Git applies url.*.insteadOf itself during clone. Passing the effective URL
@@ -314,11 +364,12 @@ fi
 echo "==> Git origin: ${ORIGIN_URL}"
 echo
 
-STATUS_OLD_VERSION="$(head -n 1 "${PROJECT_DIR}/VERSION" 2>/dev/null | tr -d '\r\n' || true)"
-if ! write_update_status "running" "preflight" ""; then
-    fail "cannot initialize durable update status at ${STATUS_FILE}"
+if [ "$CHECK_ONLY" -eq 0 ]; then
+    if ! write_update_status "running" "preflight" ""; then
+        fail "cannot initialize durable update status at ${STATUS_FILE}"
+    fi
+    STATUS_STARTED=1
 fi
-STATUS_STARTED=1
 
 # +-------------------------------------------------------------------------+
 # | [1] Determine the next version number                                   |
@@ -338,13 +389,29 @@ echo "==> Backup directory will be: ${BACKUP_DIR}"
 echo
 
 # +-------------------------------------------------------------------------+
-# | [2] Clone the latest version into a temporary directory                 |
+# | [2] Stage the selected version in a temporary directory                 |
 # +-------------------------------------------------------------------------+
 TMP_CLONE_DIR="$(mktemp -d "${PARENT_DIR}/${PROJECT_NAME}.new.XXXXXX")"
-echo "🌐 Cloning the latest version from origin into ${TMP_CLONE_DIR} ..."
+echo "🌐 Staging source from origin in ${TMP_CLONE_DIR} ..."
 status_checkpoint "clone"
 
-git clone "${ORIGIN_URL}" "${TMP_CLONE_DIR}"
+if [ -n "$RELEASE_VERSION" ]; then
+    RELEASE_REF="refs/tags/${RELEASE_VERSION}"
+    git clone --no-checkout --no-tags -- "$ORIGIN_URL" "$TMP_CLONE_DIR"
+    git -C "$TMP_CLONE_DIR" fetch --no-tags origin "${RELEASE_REF}:${RELEASE_REF}" \
+        || fail "stable tag $RELEASE_VERSION could not be fetched from origin"
+    [ "$(git -C "$TMP_CLONE_DIR" cat-file -t "$RELEASE_REF")" = tag ] \
+        || fail "stable tag $RELEASE_VERSION must be annotated"
+    TAG_COMMIT="$(git -C "$TMP_CLONE_DIR" rev-parse --verify "${RELEASE_REF}^{commit}")" \
+        || fail "stable tag $RELEASE_VERSION does not identify a commit"
+    [ -z "$RELEASE_COMMIT" ] || [ "$TAG_COMMIT" = "$RELEASE_COMMIT" ] \
+        || fail "stable tag $RELEASE_VERSION resolves to $TAG_COMMIT, expected $RELEASE_COMMIT"
+    [ "$(git -C "$TMP_CLONE_DIR" show "${TAG_COMMIT}:VERSION")" = "$RELEASE_VERSION" ] \
+        || fail "stable tag $RELEASE_VERSION does not contain matching VERSION"
+    git -C "$TMP_CLONE_DIR" checkout --quiet --detach "$TAG_COMMIT"
+else
+    git clone "${ORIGIN_URL}" "${TMP_CLONE_DIR}"
+fi
 [ -f "${TMP_CLONE_DIR}/mediabot.pl" ] || fail "clone completed but mediabot.pl is missing in ${TMP_CLONE_DIR}"
 STATUS_TARGET_VERSION="$(head -n 1 "${TMP_CLONE_DIR}/VERSION" 2>/dev/null | tr -d '\r\n' || true)"
 status_checkpoint "staged_validation"
@@ -382,6 +449,11 @@ else
     echo "⚠️  tools/startup_integrity_check.pl absent from the clone — skipping deep integrity check."
     echo "    (Older candidate? The syntax check above still applies.)"
     echo
+fi
+
+if [ "$CHECK_ONLY" -eq 1 ]; then
+    printf 'STABLE_CHECK=OK version=%s commit=%s\n' "$RELEASE_VERSION" "$TAG_COMMIT"
+    exit 0
 fi
 
 # +-------------------------------------------------------------------------+
@@ -561,10 +633,18 @@ echo
 # +-------------------------------------------------------------------------+
 status_checkpoint "activating"
 echo "📦 Archiving current release: ${PROJECT_DIR} → ${BACKUP_DIR}"
-mv -v "${PROJECT_DIR}" "${BACKUP_DIR}"
+mv -vT -- "${PROJECT_DIR}" "${BACKUP_DIR}"
 
 echo "🚀 Activating new release: ${TMP_CLONE_DIR} → ${PROJECT_DIR}"
-mv -v "${TMP_CLONE_DIR}" "${PROJECT_DIR}"
+if ! mv -vT -- "$TMP_CLONE_DIR" "$PROJECT_DIR"; then
+    if [ ! -e "$PROJECT_DIR" ] && [ ! -L "$PROJECT_DIR" ] \
+        && mv -vT -- "$BACKUP_DIR" "$PROJECT_DIR"; then
+        ROLLED_BACK=1
+        STATUS_INSTALLED_VERSION="$STATUS_OLD_VERSION"
+        fail 'activation failed; previous release restored'
+    fi
+    fail "activation failed; previous release is preserved at $BACKUP_DIR"
+fi
 TMP_CLONE_DIR=""
 echo
 

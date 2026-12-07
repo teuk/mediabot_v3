@@ -4,6 +4,7 @@ use warnings;
 use utf8;
 use Test::More;
 use File::Path qw(make_path remove_tree);
+use Fcntl qw(LOCK_EX LOCK_NB);
 use File::Temp qw(tempdir);
 use Cwd qw(abs_path);
 use JSON::PP ();
@@ -65,8 +66,9 @@ $ENV{GIT_ALLOW_PROTOCOL} = 'file';
 $ENV{LC_ALL} = 'C';
 
 my $source = "$tmp/canonical repository";
-make_path("$source/install", "$source/Mediabot");
+make_path("$source/install", "$source/Mediabot/Version");
 write_1336("$source/install/deploy_update.sh", $deploy, 0755);
+write_1336("$source/Mediabot/Version/Format.pm", slurp_1336('Mediabot/Version/Format.pm'), 0644);
 # Config is a fixture; Git, clone, validation, rotation and status are real.
 write_1336("$source/Mediabot/Conf.pm", <<'CONF', 0644);
 package Mediabot::Conf;
@@ -155,4 +157,115 @@ for my $empty (0, 1) {
         "empty=$empty: source is untouched");
     ok(!-e "$live.1", "empty=$empty: no release rotation");
 }
+
+# Stable deployments must use the tag commit even when origin HEAD has moved.
+{
+    my $stable_source = "$tmp/stable-origin";
+    must_1336($tmp, 'git', 'clone', '-q', $source, $stable_source);
+    must_1336($stable_source, 'git', 'config', 'user.name', 'MB1520 Fixture');
+    must_1336($stable_source, 'git', 'config', 'user.email', 'mb1520@example.invalid');
+    my $installed = commit_1336($stable_source, '3.7');
+    my $release = commit_1336($stable_source, '3.9');
+    must_1336($stable_source, 'git', '-c', 'tag.gpgsign=false', 'tag', '-a', '3.9', '-m', 'Stable 3.9');
+    must_1336($stable_source, 'git', 'tag', '3.10', $release);
+    must_1336($stable_source, 'git', '-c', 'tag.gpgsign=false', 'tag', '-a', '3.11', '-m', 'Wrong VERSION', $release);
+    my $dev = commit_1336($stable_source, '3.10dev-20261207_120000');
+    my $live = "$tmp/mb1520-live";
+    must_1336($tmp, 'git', 'clone', '-q', $stable_source, $live);
+    must_1336($live, 'git', 'checkout', '--quiet', '--detach', $installed);
+    write_1336("$live/mediabot.conf", "# stable private fixture\n", 0600);
+    make_path("$live/plugin-data");
+    write_1336("$live/plugin-data/scores.json", "{\"total\":34}\n", 0600);
+    my @command = ('bash', 'install/deploy_update.sh');
+    my $status_path = "$tmp/.mb1520-live.update-status.json";
+
+    my ($check_rc, $check_output) = run_1336($live, @command, '--release','3.9','--check');
+    is($check_rc, 0, 'stable staging check completes') or diag $check_output;
+    like($check_output, qr/^STABLE_CHECK=OK version=3\.9 commit=\Q$release\E$/m,
+        'the check reports the tag commit, even when origin HEAD is on development');
+    ok(!-e $status_path, 'staging check leaves the durable updater status absent');
+    ok(!-e "$tmp/.mb1520-live.update.lock", 'staging check leaves no lock file');
+    is(must_1336($live, 'git', 'rev-parse', 'HEAD'), $installed, 'staging check leaves checkout untouched');
+    ok(!-e "$live.1", 'staging check did not rotate');
+
+    for my $bad (
+        [ [], qr/stable installation requires --release/, 'stable cannot use the development path' ],
+        [ ['--release','3.9'], qr/stable update requires --commit/, 'apply must name the exact commit' ],
+        [ ['--release','3.9','--commit',$dev], qr/resolves to \Q$release\E, expected \Q$dev\E/, 'unexpected commit never installs' ],
+        [ ['--release','3.10','--check'], qr/must be annotated/, 'lightweight tag fails' ],
+        [ ['--release','3.11','--check'], qr/does not contain matching VERSION/, 'wrong tag VERSION fails' ],
+        [ ['--release','3.12','--check'], qr/could not be fetched from origin/, 'missing tag has no fallback' ],
+        [ ['--release','3.5','--check'], qr/must be newer than installed VERSION/, 'downgrade is refused' ],
+        [ ['--release','3.7','--check'], qr/must be newer than installed VERSION/, 'same release is refused' ],
+        [ ['--release','3.9-rc1','--check'], qr/canonical X\.Y/, 'release candidate spelling is refused' ],
+    ) {
+        my ($opts,$error,$name) = @$bad;
+        my ($rc,$output)=run_1336($live,@command,@$opts);
+        isnt($rc,0,$name);
+        like($output,$error,"$name: gives the reason");
+        is(must_1336($live,'git','rev-parse','HEAD'),$installed,"$name: checkout untouched");
+        ok(!-e "$live.1","$name: no rotation");
+    }
+
+    my $failed_status = -f $status_path ? slurp_1336($status_path) : q{};
+    {
+        open my $lock, '>>', "$tmp/.mb1520-live.update.lock" or die $!;
+        flock($lock, LOCK_EX | LOCK_NB) or die $!;
+        my ($rc,$output)=run_1336($live,@command,'--release','3.9','--commit',$release);
+        isnt($rc,0,'a concurrent install is refused');
+        like($output,qr/another updater holds the instance lock/,'contention is diagnosed');
+        is(slurp_1336($status_path),$failed_status,'contender preserves the previous status') if -f $status_path;
+    }
+
+    {
+        # Fail only the staged-tree activation. Status writes and rollback use real mv.
+        my $fault_dir = "$tmp/fault-bin";
+        make_path($fault_dir);
+        write_1336("$fault_dir/mv", <<'FAIL_MV', 0755);
+#!/usr/bin/env bash
+set -eu
+from=${@: -2:1}
+into=${@: -1}
+if [[ "$from" == "$MB1520_LIVE".new.* && "$into" == "$MB1520_LIVE" ]]; then
+    echo 'Fixture: activation move failed' >&2
+    exit 1
+fi
+exec /usr/bin/mv "$@"
+FAIL_MV
+        local $ENV{MB1520_LIVE} = $live;
+        local $ENV{PATH} = "$fault_dir:$ENV{PATH}";
+        my ($rc,$output)=run_1336($live,@command,'--release','3.9','--commit',$release);
+        isnt($rc,0,'activation move fault is reported');
+        like($output,qr/Fixture: activation move failed/,'fixture reached the second rename');
+        my $failed = JSON::PP->new->decode(slurp_1336($status_path));
+        is($failed->{state},'rolled_back','activation move fault reports a successful rollback');
+        is($failed->{installed_version},'3.7','rollback reports the installed old version');
+        ok(-d "$live/.git",'previous checkout is back at its original path');
+        ok(!-e "$live.1",'automatic rollback moved the archived tree back');
+        if (-d "$live/.git") {
+            is(must_1336($live,'git','rev-parse','HEAD'),$installed,'automatic rollback restores the old commit');
+            is(slurp_1336("$live/mediabot.conf"),"# stable private fixture\n",'automatic rollback restores private config');
+        } else {
+            # Restore the fixture so the remaining regression checks can run on the old code.
+            rename "$live.1", $live or die $!;
+            fail('automatic rollback restores the old commit');
+            fail('automatic rollback restores private config');
+        }
+    }
+
+    my ($rc,$output)=run_1336($live,@command,'--release','3.9','--commit',$release);
+    is($rc,0,'stable update completes in the isolated checkout') or diag $output;
+    is(must_1336($live,'git','rev-parse','HEAD'),$release,'stable install matches reviewed commit');
+    is(slurp_1336("$live/VERSION"),"3.9\n",'stable install has matching VERSION');
+    is(slurp_1336("$live/mediabot.conf"),"# stable private fixture\n",'private configuration survived');
+    is(slurp_1336("$live/plugin-data/scores.json"),"{\"total\":34}\n",'saved plugin data survived');
+    is(must_1336("$live.1",'git','rev-parse','HEAD'),$installed,'rollback tree retains the exact previous commit');
+    is(JSON::PP->new->decode(slurp_1336($status_path))->{state},'success','durable status confirms stable install');
+    rename $live, "$live-updated" or die $!;
+    rename "$live.1", $live or die $!;
+    is(must_1336($live,'git','rev-parse','HEAD'),$installed,'restoring the archived tree brings back the old commit');
+    is(slurp_1336("$live/mediabot.conf"),"# stable private fixture\n",'restored tree keeps its original config');
+    is(slurp_1336("$live/plugin-data/scores.json"),"{\"total\":34}\n",'restored tree keeps its plugin state');
+}
+
 done_testing;

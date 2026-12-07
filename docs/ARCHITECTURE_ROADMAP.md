@@ -2514,3 +2514,12 @@ with the released 3.7 schema and exercises forward migration, RSS state
 preservation, logical restore and reapplication. The upgrade workflow on an
 installed instance, IRC and web operations, and 3.9 publication remain distinct
 checks.
+
+## MB1520 — Pin stable source updates to the approved tag and commit
+
+The updater can stage an annotated version tag from the configured origin,
+report its commit, and require the same commit before switching. A stable Git
+installation requires this explicit target. The updater serializes installs
+and restores the previous tree if activation cannot move the staged tree into
+place. Real local Git tests cover defaults, refuses, preserved files and rollback.
+The installed-instance restart and database restore remain separate release checks.

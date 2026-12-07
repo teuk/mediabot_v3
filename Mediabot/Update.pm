@@ -41,6 +41,7 @@ use File::Basename qw(basename dirname);
 use File::Spec;
 use Future ();
 use JSON::PP qw(decode_json);
+use Mediabot::Version::Format qw(_version_parts _compare_mediabot_versions);
 use POSIX qw(setsid strftime);
 use Scalar::Util qw(blessed weaken);
 
@@ -577,6 +578,13 @@ sub update_ctx {
     # built-in updater is intentionally forbidden.
     return _show_update_status($ctx) if $verb eq 'status';
 
+    my ($release, $commit) = @args[1, 2];
+    if (@args > 1 && (!$do_it || @args != 3 || $release !~ /\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z/
+            || $commit !~ /\A[0-9a-f]{40}\z/)) {
+        _say($ctx, 'Usage: update [check|status|now] or update now X.Y SHA');
+        return 1;
+    }
+
     # Sortie : sur le canal si la commande y est lancee, en prive sinon.
     # (Demande explicite : « m update » informe le canal, « /msg bot update »
     # repond en prive.)
@@ -597,6 +605,48 @@ sub update_ctx {
     }
 
     my $mode = restart_mode();
+    my $launch = sub {
+        my ($target, $sha) = @_;
+        # [4] Execution. Le script tue le bot : on annonce AVANT, et on lance
+        # un processus DETACHE (setsid) qui survivra a notre propre mort.
+        _say($ctx, defined($sha)
+            ? "\x02Preparing stable $target ($sha).\x02 The updater checks the tag before shutdown."
+            : "\x02Updating now.\x02 Preserving instance config/state, then restarting"
+                 . ($mode eq 'systemd'
+                    ? ' via systemd (policy checked before shutdown).'
+                    : ' - START ME AGAIN afterwards.'));
+        _log($self, $ctx, 'start', $target);
+
+        my $log = File::Spec->catfile($dir, 'var', 'update.log');
+        my $reply_channel = eval { $ctx->channel };
+        my $notify = (defined $reply_channel && $reply_channel =~ /^#/ )
+            ? { kind => 'channel', target => $reply_channel }
+            : { kind => 'notice',  target => $nick };
+        my $rc  = _spawn_updater($self, $dir, $log, $notify, $target, $sha);
+        unless ($rc) {
+            _say($ctx, "\x0304Failed to launch the updater.\x0f Nothing was changed.");
+            _log($self, $ctx, 'spawn_failed', '');
+            return;
+        }
+        _say($ctx, "  updater started - progress in $log");
+    };
+
+    my $installed = _read_local_version($self);
+    my $installed_parts = _version_parts($installed);
+    if (defined $release) {
+        my $order = _compare_mediabot_versions($installed, $release);
+        unless (defined($order) && $order < 0) {
+            _say($ctx, 'The stable target must be newer than the installed VERSION.');
+            return 1;
+        }
+        $launch->($release, $commit);
+        return 1;
+    }
+    if ($installed_parts && $installed_parts->{type} eq 'stable') {
+        _say($ctx, "Stable $installed. Approve an annotated release, then run update now X.Y SHA.");
+        _say($ctx, 'On the server, use deploy_update.sh --release X.Y --check to verify the tag and get its commit.');
+        return 1;
+    }
 
     # [3] Versions : appel GitHub NON BLOQUANT (getVersion_async fait le
     # travail dans un fils, la boucle IRC continue de tourner).
@@ -658,26 +708,7 @@ sub update_ctx {
             return;
         }
 
-        # [4] Execution. Le script tue le bot : on annonce AVANT, et on lance
-        # un processus DETACHE (setsid) qui survivra a notre propre mort.
-        _say($ctx, "\x02Updating now.\x02 Preserving instance config/state, then restarting"
-                 . ($mode eq 'systemd'
-                    ? ' via systemd (policy checked before shutdown).'
-                    : ' - START ME AGAIN afterwards.'));
-        _log($self, $ctx, 'start', ($decision->{remote} // '?'));
-
-        my $log = File::Spec->catfile($dir, 'var', 'update.log');
-        my $reply_channel = eval { $ctx->channel };
-        my $notify = (defined $reply_channel && $reply_channel =~ /^#/ )
-            ? { kind => 'channel', target => $reply_channel }
-            : { kind => 'notice',  target => $nick };
-        my $rc  = _spawn_updater($self, $dir, $log, $notify);
-        unless ($rc) {
-            _say($ctx, "\x0304Failed to launch the updater.\x0f Nothing was changed.");
-            _log($self, $ctx, 'spawn_failed', '');
-            return;
-        }
-        _say($ctx, "  updater started - progress in $log");
+        $launch->($decision->{remote});
     };
 
     # mb639: laisser getVersion_async calculer son budget depuis
@@ -694,7 +725,7 @@ sub update_ctx {
 # Lance deploy_update.sh hors de notre arbre de processus : il va nous tuer,
 # il ne doit donc etre ni notre fils actif, ni partager notre session.
 sub _spawn_updater {
-    my ($self, $dir, $log, $notify) = @_;
+    my ($self, $dir, $log, $notify, $release, $commit) = @_;
 
     my $script = File::Spec->catfile($dir, 'install', 'deploy_update.sh');
     my $vardir = dirname($log);
@@ -732,6 +763,7 @@ sub _spawn_updater {
             if (defined $config_file && !ref($config_file) && length($config_file)) {
                 push @exec, '--conf=' . $config_file;
             }
+            push @exec, '--release', $release, '--commit', $commit if defined $commit;
             exec { $script } @exec;
         }
         POSIX::_exit(1);

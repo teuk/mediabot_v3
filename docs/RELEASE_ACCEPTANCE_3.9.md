@@ -11,6 +11,7 @@ Ce commit sert de référence pour comparer et préparer le candidat de release.
 | --- | --- |
 | CI hors ligne et installation Debian 13 | Les deux workflows ont réussi sur MB1518. [CI](https://github.com/teuk/mediabot_v3/actions/runs/47819681836) · [Debian 13](https://github.com/teuk/mediabot_v3/actions/runs/47819681885) |
 | Archives | La répétition 3.9 de MB1518 produit les six mêmes fichiers octet pour octet lors de deux constructions. |
+| Qualification MB1519 | Les tests locaux sur `teuk`, la CI et le job Debian ont réussi sur `5bd5f0dd`. L’étape 3.7 → 3.9 a été exécutée dans le job Debian. [CI](https://github.com/teuk/mediabot_v3/actions/runs/47824880282) · [Étape Debian](https://github.com/teuk/mediabot_v3/actions/runs/47824880355/job/146648489254#step:14:1) |
 | Base de données | La CI de MB1518 part de la 3.3 pour l’upgrade historique. Par rapport au tag 3.7, il existe une seule nouvelle migration SQL, `20261128_rss_exclusions.sql`. |
 | Publication | Le workflow de publication existant cible le tag `3.7`. Le chemin de publication 3.9 reste à préparer. |
 
@@ -33,20 +34,21 @@ pour arbitrer les changements de comportement.
 | **P1 · mbweb** | Utiliser un salon de recette avec les comptes existants, un compte autorisé, un compte sans droit et une requête anonyme. Vérifier l’état d’une publication absente et d’une publication périmée. | Accès accordés ou refusés selon les droits et indication claire de la fraîcheur. La CI Node donne la preuve hors ligne, l’essai sur l’instance prouve la configuration réelle. |
 | **P1 · Plugins** | Rejouer un exemple en Perl, Python et Tcl. Sur le dev, charger un paquet désactivé puis vérifier `observe`, `on` sur un seul salon et le déchargement. Exercer un plugin HTTPS avec fixture. | Exécution, périmètre et effets conformes, avec le résultat de `.plugins doctor` et un test de déchargement. |
 
-### Point à trancher pour l’updater
+### Sélection du candidat par l’updater
 
-La lecture distante de VERSION vise actuellement `master`, et
-`install/deploy_update.sh` clone la branche par défaut de l’origine.
-Une installation stable qui utilise `update` peut donc suivre la ligne de
-développement. Pour la recette, renseigner l’origine de test et prouver le
-SHA réellement déployé. Avant la sortie, documenter comment un opérateur suit
-uniquement les versions stables et qualifier ce chemin séparément.
+MB1520 ajoute le [parcours de mise à jour par tag stable](RELEASING.md#update-an-existing-git-installation-to-an-approved-stable-release).
+Le précontrôle affiche le SHA du tag annoté et la bascule exige ce même SHA.
+Le test hors ligne utilise un vrai dépôt Git, vérifie la conservation de
+l’état privé et provoque un échec d’activation pour vérifier la restauration
+de l’arbre. La recette de l’instance inclut toujours le redémarrage, la
+reconnexion et la restauration SQL séparée. Les installations plus anciennes
+utilisent le chemin manuel pour adopter le nouvel updater.
 
 ## Ordre de travail
 
-1. Intégrer le contrôle de migration MB1519 et lire la CI du commit qui l’intègre.
-   En parallèle, préparer les notes de version par domaine et relever les
-   dépréciations, dépendances et actions opérateur nécessaires.
+1. Conserver la preuve de migration MB1519 et intégrer le parcours stable MB1520.
+   Préparer les notes de version par domaine et relever les dépréciations,
+   les dépendances et les actions opérateur nécessaires.
 2. Figer un candidat de recette et exécuter la mise à jour/restauration, les
    parcours IRC et les vérifications de fonctionnalités ci-dessus. Choisir les
    environnements de recette disponibles avec l’opérateur.

@@ -2843,7 +2843,7 @@ userinfo|userinfo <nick>|admin|Show information about a user.
 users|users|admin|List or count known users.
 verify|verify|public|Verify your authentication or account state.
 version|version|public|Show bot version.
-update|update [check\|status\|now]|public|Check GitHub, show durable local updater status, or install a newer release with 'now'. Master+.
+update|update [check\|status\|now [X.Y SHA]]|public|Check development updates, show local updater status, or install an approved stable tag with its full commit SHA. Master+.
 voice|voice #channel [nick]|operator+|Give voice on a channel.
 previsions|previsions <city[,CC]> [| <city[,CC]>]|public|Two-day forecasts in French on +Weather channels.
 weather|weather <city> / weather forecast <city[,CC]> [| <city[,CC]>]|public|Current conditions or two-day forecasts on +Weather channels. Compare cached conditions with weather compare.

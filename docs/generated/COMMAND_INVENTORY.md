@@ -260,7 +260,7 @@ Source version line: `3.8dev`
 | `unban` | operator+ | registry-public | `unban #channel <mask\|id>` | Remove a ban from a channel. |  |
 | `unignore` | admin | registry-public, registry-private | `unignore <nick\|mask>` | Remove an ignore entry. |  |
 | `unvote` | public | registry-public | `unvote` | Cancel your vote in the current poll. |  |
-| `update` | public | registry-public, registry-private | `update [check\\|status\\|now]` | Check GitHub, show durable local updater status, or install a newer release with 'now'. Master+. |  |
+| `update` | public | registry-public, registry-private | `update [check\\|status\\|now [X.Y SHA]]` | Check development updates, show local updater status, or install an approved stable tag with its full commit SHA. Master+. |  |
 | `uptime` | public | registry-public | `uptime` | Show bot uptime. |  |
 | `useradd` | admin | registry-public, registry-private | `useradd <handle> [-n] <hostmask> [level]` | Legacy alias for adduser. |  |
 | `userinfo` | admin | registry-public, registry-private | `userinfo <nick>` | Show information about a user. |  |

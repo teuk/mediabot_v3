@@ -232,7 +232,7 @@ return sub {
     $assert->unlike($deploy, qr/MEDIABOT_UPDATE_STATUS_(?:PASS|PASSWORD|TOKEN|SECRET)/,
         'mb680-882: durable status schema carries no secret values');
 
-    $assert->like($main, qr/update \[check\\\|status\\\|now\]/,
+    $assert->like($main, qr/update \[check\\\|status\\\|now \[X\.Y SHA\]\]/,
         'mb680-882: help advertises local status');
     $assert->unlike($main, qr/Disabled IRC update command/,
         'mb680-882: stale contradictory update help entry is removed');

@@ -175,6 +175,50 @@ metadata with the native helper, then qualify both remote workflows before
 tagging it. Creating an archive in a disposable test fixture does not approve
 its publication.
 
+## Update an existing Git installation to an approved stable release
+
+Use the version and full commit from the approved release on your configured
+`origin`. Run as the bot's service account from its Git checkout. On a rehearsal
+instance, use a test origin containing the annotated test tag.
+
+```bash
+release=3.9  # Replace with the approved version, or the test tag in rehearsal.
+bash install/deploy_update.sh --conf mediabot.conf --release "$release" --check
+```
+
+A successful check prints `STABLE_CHECK=OK version=… commit=…`. It stages
+and validates the candidate, then removes the staging directory. Compare that
+commit with the release you approved. Once the instance and its database have
+been backed up for the change window, use the same release and full commit.
+
+```bash
+commit=REPLACE_WITH_THE_FULL_APPROVED_COMMIT_SHA
+bash install/deploy_update.sh --conf mediabot.conf --release "$release" --commit "$commit"
+```
+
+From IRC, an eligible instance accepts `update now X.Y SHA` from Master+.
+On a stable installation, bare `update now` asks for the version and SHA.
+The usual development-branch update continues on development installations.
+The updater rejects a missing, lightweight or moved tag, a mismatched VERSION,
+and a same-version or older target before stopping the bot. Systemd restart
+checks and protected-instance rules still apply.
+
+After switching, enter the active installation again by its absolute path.
+Check `git rev-parse HEAD`, `VERSION`, `update status`, and a real command on
+the rehearsal channel. The archived checkout `<project>.<N>`
+keeps the previous code and private state. If activation fails during the
+second rename, the updater restores the archived tree when the original path
+is free. For an operator rollback, stop the rehearsal service, restore the
+archived tree, restore the matching database backup as a separate step, and
+start and verify the previous instance.
+
+This path requires an installed updater with MB1520. For the first upgrade
+from an older stable release, use the verified release archive or checked-out
+release tag in the operator-managed upgrade procedure. A source tree installed
+from a release archive has no `.git`; continue using the archive procedure for
+that installation. See [the database upgrade guide](DB_MIGRATIONS.md) for the
+separate schema migration and backup.
+
 ## Supported release-path authorities
 
 | Boundary | Authoritative path |

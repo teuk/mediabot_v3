@@ -1,3 +1,8 @@
+## MB1520 — Deploy the reviewed stable tag and commit
+
+- Stage a stable release before shutdown and require its exact approved SHA.
+- Serialize installs and restore the previous checkout if activation cannot move the new tree into place.
+
 ## MB1519 — Qualify the 3.9 candidate against stable 3.7
 
 - Exercise the stable 3.7 database upgrade from 3.9 rehearsal and final-shaped
