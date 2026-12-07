@@ -28,21 +28,22 @@ my $script=$selector."\nprintf '%s|%s|%s|%s\\n' \"\$CANDIDATE_VERSION\" \"\$CAND
 {
     my @got;
     local $ENV{CANDIDATE_SHORT}='123456abcdef';
-    for my $version ('3.4dev-20260101_010203','3.5','3.6dev-20261030_080000','3.7','3.8dev-20261030_130708') {
+    for my $version ('3.4dev-20260101_010203','3.5','3.6dev-20261030_080000','3.7','3.8dev-20261030_130708','3.9') {
         local $ENV{SOURCE_VERSION}=$version;push @got,run_1397('bash','-c',$script);
     }
     is_deeply(\@got,[[0,"3.5|rehearsal|mediabot_v3-3.5-rehearsal-123456abcdef|--rehearsal\n"],
         [0,"3.5|stable|mediabot_v3-3.5|\n"],[0,"3.7|rehearsal|mediabot_v3-3.7-rehearsal-123456abcdef|--rehearsal\n"],
         [0,"3.7|stable|mediabot_v3-3.7|\n"],
-        [0,"3.9|rehearsal|mediabot_v3-3.9-rehearsal-123456abcdef|--rehearsal\n"]],
+        [0,"3.9|rehearsal|mediabot_v3-3.9-rehearsal-123456abcdef|--rehearsal\n"],
+        [0,"3.9|stable|mediabot_v3-3.9|\n"]],
         'actual CI selector preserves released identities and keeps 3.6/3.8 development candidates non-publishable');
 }
 {
     my @rc;local $ENV{CANDIDATE_SHORT}='123456abcdef';
-    for my $version ('','3.7dev','3.7-rc1','3.10dev','4.0') {
+    for my $version ('','3.7dev','3.7-rc1','3.9-rc1','3.10dev','4.0') {
         local $ENV{SOURCE_VERSION}=$version;push @rc,run_1397('bash','-c',$script)->[0];
     }
-    is_deeply(\@rc,[(1)x5],'unknown and provisional identities cannot silently enter the stable path');
+    is_deeply(\@rc,[(1)x6],'unknown and provisional identities cannot silently enter the stable path');
 }
 local $ENV{GITHUB_ACTIONS}='';local $ENV{CI}='';
 write_1397("$repo/VERSION","3.5\n");
@@ -120,5 +121,52 @@ ok(!$stable->[0] && $stable->[1] =~ /MB787_LINEAGE=OK stable=3\.5 candidate=3\.7
         && $workflow =~ /--ref "\$GITHUB_SHA"/ && $workflow =~ /1397_/
         && $workflow !~ /\bgit\s+(?:add|commit|push|tag)\b/,
         'CI covers mbweb, inventory and this contract on the exact archive without publication operations');
+}
+{
+    ok($workflow =~ /Exercise stable 3\.7 to 3\.9 candidate database upgrade\n\s+if: env\.MEDIABOT_CANDIDATE_VERSION == '3\.9'.*?qualify_stable_upgrade\.sh" 3\.9\s+\\\s+--repo "\$GITHUB_WORKSPACE"\s+\\\s+--candidate "\$MEDIABOT_CANDIDATE_ROOT"/s,
+        'the 3.9 database gate receives the exact extracted candidate and checks out its released 3.7 baseline');
+
+    git_1397('-c','tag.gpgsign=false','tag','-am','isolated stable 3.7 fixture','3.7');
+    my $next_order = $order =~ s/next.sql\n/next.sql\nrss.sql\n/r;
+    for my $root ($repo, $candidate) {
+        write_1397("$root/VERSION", "3.8dev-20261207_122354\n");
+        write_1397("$root/install/migrations/rss.sql", "SELECT 3;\n");
+        write_1397("$root/install/migrations/README.md", $next_order);
+    }
+    commit_1397();
+    my @trial = ('bash',abs_path('tools/qualify_stable_upgrade.sh'),'3.9','--repo',$repo,'--candidate',$candidate);
+    my $rehearsal = run_1397(@trial,'--lineage-only');
+    ok(!$rehearsal->[0] && $rehearsal->[1] =~ /MB1519_LINEAGE=OK stable=3\.7 candidate=3\.8dev[^\n]* migrations=1\nrss\.sql\n\z/,
+        '3.9 rehearsal starts from the annotated 3.7 tag and selects only post-3.7 SQL');
+
+    my $rss = "$candidate/install/migrations/rss.sql";
+    write_1397($rss, "SELECT 999;\n");
+    my $altered = run_1397(@trial,'--lineage-only');
+    ok($altered->[0] && $altered->[1] =~ /candidate database files differ from committed HEAD/,
+        'lineage refuses altered post-3.7 SQL even with the right filename');
+    write_1397($rss, "SELECT 3;\n");
+    my $schema = "$candidate/install/mediabot.sql";
+    write_1397($schema, "CREATE TABLE altered(id INT);\n");
+    my $drifted = run_1397(@trial,'--lineage-only');
+    ok($drifted->[0] && $drifted->[1] =~ /candidate database files differ from committed HEAD/,
+        'an archive with a different fresh schema cannot pass qualification');
+    write_1397($schema, read_1397("$repo/install/mediabot.sql"));
+
+    for my $root ($repo, $candidate) {
+        write_1397("$root/VERSION", "3.9\n");
+        write_1397("$root/CHANGELOG.md", "## [3.9] — target\n");
+    }
+    commit_1397();
+    my $undated = run_1397(@trial,'--lineage-only');
+    ok($undated->[0] && $undated->[1] =~ /final 3\.9 candidate requires a dated committed release heading/,
+        'provisional release notes cannot qualify as final 3.9');
+    write_1397("$repo/CHANGELOG.md", "## [3.9] — 2026-12-07\n");
+    commit_1397();
+    my $final = run_1397(@trial,'--lineage-only');
+    ok(!$final->[0] && $final->[1] =~ /MB1519_LINEAGE=OK stable=3\.7 candidate=3\.9 migrations=1/,
+        'a final-shaped archive keeps the same 3.7 migration proof');
+    my $outside = run_1397(@trial);
+    ok($outside->[0] && $outside->[1] =~ /database trial is restricted to disposable GitHub Actions CI/,
+        '3.9 SQL runs only in its disposable CI job');
 }
 done_testing;

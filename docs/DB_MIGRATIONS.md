@@ -430,6 +430,25 @@ of truth.
 
 ## Debian 13 stable-upgrade CI gate
 
+The 3.9 gate starts with `install/mediabot.sql` from the annotated `3.7` tag.
+It checks the schema and migration files against the candidate commit and
+selects only the migrations added since 3.7. The MariaDB trial seeds one
+existing RSS subscription, its last poll metadata, an announced item and a
+pending item. It requires the same rows after upgrade, an empty new exclusion
+table, a successful logical restore and an identical result after reapplication.
+The 3.3 path and the historical 3.5-to-3.7 gate keep their separate roles.
+
+With the tagged history available and the candidate archive extracted, you
+can verify the SQL lineage locally without starting a database:
+
+```bash
+bash tools/qualify_stable_upgrade.sh 3.9 --repo "$PWD" \
+  --candidate /path/to/extracted/mediabot_v3-3.9-rehearsal-COMMIT --lineage-only
+```
+
+Run from the checkout of the exact archive commit. The SQL trial runs in the
+Debian 13 workflow. See [the full 3.9 qualification plan](RELEASE_ACCEPTANCE_3.9.md).
+
 For the 3.7 candidate, MB787 adds a separate upgrade from the annotated
 stable `3.5` tag to the unpacked, non-publishable rehearsal archive. It checks
 every released 3.5 migration byte for byte, verifies the public migration

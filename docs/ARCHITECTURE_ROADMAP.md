@@ -2505,3 +2505,12 @@ alias and write a fixture for public delivery and observe mode. It links the
 language labs, package contract and next projects from both language editions.
 The offline path uses the existing Workshop commands from scaffolding through
 fixture replay and development plan generation.
+
+## MB1519 — Start qualification for stable 3.9
+
+The [acceptance plan](RELEASE_ACCEPTANCE_3.9.md) covers the release gates for
+Mediabot as a whole. The Debian job now pairs both shapes of a 3.9 candidate
+with the released 3.7 schema and exercises forward migration, RSS state
+preservation, logical restore and reapplication. The upgrade workflow on an
+installed instance, IRC and web operations, and 3.9 publication remain distinct
+checks.

@@ -131,6 +131,12 @@ jobs:
               CANDIDATE_BASE="mediabot_v3-${CANDIDATE_VERSION}-rehearsal-${CANDIDATE_SHORT}"
               CANDIDATE_ARGS=(--rehearsal)
               ;;
+            3.9)
+              CANDIDATE_VERSION=3.9
+              CANDIDATE_KIND=stable
+              CANDIDATE_BASE="mediabot_v3-${CANDIDATE_VERSION}"
+              CANDIDATE_ARGS=()
+              ;;
             *)
               echo "ERROR: unsupported release/development VERSION: $SOURCE_VERSION" >&2
               exit 1
@@ -626,6 +632,16 @@ jobs:
           # 3.7 archive as the fresh trial: rehearsal during development,
           # stable-shaped only on the explicit final VERSION=3.7 commit.
           bash "$MEDIABOT_CANDIDATE_ROOT/tools/qualify_37_upgrade.sh" \
+            --repo "$GITHUB_WORKSPACE" \
+            --candidate "$MEDIABOT_CANDIDATE_ROOT"
+
+      - name: Exercise stable 3.7 to 3.9 candidate database upgrade
+        if: env.MEDIABOT_CANDIDATE_VERSION == '3.9'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PERL5LIB="$GITHUB_WORKSPACE/local/lib/perl5:$GITHUB_WORKSPACE${PERL5LIB:+:$PERL5LIB}"
+          bash "$MEDIABOT_CANDIDATE_ROOT/tools/qualify_stable_upgrade.sh" 3.9 \
             --repo "$GITHUB_WORKSPACE" \
             --candidate "$MEDIABOT_CANDIDATE_ROOT"
 

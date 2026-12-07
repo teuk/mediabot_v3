@@ -1,3 +1,9 @@
+## MB1519 — Qualify the 3.9 candidate against stable 3.7
+
+- Exercise the stable 3.7 database upgrade from 3.9 rehearsal and final-shaped
+  archives, including existing RSS state, restore and reapplication.
+- Record the release gates for the updater, IRC, external services, mbweb and plugins.
+
 ## MB1518 — Take a first plugin from a starter to your own test
 
 - Add an English and French entry point with a reusable workspace, a first

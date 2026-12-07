@@ -11,11 +11,14 @@ format is `3.8dev-YYYYMMDD_HHMMSS`; subsequent ordinary commits continue that
 line automatically. Keep VERSION, the Unreleased changelog, support policy
 and generated inventory aligned before testing and committing.
 
-Debian CI builds a non-publishable 3.9 rehearsal from the 3.8dev source. This
-is packaging validation, not a 3.9 release decision. The existing fresh-install
-and 3.3 database upgrade checks continue; the historical 3.5-to-3.7 qualifier
-remains specific to its accepted 3.7 candidate. The tag-scoped 3.7 publisher
-and published 3.7 artifacts stay unchanged.
+See [3.9 release qualification](RELEASE_ACCEPTANCE_3.9.md) for the open gates
+across database migration, the updater, IRC, web and plugins.
+
+Debian CI builds a non-publishable 3.9 rehearsal from 3.8dev, or a stable-shaped
+archive from an explicit final `VERSION=3.9` commit. Both forms qualify the
+3.7 database upgrade on the extracted archive. The fresh-install and historical
+3.3 upgrade checks still run. The separate 3.5-to-3.7 qualifier and the 3.7
+publisher retain their 3.7 scope.
 
 ## Release identity
 

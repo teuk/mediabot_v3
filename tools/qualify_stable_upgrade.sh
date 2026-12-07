@@ -1,0 +1,283 @@
+#!/usr/bin/env bash
+# Qualify an unpacked release candidate against its preceding stable schema.
+set -Eeuo pipefail
+umask 077
+
+usage() {
+  cat <<'USAGE'
+Usage: tools/qualify_stable_upgrade.sh {3.7|3.9} --repo ROOT --candidate ROOT [--lineage-only]
+
+Use an unpacked rehearsal from the preceding development line or a final
+archive with the selected VERSION. The tool does not publish or tag a release.
+--lineage-only checks released migration bytes and the documented SQL inventory
+without starting MariaDB. The database trial runs only in disposable CI.
+USAGE
+}
+
+TARGET_VERSION="${1:-}"
+case "$TARGET_VERSION" in
+  3.7) STABLE_VERSION=3.5; DEV_LINE=3.6dev; PROOF=MB787; UPGRADE_DB=mediabot_rc37_upgrade ;;
+  3.9) STABLE_VERSION=3.7; DEV_LINE=3.8dev; PROOF=MB1519; UPGRADE_DB=mediabot_rc39_upgrade ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+shift
+
+REPO=''
+CANDIDATE=''
+LINEAGE_ONLY=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --repo|--candidate)
+      [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+      if [ "$1" = --repo ]; then REPO="$2"; else CANDIDATE="$2"; fi
+      shift 2 ;;
+    --lineage-only) LINEAGE_ONLY=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+
+[ -n "$REPO" ] && [ -n "$CANDIDATE" ] || { usage >&2; exit 2; }
+REPO="$(cd "$REPO" && pwd -P)"
+CANDIDATE="$(cd "$CANDIDATE" && pwd -P)"
+[ "$REPO" != "$CANDIDATE" ] || { echo 'ERROR: candidate must be an extracted archive' >&2; exit 1; }
+[ ! -e "$CANDIDATE/.git" ] || { echo 'ERROR: candidate contains Git metadata' >&2; exit 1; }
+[ -f "$CANDIDATE/install/mediabot.sql" ] || { echo 'ERROR: candidate schema missing' >&2; exit 1; }
+[ -d "$CANDIDATE/install/migrations" ] || { echo 'ERROR: candidate migrations missing' >&2; exit 1; }
+[ "$(git -C "$REPO" rev-parse --show-toplevel)" = "$REPO" ] || {
+  echo 'ERROR: repository root required' >&2; exit 1;
+}
+[ "$(git -C "$REPO" cat-file -t "refs/tags/$STABLE_VERSION")" = tag ] || {
+  echo "ERROR: stable $STABLE_VERSION must be an annotated Git tag" >&2; exit 1;
+}
+[ "$(git -C "$REPO" show "refs/tags/$STABLE_VERSION:VERSION" | tr -d '\r\n')" = "$STABLE_VERSION" ] || {
+  echo "ERROR: stable tag does not contain VERSION=$STABLE_VERSION" >&2; exit 1;
+}
+SOURCE_VERSION="$(tr -d '\r\n' <"$CANDIDATE/VERSION")"
+case "$SOURCE_VERSION" in
+  "$DEV_LINE"|"$DEV_LINE"-*) CANDIDATE_KIND=rehearsal ;;
+  "$TARGET_VERSION") CANDIDATE_KIND=stable ;;
+  *) echo "ERROR: expected an unpacked $DEV_LINE or final $TARGET_VERSION candidate, got $SOURCE_VERSION" >&2; exit 1 ;;
+esac
+[ "$SOURCE_VERSION" = "$(git -C "$REPO" show HEAD:VERSION | tr -d '\r\n')" ] || {
+  echo 'ERROR: candidate VERSION differs from checked-out commit' >&2; exit 1;
+}
+if [ "$CANDIDATE_KIND" = stable ]; then
+  RELEASE_CHANGELOG="$(git -C "$REPO" show HEAD:CHANGELOG.md)"
+  grep -Eq "^##[[:space:]]*\[${TARGET_VERSION//./\\.}\][[:space:]]+—[[:space:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]*$" \
+    <<<"$RELEASE_CHANGELOG" || {
+    echo "ERROR: final $TARGET_VERSION candidate requires a dated committed release heading" >&2; exit 1;
+  }
+fi
+WORK="$(mktemp -d /tmp/mediabot-stable-upgrade.XXXXXX)"
+DB_PID=''
+DB_LOG=''
+cleanup() {
+  if [ -n "$DB_PID" ] && kill -0 "$DB_PID" 2>/dev/null; then
+    kill "$DB_PID" 2>/dev/null || true
+    wait "$DB_PID" 2>/dev/null || true
+  fi
+  rm -rf "$WORK"
+  [ -z "$DB_LOG" ] || rm -f "$DB_LOG"
+}
+trap cleanup EXIT
+
+STABLE_ROOT="$WORK/stable"
+mkdir -p "$STABLE_ROOT"
+git -C "$REPO" archive --format=tar "refs/tags/$STABLE_VERSION" -- install/mediabot.sql install/migrations \
+  | tar -xf - -C "$STABLE_ROOT"
+test -s "$STABLE_ROOT/install/mediabot.sql"
+
+find "$STABLE_ROOT/install/migrations" -maxdepth 1 -type f -name '*.sql' -printf '%f\n' \
+  | LC_ALL=C sort >"$WORK/stable-files"
+find "$CANDIDATE/install/migrations" -maxdepth 1 -type f -name '*.sql' -printf '%f\n' \
+  | LC_ALL=C sort >"$WORK/candidate-files"
+test -s "$WORK/stable-files"
+if [ -s <(comm -23 "$WORK/stable-files" "$WORK/candidate-files") ]; then
+  echo "ERROR: a released $STABLE_VERSION migration is missing" >&2
+  comm -23 "$WORK/stable-files" "$WORK/candidate-files" >&2
+  exit 1
+fi
+while IFS= read -r name; do
+  cmp --silent "$STABLE_ROOT/install/migrations/$name" \
+    "$CANDIDATE/install/migrations/$name" || {
+    echo "ERROR: released $STABLE_VERSION migration changed: $name" >&2
+    exit 1
+  }
+done <"$WORK/stable-files"
+
+# The fenced public order is an exact permutation of the candidate SQL files.
+# The diff rejects missing entries, duplicates, phantom names and extra SQL.
+awk '
+  /^## Current migration order$/ { section=1; next }
+  section && /^```text$/ { fenced=1; next }
+  fenced && /^```$/ { exit }
+  fenced && /^[A-Za-z0-9_]+\.sql$/ { print }
+' "$CANDIDATE/install/migrations/README.md" >"$WORK/ordered-all"
+test -s "$WORK/ordered-all" || { echo 'ERROR: no public migration order' >&2; exit 1; }
+LC_ALL=C sort "$WORK/ordered-all" >"$WORK/ordered-sorted"
+cmp --silent "$WORK/ordered-sorted" "$WORK/candidate-files" || {
+  echo 'ERROR: published migration order is not the exact SQL inventory' >&2
+  exit 1
+}
+comm -13 "$WORK/stable-files" "$WORK/candidate-files" >"$WORK/new-files"
+while IFS= read -r name; do
+  if grep -Fxq "$name" "$WORK/new-files"; then printf '%s\n' "$name"; fi
+done <"$WORK/ordered-all" >"$WORK/ordered-new"
+test -s "$WORK/ordered-new" || {
+  echo "ERROR: no migration after stable $STABLE_VERSION; upgrade proof would be empty" >&2
+  exit 1
+}
+if [ "$TARGET_VERSION" = 3.9 ]; then
+  mkdir "$WORK/committed"
+  git -C "$REPO" archive --format=tar HEAD -- install/mediabot.sql install/migrations \
+    | tar -xf - -C "$WORK/committed"
+  if ! cmp --silent "$WORK/committed/install/mediabot.sql" "$CANDIDATE/install/mediabot.sql" \
+    || ! diff -qr "$WORK/committed/install/migrations" "$CANDIDATE/install/migrations"; then
+    echo 'ERROR: candidate database files differ from committed HEAD' >&2
+    exit 1
+  fi
+fi
+printf '%s_LINEAGE=OK stable=%s candidate=%s migrations=%s\n' \
+  "$PROOF" "$STABLE_VERSION" "$SOURCE_VERSION" "$(wc -l <"$WORK/ordered-new" | tr -d ' ')"
+cat "$WORK/ordered-new"
+[ "$LINEAGE_ONLY" -eq 0 ] || exit 0
+
+[ "${GITHUB_ACTIONS:-}" = true ] && [ "${CI:-}" = true ] || {
+  echo 'ERROR: database trial is restricted to disposable GitHub Actions CI' >&2
+  exit 1
+}
+[ -n "${GITHUB_SHA:-}" ] && [ -n "${GITHUB_WORKSPACE:-}" ] || {
+  echo 'ERROR: exact GitHub candidate identity is required' >&2; exit 1
+}
+[ "$(git -C "$REPO" rev-parse HEAD)" = "$GITHUB_SHA" ] || {
+  echo 'ERROR: checkout differs from selected CI candidate' >&2; exit 1
+}
+[ "$REPO" = "$(cd "$GITHUB_WORKSPACE" && pwd -P)" ] || {
+  echo 'ERROR: repository differs from the CI checkout' >&2; exit 1
+}
+if [ "$CANDIDATE_KIND" = rehearsal ]; then
+  EXPECTED_ROOT="/opt/mediabot-candidate/mediabot_v3-${TARGET_VERSION}-rehearsal-${GITHUB_SHA:0:12}"
+else
+  EXPECTED_ROOT="/opt/mediabot-candidate/mediabot_v3-${TARGET_VERSION}"
+fi
+[ "$CANDIDATE" = "$EXPECTED_ROOT" ] || {
+  echo 'ERROR: database trial requires the exact unpacked CI candidate' >&2; exit 1
+}
+. /etc/os-release
+[ "$ID" = debian ] && [ "$VERSION_ID" = 13 ] || {
+  echo 'ERROR: database trial requires disposable Debian 13' >&2; exit 1
+}
+command -v mariadbd >/dev/null
+command -v mariadb-dump >/dev/null
+command -v mysqladmin >/dev/null
+test "$(id -u)" -eq 0
+
+SOCKET=/run/mysqld/mysqld.sock
+install -d -m 0755 -o mysql -g mysql /run/mysqld
+DB_LOG="$(mktemp /tmp/mediabot-stable-mariadb.XXXXXX.log)"
+chown mysql:mysql "$DB_LOG"
+mariadbd --user=mysql --datadir=/var/lib/mysql \
+  --socket="$SOCKET" --pid-file=/run/mysqld/mysqld.pid \
+  --bind-address=127.0.0.1 --log-error="$DB_LOG" &
+DB_PID=$!
+ready=0
+for _ in $(seq 1 60); do
+  if mysqladmin --protocol=socket --socket="$SOCKET" -uroot ping --silent; then
+    ready=1; break
+  fi
+  if ! kill -0 "$DB_PID" 2>/dev/null; then cat "$DB_LOG" >&2; exit 1; fi
+  sleep 1
+done
+[ "$ready" -eq 1 ] || { cat "$DB_LOG" >&2; exit 1; }
+
+cat >"$WORK/root.cnf" <<EOF_CNF
+[client]
+user=root
+socket=$SOCKET
+default-character-set=utf8mb4
+EOF_CNF
+chmod 0600 "$WORK/root.cnf"
+db() { mysql --defaults-extra-file="$WORK/root.cnf" "$@"; }
+dump_db() {
+  mariadb-dump --defaults-extra-file="$WORK/root.cnf" \
+    --single-transaction --skip-comments --order-by-primary \
+    --skip-extended-insert "$UPGRADE_DB" >"$1"
+}
+drift() {
+  MEDIABOT_DB="$UPGRADE_DB" MEDIABOT_DB_USER=root MEDIABOT_DB_PASS='' \
+    MEDIABOT_DB_SOCKET="$SOCKET" \
+    perl "$CANDIDATE/tools/check_schema_drift.pl" --strict --types --indexes "$@"
+}
+recreate_db() {
+  db --execute="DROP DATABASE IF EXISTS ${UPGRADE_DB}; CREATE DATABASE ${UPGRADE_DB} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+}
+apply_new() {
+  while IFS= read -r name; do
+    echo "Applying post-$STABLE_VERSION migration: $name"
+    bash "$CANDIDATE/install/db_migrate.sh" \
+      --defaults-extra-file "$WORK/root.cnf" "$UPGRADE_DB" \
+      "$CANDIDATE/install/migrations/$name"
+  done <"$WORK/ordered-new"
+}
+assert_expected_drift() {
+  local rc
+  if drift --quiet; then rc=0; else rc=$?; fi
+  [ "$rc" -eq 1 ] || {
+    echo "ERROR: pre-upgrade drift must be 1, got $rc" >&2; exit 1;
+  }
+}
+
+rss_state() {
+  db --batch --skip-column-names "$UPGRADE_DB" <<'SQL'
+SELECT f.id_rss_feed, c.name, f.label, f.enabled, f.etag, f.last_poll_at,
+       i.item_key, i.title, i.announced_at
+FROM RSS_FEED f JOIN CHANNEL c USING (id_channel) JOIN RSS_ITEM i USING (id_rss_feed)
+ORDER BY f.id_rss_feed, i.id_rss_item;
+SQL
+}
+
+recreate_db
+db "$UPGRADE_DB" <"$STABLE_ROOT/install/mediabot.sql"
+assert_expected_drift
+if [ "$TARGET_VERSION" = 3.9 ]; then
+  db "$UPGRADE_DB" <<'SQL'
+INSERT INTO CHANNEL (id_channel, name) VALUES (9101, '#release-rss');
+INSERT INTO RSS_FEED (id_rss_feed, id_channel, label, url, url_hash, etag, last_poll_at)
+VALUES (9201, 9101, 'release fixture', 'https://example.invalid/rss',
+        SHA2('https://example.invalid/rss', 256), 'etag-before', '2026-01-01 10:00:00');
+INSERT INTO RSS_ITEM (id_rss_feed, item_key, title, announced_at) VALUES
+(9201, SHA2('announced', 256), 'Announced before upgrade', '2026-01-01 09:00:00'),
+(9201, SHA2('pending', 256), 'Pending before upgrade', NULL);
+SQL
+  rss_state >"$WORK/rss-before"
+  test "$(wc -l <"$WORK/rss-before")" -eq 2
+fi
+dump_db "$WORK/pre.sql"
+apply_new
+drift
+if [ "$TARGET_VERSION" = 3.9 ]; then
+  rss_state >"$WORK/rss-after"
+  cmp "$WORK/rss-before" "$WORK/rss-after"
+  test "$(db --batch --skip-column-names "$UPGRADE_DB" --execute='SELECT COUNT(*) FROM RSS_EXCLUSION')" = 0
+  echo 'MB1519_RSS_STATE=OK'
+fi
+dump_db "$WORK/migrated.sql"
+
+recreate_db
+db "$UPGRADE_DB" <"$WORK/pre.sql"
+dump_db "$WORK/rollback.sql"
+cmp --silent "$WORK/pre.sql" "$WORK/rollback.sql" || {
+  echo "ERROR: logical rollback differs from stable $STABLE_VERSION" >&2; exit 1;
+}
+assert_expected_drift
+echo "${PROOF}_ROLLBACK=OK"
+
+apply_new
+drift
+dump_db "$WORK/reapplied.sql"
+cmp --silent "$WORK/migrated.sql" "$WORK/reapplied.sql" || {
+  echo "ERROR: post-$STABLE_VERSION reapplication is not deterministic" >&2; exit 1;
+}
+echo "${PROOF}_REAPPLY=OK"
