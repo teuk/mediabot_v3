@@ -84,10 +84,10 @@ and [Tcl](plugins/examples-v3/lienscanal/lienscanal-tcl-v3/lib/channel_links.tcl
 
 ## Clone and contribute
 
-Explore the development branch in your own checkout:
+Work on **3.10dev** in a checkout of `master`:
 
 ```bash
-git clone https://github.com/teuk/mediabot_v3.git
+git clone --branch master https://github.com/teuk/mediabot_v3.git
 cd mediabot_v3
 ```
 
@@ -99,22 +99,22 @@ Start with [Trivia](Mediabot/Games/Trivia.pm),
 [plugin workshop](docs/PLUGIN_WORKSHOP.md), then follow
 [CONTRIBUTING.md](CONTRIBUTING.md) to prepare a focused change.
 
-Mediabot **3.9** brings together the work from the 3.8dev cycle.
-For production, use the verified artifacts from the [latest published stable
-release](https://github.com/teuk/mediabot_v3/releases/latest).
+For production, use the [published Mediabot 3.9
+archives](https://github.com/teuk/mediabot_v3/releases/tag/3.9) and the
+[stable installation steps](#quick-installation-on-debian-13).
 
 ## Development walkthroughs
 
-- [First channel in 3.6dev](docs/FIRST_CHANNEL_3.6DEV.md): installation gates,
-  first identity, discovery, diagnostics and a quiet memory demonstration.
 - [Conversation profiles](docs/CONVERSATION_PROFILES.md): explicit per-channel
   quiet/balanced/animated settings and guarded restoration.
 - [Plugin workshop](docs/PLUGIN_WORKSHOP.md): generate a minimal default-off
   package, test its native lifecycle offline, then supervise one dev channel.
+- [First channel in 3.6dev](docs/FIRST_CHANNEL_3.6DEV.md): installation gates,
+  first identity, discovery, diagnostics and a quiet memory demonstration.
 - [Closed 3.6dev roadmap](docs/ROADMAP_3.6DEV.md): the five delivered directions
   and confirmed MB938–MB949 results.
-- [Deployment and release acceptance](docs/RELEASE_ACCEPTANCE_3.6DEV.md): the
-  remaining field checks, tracked separately from the closed development cycle.
+- [3.6dev deployment and release acceptance](docs/RELEASE_ACCEPTANCE_3.6DEV.md):
+  field checks recorded for that development cycle.
 
 ## What Mediabot provides
 
@@ -143,10 +143,10 @@ flowchart TB
 
 | Line | Status | Recommended use |
 | --- | --- | --- |
-| **3.9** | Stable release source | Production installation from the published 3.9 artifacts |
-| **3.10dev** | Active development on `master` | Development and testing in a separate instance |
-| **3.8dev** | Development cycle completed for 3.9 | Earlier development snapshots |
-| **3.7** | Previous stable line | Upgrade baseline for existing installations |
+| **3.7** | Previous stable release | Baseline for [upgrading from 3.7](docs/RELEASE_NOTES_3.9.md#upgrade-from-37) |
+| **3.8dev** | Completed development cycle | Source history for the work released in 3.9 |
+| **3.9** | Current stable release, published 7 December 2026 | Production installation from the [verified release archives](https://github.com/teuk/mediabot_v3/releases/tag/3.9) |
+| **3.10dev** | Active development on `master` | Contributions and testing in a separate instance |
 
 Stable and development installations should use separate directories, configurations, systemd instances, runtime files and IRC identities.
 
@@ -160,7 +160,9 @@ Stable and development installations should use separate directories, configurat
 Read [what changed in 3.9](docs/RELEASE_NOTES_3.9.md), including RSS
 filters, everyday IRC commands, MetaAI and the Perl, Python and Tcl plugin
 workshops. The [3.9 acceptance record](docs/RELEASE_ACCEPTANCE_3.9.md) tracks
-validation on the release source. [Mediabot 3.7 notes](docs/RELEASE_NOTES_3.7.md).
+validation on the release source.
+[Compare 3.7 and 3.9](https://github.com/teuk/mediabot_v3/compare/3.7...3.9)
+· [Mediabot 3.7 notes](docs/RELEASE_NOTES_3.7.md).
 
 ### Stable 3.5 release evidence
 
@@ -174,7 +176,8 @@ These are release-gate results for the tagged 3.5 source, not rolling coverage c
 
 ## Quick installation on Debian 13
 
-The complete procedure, including upgrades and optional services, is in the [Installation wiki page](https://github.com/teuk/mediabot_v3/wiki/Installation).
+Follow these steps for a fresh 3.9 installation. If an instance is already
+running, see [Upgrading an existing instance](#upgrading-an-existing-instance).
 
 ### 1. Install the base system
 
@@ -218,44 +221,52 @@ su - mediabot
 
 ### 3A. Install stable 3.9
 
-Once 3.9 is published, download one project-built archive and both checksum manifests from the [3.9 release](https://github.com/teuk/mediabot_v3/releases/tag/3.9), then place them in `/home/mediabot`.
+Download one project-built archive and both checksum manifests from the
+[3.9 release](https://github.com/teuk/mediabot_v3/releases/tag/3.9), then
+place them in `/home/mediabot`.
 
 As `mediabot`, for the `.tar.gz` archive:
 
 ```bash
-cd /home/mediabot || exit 1
+(
+  set -euo pipefail
+  cd /home/mediabot
+  [[ ! -e mediabot_v3 && ! -L mediabot_v3 ]]
+  [[ ! -e mediabot_v3-3.9 && ! -L mediabot_v3-3.9 ]]
 
-grep 'mediabot_v3-3.9.tar.gz$' mediabot_v3-3.9-SHA256SUMS |
-  sha256sum -c -
-grep 'mediabot_v3-3.9.tar.gz$' mediabot_v3-3.9-SHA512SUMS |
-  sha512sum -c -
+  grep -E '  mediabot_v3-3\.9\.tar\.gz$' mediabot_v3-3.9-SHA256SUMS |
+    sha256sum --strict -c -
+  grep -E '  mediabot_v3-3\.9\.tar\.gz$' mediabot_v3-3.9-SHA512SUMS |
+    sha512sum --strict -c -
 
-tar -xzf mediabot_v3-3.9.tar.gz
-mv mediabot_v3-3.9 mediabot_v3
-cd /home/mediabot/mediabot_v3 || exit 1
-
-test "$(tr -d '\n' < VERSION)" = '3.9'
+  tar -xzf mediabot_v3-3.9.tar.gz
+  test "$(tr -d '\n' < mediabot_v3-3.9/VERSION)" = '3.9'
+  mv -T -- mediabot_v3-3.9 mediabot_v3
+)
 ```
 
-For the `.tar.xz` archive, select its checksum lines and extract it with `tar -xJf`. Do not use GitHub's automatically generated source ZIP instead of the verified project release artifacts.
+For the `.tar.xz` archive, change `tar\.gz` to `tar\.xz` in both checksum
+filters and use `tar -xJf mediabot_v3-3.9.tar.xz`. Use the project-built
+assets listed on the release page for this procedure.
 
 ### 3B. Inspect the selected source with Git
 
-Use a separate directory and identity for source evaluation:
+Use a separate checkout to inspect 3.10dev on `master`:
 
 ```bash
 cd /home/mediabot || exit 1
-git clone https://github.com/teuk/mediabot_v3.git
-cd /home/mediabot/mediabot_v3 || exit 1
+git clone --branch master https://github.com/teuk/mediabot_v3.git mediabot_v3-dev
+cd /home/mediabot/mediabot_v3-dev || exit 1
 
 git status --short
 git branch --show-current
+git rev-parse HEAD
 cat VERSION
 ```
 
-Check `VERSION` and the exact commit before choosing a deployment. The default
-branch can move after a release; it is not a substitute for the verified tag.
-Do not overwrite an existing installation with these fresh-install commands.
+Record the exact commit and its `3.10dev-YYYYMMDD_HHMMSS` VERSION. The
+[developer guide](docs/DEVELOPING.md) covers offline validation for this checkout.
+Continue with step 4 below after installing the stable archive in step 3A.
 
 ### 4. Run `./configure`
 
@@ -416,7 +427,7 @@ Fresh installation and upgrade are different operations. Never import `install/m
 
 Before an upgrade:
 
-1. read the [release and upgrade notes](https://github.com/teuk/mediabot_v3/wiki/Release-and-upgrade-notes);
+1. read the [3.9 release and upgrade notes](docs/RELEASE_NOTES_3.9.md#upgrade-from-37);
 2. back up the database, private configuration and runtime state;
 3. synchronize configuration with `./configure --config mediabot.conf --sync-only`;
 4. review and apply only the required migrations in the authoritative order from `install/migrations/README.md`;
@@ -424,13 +435,25 @@ Before an upgrade:
 
 See [Database migrations](https://github.com/teuk/mediabot_v3/wiki/Database-migrations) for the complete fail-closed workflow.
 
+For a fully migrated 3.7 database, `20261128_rss_exclusions.sql` is the only
+additional migration in 3.9. Existing RSS and Atom subscriptions keep working
+before it is applied. Apply it to enable exclusions and pass strict schema
+validation.
+
 Generate a reviewable, type- and index-aware migration plan before changing an existing database:
 
 ```bash
 perl tools/check_schema_drift.pl --conf=mediabot.conf --generate-migration --types --indexes
 ```
 
-The Debian 13 workflow builds and installs from the exact non-publishable rehearsal archive (or exact stable archive), verifies its manifests, runs in the official `debian:13-slim` container with system Perl 5.40, and confirms dependencies with `install/cpan_install.sh --verify-only`. It starts the Debian 13 MariaDB server, exercises `install/db_install.sh -c mediabot.conf`, then requires `check_schema_drift.pl --strict --types --indexes`.
+The [Debian 13 workflow](.github/workflows/debian13.yml) installs from the exact
+archive built for the tested commit and verifies its manifests. It runs in the
+official `debian:13-slim` container with system Perl 5.40 and confirms dependencies with
+`install/cpan_install.sh --verify-only`. It starts the Debian 13 MariaDB server,
+exercises `install/db_install.sh -c mediabot.conf`, then requires
+`check_schema_drift.pl --strict --types --indexes`. The published 3.9 commit
+also passed the upgrade from 3.7, including rollback and reapplication.
+Development CI validates 3.10dev using rehearsal archives.
 
 The same disposable gate loads the real stable `3.3` database schema from the Git tag. Released migration files remain immutable; the gate applies only ordered newer migrations, proves exact rollback, and checks deterministic reapplication. The exact archive, rollback and reapplication evidence means the archive-derived disposable gate is the MB725 final technical install/upgrade proof.
 
@@ -463,7 +486,7 @@ Further references:
 - [3.5 release notes](docs/RELEASE_NOTES_3.5.md);
 - [3.6dev development line](https://github.com/teuk/mediabot_v3/wiki/Development-line-3.6dev);
 - [Closed 3.6dev roadmap](docs/ROADMAP_3.6DEV.md);
-- [Collective AI conversations and web research](docs/META_AI.md): concurrent OpenAI/Claude/Gemini, shared scoped memory and verified source links (dev pilot, disabled by default).
+- [Collective AI conversations and web research](docs/META_AI.md): concurrent OpenAI/Claude/Gemini, shared scoped memory and verified source links (opt-in).
 - [Hailo brain operations](docs/HAILO_BRAIN_MAINTENANCE.md);
 - [Partyline architecture](docs/PARTYLINE_ARCHITECTURE.md).
 
