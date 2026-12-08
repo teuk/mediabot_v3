@@ -1,3 +1,12 @@
+## [Unreleased] — 3.10dev
+
+### MB1523 — Open 3.10dev and keep updater replies in the right channel
+
+- Start the timestamped development line on `master` after stable 3.9.
+- Cover 3.10dev in Debian 13 CI with a non-publishable 3.11 rehearsal.
+- Keep IRC update progress and completion in the originating channel for all
+  four supported channel prefixes. Private commands still receive notices.
+
 ## [3.9] — 2026-12-07
 
 ### MB1522 — Freeze the Mediabot 3.9 release source

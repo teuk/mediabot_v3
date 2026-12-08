@@ -3,6 +3,16 @@
 This page documents the stable release path. It is intentionally stricter than
 creating a private development snapshot.
 
+## Active development cycle
+
+After the 3.9 publication, the maintainer opens the next development line on
+`master` with `commit.sh --development 3.10`. The resulting VERSION is
+`3.10dev-YYYYMMDD_HHMMSS`. The stable 3.9 tag remains the production reference.
+
+Debian 13 CI builds a non-publishable 3.11 rehearsal from 3.10dev for its
+fresh-install and historical database checks. Publishing 3.11 would require
+its own release qualification and an explicit stable tag.
+
 ## Development cycle for 3.9
 
 The operator opened 3.8dev on 30 October 2026 after publication of stable 3.7.

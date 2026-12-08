@@ -178,10 +178,10 @@ return sub {
         'mb632-814: deux versions incomparables ne declenchent rien');
 
     # [4] niveau Master, pose en premier
-    my @out;
+    my (@out, @destinations);
     no warnings 'redefine';
-    local *Mediabot::Helpers::botPrivmsg = sub { push @out, $_[2]; 1 };
-    local *Mediabot::Helpers::botNotice  = sub { push @out, $_[2]; 1 };
+    local *Mediabot::Helpers::botPrivmsg = sub { push @out, $_[2]; push @destinations, "channel:$_[1]"; 1 };
+    local *Mediabot::Helpers::botNotice  = sub { push @out, $_[2]; push @destinations, "notice:$_[1]"; 1 };
     local *Mediabot::Helpers::logBot     = sub { 1 };
     my $spawned = 0;
     local *Mediabot::Update::_spawn_updater = sub { $spawned++; 1 };
@@ -205,7 +205,7 @@ return sub {
         local *Mediabot::Update::_project_dir = sub { '/tmp/mb1520-fixture' };
         local *Mediabot::Update::_exists_map = sub { $good };
         local *Mediabot::Update::_read_local_version = sub { $local_version };
-        local *Mediabot::Update::_spawn_updater = sub { push @launches, [ @_[4,5] ]; 1 };
+        local *Mediabot::Update::_spawn_updater = sub { push @launches, [ @_[4,5,3] ]; 1 };
         my $sha = 'a' x 40;
         for my $args (['check'], ['now'], ['now','3.9'], ['now','3.9','short'],
                 ['now','3.7',$sha], ['now','3.5',$sha]) {
@@ -216,13 +216,26 @@ return sub {
         $assert->is($checked, 0, 'stable update decisions never query the development VERSION');
         Mediabot::Update::update_ctx(CtxU->new(bot => $bot_empty, allow => 1, args => ['now','3.9',$sha]));
         $assert->is(scalar @launches, 1, 'a newer explicitly approved stable update spawns');
-        $assert->is(join(' ', @{$launches[0] || []}), "3.9 $sha", 'the launcher receives the exact approved tag and SHA');
+        $assert->is(join(' ', @{$launches[0]}[0,1]), "3.9 $sha", 'the launcher receives the exact approved tag and SHA');
         $assert->is($checked, 0, 'approved stable tag does not query development GitHub VERSION');
 
         $local_version = '3.8dev-20261207_120000';
         Mediabot::Update::update_ctx(CtxU->new(bot => $bot_empty, allow => 1, args => ['check']));
         $assert->is($checked, 1, 'development check still uses its existing asynchronous version discovery');
         $assert->is(scalar @launches, 1, 'development check does not spawn');
+
+        $local_version = '3.7';
+        for my $channel ('#ops', '&ops', '!ABCDEops', '+ops', undef) {
+            my ($kind, $target) = defined $channel ? ('channel', $channel) : ('notice', 'teuk');
+            @destinations = ();
+            Mediabot::Update::update_ctx(CtxU->new(bot => $bot_empty, allow => 1,
+                channel => $channel, args => ['now', '3.9', $sha]));
+            $assert->is(join(' ', @destinations), join(' ', ("$kind:$target") x 3),
+                "update progress replies stay at $kind:$target");
+            my $completion = $launches[-1][2];
+            $assert->is("$completion->{kind}:$completion->{target}", "$kind:$target",
+                "the updater retains $kind:$target for its completion reply");
+        }
     }
 
     # [5] « update » seul ne fait que diagnostiquer

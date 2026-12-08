@@ -144,6 +144,7 @@ flowchart TB
 | Line | Status | Recommended use |
 | --- | --- | --- |
 | **3.9** | Stable release source | Production installation from the published 3.9 artifacts |
+| **3.10dev** | Active development on `master` | Development and testing in a separate instance |
 | **3.8dev** | Development cycle completed for 3.9 | Earlier development snapshots |
 | **3.7** | Previous stable line | Upgrade baseline for existing installations |
 
@@ -151,6 +152,7 @@ Stable and development installations should use separate directories, configurat
 
 ```text
 3.9      current stable release
+3.10dev  current development line
 ```
 
 ### Mediabot 3.9 release notes

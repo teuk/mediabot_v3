@@ -41,6 +41,7 @@ use File::Basename qw(basename dirname);
 use File::Spec;
 use Future ();
 use JSON::PP qw(decode_json);
+use Mediabot::IRC::Target qw(is_channel);
 use Mediabot::Version::Format qw(_version_parts _compare_mediabot_versions);
 use POSIX qw(setsid strftime);
 use Scalar::Util qw(blessed weaken);
@@ -416,7 +417,7 @@ sub _safe_notice_target {
     return 0 unless defined $kind && ($kind eq 'channel' || $kind eq 'notice');
     return 0 unless defined $target && length $target && length($target) <= 200;
     return 0 if $target =~ /[\x00\r\n]/;
-    return 0 if $kind eq 'channel' && $target !~ /^[#&+!]/;
+    return 0 if $kind eq 'channel' && !is_channel($target);
     return 1;
 }
 
@@ -619,7 +620,7 @@ sub update_ctx {
 
         my $log = File::Spec->catfile($dir, 'var', 'update.log');
         my $reply_channel = eval { $ctx->channel };
-        my $notify = (defined $reply_channel && $reply_channel =~ /^#/ )
+        my $notify = is_channel($reply_channel)
             ? { kind => 'channel', target => $reply_channel }
             : { kind => 'notice',  target => $nick };
         my $rc  = _spawn_updater($self, $dir, $log, $notify, $target, $sha);
@@ -779,7 +780,7 @@ sub _say {
     my $nick = $ctx->nick;
     my $chan = eval { $ctx->channel };
 
-    if (defined $chan && $chan =~ /^#/) {
+    if (is_channel($chan)) {
         Mediabot::Helpers::botPrivmsg($self, $chan, $text);
     }
     else {
