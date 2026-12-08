@@ -1,0 +1,35 @@
+{
+   "activation" : {
+      "default" : "off"
+   },
+   "api" : 3,
+   "capabilities" : [
+      "irc.reply"
+   ],
+   "commands" : {
+      "hello_python" : {
+         "aliases" : [],
+         "handler" : "command_greet",
+         "help" : "Show the configured channel greeting.",
+         "level" : 0,
+         "source" : "public"
+      }
+   },
+   "config_schema" : {
+      "greeting" : {
+         "default" : "Bonjour",
+         "max_length" : 160,
+         "min_length" : 1,
+         "type" : "string"
+      }
+   },
+   "description" : "A small explicit channel greeting.",
+   "events" : [],
+   "jobs" : {},
+   "name" : "hello-python-v3",
+   "runtime" : {
+      "entrypoint" : "lib/greeting.py",
+      "kind" : "python"
+   },
+   "version" : "0.1.0"
+}

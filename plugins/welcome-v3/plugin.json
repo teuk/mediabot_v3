@@ -1,0 +1,36 @@
+{
+   "activation" : {
+      "default" : "off"
+   },
+   "api" : 3,
+   "capabilities" : [
+      "irc.reply"
+   ],
+   "commands" : {
+      "welcome_channel" : {
+         "aliases" : [],
+         "handler" : "command_greet",
+         "help" : "Show the configured channel greeting.",
+         "level" : 0,
+         "source" : "public"
+      }
+   },
+   "config_schema" : {
+      "greeting" : {
+         "default" : "Hello from this channel.",
+         "max_length" : 160,
+         "min_length" : 1,
+         "type" : "string"
+      }
+   },
+   "description" : "A small explicit channel greeting.",
+   "events" : [],
+   "jobs" : {},
+   "name" : "welcome-v3",
+   "runtime" : {
+      "class" : "Mediabot::Plugin::V3::WelcomeV3",
+      "entrypoint" : "lib/Greeting.pm",
+      "kind" : "perl"
+   },
+   "version" : "0.1.0"
+}

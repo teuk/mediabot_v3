@@ -1,6 +1,6 @@
 # Mediabot qualification roadmap
 
-Accepted by the maintainer on 2026-11-13. This is the active continuation after
+Accepted by the maintainer on 2026-11-13. This campaign followed
 bounded architecture and IRC-contract assessment. It does not reopen their
 extraction or Eggdrop-parity scope. Baseline: MB1290, commit
 `31b9ffc2444e2d62ac9667ef6afad4cb5642973f`.
@@ -13,7 +13,7 @@ extraction or Eggdrop-parity scope. Baseline: MB1290, commit
 | 2. Local IRC integration | Simulated server and native command paths, no production configuration | Public command, private command and deferred reply interrupted by reconnect all pass; old output cannot reach the successor transport | Bounded MB1297 journeys accepted by complete offline CI on `431c45a6`; full receive-handler/login coverage remains outside scope |
 | 3. Controlled failure scenarios | Storage, HTTP, worker and logging failures in the local harness | Bounded completion, explicit diagnosis, retained authority and recovery demonstrated for each selected fault | Selected MB1298/MB1299 matrix accepted by fresh CI on `e838b9fa`: SQL/diagnostic faults, HTTP 503, native worker timeout and recovery. Wider faults remain outside this bounded matrix. |
 | 4. Saturation and endurance | Repeatable workload and resource measurements | Report queue depth/age, control response delay, dropped/expired output and post-drain resources; establish budgets before adjusting policy | Accepted on teuk for MB1302 (`d9452420`): 300 cycles, 1,200 deliveries, 1,203.047s, stable descriptors/notifiers, RSS growth 2,468 KiB. Production fairness and hours-long stability remain outside scope. |
-| 5. Shared command contracts | Reusable matrix over selected representative commands | Private/channel routing, permission revocation, identity, Unicode and storage errors covered; preserve command-specific semantics | MB1303 implements twelve representative contracts over echo, spike and addbadword; host/full CI acceptance pending. |
+| 5. Shared command contracts | Reusable matrix over selected representative commands | Private/channel routing, permission revocation, identity, Unicode and storage errors covered; preserve command-specific semantics | Accepted on MB1303 (bd3e32da). The host and fresh CI passed for the twelve contracts covering echo, spike and addbadword. See the final exit decision below. |
 
 Each step ends with an explicit pass/fail/unavailable verdict and a bounded list
 of residual limits. Report source commit separately from installed/running code.
@@ -601,8 +601,16 @@ required. The delivery ends with noninteractive commit.sh commit/push.
 
 ### Final exit decision
 
-After MB1303 host and fresh CI pass, close the five-step campaign for the bounded
-scopes above and publish a concise result summary; no additional feature patch
-is required merely to extend the matrix. Reopen only for a reproduced defect or
-an explicitly selected new scope. Preserve the listed residual limits rather
-than calling this universal resilience, production capacity or hours-long proof.
+The five-step campaign is closed for the scopes listed above. Step 5 was
+accepted on commit `bd3e32da7bc62221a0a973eb79a0ea652d2834f1`.
+
+| Evidence for MB1303 | Result |
+| --- | --- |
+| Maintainer host, targeted native tests | 244/244 passed in 10 s |
+| Maintainer host, full suite | 43,080/43,080 passed in 371 s |
+| Fresh qualification CI | 43,044/43,044 passed across 1,139 files |
+
+The host results come from the maintainer's `mb1303-20261114_172405.log`.
+The development journal of 14 November 2026 records successful CI, Debian 13
+and fresh qualification workflows. The limits described for each step still
+apply, including the twelve representative contracts in step 5.
