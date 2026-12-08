@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1526 — Keep complete choices together in IRC history
+
+- Group the five most recent native `!choose history` entries by UTF-8 byte
+  budget, keeping each choice that fits on one line intact.
+
 ### MB1525 — Reuse cached Open Library titles across apostrophe styles
 
 - Give equivalent title spellings one cache key per language so a change of

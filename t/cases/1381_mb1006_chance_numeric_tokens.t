@@ -211,29 +211,32 @@ sub expected_step_1074 {
             ? [[$channel,$command,$value]] : []};
 }
 {
-    my $plugin = Mediabot::Plugin::Playful->new(context => $authority);
     # Each choice fits, but the full history exceeds the reply budget.
     my @choices = map { 'candidate-' . $_ . ' ' . (chr(233) x 89) } 1 .. 6;
-    for my $choice (@choices) {
-        my $draw = run_1381('plugin', 'choose', [$choice, '|', 'tea'], [0],
-            '#Test', undef, $plugin);
-        is($draw->{error}, '', 'the individual choice fits in a reply');
-    }
-    my $history = run_1381('plugin', 'choose', ['history'], [], '#TEST', undef, $plugin);
+    utf8::upgrade($_) for @choices;
     my @latest_first = reverse @choices[1 .. 5];
     my @expected_lines = (
         'Last choices: ' . join(' | ', @latest_first[0, 1]),
         'Last choices: ' . join(' | ', @latest_first[2, 3]),
         'Last choices: ' . $latest_first[4],
     );
-    is($history->{error}, '', 'long choice history reaches the reply sink');
-    is_deeply($history->{wire}, [map { ['public', '#TEST', $_] } @expected_lines],
-        'history emits all five choices newest first and keeps each choice intact');
-    ok(!grep(length(encode('UTF-8', $_->[2])) > 400, @{$history->{wire}}),
-        'history replies fit the UTF-8 byte budget');
-    is_deeply([@$history{qw(limits record)}],
-        [[], [{'#test' => $choices[-1]}, {'#test' => [@choices[1 .. 5]]}]],
-        'recall leaves the channel history and last choice untouched');
+    for my $kind (qw(native plugin)) {
+        my $bot = Mediabot->new({});
+        my $plugin = Mediabot::Plugin::Playful->new(context => $authority);
+        for my $choice (@choices) {
+            my $draw = run_1381($kind, 'choose', [$choice, '|', 'tea'], [0], '#Test', $bot, $plugin);
+            is($draw->{error}, '', "$kind individual choice fits in a reply");
+        }
+        my $history = run_1381($kind, 'choose', ['history'], [], '#TEST', $bot, $plugin);
+        is($history->{error}, '', "$kind long choice history reaches the reply sink");
+        is_deeply($history->{wire}, [map { ['public', '#TEST', $_] } @expected_lines],
+            "$kind history emits all five choices newest first and keeps each choice intact");
+        ok(!grep(length(encode('UTF-8', $_->[2])) > 400, @{$history->{wire}}),
+            "$kind history replies fit the UTF-8 byte budget");
+        is_deeply([@$history{qw(limits record)}],
+            [[], [{'#test' => $choices[-1]}, {'#test' => [@choices[1 .. 5]]}]],
+            "$kind recall leaves the channel history and last choice untouched");
+    }
 }
 {
     my $plugin = Mediabot::Plugin::Playful->new(context => $authority);

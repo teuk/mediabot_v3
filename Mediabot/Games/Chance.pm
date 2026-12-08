@@ -331,7 +331,8 @@ sub mbChoose_ctx {
         unless (@$hist) {
             botPrivmsg($self, $channel, "$nick: no choice history on $channel."); return 1;
         }
-        botPrivmsg($self, $channel, 'Last choices: ' . join(' | ', reverse @$hist));
+        botPrivmsg($self, $channel, $_)
+            for _irc_history_lines($hist, 'Last choices: ', ' | ');
         return 1;
     }
 
