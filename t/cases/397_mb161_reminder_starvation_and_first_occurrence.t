@@ -70,6 +70,17 @@ use Mediabot::Channel;
         push @{$p->{trace}{executed}},[$p->{sql},defined($ret)?"$ret":undef,0+$s->SUPER::rows] if $p;
         return $ret;
     }
+    sub fetchrow_hashref {
+        my ($s)=@_;
+        my $p=$s->{private_mb926};
+        if ($p && $p->{trace}{read_fault}
+            && $p->{sql}=~/SELECT id_reminder, from_nick, message, created_at/
+            && $p->{rows_seen}++) {
+            die "pending read exception\n" if $p->{trace}{read_fault} eq 'exception';
+            return $s->set_err(1, 'pending read interrupted');
+        }
+        return $s->SUPER::fetchrow_hashref;
+    }
     sub finish {
         my ($s)=@_;my $p=$s->{private_mb926};
         push @{$p->{trace}{finished}},$p->{sql} if $p;
@@ -113,7 +124,8 @@ sub run {
     my $bot=$make_bot->($db,'owner');my $peer=$make_bot->($peer_db,'peer');
     my $method=$a{entry} eq 'module' ? \&Mediabot::CommunityState::deliverReminders : \&Mediabot::UserCommands::deliverReminders;
     my $injected=0;
-    my $trace={sql=>[],binds=>[],executed=>[],finished=>[],fail_prepare=>$a{prepare_error}?1:0};
+    my $trace={sql=>[],binds=>[],executed=>[],finished=>[],
+        fail_prepare=>$a{prepare_error}?1:0,read_fault=>$a{read_fault}};
     my $peer_trace={sql=>[],binds=>[],executed=>[],finished=>[]};
     $trace->{before_claim}=sub {
         my ($id)=@_;
@@ -165,6 +177,9 @@ for my $entry (qw(module facade)) {
         $out{recurring_cancel}{$entry}{$kind}=run(entry=>$entry,count=>1,$kind=>1,race=>'cancel',at=>10);
     }
     $out{competing}{$entry}=run(entry=>$entry,race=>'competing');
+    for my $fault (qw(error exception)) {
+        $out{read_fault}{$entry}{$fault}=run(entry=>$entry,read_fault=>$fault);
+    }
     for my $kind (qw(normal one future scan_limit daily weekly prepare_error execute_error output_false output_throw)) {
         my %args=(entry=>$entry);
         $args{count}=1 if $kind=~/^(one|daily|weekly)$/;
@@ -271,5 +286,20 @@ MB926_NATIVE
     }
     $assert->(!@bad,
         'MB926 real nominal delivery keeps Unicode, due filtering, limits, recurrence, SQL refusal and pre-send marking'
+        . (@bad?': '.join(',',@bad):''));
+    @bad=();
+    for my $entry (qw(module facade)) {
+        for my $fault (qw(error exception)) {
+            my $x=$data->{read_fault}{$entry}{$fault};
+            my $s=$states->($x);
+            my @closed=grep {/SELECT id_reminder, from_nick, message, created_at/}
+                @{$x->{trace}{finished}};
+            push @bad,"$entry/$fault" unless $unrelated->($x)
+                && !@{$x->{sent}} && !@{$claims->($x)} && @closed==1
+                && $same->([@$s{10,21,35,77}],[0,0,0,0]);
+        }
+    }
+    $assert->(!@bad,
+        'MB1527 an interrupted pending read closes its cursor and leaves all reminders pending'
         . (@bad?': '.join(',',@bad):''));
 };

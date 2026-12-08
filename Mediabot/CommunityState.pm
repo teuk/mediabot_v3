@@ -515,18 +515,29 @@ sub deliverReminders {
     #
     # On scanne maintenant jusqu'a 20 rows et on ne delivre que les 3
     # premiers DUS, ce qui preserve la limite anti-flood de 3 par message.
-    my $sth = $dbh->prepare(q{
-        SELECT id_reminder, from_nick, message, created_at
-        FROM REMINDERS
-        WHERE id_channel = ? AND to_nick = ? AND delivered = 0
-        ORDER BY created_at ASC
-        LIMIT 20
-    });
-    return unless $sth && $sth->execute($id_channel, lc($nick));
-
+    my $sth;
     my @candidates;
-    while (my $row = $sth->fetchrow_hashref) { push @candidates, $row; }
-    $sth->finish;
+    my $read_ok = eval {
+        $sth = $dbh->prepare(q{
+            SELECT id_reminder, from_nick, message, created_at
+            FROM REMINDERS
+            WHERE id_channel = ? AND to_nick = ? AND delivered = 0
+            ORDER BY created_at ASC
+            LIMIT 20
+        }) or die "pending reminder prepare failed\n";
+        $sth->execute($id_channel, lc($nick)) or die "pending reminder execute failed\n";
+        while (my $row = $sth->fetchrow_hashref) {
+            push @candidates, $row;
+        }
+        die "pending reminder fetch failed\n" if $sth->err;
+        1;
+    };
+    # Check the cursor error before finish can clear it or delivery can claim rows.
+    eval { $sth->finish } if $sth;
+    unless ($read_ok) {
+        eval { $self->{logger}->log(1, 'deliverReminders: pending reminder read failed') };
+        return;
+    }
     return unless @candidates;
 
     # mb161-B1: filtrer les non-dus AVANT de constituer la liste de livraison.

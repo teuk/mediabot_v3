@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1527 — Keep reminders pending when the delivery read is interrupted
+
+- Confirm the complete pending-reminder read before claiming any rows. Close
+  the cursor and retry on the next delivery event after a database error.
+
 ### MB1526 — Keep complete choices together in IRC history
 
 - Group the five most recent native `!choose history` entries by UTF-8 byte
