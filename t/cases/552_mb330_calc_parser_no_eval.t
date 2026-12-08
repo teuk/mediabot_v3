@@ -69,6 +69,13 @@ return sub {
     $assert->ok(abs($trig - 0.707106781186548) < 1e-12,
         'nested trigonometric functions work');
 
+    for my $pole ('tan(pi/2)', 'tan(-pi/2)', 'tan(deg2rad(90))', 'tan(tau/4)') {
+        $assert->is(_error_552($pole), 'Invalid function domain.', "$pole is undefined");
+    }
+    $assert->is(evaluate_expression('tau-2*pi'), 0, 'tau equals two pi');
+    my $near_pole = evaluate_expression('tan(pi/2 - 0.000001)');
+    $assert->ok(abs($near_pole - 1e6) < 0.01, 'tangent near the pole remains finite');
+
     my $atan = evaluate_expression('atan(1)');
     $assert->ok(abs($atan - 0.785398163397448) < 1e-12,
         'atan is now implemented instead of merely allowlisted');

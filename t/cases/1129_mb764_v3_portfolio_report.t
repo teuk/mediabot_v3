@@ -3,6 +3,7 @@
 use strict;
 use warnings;
 use utf8;
+use File::Temp qw(tempdir);
 
 BEGIN {
     use FindBin qw($Bin);
@@ -43,8 +44,14 @@ return sub {
             });
     }
 
+    # Local workshop packages may also be installed in the checkout.
+    my $plugin_dir = tempdir(CLEANUP => 1);
+    my @shipped = qw(channel-activity-v3 factoids-v3 hello-v3 longest-word-v3
+                     lune-tcl-v3 playful-v3 quotes-v3 short-content-v3);
+    system('cp', '-R', map("plugins/$_", @shipped), $plugin_dir) == 0
+        or die "Cannot prepare the shipped portfolio packages in $plugin_dir";
     my $manager = Mediabot::PluginManager->new(
-        bot => $bot, plugin_dir => 'plugins');
+        bot => $bot, plugin_dir => $plugin_dir);
     my $initial = $manager->v3_portfolio_report;
     $assert->is($initial->{summary}{discovered}, 8,
         'portfolio discovers the eight installed API v3 packages');

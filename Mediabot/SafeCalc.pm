@@ -26,9 +26,10 @@ use constant MAX_EXPONENT_ABS      => 1000;
 use constant MAX_ABS_RESULT        => 1e300;
 use constant MAX_PARSE_STEPS       => 512;
 
+my $pi = atan2(0, -1);
 our %CONSTANT = (
-    pi  => 3.14159265358979,
-    tau => 6.28318530717959,
+    pi  => $pi,
+    tau => 2 * $pi,
     e   => 2.71828182845905,
 );
 

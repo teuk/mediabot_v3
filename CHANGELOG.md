@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1528 — Use consistent pi and tau in the IRC calculator
+
+- Report a domain error for `tan(pi/2)` and `tan(deg2rad(90))`, and
+  derive tau from the same pi value used for angle conversion.
+
 ### MB1527 — Keep reminders pending when the delivery read is interrupted
 
 - Confirm the complete pending-reminder read before claiming any rows. Close
