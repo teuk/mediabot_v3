@@ -200,7 +200,7 @@ sub dispatch_ctx {
     my $bot = $ctx->bot;
     my $state = $bot->{_open_library} //= { cache => {} };
     my $cache = $state->{cache};
-    my $key = "$lang\0" . fc($title);
+    my $key = "$lang\0" . _title_key($title);
     my $now = clock_gettime(CLOCK_MONOTONIC);
     my $binding = capture_delivery_context($bot, $channel);
     my $previous;

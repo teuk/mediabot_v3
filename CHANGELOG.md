@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1525 — Reuse cached Open Library titles across apostrophe styles
+
+- Give equivalent title spellings one cache key per language so a change of
+  apostrophe does not trigger the cooldown for an already cached book or its details.
+
 ### MB1523 — Open 3.10dev and keep updater replies in the right channel
 
 - Start the timestamped development line on `master` after stable 3.9.

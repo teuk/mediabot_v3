@@ -75,6 +75,12 @@ my $book_reply = '📚 L’Étranger · Albert Camus · 1942 · 192 p. (médiane
     $bot->mbCommandPublic(undef, '#test', 'Other', 0, 'livre', encode_utf8('l’étranger'));
     is_deeply $bot->{out}[-1], ['#test', $book_reply], 'Case-insensitive repeated title is served immediately from the cache';
     ok !$bot->{_open_library}{pending}, 'A cached result starts no worker';
+    $bot->mbCommandPublic(undef, '#test', 'Other', 0, 'livre', encode_utf8("l'étranger"));
+    is_deeply $bot->{out}[-1], ['#test', $book_reply],
+        'An equivalent apostrophe uses the same cached title during the request cooldown';
+    $bot->mbCommandPublic(undef, '#test', 'Other', 0, 'book', encode_utf8("l'étranger"));
+    is_deeply $bot->{out}[-1], ['Other', 'Open Library: try again in a moment.'],
+        'The equivalent title still has a separate cache entry for English';
     $bot->mbCommandPublic(undef, '#test', 'Other', 0, 'livre', 'Dune');
     like $bot->{out}[-1][1], qr/réessaie/, 'Uncached requests share a rate limit';
 
@@ -128,8 +134,11 @@ my $book_reply = '📚 L’Étranger · Albert Camus · 1942 · 192 p. (médiane
         ['#test', 'Extrait du résumé : Un résumé court. Quelques mots · Sujets : Roman, Philosophie, Classiques'],
     ], 'Metadata, a clean excerpt and deduplicated topics are displayed in French';
     @{$bot->{out}} = ();
-    $bot->mbCommandPublic(undef, '#test', 'Other', 0, 'livre', 'details', encode_utf8('l’étranger'));
-    is scalar @{$bot->{out}}, 2, 'Details use the same language and title cache as the basic result';
+    $bot->mbCommandPublic(undef, '#test', 'Other', 0, 'livre', 'details', encode_utf8("l'étranger"));
+    is_deeply $bot->{out}, [
+        ['#test', $book_reply],
+        ['#test', 'Extrait du résumé : Un résumé court. Quelques mots · Sujets : Roman, Philosophie, Classiques'],
+    ], 'Details reuse the cached result with an equivalent apostrophe';
     ok !$bot->{_open_library}{pending}, 'The detailed cache hit starts no worker';
 
     $work_url = 'https://openlibrary.org/works/OL27482W.json';
