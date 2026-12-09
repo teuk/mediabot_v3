@@ -54,6 +54,16 @@ like($styled->[0], qr/Documentation <https:\/\/example[.]org\/doc>/,
 unlike($styled->[0], qr/(?:\*\*|<u>|<\/u>|```|^#|\]\()/,
     'Markdown scaffolding does not leak to IRC');
 
+my $wiki = 'https://example.org/wiki/Perl_(language)';
+is_deeply(format_ai_reply("See [Perl]($wiki)."), ["See Perl <$wiki>."],
+    'closing parenthesis belongs to the URL and sentence punctuation stays outside');
+my $nested = 'https://example.org/a(b(c)d)e';
+is_deeply(format_ai_reply(qq{![Map]($nested "map title") and [Next](https://example.org/next)}),
+    ["Map <$nested> and Next <https://example.org/next>"],
+    'nested image URL and optional title stop before the following link');
+is_deeply(format_ai_reply("![]($wiki) [$wiki]($wiki)"), ["$wiki $wiki"],
+    'empty image label and identical link label retain URL-only presentation');
+
 my $long = format_ai_reply(
     '**' . join(' ', ('éclair 😀') x 180) . '**',
     max_lines => 9,

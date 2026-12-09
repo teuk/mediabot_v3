@@ -96,10 +96,14 @@ sub _markdown_to_irc {
         $decoded;
     /ige;
 
-    $text =~ s{!\[([^\]\n]*)\]\((https?://[^\s)]+)(?:\s+"[^"]*")?\)}{
+    # Parentheses inside a Markdown destination belong to the URL in pairs.
+    my $destination = qr{
+        https?:// (?: [^\s()]++ | (?<pair> \( (?: [^\s()]++ | (?&pair) )*+ \) ) )++
+    }ix;
+    $text =~ s{!\[([^\]\n]*)\]\(($destination)(?:\s+"[^"]*")?\)}{
         length($1) ? "$1 <$2>" : $2;
     }gei;
-    $text =~ s{\[([^\]\n]+)\]\((https?://[^\s)]+)(?:\s+"[^"]*")?\)}{
+    $text =~ s{\[([^\]\n]+)\]\(($destination)(?:\s+"[^"]*")?\)}{
         $1 eq $2 ? $2 : "$1 <$2>";
     }gei;
 

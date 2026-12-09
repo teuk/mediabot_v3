@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1529 — Keep balanced parentheses in Markdown link destinations
+
+- Preserve complete link and image URLs containing parentheses when rendering
+  AI replies on IRC, including destinations followed by a quoted title.
+
 ### MB1528 — Use consistent pi and tau in the IRC calculator
 
 - Report a domain error for `tan(pi/2)` and `tan(deg2rad(90))`, and
