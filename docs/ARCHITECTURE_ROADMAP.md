@@ -2614,3 +2614,10 @@ The repository returns ownership after a confirmed update and a generic
 diagnostic for an unknown result. Cleanup cannot erase a confirmed claim.
 The two-connection delivery case covers a rejected middle row with DBI
 RaiseError enabled and exceptions during cleanup after successful updates.
+
+## MB1541 — Limit post-send reads to recurring reminders
+
+One-time reminders finish when output accepts them. Only an identified daily
+or weekly occurrence needs a database read before rescheduling. The mixed
+batch test counts that lookup across both deliveries, including when the
+recurrence query fails.

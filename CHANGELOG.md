@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1541 — Skip recurrence checks for one-time reminders
+
+- Complete accepted one-time deliveries without querying their state again.
+  Daily and weekly reminders still verify ownership before rescheduling.
+
 ### MB1540 — Preserve reminder claim outcomes across database errors
 
 - Continue with the next reminder after a claim error and deliver a confirmed

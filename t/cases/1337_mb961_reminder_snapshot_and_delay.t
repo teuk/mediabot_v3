@@ -21,6 +21,7 @@ use MB881OutputFixture;
         return $db->set_err(1920, 'private insert prepare detail')
             if $insert_trace && $db->{private_mb1470_trace} eq 'prepare';
         my $recurrence = $sql =~ /SELECT delivered FROM REMINDERS WHERE id_reminder = \?/;
+        ++$db->{private_mb1541_checks} if $recurrence && $db->{private_mb1371_trace};
         my $fault = $recurrence ? delete($db->{private_mb1371_fault}) : undef;
         $db->{private_mb1371_inserts}++ if $db->{private_mb1371_trace} && $sql =~ /INSERT INTO REMINDERS/;
         return $db->set_err(1911, 'private recurrence prepare detail')
@@ -371,6 +372,8 @@ for my $prefix ('[daily:09:00] ', '[weekly:1:09:00] ') {
             };
             my $ok=eval { deliver_1337($bot,'Mediabot::CommunityState'); 1 };
             my $error=$@;
+            is($db->{private_mb1541_checks}, 1,
+                'the recurring reminder alone needs a post-send lookup in this mixed batch');
             my $rows=states_1100($peer);
             my $next=$case eq 'confirmed' ? pop @$rows : undef;
             my ($due)=$next ? $next->[2]=~/\[at:([0-9]+)\]/ : ();

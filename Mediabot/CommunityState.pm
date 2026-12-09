@@ -583,6 +583,9 @@ sub deliverReminders {
             next; # No recurrence until output has accepted this occurrence.
         }
 
+        # Only recurring reminders need the post-send state check.
+        next unless length $recur_tag;
+
         # mb87-IMP1 / mb88-R1: si le remind est daily, le re-créer pour le lendemain
         # mb90-IMP1: si le remind est weekly, le re-créer pour la semaine suivante
         # Guard: ne réinsérer que si delivered=1 (livré normalement), pas delivered=2 (annulé)
