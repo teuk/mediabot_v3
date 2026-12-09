@@ -107,6 +107,11 @@ sub run {
             : $a{future} && $i<3 ? '[at:1800000600] ' : '';
         push @rows,[$id,1,'Sender','alice',$prefix."été message $id",sprintf('stored-%03d',$id),0];
     }
+    if ($a{tied}) {
+        # Exercise an access path that visits timestamp ties in reverse ID order.
+        $db->do('CREATE INDEX tie_plan ON REMINDERS(id_channel,to_nick,delivered,created_at,id_reminder DESC)');
+        @rows=map {[$_,1,'Sender','alice',"message $_",$_==25?'stored-001':'stored-002',0]} 1..25;
+    }
     if ($a{scan_limit}) {
         @rows=map {[$_,1,'Sender','alice','[at:1800000600] future',sprintf('stored-%03d',$_),0]} 1..20;
         push @rows,[21,1,'Sender','alice','outside scan','stored-021',0];
@@ -179,6 +184,7 @@ for my $entry (qw(module facade)) {
     for my $kind (qw(daily weekly)) {
         $out{recurring_cancel}{$entry}{$kind}=run(entry=>$entry,count=>1,$kind=>1,race=>'cancel',at=>10);
     }
+    $out{tied}{$entry}=run(entry=>$entry,tied=>1);
     $out{competing}{$entry}=run(entry=>$entry,race=>'competing');
     for my $fault (qw(error exception)) {
         $out{read_fault}{$entry}{$fault}=run(entry=>$entry,read_fault=>$fault);
@@ -250,6 +256,9 @@ MB926_NATIVE
         . (@bad?': '.join(',',@bad):''));
     @bad=();
     for my $entry (qw(module facade)) {
+        my $tied=$data->{tied}{$entry};
+        $assert->($same->($sent_ids->($tied),[25,1,2]) && !$tied->{error},
+            "$entry: scan window and delivery order use the smallest ID first within timestamp ties");
         for my $kind (qw(normal one future scan_limit daily weekly prepare_error execute_error raised_execute claim_cleanup output_false output_throw)) {
             my $x=$data->{nominal}{$entry}{$kind};my $s=$states->($x);
             my $ids=$kind eq 'scan_limit' || $kind eq 'prepare_error' ? []

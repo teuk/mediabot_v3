@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1542 — Stabilize reminder delivery order for identical timestamps
+
+- Use the reminder ID to break creation-time ties before selecting the 20
+  pending candidates. Earlier timestamps still take precedence.
+
 ### MB1541 — Skip recurrence checks for one-time reminders
 
 - Complete accepted one-time deliveries without querying their state again.

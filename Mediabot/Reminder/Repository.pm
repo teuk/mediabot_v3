@@ -13,7 +13,7 @@ sub pending_candidates {
             SELECT id_reminder, from_nick, message, created_at
             FROM REMINDERS
             WHERE id_channel = ? AND to_nick = ? AND delivered = 0
-            ORDER BY created_at ASC
+            ORDER BY created_at ASC, id_reminder ASC
             LIMIT 20
         }) or die "pending reminder prepare failed\n";
         $sth->execute($channel_id, lc($nick)) or die "pending reminder execute failed\n";

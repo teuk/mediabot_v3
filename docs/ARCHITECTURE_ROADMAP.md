@@ -2621,3 +2621,9 @@ One-time reminders finish when output accepts them. Only an identified daily
 or weekly occurrence needs a database read before rescheduling. The mixed
 batch test counts that lookup across both deliveries, including when the
 recurrence query fails.
+
+## MB1542 — Make the pending reminder window deterministic
+
+The repository orders candidates by creation time and then ID before applying
+the 20-row limit. The delivery case exercises a timestamp tie larger than the
+window and an older reminder with a higher ID, through both entry points.
