@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1530 — Preserve punctuation inside Markdown link destinations
+
+- Keep Markdown emphasis and cleanup from changing URLs in AI replies on IRC.
+  Link labels still support formatting, and escaped URL characters decode once.
+
 ### MB1529 — Keep balanced parentheses in Markdown link destinations
 
 - Preserve complete link and image URLs containing parentheses when rendering

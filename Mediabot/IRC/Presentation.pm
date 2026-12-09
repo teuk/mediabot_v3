@@ -100,11 +100,24 @@ sub _markdown_to_irc {
     my $destination = qr{
         https?:// (?: [^\s()]++ | (?<pair> \( (?: [^\s()]++ | (?&pair) )*+ \) ) )++
     }ix;
+    my $literal_destination = sub {
+        my ($url) = @_;
+        # Escapes already occupy slots. Resolve them before storing the whole
+        # destination so the final restoration only needs one pass.
+        $url =~ s/\x00([0-9]+)\x01/$literal[$1]/ge;
+        my $slot = scalar @literal;
+        push @literal, $url;
+        return "\x00$slot\x01";
+    };
     $text =~ s{!\[([^\]\n]*)\]\(($destination)(?:\s+"[^"]*")?\)}{
-        length($1) ? "$1 <$2>" : $2;
+        my ($label, $url) = ($1, $2);
+        my $literal_url = $literal_destination->($url);
+        length($label) ? "$label <$literal_url>" : $literal_url;
     }gei;
     $text =~ s{\[([^\]\n]+)\]\(($destination)(?:\s+"[^"]*")?\)}{
-        $1 eq $2 ? $2 : "$1 <$2>";
+        my ($label, $url) = ($1, $2);
+        my $literal_url = $literal_destination->($url);
+        $label eq $url ? $literal_url : "$label <$literal_url>";
     }gei;
 
     my @parts;

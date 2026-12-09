@@ -64,6 +64,14 @@ is_deeply(format_ai_reply(qq{![Map]($nested "map title") and [Next](https://exam
 is_deeply(format_ai_reply("![]($wiki) [$wiki]($wiki)"), ["$wiki $wiki"],
     'empty image label and identical link label retain URL-only presentation');
 
+my $literal_url = 'https://example.org/a__b/C++?q=~~x~~';
+is_deeply(format_ai_reply("[**Guide**]($literal_url)"), ["\x02Guide\x02 <$literal_url>"],
+    'emphasis styles the link label while the destination stays literal');
+is_deeply(format_ai_reply("![]($literal_url) [$literal_url]($literal_url)"),
+    ["$literal_url $literal_url"], 'image and identical-label destinations keep punctuation');
+is_deeply(format_ai_reply(q{[Doc](https://example.org/a\_b__c?x=1&amp;y=2)}),
+    ['Doc <https://example.org/a_b__c?x=1&y=2>'], 'escaped punctuation and decoded entities survive');
+
 my $long = format_ai_reply(
     '**' . join(' ', ('éclair 😀') x 180) . '**',
     max_lines => 9,
