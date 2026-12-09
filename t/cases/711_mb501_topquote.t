@@ -48,6 +48,8 @@ sub _strip { my ($s)=@_; $s =~ s/\x03\d{0,2}(?:,\d{1,2})?|\x0f|\x02//g; return $
 
 my @SENT;
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -129,7 +131,7 @@ return sub {
         my $med = _slurp_711(File::Spec->catfile('.', 'Mediabot', 'Mediabot.pm'));
         $assert->like($med, qr/topquote\s*=>\s*sub/, '[4] topquote au dispatch');
         $assert->like($med, qr/halloffame\s*=>\s*sub/, '[4] alias halloffame au dispatch');
-        $assert->like($med, qr/^topquote\|topquote \[n\]\|public/m, '[4] topquote documenté');
+        $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/^topquote\|topquote \[n\]\|public/m, '[4] topquote documenté');
         $assert->like($med, qr/topquote\s*=>\s*'ai_fun'/, '[4] topquote catégorisé');
 
         my $sql = _slurp_711(File::Spec->catfile('.', 'install', 'mediabot.sql'));

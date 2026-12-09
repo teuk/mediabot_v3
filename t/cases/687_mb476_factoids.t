@@ -138,6 +138,8 @@ sub mkctx_687 {
     return ($bot, $ctx, $store);
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -268,7 +270,7 @@ return sub {
         $assert->like($med,
             qr/whatis\s*=>\s*sub\s*\{\s*my \(\$ctx\) = \@_;\s*mbWhatis_ctx/,
             'whatis dans le registre');
-        $assert->like($med, qr/^learn\|learn <keyword>/m, 'learn documenté');
+        $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/^learn\|learn <keyword>/m, 'learn documenté');
         $assert->like($med, qr/\+Factoids\b/, 'chanset Factoids documenté');
 
         my $sql = _slurp_687(File::Spec->catfile('.', 'install', 'mediabot.sql'));

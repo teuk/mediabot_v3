@@ -53,6 +53,8 @@ sub _write_json_882 {
     close $fh or die "$path: $!";
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -232,8 +234,8 @@ return sub {
     $assert->unlike($deploy, qr/MEDIABOT_UPDATE_STATUS_(?:PASS|PASSWORD|TOKEN|SECRET)/,
         'mb680-882: durable status schema carries no secret values');
 
-    $assert->like($main, qr/update \[check\\\|status\\\|now \[X\.Y SHA\]\]/,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/update \[check\\\|status\\\|now \[X\.Y SHA\]\]/,
         'mb680-882: help advertises local status');
-    $assert->unlike($main, qr/Disabled IRC update command/,
+    $assert->unlike(Mediabot::Help::Catalogue::catalogue_text(), qr/Disabled IRC update command/,
         'mb680-882: stale contradictory update help entry is removed');
 };

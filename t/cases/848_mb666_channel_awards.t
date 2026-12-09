@@ -103,6 +103,8 @@ sub extract_sub848 {
     return undef;
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -221,7 +223,7 @@ return sub {
     $assert->like($mb,
         qr/awards\s*=>\s*sub\s*\{\s*my \(\$ctx\) = \@_;\s*Mediabot::CommandAsync::run_ctx_async\(\$ctx->bot,\s*\$ctx,\s*'awards'/s,
         'mb666-848: public awards registry handler uses CommandAsync');
-    $assert->like($mb, qr/^awards\|awards \[7d\|30d\]\|public\|/m,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/^awards\|awards \[7d\|30d\]\|public\|/m,
         'mb666-848: public help documents the strict period contract');
     $assert->like($hp, qr/^\s*awards\s*=>\s*20,/m,
         'mb666-848: 20s cooldown lives in the parent-side generic guard');

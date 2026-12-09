@@ -11,6 +11,8 @@ use strict;
 use warnings;
 BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -34,10 +36,10 @@ return sub {
         qr/horo\s*=>\s*sub\s*\{\s*my \(\$ctx\) = \@_;\s*mbHoroscope_ctx\(/,
         'mb622-805: aucun alias horo synchrone ne subsiste');
 
-    $assert->like($src,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(),
         qr/^horoscope\|horoscope \[nick\\\|signe\]\|public\|/m,
         'mb622-805: aide horoscope annonce nick ou signe');
-    $assert->like($src,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(),
         qr/^horo\|horo \[nick\\\|signe\]\|public\|Alias for horoscope\./m,
         'mb622-805: aide horo annonce le meme contrat');
 

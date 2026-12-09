@@ -79,22 +79,7 @@ sub _extract_simple_dispatch_commands_help_internal_commands {
     return sort keys %cmds;
 }
 
-sub _extract_help_table_commands_help_internal_commands {
-    my ($src) = @_;
-
-    my ($raw) = $src =~ /my\s+\$raw\s*=\s*<<'MEDIABOT_INTERNAL_HELP';\n(.*?)\nMEDIABOT_INTERNAL_HELP/s;
-    return unless defined $raw;
-
-    my %cmds;
-
-    for my $line (split /\n/, $raw) {
-        next if $line =~ /^\s*$/;
-        my ($cmd) = split /\|/, $line, 2;
-        $cmds{$cmd} = 1 if defined $cmd && length $cmd;
-    }
-
-    return sort keys %cmds;
-}
+use Mediabot::Help::Catalogue ();
 
 return sub {
     my ($assert) = @_;
@@ -172,8 +157,7 @@ return sub {
     $dispatch_cmds{$_} = 1 for _extract_simple_dispatch_commands_help_internal_commands($public_body // '');
     $dispatch_cmds{$_} = 1 for _extract_simple_dispatch_commands_help_internal_commands($private_body // '');
 
-    my %help_cmds;
-    $help_cmds{$_} = 1 for _extract_help_table_commands_help_internal_commands($src);
+    my %help_cmds = Mediabot::Help::Catalogue::internal_commands();
 
     my @missing = grep { !$help_cmds{$_} } sort keys %dispatch_cmds;
 

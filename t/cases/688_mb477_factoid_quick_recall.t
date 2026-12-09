@@ -42,6 +42,8 @@ sub _slurp_688 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!";
 }
 
 my @sent;
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -109,7 +111,7 @@ return sub {
     # 5. Doc : raccourci ?keyword mentionné.
     # -------------------------------------------------------------------------
     {
-        my $med = _slurp_688(File::Spec->catfile('.', 'Mediabot', 'Mediabot.pm'));
-        $assert->like($med, qr/Shortcut: \?keyword/, 'raccourci ?keyword documenté');
+
+        $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/Shortcut: \?keyword/, 'raccourci ?keyword documenté');
     }
 };

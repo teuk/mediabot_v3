@@ -18,6 +18,8 @@ use strict;
 use warnings;
 BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -117,10 +119,9 @@ return sub {
         'mb608-791: ... et le defaut par canal');
     $assert->like($src, qr/nick=<pseudo>/,
         'mb608-791: l aide documente l echappement des pseudos homonymes');
-    my $mb = do { open my $fh, '<:encoding(UTF-8)', 'Mediabot/Mediabot.pm'
-        or die $!; local $/; <$fh> };
+
     # MB741 reserves the pipe character for catalogue field separation.  The
     # public help keeps the same three choices with slash separators.
-    $assert->like($mb, qr/\[#channel\] summary \(Administrator\+; Master\+ to publish another channel here\) \[periode\] \[N\] \[Nl\] \[public\] \[en\/fr\/es\]/,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/\[#channel\] summary \(Administrator\+; Master\+ to publish another channel here\) \[periode\] \[N\] \[Nl\] \[public\] \[en\/fr\/es\]/,
         'mb608-791: la ligne de commande publique annonce la langue');
 };

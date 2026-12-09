@@ -23,6 +23,8 @@ sub _slurp_553 {
     return <$fh>;
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -79,6 +81,6 @@ return sub {
         'calclast limits output to the requested available count');
     $assert->like($user, qr/\$ctx->reply\('Last ' \. \$shown/,
         'calclast uses Context for public/private routing');
-    $assert->like($main, qr/calclast\|calclast \[1-3\]\|public\|/,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/calclast\|calclast \[1-3\]\|public\|/,
         'help advertises the functional calclast count');
 };

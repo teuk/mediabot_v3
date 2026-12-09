@@ -22,6 +22,8 @@ BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
     sub channel { $_[0]{channel} } sub args { $_[0]{args} || [] }
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -46,7 +48,7 @@ return sub {
         'mb613-799: la forme singuliere est routee');
     $assert->is(Mediabot::_fold_command_name("actualit\xc3\xa9s"), 'actualites',
         'mb613-799: la forme accentuee y arrive par repliement');
-    $assert->like($mb, qr/actualites\|actualites \[sujet\] \[en\\\|fr\\\|es\]\|public\|/,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/actualites\|actualites \[sujet\] \[en\\\|fr\\\|es\]\|public\|/,
         'mb613-799: la commande est documentee');
 
     my $src = do { open my $fh, '<:encoding(UTF-8)', 'Mediabot/External/News.pm'

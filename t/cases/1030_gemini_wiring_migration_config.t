@@ -10,6 +10,8 @@ sub _slurp_1030 {
     local $/; return <$fh>;
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -39,7 +41,7 @@ return sub {
     $assert->like($mediabot,
         qr/gemini\s*=>\s*sub\s*\{\s*my \(\$ctx\) = \@_;\s*gemini_ctx\(\$ctx\)/,
         'public registry handler maps gemini command');
-    $assert->like($mediabot, qr/gemini\|gemini <prompt>\|public\|/,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/gemini\|gemini <prompt>\|public\|/,
         'public help documents gemini syntax');
 
     my $sql = _slurp_1030('install/mediabot.sql');

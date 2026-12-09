@@ -2532,3 +2532,12 @@ verifies all six assets before making the release public. The English and
 French release body directs readers to the installation and upgrade guides.
 The [3.9 acceptance plan](RELEASE_ACCEPTANCE_3.9.md) records the remaining gate
 on the final release commit.
+
+## MB1534 — Share the built-in help catalogue
+
+The 3.10dev architecture sequence starts with a single owner for built-in help
+rows and their parser. IRC keeps its compatibility entry point and the inventory
+still checks the public and private handler registries. Verify inventory parity
+and command help on the target host before closing this milestone.
+Next milestones cover Perl/web channel diagnostics, reminder claims, and a
+conditional review of delayed IRC delivery.

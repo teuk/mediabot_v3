@@ -127,6 +127,8 @@ sub reset_notices_683 {
     $bot->{irc}{sent_notices} = [] if $bot->{irc};
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -276,7 +278,7 @@ return sub {
         $assert->like($med,
             qr/recap\s*=>\s*sub\s*\{\s*my \(\$ctx\) = \@_;\s*mbRecap_ctx/,
             'recap enregistré dans le registre public');
-        $assert->like($med, qr/recap\|recap.*\|public\|/,
+        $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/recap\|recap.*\|public\|/,
             'recap documenté dans les métadonnées help');
 
         my $conf = _slurp_683(File::Spec->catfile('.', 'mediabot.sample.conf'));

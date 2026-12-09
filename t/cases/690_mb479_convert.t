@@ -26,6 +26,8 @@ sub _approx {
     $assert->ok($ok, "$label (got=" . (defined $got ? $got : 'undef') . " exp~$exp)");
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -146,7 +148,7 @@ return sub {
         $assert->like($med,
             qr/convert\s*=>\s*sub\s*\{\s*my \(\$ctx\) = \@_;\s*mbConvert_ctx/,
             'convert dans le handler registry-native');
-        $assert->like($med, qr/^convert\|convert <value> <from> <to>/m, 'convert documenté');
+        $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/^convert\|convert <value> <from> <to>/m, 'convert documenté');
         $assert->ok(-f File::Spec->catfile('.', 'Mediabot', 'Convert.pm'), 'module Convert.pm présent');
     }
 };

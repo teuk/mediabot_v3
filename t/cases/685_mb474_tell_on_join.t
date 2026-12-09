@@ -24,6 +24,8 @@ use File::Spec;
 
 sub _slurp_685 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!"; local $/; <$fh> }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -56,7 +58,7 @@ return sub {
     # -------------------------------------------------------------------------
     # [3] Documentation help de tell
     # -------------------------------------------------------------------------
-    $assert->like($med, qr/^tell\|tell <nick> <msg>\|public\|/m,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/^tell\|tell <nick> <msg>\|public\|/m,
         '[3] tell documenté dans le help');
 
     # MB1100: real pre-send claims, due filtering and repeated delivery are

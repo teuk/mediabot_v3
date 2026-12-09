@@ -15,6 +15,8 @@ sub _slurp_846 {
     return <$fh>;
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -57,7 +59,7 @@ return sub {
         'mb664-846: memory registry handler uses CommandAsync'
     );
     $assert->like(
-        $mb,
+        Mediabot::Help::Catalogue::catalogue_text(),
         qr/^memory\|memory \[YYYY-MM-DD\] \/ memory find <text>\|public\|Privately revisit an old channel day, or find saved quotes and factoids/m,
         'mb664-846: memory documents private day journeys and saved-reference search'
     );

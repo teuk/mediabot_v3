@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1534 — Share the built-in command help catalogue
+
+- Read the same parsed help entries in IRC help and the offline command inventory.
+  The inventory reports duplicate names before a later row can hide an earlier one.
+
 ### MB1533 — Explain the channel settings behind memory searches
 
 - Show persisted OnThisDay and Factoids values in channel diagnostics and

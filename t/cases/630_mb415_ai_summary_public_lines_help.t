@@ -19,6 +19,8 @@ use File::Spec;
 
 sub _slurp_630 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!"; local $/; <$fh> }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -83,9 +85,9 @@ return sub {
         'aide inline: exemples');
 
     # L'aide interne (help ai) mentionne la nouvelle syntaxe.
-    my $med = _slurp_630(File::Spec->catfile('.', 'Mediabot', 'Mediabot.pm'));
+
     # mb608: la langue de sortie rejoint la syntaxe annoncee.
-    $assert->like($med, qr/\[#channel\] summary \(Administrator\+; Master\+ to publish another channel here\) \[periode\]/,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/\[#channel\] summary \(Administrator\+; Master\+ to publish another channel here\) \[periode\]/,
         'help ai: syntaxe summary à jour');
 
     $assert->like($src, qr/mb415-R1/, 'tag mb415-R1');

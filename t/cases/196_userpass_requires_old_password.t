@@ -57,6 +57,8 @@ sub _extract_sub_body_196 {
     return undef;
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -127,7 +129,7 @@ return sub {
     );
 
     $assert->like(
-        $main,
+        Mediabot::Help::Catalogue::catalogue_text(),
         qr/pass\|pass <newpass>\|pass <oldpass> <newpass>\|private\|Set first password, or change existing password with old password verification\./,
         'help documents first setup and old-password change modes'
     );

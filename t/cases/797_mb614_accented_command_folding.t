@@ -25,6 +25,8 @@ use strict;
 use warnings;
 BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -74,7 +76,7 @@ return sub {
     # [4] plus aucune cle non-ASCII : elle ne pourrait jamais matcher
     $assert->ok($table !~ /'[^']*[^\x00-\x7F][^']*'\s*=>/,
         'mb614-797: aucune cle accentuee ne subsiste au dispatch');
-    my ($help) = $src =~ /(actualites\|.*?news\|[^\n]*)/s;
+    my ($help) = Mediabot::Help::Catalogue::catalogue_text() =~ /(actualites\|.*?news\|[^\n]*)/s;
     my $documented = 0;
     for my $alias (qw(actualites actualite actu news)) {
         $documented++ if defined $help && $help =~ /^\Q$alias\E\|/m;

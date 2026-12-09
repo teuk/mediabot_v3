@@ -8,6 +8,8 @@ sub _sub { my($s,$n)=@_; my $re=qr/^[ \t]*sub[ \t]+\Q$n\E\b[^{]*\{/m;
     return undef unless $s=~/$re/g; my($st,$p,$d)=($-[0],pos($s),1);
     while($p<length($s)){my $c=substr($s,$p,1);$d++ if $c eq '{';$d-- if $c eq '}';
     return substr($s,$st,$p+1-$st) if $d==0; $p++} undef }
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
     my $src  = _slurp(File::Spec->catfile('.','Mediabot','CommunityState.pm'));
@@ -21,7 +23,6 @@ return sub {
         'mbRemindList_ctx calls ->finish');
     $assert->like($body // '', qr/no pending|No.*reminder/i,
         'mbRemindList_ctx handles empty result');
-    my $mm = _slurp(File::Spec->catfile('.','Mediabot','Mediabot.pm'));
-    $assert->like($mm, qr/remindlist\|/,
-        'Mediabot.pm has help entry for !remindlist');
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/remindlist\|/,
+        'Catalogue has help entry for !remindlist');
 };

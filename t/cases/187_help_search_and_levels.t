@@ -59,6 +59,8 @@ sub _extract_sub_body_187 {
     return undef;
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -77,16 +79,16 @@ return sub {
     $assert->ok(defined $help_body,   'mbHelp_ctx body found');
 
     $assert->like(
-        $src,
+        Mediabot::Help::Catalogue::catalogue_text(),
         qr/help \[#channel\|command\|docs\|search <term>\|level <level>\]/,
         'help entry documents search and level modes'
     );
 
-    $assert->like(
-        $parse_body // '',
-        qr/next if exists \$help\{\$key\};/,
-        'internal help parser ignores duplicate command rows'
-    );
+    my @duplicates;
+    my %rows = Mediabot::Help::Catalogue::_parse_catalogue(
+        "foo|foo|public|first\nFOO|foo|admin|second", \@duplicates);
+    $assert->is($rows{foo}{desc}, 'first', 'first duplicate row wins');
+    $assert->is(join(',', @duplicates), 'foo', 'duplicate is reported by normalized name');
 
     $assert->like(
         $search_body // '',
@@ -131,7 +133,7 @@ return sub {
     );
 
     $assert->unlike(
-        $src,
+        Mediabot::Help::Catalogue::catalogue_text(),
         qr/openai\|openai \[status\|config\]\|owner\|Show safe OpenAI\/tellme runtime configuration/,
         'obsolete duplicate openai help row is removed'
     );

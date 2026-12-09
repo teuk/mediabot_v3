@@ -29,6 +29,8 @@ BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
     sub new { bless { conf => ConfL792->new($_[1]), chansets => $_[2] || {} }, $_[0] }
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -113,8 +115,7 @@ return sub {
     # et par les messages d'erreur).
     $assert->ok((grep { /en\|fr\|es ou lang=fr/ } @Mediabot::UserCommands::RECAP_USAGE_LINES),
         'mb609-792: l usage annonce la langue');
-    my $mb = do { open my $fh, '<:encoding(UTF-8)', 'Mediabot/Mediabot.pm'
-        or die $!; local $/; <$fh> };
-    $assert->like($mb, qr/recap \[30m\\\|2h\] \[ai\] \[en\\\|fr\\\|es\]/,
+
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/recap \[30m\\\|2h\] \[ai\] \[en\\\|fr\\\|es\]/,
         'mb609-792: la ligne de commande publique aussi');
 };

@@ -102,6 +102,8 @@ sub extract_sub849 {
     return undef;
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -280,7 +282,7 @@ return sub {
     $assert->like($mb,
         qr/yearbook\s*=>\s*sub\s*\{\s*my \(\$ctx\) = \@_;\s*Mediabot::CommandAsync::run_ctx_async\(\$ctx->bot,\s*\$ctx,\s*'yearbook'/s,
         'mb667-849: public yearbook registry handler uses CommandAsync');
-    $assert->like($mb, qr/^yearbook\|yearbook \[YYYY\]\|public\|/m,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/^yearbook\|yearbook \[YYYY\]\|public\|/m,
         'mb667-849: help documents the annual contract');
     $assert->like($hp, qr/^\s*yearbook\s*=>\s*60,/m,
         'mb667-849: 60s cooldown lives in the parent-side generic guard');

@@ -22,6 +22,8 @@ use File::Spec;
 
 sub _slurp_695 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!"; local $/; <$fh> }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -37,16 +39,8 @@ return sub {
     $assert->ok(scalar(keys %dispatch) > 100,
         'catalogue public non vide (>100 commandes)');
 
-    # --- extraire les entrées du heredoc help --------------------------------
-    my ($help_block) = $src =~ /MEDIABOT_INTERNAL_HELP(.*?)MEDIABOT_INTERNAL_HELP/s;
-    $assert->ok(defined $help_block && $help_block ne '', 'heredoc help localisé');
-    my (%help_all, %help_public);
-    for my $line (split /\n/, $help_block // '') {
-        next unless $line =~ /^([a-z0-9_]+)\|/;
-        my $cmd = $1;
-        $help_all{$cmd} = 1;
-        $help_public{$cmd} = 1 if $line =~ /^[a-z0-9_]+\|.*\|public\|/;
-    }
+    my %help_all = Mediabot::Help::Catalogue::internal_commands();
+    my %help_public = map { $_ => 1 } grep { $help_all{$_}{level} eq 'public' } keys %help_all;
 
     # --- [1] toute commande du dispatch a une entrée help --------------------
     my @missing_help = sort grep { !$help_all{$_} } keys %dispatch;

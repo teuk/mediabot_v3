@@ -52,6 +52,8 @@ sub _slurp_700 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!";
 }
 
 my @sent;
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -149,7 +151,7 @@ return sub {
         $assert->like($med,
             qr/otd\s*=>\s*sub\s*\{\s*my \(\$ctx\) = \@_;\s*mbOnThisDay_ctx/,
             'alias otd dans le registre');
-        $assert->like($med, qr/^onthisday\|onthisday \[MM-DD\]\|public/m, 'onthisday documenté');
+        $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/^onthisday\|onthisday \[MM-DD\]\|public/m, 'onthisday documenté');
         $assert->like($med, qr/\+OnThisDay\b/, 'chanset OnThisDay documenté');
 
         my $sql = _slurp_700(File::Spec->catfile('.', 'install', 'mediabot.sql'));

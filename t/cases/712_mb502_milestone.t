@@ -40,6 +40,8 @@ sub _strip { my ($s)=@_; $s =~ s/\x03\d{0,2}(?:,\d{1,2})?|\x0f|\x02//g; return $
 
 my @SENT;
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -143,7 +145,7 @@ return sub {
         $assert->like($med,
             qr/milestones\s*=>\s*sub\s*\{\s*my \(\$ctx\) = \@_;\s*Mediabot::CommandAsync::run_ctx_async\(.*mbMilestone_ctx/,
             '[3] alias milestones');
-        $assert->like($med, qr/^milestone\|milestone\|public/m, '[3] milestone documenté');
+        $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/^milestone\|milestone\|public/m, '[3] milestone documenté');
         $assert->like($med, qr/milestone\s*=>\s*'stats'/, '[3] milestone catégorisé stats');
     }
 };

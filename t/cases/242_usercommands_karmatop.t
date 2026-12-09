@@ -8,6 +8,8 @@ sub _sub { my($s,$n)=@_; my $re=qr/^[ \t]*sub[ \t]+\Q$n\E\b[^{]*\{/m;
     return undef unless $s=~/$re/g; my($st,$p,$d)=($-[0],pos($s),1);
     while($p<length($s)){my $c=substr($s,$p,1);$d++ if $c eq '{';$d-- if $c eq '}';
     return substr($s,$st,$p+1-$st) if $d==0; $p++} undef }
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
     my $src  = _slurp(File::Spec->catfile('.','Mediabot','Karma.pm'));
@@ -24,6 +26,6 @@ return sub {
     my $mm = _slurp(File::Spec->catfile('.','Mediabot','Mediabot.pm'));
     $assert->like($mm, qr/karmatop.*mbKarmaTop_ctx|mbKarmaTop_ctx/,
         'Mediabot.pm dispatches !karmatop');
-    $assert->like($mm, qr/karmatop\|/,
-        'Mediabot.pm has help entry for !karmatop');
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/karmatop\|/,
+        'Catalogue has help entry for !karmatop');
 };

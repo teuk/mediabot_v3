@@ -56,6 +56,8 @@ sub _extract_sub_body_180 {
     return undef;
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -116,7 +118,7 @@ return sub {
     );
 
     $assert->like(
-        $main,
+        Mediabot::Help::Catalogue::catalogue_text(),
         qr/openai\|openai help\|owner\|Show and change safe OpenAI\/tellme runtime settings\./,
         'help table documents openai command'
     );

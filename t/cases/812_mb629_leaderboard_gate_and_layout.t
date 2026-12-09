@@ -27,6 +27,8 @@ use warnings;
 use utf8;   # meme monde de chaines que le module teste
 BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -40,10 +42,10 @@ return sub {
     my $gated = () = $disp =~ /require_level\('Administrator'\)\s*\n\s*&& Mediabot::CommandAsync::run_ctx_async\(\$ctx->bot, \$ctx, 'leaderboard'/g;
     $assert->is($gated, 2,
         'mb629-812: les DEUX alias (leaderboard, lb) sont gardes');
-    my ($lb_line) = $disp =~ /^(lb\|lb [^\n]*)$/m;
+    my ($lb_line) = Mediabot::Help::Catalogue::catalogue_text() =~ /^(lb\|lb [^\n]*)$/m;
     $assert->like($lb_line, qr/Administrator\+/,
         'mb629-812: l aide annonce le niveau requis');
-    my ($lead_line) = $disp =~ /^(leaderboard\|leaderboard [^\n]*)$/m;
+    my ($lead_line) = Mediabot::Help::Catalogue::catalogue_text() =~ /^(leaderboard\|leaderboard [^\n]*)$/m;
     $assert->like($lead_line, qr/Administrator\+/,
         'mb629-812: ... sur les deux entrees d aide');
     # la porte precede le fork : le && garantit que run_ctx_async n est pas

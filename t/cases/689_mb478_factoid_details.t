@@ -57,6 +57,8 @@ sub _slurp_689 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!";
 }
 
 my @sent;
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -139,7 +141,7 @@ return sub {
         $assert->like($med,
             qr/factoid\s*=>\s*sub\s*\{\s*my \(\$ctx\) = \@_;\s*mbFactoid_ctx/,
             'factoid dans le registre');
-        $assert->like($med, qr/^factoid\|factoid <keyword>/m, 'factoid documenté');
-        $assert->like($med, qr/factoids \[pattern\\?\|top\]/, 'factoids top documenté');
+        $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/^factoid\|factoid <keyword>/m, 'factoid documenté');
+        $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/factoids \[pattern\\?\|top\]/, 'factoids top documenté');
     }
 };

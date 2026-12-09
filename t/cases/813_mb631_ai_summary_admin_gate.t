@@ -48,6 +48,8 @@ BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
   sub text { join('', @{ $_[0]{out} }) }
 }
 
+use Mediabot::Help::Catalogue ();
+
 return sub {
     my ($assert) = @_;
 
@@ -60,8 +62,7 @@ return sub {
         or die $!; local $/; <$fh> };
     $pl .= "\n" . do { open my $fh, '<:encoding(UTF-8)', 'Mediabot/Partyline/Commands.pm'
         or die $!; local $/; <$fh> };
-    my $disp = do { open my $fh, '<:encoding(UTF-8)', 'Mediabot/Mediabot.pm'
-        or die $!; local $/; <$fh> };
+
 
     # [1] la porte est le PREMIER geste de la branche summary
     $assert->like($src,
@@ -136,7 +137,7 @@ return sub {
 
     # [5] les trois aides annoncent le niveau
     # mb636: la ligne annonce aussi le niveau supplementaire du croisement.
-    $assert->like($disp, qr/summary \(Administrator\+; Master\+ to publish another channel here\)/,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/summary \(Administrator\+; Master\+ to publish another channel here\)/,
         'mb631-813: la ligne de commande publique l annonce');
     my @usage = Mediabot::External::Claude::_summary_usage();
     $assert->ok((grep { /Administrator\+/ } @usage),
