@@ -1,5 +1,11 @@
 ## [Unreleased] — 3.10dev
 
+### MB1533 — Explain the channel settings behind memory searches
+
+- Show persisted OnThisDay and Factoids values in channel diagnostics and
+  explain their roles in the private Partyline report. The web reader shows
+  unknown when an older publication predates these two observations.
+
 ### MB1532 — Make channel reminders discoverable and explain delivery
 
 - Find remind through help search rappel. Its help shows a delayed reminder,

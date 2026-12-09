@@ -61,6 +61,22 @@ test('channel publication crosses the web boundary through an explicit detached 
   }
 });
 
+test('channel memory flags retain observed values and older publications remain readable', () => {
+  const raw = channelReport();
+  raw.flags.OnThisDay = 'on';
+  raw.flags.Factoids = 'off';
+  const current = projectReport(raw, 7, '#café').flags;
+  assert.equal(current.OnThisDay, 'on');
+  assert.equal(current.Factoids, 'off');
+  delete raw.flags.OnThisDay;
+  delete raw.flags.Factoids;
+  const older = projectReport(raw, 7, '#café').flags;
+  assert.equal(older.OnThisDay, 'unknown');
+  assert.equal(older.Factoids, 'unknown');
+  raw.flags.Factoids = 'invalid';
+  assert.throws(() => projectReport(raw, 7, '#café'));
+});
+
 test('native channel publication reader distinguishes freshness from mtime and rejects invalid identities and UTF-8', async () => {
   const directory = nativeFs.mkdtempSync(nativePath.join(nativeFs.realpathSync(os.tmpdir()), 'mb940-'));
   const file = nativePath.join(directory, '7.json');

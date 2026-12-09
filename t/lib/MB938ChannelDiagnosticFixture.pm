@@ -113,6 +113,11 @@ sub run_checks {
         check($r->{database} eq 'fresh' && $r->{flags}{AppleMusicFallback} eq 'on' && $r->{flags}{AppleMusic} eq 'off','activation scope incorrect');
         check($r->{flags}{Reddit} eq 'on' && $r->{flags}{UrlTitle} eq 'off' && $r->{flags}{Gemini} eq 'missing','on/off/missing conflated');
         check(@{$p->{sql}}==3 && $p->{binds}[0][1] eq '#test' && $p->{binds}[1][1]==7 && $p->{binds}[2][1]==7 && $p->{finished}==3,'query scope or cleanup');
+        check($r->{flags}{OnThisDay} eq 'missing' && $r->{flags}{Factoids} eq 'missing','absent memory flags conflated with off');
+        $db->do(q{INSERT INTO CHANSET_LIST VALUES(8,'OnThisDay'),(9,'Factoids')});
+        $db->do('INSERT INTO CHANNEL_SET VALUES(15,7,8),(16,8,9)');
+        check(command($b)=~/OnThisDay=on Factoids=off/,'memory flags are not scoped to the requested channel');
+        check(command($b,arg=>'#other')=~/OnThisDay=off Factoids=on/,'other channel memory flags lost');
         check(join(' ',@{$r->{notes}})=~/prerequisite is off/,'dependency explanation missing');
         my$serialized=$json->encode($r);check($serialized!~/PRIVATE_|PrivateUnrelatedFlag|secret/,'unapproved data leaked');
         $r->{flags}{Reddit}='changed';check(collect($b)->{flags}{Reddit} eq 'on','report retained shared mutable state');

@@ -7,7 +7,7 @@ const { escapeHtml } = require('./html');
 
 const FLAGS = Object.freeze(('UrlTitle Youtube YoutubeSearch AppleMusic AppleMusicFallback Reddit MixCloud '
   + 'Hailo HailoLearn HailoRespond HailoChatter Spark SparkAction Claude Gemini MetaAI '
-  + 'VDM RandomQuote Games AchievementAnnounce Radio AntiFlood NoColors').split(' '));
+  + 'VDM RandomQuote Games AchievementAnnounce Radio OnThisDay Factoids AntiFlood NoColors').split(' '));
 const MAX_BYTES = 65536;
 const MAX_AGE_SECONDS = 120;
 
@@ -77,8 +77,9 @@ function projectReport(raw, id, name) {
   const flags = {};
   for (const key of FLAGS) {
     const value = object(raw.flags)[key];
-    // Reports published before MB1020 have no MixCloud observation.
-    flags[key] = choice(key === 'MixCloud' && value === undefined ? 'unknown' : value,
+    // Older v3 reports predate observations added in MB1020 and MB1533.
+    const addedLater = ['MixCloud', 'OnThisDay', 'Factoids'].includes(key);
+    flags[key] = choice(addedLater && value === undefined ? 'unknown' : value,
       ['on', 'off', 'missing', 'unknown']);
   }
   const rss = object(raw.rss_failures);

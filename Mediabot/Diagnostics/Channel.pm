@@ -14,7 +14,7 @@ my @GROUPS = (
     ['links',qw(UrlTitle Youtube YoutubeSearch AppleMusic AppleMusicFallback Reddit MixCloud)],
     ['conversation',qw(Hailo HailoLearn HailoRespond HailoChatter Spark SparkAction)],
     ['ai',qw(Claude Gemini MetaAI)],
-    ['community',qw(VDM RandomQuote Games AchievementAnnounce Radio)],
+    ['community',qw(VDM RandomQuote Games AchievementAnnounce Radio OnThisDay Factoids)],
     ['output',qw(AntiFlood NoColors)],
 );
 my @FLAGS=map {@$_[1..$#$_]} @GROUPS;
@@ -137,6 +137,8 @@ sub lines {
     );
     for my $group (@GROUPS) {
         push @lines,($group->[0] eq 'ai' ? 'AI':ucfirst($group->[0])).': '.join(' ',map {$_.'='.$report->{flags}{$_}} @$group[1..$#$group]);
+        $lines[-1] .= ' (memory find requires OnThisDay; Factoids adds saved facts)'
+            if $group->[0] eq 'community';
     }
     push @lines,@{Mediabot::Diagnostics::Activity->new(bot=>$self->{bot})->lines($report->{activity})};
     my $rss=$report->{rss_failures};

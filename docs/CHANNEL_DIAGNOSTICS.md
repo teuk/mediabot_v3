@@ -8,7 +8,7 @@ five plugin rows and explicit omissions.
 
 ## Configuration and runtime
 
-The common model reads the selected CHANNEL identity and 22 fixed chansets
+The common model reads the selected CHANNEL identity and 25 fixed chansets
 with two parameterized SELECTs, checks prepare/execute/fetch failures and
 finishes statements. A failed current DB owner is not bypassed with an old
 handle. Partial flag results are discarded. No cache or transaction boundary
@@ -34,6 +34,13 @@ AppleMusicFallback requires AppleMusic previews. Reddit, MixCloud and Youtube ha
 own flags; UrlTitle covers generic URLs, Spotify, Instagram, Facebook and X.
 These explanations do not replace any feature gate. Games missing, for example,
 is not a claim that games are effectively off.
+
+For a silent `memory find`, check the Community line for the requested channel.
+`OnThisDay=off` means the stored channel setting disables memory.
+With `OnThisDay=on Factoids=off`, the command can still search saved quotes.
+Check the caller's private notices: a completed search with no matching quotes
+reports “Quotes: no matches.” The diagnostic itself does not search saved
+content. Older web publications show unknown for the two unreported flags.
 
 ## Pacing and scheduled work
 
