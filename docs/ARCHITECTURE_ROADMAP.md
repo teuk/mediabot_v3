@@ -2541,3 +2541,13 @@ still checks the public and private handler registries. Verify inventory parity
 and command help on the target host before closing this milestone.
 Next milestones cover Perl/web channel diagnostics, reminder claims, and a
 conditional review of delayed IRC delivery.
+
+## MB1535 — Verify the channel diagnostic publication contract
+
+MB1534 reached master at 49dcdfd5. Step two shares memory flag examples between
+the Perl producer tests and the web reader tests. The examples cover channel
+scope, missing catalogue rows, older publications and additional fields.
+The two implementations can deploy independently and the web reader retains its
+explicit allowlist. With one producer and one reader, these examples suffice
+without a runtime manifest. Target-host qualification precedes the reminder
+storage and claim milestone.

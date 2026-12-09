@@ -1,0 +1,7 @@
+{
+  "without_catalogue_rows": { "OnThisDay": "missing", "Factoids": "missing" },
+  "quotes_only": { "OnThisDay": "on", "Factoids": "off" },
+  "other_channel": { "OnThisDay": "off", "Factoids": "on" },
+  "before_mb1533": {},
+  "with_future_flag": { "OnThisDay": "on", "Factoids": "off", "FutureDiagnosticFlag": "on" }
+}

@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1535 — Verify channel memory observations across Perl and mbweb
+
+- Exercise shared v3 examples for current, older and extended diagnostic
+  publications, including private Partyline values and rendered web output.
+
 ### MB1534 — Share the built-in command help catalogue
 
 - Read the same parsed help entries in IRC help and the offline command inventory.

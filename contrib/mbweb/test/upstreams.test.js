@@ -61,20 +61,26 @@ test('channel publication crosses the web boundary through an explicit detached 
   }
 });
 
-test('channel memory flags retain observed values and older publications remain readable', () => {
-  const raw = channelReport();
-  raw.flags.OnThisDay = 'on';
-  raw.flags.Factoids = 'off';
-  const current = projectReport(raw, 7, '#café').flags;
-  assert.equal(current.OnThisDay, 'on');
-  assert.equal(current.Factoids, 'off');
-  delete raw.flags.OnThisDay;
-  delete raw.flags.Factoids;
-  const older = projectReport(raw, 7, '#café').flags;
-  assert.equal(older.OnThisDay, 'unknown');
-  assert.equal(older.Factoids, 'unknown');
-  raw.flags.Factoids = 'invalid';
-  assert.throws(() => projectReport(raw, 7, '#café'));
+test('v3 memory observations survive projection and rendering across publisher versions', () => {
+  const examples = require('./fixtures/memory-diagnostic-flags.json');
+  for (const [name, flags] of Object.entries(examples)) {
+    const raw = channelReport();
+    delete raw.flags.OnThisDay;
+    delete raw.flags.Factoids;
+    Object.assign(raw.flags, flags);
+    const report = projectReport(raw, 7, '#café');
+    const html = renderChannelDiagnostics({ state: 'fresh', age_seconds: 0, report });
+    for (const key of ['OnThisDay', 'Factoids']) {
+      const expected = flags[key] ?? 'unknown';
+      assert.equal(report.flags[key], expected, name);
+      assert.ok(html.includes(`<span>${key}: ${expected}</span>`), name);
+    }
+    assert.equal(Object.hasOwn(report.flags, 'FutureDiagnosticFlag'), false, name);
+    assert.doesNotMatch(html, /FutureDiagnosticFlag/, name);
+  }
+  const invalid = channelReport();
+  invalid.flags.Factoids = 'invalid';
+  assert.throws(() => projectReport(invalid, 7, '#café'));
 });
 
 test('native channel publication reader distinguishes freshness from mtime and rejects invalid identities and UTF-8', async () => {

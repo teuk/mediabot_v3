@@ -42,6 +42,22 @@ Check the caller's private notices: a completed search with no matching quotes
 reports “Quotes: no matches.” The diagnostic itself does not search saved
 content. Older web publications show unknown for the two unreported flags.
 
+### Version 3 memory flag compatibility
+
+| Published flags | Private Partyline observation | Web observation |
+| --- | --- | --- |
+| Both catalogue rows absent | Both missing | Both missing |
+| OnThisDay on, Factoids off | Same values for the requested channel | Same values |
+| OnThisDay off, Factoids on elsewhere | Values from that other channel when requested | Values for the publication's channel |
+| Keys omitted by a pre-MB1533 publisher | Historical publication | Both unknown |
+| Additional unrecognised key | Publisher may add observations | Known flags remain visible and the additional key is omitted |
+
+The [shared examples](../contrib/mbweb/test/fixtures/memory-diagnostic-flags.json)
+are fragments of the version 3 flags object. The Perl test checks current
+observations against scoped SQL rows and private Partyline output. The Node test
+also replays the historical and extended publications through projection and HTML
+rendering. An invalid value for a recognised flag invalidates the report.
+
 ## Pacing and scheduled work
 
 Loaded RSS/RandomQuote runtimes expose `diagnostic_status`. No replacement
