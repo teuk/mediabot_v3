@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1536 — Isolate pending reminder reads and claims
+
+- Route JOIN and public-message delivery through the same bounded storage
+  read and conditional claim. Interrupted reads discard all candidates.
+
 ### MB1535 — Verify channel memory observations across Perl and mbweb
 
 - Exercise shared v3 examples for current, older and extended diagnostic

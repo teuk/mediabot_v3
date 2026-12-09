@@ -17,6 +17,7 @@ use utf8;
 use Exporter 'import';
 use Time::Local ();
 use Mediabot::Helpers ();
+use Mediabot::Reminder::Repository ();
 
 our @EXPORT_OK = qw(
     mbRemind_ctx
@@ -490,7 +491,7 @@ sub mbRemind_ctx {
 
 # ---------------------------------------------------------------------------
 # deliverReminders($self, $nick, $channel)
-# Called from mbCommandPublic on every message; delivers pending reminders.
+# Public messages and JOIN events share this delivery path.
 # ---------------------------------------------------------------------------
 sub deliverReminders {
     my ($self, $nick, $channel) = @_;
@@ -504,46 +505,15 @@ sub deliverReminders {
     my $id_channel = Mediabot::Helpers::channel_id_cached($self, $channel);
     return unless $id_channel;
 
-    # mb161-B1: scan large puis filtrer, au lieu de LIMIT 3 brut.
-    #
-    # Avant ce fix, le SELECT prenait les 3 plus anciens reminders pending
-    # (ORDER BY created_at ASC LIMIT 3) PUIS filtrait les [at:TS] non-dus en
-    # Perl. Si les 3 plus anciens etaient tous des reminders programmes dans
-    # le futur (daily/weekly re-crees, ou 'remind in 7d'), ils monopolisaient
-    # les 3 slots a chaque appel -> les reminders normaux plus recents
-    # n'etaient JAMAIS delivres tant que les anciens n'etaient pas dus
-    # (famine pouvant durer des jours).
-    #
-    # On scanne maintenant jusqu'a 20 rows et on ne delivre que les 3
-    # premiers DUS, ce qui preserve la limite anti-flood de 3 par message.
-    my $sth;
-    my @candidates;
-    my $read_ok = eval {
-        $sth = $dbh->prepare(q{
-            SELECT id_reminder, from_nick, message, created_at
-            FROM REMINDERS
-            WHERE id_channel = ? AND to_nick = ? AND delivered = 0
-            ORDER BY created_at ASC
-            LIMIT 20
-        }) or die "pending reminder prepare failed\n";
-        $sth->execute($id_channel, lc($nick)) or die "pending reminder execute failed\n";
-        while (my $row = $sth->fetchrow_hashref) {
-            push @candidates, $row;
-        }
-        die "pending reminder fetch failed\n" if $sth->err;
-        1;
-    };
-    # Check the cursor error before finish can clear it or delivery can claim rows.
-    eval { $sth->finish } if $sth;
-    unless ($read_ok) {
+    my $candidates = Mediabot::Reminder::Repository::pending_candidates($dbh, $id_channel, $nick);
+    unless (defined $candidates) {
         eval { $self->{logger}->log(1, 'deliverReminders: pending reminder read failed') };
         return;
     }
-    return unless @candidates;
 
-    # mb161-B1: filtrer les non-dus AVANT de constituer la liste de livraison.
+    # Later due rows can follow scheduled rows within the 20-row scan.
     my @pending;
-    for my $row (@candidates) {
+    for my $row (@$candidates) {
         my ($deadline, $message) = _reminder_without_deadline($row->{message});
         next if defined($deadline) && time() < $deadline;
         push @pending, [$row, $message];
@@ -556,26 +526,12 @@ sub deliverReminders {
         my $stored_message = $r->{message};
         # Claim BEFORE offering output: a transport exception may follow a partial
         # send. Only an explicit refusal below permits a conditional release.
-        my $sth_up = $dbh->prepare(q{
-            UPDATE REMINDERS SET delivered = 1 WHERE id_reminder = ? AND delivered = 0
-              AND HEX(message) = HEX(?)
-        });
-        # C2/fix: test execute return
-        if ($sth_up) {
-            # A snooze can commit after SELECT. Claim only the exact snapshot
-            # selected above, including its original scheduling tags. HEX also
-            # preserves exact snapshot matching under case-insensitive SQL.
-            unless ($sth_up->execute($r->{id_reminder}, $stored_message)) {
-                $self->{logger}->log(1, "deliverReminders: UPDATE failed for id=$r->{id_reminder}: $DBI::errstr");
-                $sth_up->finish;
-                next;  # skip send if we can't mark delivered
-            }
-            # MB926: execute can succeed with zero affected rows (DBI 0E0).
-            # Only this reader's pending-to-delivered transition owns the send.
-            my $claimed = $sth_up->rows;
-            $sth_up->finish;
-            next unless defined($claimed) && $claimed > 0;
-        } else { next; }  # can't prepare → skip
+        my ($claimed, $error) = Mediabot::Reminder::Repository::claim_pending(
+            $dbh, $r->{id_reminder}, $stored_message);
+        if (defined $error) {
+            $self->{logger}->log(1, "deliverReminders: UPDATE failed for id=$r->{id_reminder}: $error");
+        }
+        next unless $claimed;
         # IMP15: show how long ago the reminder was set
         my $ago_str = '';
         if ($r->{created_at} && $r->{created_at} =~ /^(\d{4})-(\d{2})-(\d{2})/) {

@@ -2551,3 +2551,19 @@ The two implementations can deploy independently and the web reader retains its
 explicit allowlist. With one producer and one reader, these examples suffice
 without a runtime manifest. Target-host qualification precedes the reminder
 storage and claim milestone.
+
+## MB1536 — Isolate reminder candidate reads and claims
+
+MB1535 reached master at 1dd23d04. The reminder repository owns the bounded
+read and the pending-to-claimed update. CommunityState selects up to three due
+rows from the oldest twenty and decides which channel receives the reply.
+A failed read discards the batch. A concurrent snooze changes the message
+snapshot, and a cancellation changes delivered to 2. Either prevents the old
+snapshot from claiming the row.
+
+An explicit output refusal conditionally releases the matching claim. An
+exception after submission leaves it claimed because the transport outcome is
+uncertain. Accepted recurring reminders retain the existing follow-up state
+check before scheduling the next occurrence. The SQL schema is unchanged.
+Target-host acceptance covers interrupted reads, competing connections, snooze,
+JOIN wiring, public messages, refused output and recurrence.

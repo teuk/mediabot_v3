@@ -47,6 +47,11 @@ return sub {
     $assert->like($join, qr/eval \{ Mediabot::UserCommands::deliverReminders/,
         '[1] délivrance best-effort sous eval');
 
+    my ($privmsg) = $main =~ /(sub _on_message_PRIVMSG_body \{.*?\n\}\n)/s;
+    $assert->like($privmsg // '',
+        qr/Mediabot::UserCommands::deliverReminders\(\$mediabot,\s*\$who,\s*\$where\)/,
+        'public message calls the same reminder entry with its sender and channel');
+
     # -------------------------------------------------------------------------
     # [2] Alias !tell -> mbRemind_ctx
     # -------------------------------------------------------------------------
