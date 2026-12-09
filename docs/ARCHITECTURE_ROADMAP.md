@@ -2600,3 +2600,10 @@ channels could suppress a new incident. The publisher now tracks a failure
 streak per configured channel (at most eight). A successful write rearms only
 that channel. Notices retain the existing generic wording. The regression case
 uses temporary publication files and needs no IRC session.
+
+## MB1539 — Surface known gaps in plugin coverage
+
+The bounded publisher can omit packages from a fresh observation. The web
+report now uses the coverage flag from the channel projection to label that
+observation as partial, including when its table is empty. The regression
+test exercises the public HTML renderer with and without visible rows.

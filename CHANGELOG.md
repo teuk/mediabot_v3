@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1539 — Show partial plugin coverage in channel diagnostics
+
+- Label the plugin observation as partial when the publisher omits packages,
+  including when the channel has no visible plugin rows.
+
 ### MB1538 — Track diagnostic publication failures per channel
 
 - Report each channel's first publication failure and rearm its notice after

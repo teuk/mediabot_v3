@@ -144,6 +144,7 @@ function renderChannelDiagnostics(result) {
   const r = result.report;
   const values = (item, keys) => keys.filter(key => item[key] !== undefined)
     .map(key => `<div><span>${e(key)}</span><strong>${e(String(item[key]))}</strong></div>`).join('');
+  const pluginObservation = r.plugins.coverage_incomplete ? 'partial' : r.plugins.state;
   const plugins = r.plugins.packages.map(p => `<tr><td>${e(p.name)}</td><td>${e(p.lifecycle)}</td><td>${e(p.policy)}</td>
     <td>${e(p.decision)}</td><td>${e(p.missing_capabilities)}</td><td>${e(p.quarantined_resources)}</td>
     <td>${e(p.retained_failures)}</td><td>${e(p.last_failure_at === null ? 'none in retained history' : timestamp(p.last_failure_at))}</td></tr>`).join('');
@@ -157,7 +158,7 @@ function renderChannelDiagnostics(result) {
     <p>Next attempt: ${e(r.randomquote.scheduled ? timestamp(r.randomquote.next_at) : 'not observed / unscheduled')}.</p></article></section>
     <section class="mbw-card"><h2>Persisted channel flags</h2><div class="mbw-taglist">${FLAGS.map(key => `<span>${e(key)}: ${e(r.flags[key])}</span>`).join('')}</div>
     <p>missing means absent from the catalogue; unknown means no reliable observation. Neither implies off.</p></section>
-    <section class="mbw-card"><h2>Channel plugins · API v3</h2><p>Observation: ${e(r.plugins.state)}. Loaded instances with a policy or retained failure for this channel only. Coverage may be incomplete after retention, unload or restart.</p>
+    <section class="mbw-card"><h2>Channel plugins · API v3</h2><p>Observation: ${e(pluginObservation)}. Loaded instances with a policy or retained failure for this channel only. Coverage may be incomplete after retention, unload or restart.</p>
     ${plugins ? `<div class="mbw-table-wrap"><table class="mbw-data-table"><thead><tr><th>Plugin</th><th>Lifecycle</th><th>Policy</th><th>Decision</th><th>Missing grants</th><th>Recorded quarantines</th><th>Retained failures</th><th>Last retained failure</th></tr></thead><tbody>${plugins}</tbody></table></div>` : '<p>No channel-scoped plugin observation is available.</p>'}
     <p>No raw error, conversation, private configuration or other channel history is displayed. Instance scheduler details remain in the Master/Owner Partyline diagnostic.</p></section>`;
 }

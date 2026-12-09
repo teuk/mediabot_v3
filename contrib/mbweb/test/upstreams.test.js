@@ -120,6 +120,27 @@ test('channel publication reader refuses symlink files and parents without creat
   } finally { nativeFs.rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('channel plugin HTML identifies incomplete coverage even for an empty projection', () => {
+  for (const [state, omitted, expected] of [
+    ['observed', 0, 'observed'], ['observed', 6, 'partial'],
+    ['partial', 0, 'partial'], ['unknown', 0, 'unknown']
+  ]) {
+    for (const hasChannelRow of [false, true]) {
+      const raw = channelReport();
+      raw.plugins.state = state;
+      raw.plugins.omitted = omitted;
+      if (!hasChannelRow) raw.plugins.packages.shift();
+      if (state === 'unknown') delete raw.plugins;
+      const report = projectReport(raw, 7, '#café');
+      const html = renderChannelDiagnostics({ state: 'fresh', age_seconds: 0, report });
+      assert.ok(html.includes(`Channel plugins · API v3</h2><p>Observation: ${expected}.`),
+        `state=${state}, omitted=${omitted}, channel row=${hasChannelRow}`);
+      assert.equal(html.includes('quotes-v3'), hasChannelRow && state !== 'unknown');
+      assert.doesNotMatch(html, /private-plugin|loaded_v3|PRIVATE_/);
+    }
+  }
+});
+
 test('channel diagnosis HTML explains reservation and retention limits and escapes every rendered value', () => {
   const report = projectReport(channelReport(), 7, '#café');
   const result = { state: 'fresh', age_seconds: 0, report };
