@@ -2586,3 +2586,17 @@ The focused probe reproduced both stale deliveries before the change. The
 target-host gate includes worker completion, paced news and sender integration,
 followed by fast and full validation. This is the last planned architecture
 milestone for this sequence.
+
+## MB1538 — Observe channel publication failures independently
+
+The four previous milestones are integrated at 464ce7c3. The development
+instance announced MB1537, connected to IRC and logged seven self-JOIN events.
+A reminder addressed to its sender was refused as designed. Delivery between
+two users remains eligible for observation during ordinary use.
+
+An offline two-channel publisher run exposed a shared failure flag: a healthy
+peer reset it on every rotation, and consecutive failures on different
+channels could suppress a new incident. The publisher now tracks a failure
+streak per configured channel (at most eight). A successful write rearms only
+that channel. Notices retain the existing generic wording. The regression case
+uses temporary publication files and needs no IRC session.

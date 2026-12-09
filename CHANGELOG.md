@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1538 — Track diagnostic publication failures per channel
+
+- Report each channel's first publication failure and rearm its notice after
+  that channel recovers, including when other channels continue publishing.
+
 ### MB1537 — Keep delayed command replies bound through AntiFlood
 
 - Preserve the worker's IRC delivery context when a channel reply enters the

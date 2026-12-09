@@ -77,8 +77,12 @@ sub tick {
         my $report=Mediabot::Diagnostics::Channel->new(bot=>$self->{bot})->collect($channel);
         $self->_publish($report);1;
     };
-    if (!$ok && !$self->{failed}) {eval {$self->{bot}{logger}->log(2,'Channel diagnostic publication unavailable')}}
-    $self->{failed}=$ok ? 0:1;
+    if ($ok) {
+        delete $self->{failed_channels}{$channel};
+    } elsif (!$self->{failed_channels}{$channel}) {
+        $self->{failed_channels}{$channel} = 1;
+        eval { $self->{bot}{logger}->log(2, 'Channel diagnostic publication unavailable') };
+    }
     return $ok ? 1:0;
 }
 1;
