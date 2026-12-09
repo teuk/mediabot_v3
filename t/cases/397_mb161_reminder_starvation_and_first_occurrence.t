@@ -84,7 +84,10 @@ use Mediabot::Channel;
     sub finish {
         my ($s)=@_;my $p=$s->{private_mb926};
         push @{$p->{trace}{finished}},$p->{sql} if $p;
-        return $s->SUPER::finish;
+        my $result=$s->SUPER::finish;
+        die "claim cleanup exception" if $p && $p->{trace}{claim_cleanup}
+            && $p->{sql}=~/UPDATE REMINDERS SET delivered = 1/;
+        return $result;
     }
 }
 $INC{'MB926/DBI.pm'}=__FILE__;
@@ -92,7 +95,7 @@ sub run {
     my (%a)=@_;
     my $dir=tempdir(CLEANUP=>1);
     my $dsn="dbi:SQLite:dbname=$dir/reminders.sqlite";
-    my $connect=sub {DBI->connect($dsn,'','',{RootClass=>'MB926::DBI',RaiseError=>0,PrintError=>0,AutoCommit=>1,sqlite_unicode=>1})};
+    my $connect=sub {DBI->connect($dsn,'','',{RootClass=>'MB926::DBI',RaiseError=>($a{raised_execute}?1:0),PrintError=>0,AutoCommit=>1,sqlite_unicode=>1})};
     my $db=$connect->();my $peer_db=$connect->();
     $db->do(q{CREATE TABLE REMINDERS(id_reminder INTEGER PRIMARY KEY,id_channel INTEGER,from_nick TEXT,to_nick TEXT,message TEXT,created_at TEXT DEFAULT 'stored-999',delivered INTEGER DEFAULT 0)});
     my @ids=(10,21,35,77);
@@ -114,7 +117,7 @@ sub run {
         [203,1,'Sender','alice','cancelled','stored-203',2]);
     $db->do('INSERT INTO REMINDERS VALUES(?,?,?,?,?,?,?)',undef,@$_) for @rows;
     $db->do(q{CREATE TRIGGER reject_claim BEFORE UPDATE ON REMINDERS WHEN OLD.id_reminder=21 BEGIN SELECT RAISE(ABORT,'private claim refusal'); END})
-        if $a{execute_error};
+        if $a{execute_error} || $a{raised_execute};
     my (@sent,@warnings,@logs);
     my $make_bot=sub {
         my ($h,$label)=@_;
@@ -125,7 +128,7 @@ sub run {
     my $method=$a{entry} eq 'module' ? \&Mediabot::CommunityState::deliverReminders : \&Mediabot::UserCommands::deliverReminders;
     my $injected=0;
     my $trace={sql=>[],binds=>[],executed=>[],finished=>[],
-        fail_prepare=>$a{prepare_error}?1:0,read_fault=>$a{read_fault}};
+        claim_cleanup=>$a{claim_cleanup},fail_prepare=>$a{prepare_error}?1:0,read_fault=>$a{read_fault}};
     my $peer_trace={sql=>[],binds=>[],executed=>[],finished=>[]};
     $trace->{before_claim}=sub {
         my ($id)=@_;
@@ -180,7 +183,7 @@ for my $entry (qw(module facade)) {
     for my $fault (qw(error exception)) {
         $out{read_fault}{$entry}{$fault}=run(entry=>$entry,read_fault=>$fault);
     }
-    for my $kind (qw(normal one future scan_limit daily weekly prepare_error execute_error output_false output_throw)) {
+    for my $kind (qw(normal one future scan_limit daily weekly prepare_error execute_error raised_execute claim_cleanup output_false output_throw)) {
         my %args=(entry=>$entry);
         $args{count}=1 if $kind=~/^(one|daily|weekly)$/;
         $args{$kind}=1 unless $kind eq 'normal' || $kind eq 'one';
@@ -247,10 +250,10 @@ MB926_NATIVE
         . (@bad?': '.join(',',@bad):''));
     @bad=();
     for my $entry (qw(module facade)) {
-        for my $kind (qw(normal one future scan_limit daily weekly prepare_error execute_error output_false output_throw)) {
+        for my $kind (qw(normal one future scan_limit daily weekly prepare_error execute_error raised_execute claim_cleanup output_false output_throw)) {
             my $x=$data->{nominal}{$entry}{$kind};my $s=$states->($x);
             my $ids=$kind eq 'scan_limit' || $kind eq 'prepare_error' ? []
-                : $kind eq 'future' ? [77] : $kind eq 'execute_error' ? [10,35]
+                : $kind eq 'future' ? [77] : $kind =~ /^(execute_error|raised_execute)$/ ? [10,35]
                 : $kind=~/^(one|daily|weekly|output_throw)$/ ? [10] : [10,21,35];
             my $ok=$same->($sent_ids->($x),$ids) && !$x->{injected} && !@{$x->{warnings}}
                 && $same->([@$s{200,201,202,203}],[0,0,1,2])

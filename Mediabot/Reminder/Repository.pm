@@ -28,25 +28,24 @@ sub pending_candidates {
     return $ok ? \@rows : undef;
 }
 
-# List result: ownership, plus a diagnostic on a failed execute. A concurrent
-# claim, cancel or snooze is a normal loss of ownership, including DBI's 0E0.
+# A confirmed zero-row update is an ordinary lost race. Keep the claim
+# outcome separate from cleanup, which can fail after an autocommitted write.
 sub claim_pending {
     my ($dbh, $id, $stored_message) = @_;
-    my $sth = $dbh->prepare(q{
-        UPDATE REMINDERS SET delivered = 1 WHERE id_reminder = ? AND delivered = 0
-          AND HEX(message) = HEX(?)
-    });
-    return (0) unless $sth;
-    # Compare the exact bytes read, including scheduling tags, even under a
-    # case-insensitive collation.
-    unless ($sth->execute($id, $stored_message)) {
-        my $error = $sth->errstr // 'reminder claim execute failed';
-        $sth->finish;
-        return (0, $error);
-    }
-    my $affected = $sth->rows;
-    $sth->finish;
-    return (defined($affected) && $affected > 0 ? 1 : 0);
+    my ($sth, $affected);
+    my $ok = eval {
+        $sth = $dbh->prepare(q{
+            UPDATE REMINDERS SET delivered = 1 WHERE id_reminder = ? AND delivered = 0
+              AND HEX(message) = HEX(?)
+        }) or die "prepare failed";
+        $sth->execute($id, $stored_message) or die "execute failed";
+        $affected = $sth->rows;
+        die "unknown affected row count" unless defined($affected) && $affected >= 0;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return (0, 'reminder claim not confirmed') unless $ok;
+    return ($affected > 0 ? 1 : 0);
 }
 
 1;

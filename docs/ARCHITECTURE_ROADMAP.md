@@ -2607,3 +2607,10 @@ The bounded publisher can omit packages from a fresh observation. The web
 report now uses the coverage flag from the channel projection to label that
 observation as partial, including when its table is empty. The regression
 test exercises the public HTML renderer with and without visible rows.
+
+## MB1540 — Contain reminder claim errors at the repository boundary
+
+The repository returns ownership after a confirmed update and a generic
+diagnostic for an unknown result. Cleanup cannot erase a confirmed claim.
+The two-connection delivery case covers a rejected middle row with DBI
+RaiseError enabled and exceptions during cleanup after successful updates.

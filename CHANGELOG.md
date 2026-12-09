@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1540 — Preserve reminder claim outcomes across database errors
+
+- Continue with the next reminder after a claim error and deliver a confirmed
+  claim even if closing its statement raises an exception.
+
 ### MB1539 — Show partial plugin coverage in channel diagnostics
 
 - Label the plugin observation as partial when the publisher omits packages,
