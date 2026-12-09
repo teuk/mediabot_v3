@@ -1,5 +1,11 @@
 ## [Unreleased] — 3.10dev
 
+### MB1531 — Help channel members discover saved memories
+
+- Point the help welcome screen to memory, make its entry searchable by
+  “souvenir”, and show the command syntax when a member asks for help memory.
+  Help social still opens the social category.
+
 ### MB1530 — Preserve punctuation inside Markdown link destinations
 
 - Keep Markdown emphasis and cleanup from changing URLs in AI replies on IRC.

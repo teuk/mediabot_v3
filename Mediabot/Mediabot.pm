@@ -2947,7 +2947,7 @@ obs|obs|public|Alias for observatory.
 recap|recap [30m\|2h] [ai] [en\|fr\|es]|public|Summarize what you missed on this channel (stats, or AI summary with 'ai'; the AI summary follows the channel language unless forced).
 onthisday|onthisday [MM-DD]|public|Resurface what happened on this channel on a calendar day (today, or a given MM-DD) in past years. Alias: otd
 otd|otd|public|Alias for onthisday.
-memory|memory [YYYY-MM-DD] / memory find <text>|public|Privately revisit an old channel day, or find saved quotes and factoids. No argument: random day older than 30 days.
+memory|memory [YYYY-MM-DD] / memory find <text>|public|Privately revisit an old channel day, or find saved quotes and factoids. No argument: random day older than 30 days. Souvenirs du salon: memory find café (requires +OnThisDay).
 learn|learn <keyword> = <value>|public|Store a shared channel fact. Recall with whatis.
 whatis|whatis <keyword>|public|Recall a shared channel fact stored with learn. Shortcut: ?keyword
 forget|forget <keyword>|public|Delete a channel fact (author or channel op only).
@@ -3426,7 +3426,7 @@ sub _mbHelpSendWelcome {
     push @lines, _mbHelpCategoryIndexCompact();
     push @lines, "Navigate:";
     push @lines, "  ${cc}help <category>      list a category   (e.g. ${cc}help radio)";
-    push @lines, "  ${cc}help <command>       syntax + details  (e.g. ${cc}help convert)";
+    push @lines, "  ${cc}help <command>       syntax + details  (e.g. ${cc}help memory for channel memories)";
     push @lines, "  ${cc}help search <term>   find commands by keyword";
     push @lines, "  ${cc}help level <role>    commands for an access level";
     push @lines, "  ${cc}help chansets        channel behaviour flags   /   ${cc}help #channel  custom cmds";
@@ -3557,7 +3557,7 @@ sub mbHelp_ctx {
     }
 
     # mb123: direct themed help shortcuts for the new social/game layer.
-    if ($first =~ /^(?:social|memory|profiles?)$/i) {
+    if ($first =~ /^(?:social|profiles?)$/i) {
         return _mbHelpSendInternalList($ctx, 'social');
     }
 

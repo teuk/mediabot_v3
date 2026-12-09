@@ -152,7 +152,7 @@ Source version line: `3.10dev`
 | `login` | private | registry-private | `login <user> <password>` | Authenticate with the bot. |  |
 | `logout` | private | registry-private | `logout` | Logout from the bot. |  |
 | `lumiere` | public | registry-public | `lumiere <city[,CC]> [\| <city[,CC]>]` | Local sunrise, sunset and daylight comparison in French. See daylight for English. |  |
-| `memory` | public | registry-public | `memory [YYYY-MM-DD] / memory find <text>` | Privately revisit an old channel day, or find saved quotes and factoids. No argument: random day older than 30 days. |  |
+| `memory` | public | registry-public | `memory [YYYY-MM-DD] / memory find <text>` | Privately revisit an old channel day, or find saved quotes and factoids. No argument: random day older than 30 days. Souvenirs du salon: memory find café (requires +OnThisDay). |  |
 | `meteo` | public | registry-public | `meteo <city> / meteo previsions <city[,CC]> [\| <city[,CC]>]` | Current conditions or two-day forecasts in French on +Weather channels. |  |
 | `milestone` | public | registry-public | `milestone` | Show channel milestones: total messages, next round milestone, progress and ETA. Alias: milestones |  |
 | `milestones` | public | registry-public | `milestones` | Alias for milestone. |  |

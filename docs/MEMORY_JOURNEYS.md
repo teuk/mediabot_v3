@@ -3,6 +3,13 @@
 MB946 ajoute un point de départ reproductible dans les fonctions historiques
 existantes. Aucun nouveau chanset ou schéma de base.
 
+Depuis le salon, tapez `!help search souvenir`, puis `!help memory` pour
+obtenir la syntaxe en privé. Avec `+OnThisDay` actif, essayez
+`!memory find café`. La réponse indique séparément les résultats des citations
+et des factoids. Si le bot répond « Quotes: no matches. », essayez un autre mot
+dans les citations enregistrées. La conversation ordinaire du salon ne fait
+pas partie de cette recherche. Utilisez le préfixe de votre instance.
+
 ```irc
 !memory
 !memory 2024-02-29

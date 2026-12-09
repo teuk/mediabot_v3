@@ -124,10 +124,10 @@ return sub {
         local *Mediabot::_mbHelpSendCategoryCommands = sub { push @categories, $_[1]; return 1 };
 
         my $ask = sub {
-            my ($query) = @_;
+            my @query = @_;
             @notices = ();
             my $bot = Mediabot->new({});
-            $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'help', $query);
+            $bot->mbCommandPublic(undef, '#test', 'Reader', 0, 'help', @query);
             return $notices[0] ? $notices[0][1] : '';
         };
 
@@ -142,6 +142,14 @@ return sub {
                 "[3] public help resolves the $canonical command through its dispatch name");
         }
         $assert->is(scalar(@lookups), 0, '[3] internal help does not consult the dynamic table');
+        $ask->('search', 'souvenir');
+        $assert->ok(scalar(grep { $_->[0] eq 'Reader' && $_->[1] =~ /^Matches: .*\bmemory\b/ } @notices),
+            'keyword search points the caller to memory');
+        $assert->is($ask->('memory'), 'Internal command: memory', 'memory opens its command help');
+        $assert->ok(scalar(grep { $_->[0] eq 'Reader' && $_->[1] =~ /memory find café/ } @notices),
+            'reader receives a concrete channel memory search example');
+        $ask->('social');
+        $assert->is(pop(@categories), 'social', 'social remains the category shortcut');
         $ask->('general');
         $assert->is(join(',', @categories), 'general', '[3] help category still routes to the category');
         $ask->('caféfiche');
