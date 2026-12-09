@@ -148,6 +148,12 @@ return sub {
         $assert->is($ask->('memory'), 'Internal command: memory', 'memory opens its command help');
         $assert->ok(scalar(grep { $_->[0] eq 'Reader' && $_->[1] =~ /memory find café/ } @notices),
             'reader receives a concrete channel memory search example');
+        $ask->('search', 'rappel');
+        $assert->ok(scalar(grep { $_->[0] eq 'Reader' && $_->[1] =~ /^Matches: .*\bremind\b/ } @notices),
+            'rappel finds the reminder command');
+        $ask->('remind');
+        $assert->ok(scalar(grep { $_->[0] eq 'Reader' && $_->[1] =~ /remind Alice dans 10m.*joins or speaks in this channel.*remindlist/ } @notices),
+            'private reminder help explains creation, delivery and checking sent reminders');
         $ask->('social');
         $assert->is(pop(@categories), 'social', 'social remains the category shortcut');
         $ask->('general');

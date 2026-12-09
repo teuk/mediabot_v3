@@ -1,5 +1,12 @@
 ## [Unreleased] — 3.10dev
 
+### MB1532 — Make channel reminders discoverable and explain delivery
+
+- Find remind through help search rappel. Its help shows a delayed reminder,
+  the channel event that delivers it, and how to list pending reminders.
+- Describe the first scheduled time for daily and weekly reminders as a due
+  time, with delivery on a subsequent eligible join or message.
+
 ### MB1531 — Help channel members discover saved memories
 
 - Point the help welcome screen to memory, make its entry searchable by

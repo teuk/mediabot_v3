@@ -125,9 +125,9 @@ for my $case (
     my (@actual,@expected);
     for my $case (
         [['!','daily','01:00','Friend','in','2h','Un café'],
-         '[daily:01:00] [at:3600] [!] in 2h Un café','Reminder set for Friend (first delivery in 43m 20s).'],
+         '[daily:01:00] [at:3600] [!] in 2h Un café','Reminder set for Friend (first due in 43m 20s; delivered when Friend joins or speaks here).'],
         [['!','weekly','mon','01:00','Friend','in','2h','Un café'],
-         '[weekly:1:01:00] [at:349200] [!] in 2h Un café','Reminder set for Friend (first delivery in 4d 0h).'],
+         '[weekly:1:01:00] [at:349200] [!] in 2h Un café','Reminder set for Friend (first due in 4d 0h; delivered when Friend joins or speaks here).'],
     ) {
         my ($args,$message,$notice)=@$case;my ($bot,$db)=setup_1384();
         my ($error,$remaining)=invoke_1384($bot,'remind',$args);

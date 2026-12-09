@@ -220,7 +220,7 @@ Source version line: `3.10dev`
 | `rehash` | master | registry-public, registry-private | `rehash` | Reload bot configuration. |  |
 | `rembadword` | channel admin | registry-public | `rembadword #channel <word>` | Remove a badword filter entry. |  |
 | `remcmd` | authorized | registry-public, registry-private | `remcmd <command>` | Remove a dynamic PUBLIC_COMMANDS command. |  |
-| `remind` | public | registry-public | `remind [!] <nick> <msg>` | Set reminder. Subcommands: list, cancel <id>/all, show. |  |
+| `remind` | public | registry-public | `remind [!] <nick> <msg>` | Set a reminder (rappel). Example: remind Alice dans 10m café. Once due, it is posted when the recipient joins or speaks in this channel. Check sent reminders with remindlist. Subcommands: list, cancel <id>/all, show. |  |
 | `remindlist` | public | registry-public | `remindlist` | List your pending reminders with remaining time and urgent flag. |  |
 | `remindsnooze` | public | registry-public | `remindsnooze <id> <delay>` | Snooze a reminder by 30m, 2h, 1d etc. |  |
 | `remtimer` | admin | registry-public, registry-private | `remtimer <name>` | Remove a bot timer. |  |

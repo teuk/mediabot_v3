@@ -2891,7 +2891,7 @@ karmatop|karmatop [n]|public|Show the top N karma scores (default 5). Use 'karma
 karmahist|karmahist [nick]|public|Show the last 5 karma changes on the channel (optionally filtered by nick).
 
 # Reminders
-remind|remind [!] <nick> <msg>|public|Set reminder. Subcommands: list, cancel <id>/all, show.
+remind|remind [!] <nick> <msg>|public|Set a reminder (rappel). Example: remind Alice dans 10m café. Once due, it is posted when the recipient joins or speaks in this channel. Check sent reminders with remindlist. Subcommands: list, cancel <id>/all, show.
 tell|tell <nick> <msg>|public|Leave a message for a nick, delivered when they next join or speak here.
 remindsnooze|remindsnooze <id> <delay>|public|Snooze a reminder by 30m, 2h, 1d etc.
 remindlist|public|List your pending reminders with remaining time and urgent flag.

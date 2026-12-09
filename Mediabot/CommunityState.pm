@@ -479,7 +479,8 @@ sub mbRemind_ctx {
     }
     elsif (($remind_daily || $remind_weekly) && $message =~ /\[at:(\d+)\]/) {
         my $first_in = $1 - time();
-        $delay_info = ' (first delivery in ' . Mediabot::UserCommands::_seconds_to_human($first_in) . ')'
+        $delay_info = ' (first due in ' . Mediabot::UserCommands::_seconds_to_human($first_in)
+            . "; delivered when $target joins or speaks here)"
             if $first_in > 0;
     }
     botNotice($self, $nick, "Reminder set for $target$delay_info.");
