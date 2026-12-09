@@ -121,6 +121,53 @@ MB881OutputFixture::with_policy(sub {
     is_deeply(payload_1306_1174($bot->{_flood_outq}{'#test'}{items}), [['privmsg', 'durable']], 'ordinary output reaches the same deferred state');
 });
 
+# A news worker can finish while its final channel write is still flood-paced.
+# Drain twice to cover a retry and keep ordinary successor output in order.
+{
+    use Mediabot::AI::ConversationRuntimeState ();
+    { package MB1537::Loop; sub add {1} sub remove {1} }
+    no warnings qw(redefine once);
+    local *MB881::IRC::is_connected = sub {1};
+    local *Mediabot::Helpers::_arm_flood_drain = sub {1};
+    MB881OutputFixture::with_policy(sub {
+        for my $mode (qw(current rejoined reconnected)) {
+            my $bot = MB881OutputFixture::new_bot();
+            $bot->{loop} = bless {}, 'MB1537::Loop';
+            my $state = $bot->{wit_runtime_state} = Mediabot::AI::ConversationRuntimeState->new;
+            $state->mark_connected;
+            $state->mark_joined('#test');
+            $bot->{policy}{AntiFlood} = 1;
+            $bot->{blocked} = 1;
+            my $binding = Mediabot::CommandAsync::_delivery_binding($bot, '#test');
+            Mediabot::CommandAsync::_replay_intents($bot, [['privmsg', '#test', 'bulletin']],
+                'actualites', $bot->{irc}, $binding);
+            Mediabot::Helpers::_drain_flood_queue($bot, '#test');
+            is(scalar @{$bot->{_flood_outq}{'#test'}{items}}, 1, "$mode: blocked news survives one retry");
+            is_deeply($bot->{irc}{wire}, [], "$mode: nothing sent while blocked");
+            if ($mode eq 'rejoined') {
+                $state->mark_left('#test');
+                $state->mark_joined('#test');
+            } elsif ($mode eq 'reconnected') {
+                $state->mark_disconnected;
+                $state->mark_connected;
+                $state->mark_joined('#test');
+            }
+            # Exercise invalidation on a timer tick with no new enqueue, too.
+            if ($mode eq 'reconnected') {
+                $bot->{blocked} = 0;
+                Mediabot::Helpers::_drain_flood_queue($bot, '#test');
+                is_deeply($bot->{irc}{wire}, [], 'reconnect alone suppresses the deferred bulletin');
+            }
+            Mediabot::Helpers::botPrivmsg($bot, '#test', 'new message');
+            $bot->{blocked} = 0;
+            Mediabot::Helpers::_drain_flood_queue($bot, '#test') for 1..2;
+            my @expected = $mode eq 'current' ? ('bulletin', 'new message') : ('new message');
+            is_deeply([map { [$_->{target}, $_->{text}] } @{$bot->{irc}{wire}}],
+                [map { ['#test', $_] } @expected], "$mode: only current replies reach the channel");
+        }
+    });
+}
+
 my @leaked;
 {
     no warnings 'redefine';

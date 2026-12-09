@@ -133,9 +133,11 @@ sub _replay_intents {
         return 0 if $binding && !_delivery_current($self, $binding);
         my ($kind, $target, $text) = @$it;
         next unless defined $target && length $target;
-        if    ($kind eq 'privmsg') { eval { Mediabot::Helpers::botPrivmsg($self, $target, $text) } }
+        # PRIVMSG and ACTION may move to the AntiFlood queue after this check.
+        my @options = $binding ? ({delivery_context => $binding}) : ();
+        if    ($kind eq 'privmsg') { eval { Mediabot::Helpers::botPrivmsg($self, $target, $text, @options) } }
         elsif ($kind eq 'notice')  { eval { Mediabot::Helpers::botNotice($self, $target, $text) } }
-        elsif ($kind eq 'action')  { eval { Mediabot::Helpers::botAction($self, $target, $text) } }
+        elsif ($kind eq 'action')  { eval { Mediabot::Helpers::botAction($self, $target, $text, @options) } }
     }
     return 1;
 }

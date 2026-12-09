@@ -2567,3 +2567,22 @@ uncertain. Accepted recurring reminders retain the existing follow-up state
 check before scheduling the next occurrence. The SQL schema is unchanged.
 Target-host acceptance covers interrupted reads, competing connections, snooze,
 JOIN wiring, public messages, refused output and recurrence.
+
+## MB1537 — Follow a deferred news reply to its final channel write
+
+MB1536 reached master at 2e86377e. Step four traced actualites from the public
+handler through CommandAsync, the paced news queue, the sender and AntiFlood.
+The worker and news queues already checked the submitting channel generation,
+but a flood-blocked reply could outlive that check and reach a rejoined channel.
+
+CommandAsync now passes its original binding to the sender for replayed PRIVMSG
+and ACTION intents. AntiFlood retains it with the response deadline across
+chunks and retries, and checks it before replay. Ordinary output keeps its
+existing queue policy. A current bulletin and a newer message retain their
+order. A PART/JOIN or same-object disconnect/reconnect discards the obsolete
+bulletin while the newer message reaches the channel.
+
+The focused probe reproduced both stale deliveries before the change. The
+target-host gate includes worker completion, paced news and sender integration,
+followed by fast and full validation. This is the last planned architecture
+milestone for this sequence.

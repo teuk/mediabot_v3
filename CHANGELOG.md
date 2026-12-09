@@ -1,5 +1,11 @@
 ## [Unreleased] — 3.10dev
 
+### MB1537 — Keep delayed command replies bound through AntiFlood
+
+- Preserve the worker's IRC delivery context when a channel reply enters the
+  flood queue. Discard its remaining lines if the connection or channel
+  generation changes before the send.
+
 ### MB1536 — Isolate pending reminder reads and claims
 
 - Route JOIN and public-message delivery through the same bounded storage

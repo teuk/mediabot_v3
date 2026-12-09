@@ -5,6 +5,7 @@ use warnings;
 use utf8;
 use Scalar::Util qw(refaddr weaken);
 use Mediabot::IRC::Timer ();
+use Mediabot::IRC::DeliveryContext qw(delivery_context_current);
 use Time::HiRes ();
 
 # Existing bounded AntiFlood queue. Keep state keys, head reinsertion, timing
@@ -25,6 +26,8 @@ sub _expire_flood_output {
         # Old in-memory entries have no trustworthy enqueue timestamp. Give
         # them one bounded grace period when first observed after an upgrade.
         my $response = $item->[3] ||= { expires_at => $now + 120 };
+        next if $response->{delivery_context}
+            && !delivery_context_current($self, $response->{delivery_context});
         if ($now >= $response->{expires_at}) {
             $expired{refaddr($response)}++;
         } else {
@@ -49,7 +52,11 @@ sub _defer_flooded_send {
     my $now = _flood_queue_now();
     _expire_flood_output($self, $to, $q, $now) unless $retry;
     my $response = $retry ? $self->{_flood_response} : undef;
-    $response ||= { expires_at => $now + 120 };
+    unless ($response) {
+        $response = { expires_at => $now + 120 };
+        $response->{delivery_context} = $send_options->{delivery_context}
+            if ref($send_options) eq 'HASH' && $send_options->{delivery_context};
+    }
     # Queue physical IRC lines so an oversized response can make progress
     # even when its total cost exceeds the channel or connection allowance.
     my @chunks = Mediabot::Helpers::_split_text_for_irc($msg, $kind eq 'action' ? 391 : 400);
