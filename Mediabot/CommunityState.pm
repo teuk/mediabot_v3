@@ -112,45 +112,17 @@ sub mbRemind_ctx {
 
     # V9: !remind show — see reminders set FOR the caller (by others)
     if (@args && lc($args[0]) eq 'show') {
-        my ($sth_s, @bind_s);
-        my @rows;
-        my $read_ok = eval {
-            if (isIrcChannelTarget($channel)) {
-                $sth_s = $self->{dbh}->prepare(q{
-                    SELECT r.id_reminder, r.from_nick, r.message, r.created_at
-                    FROM REMINDERS r
-                    JOIN CHANNEL c ON c.id_channel = r.id_channel
-                    WHERE c.name = ? AND r.to_nick = ? AND r.delivered = 0
-                    ORDER BY r.id_reminder ASC LIMIT 10
-                });
-                @bind_s = ($channel, lc($nick));
-            } else {
-                # mb90-B1: en PM, chercher sur tous les canaux
-                $sth_s = $self->{dbh}->prepare(q{
-                    SELECT r.id_reminder, r.from_nick, r.message, r.created_at
-                    FROM REMINDERS r
-                    WHERE r.to_nick = ? AND r.delivered = 0
-                    ORDER BY r.id_reminder ASC LIMIT 10
-                });
-                @bind_s = (lc($nick));
-            }
-            die "prepare failed\n" unless $sth_s;
-            die "execute failed\n" unless $sth_s->execute(@bind_s);
-            while (my $r = $sth_s->fetchrow_hashref) { push @rows, $r; }
-            die "fetch failed\n" if $sth_s->err;
-            1;
-        };
-        # Decide whether the read completed before cleanup can clear DBI errors.
-        eval { $sth_s->finish } if $sth_s;
-        unless ($read_ok) {
+        my $scope = isIrcChannelTarget($channel) ? $channel : undef;
+        my $rows = Mediabot::Reminder::Repository::incoming_summary($self->{dbh}, $nick, $scope);
+        unless (defined $rows) {
             eval { $self->{logger}->log(1, "mbRemind_ctx(show) database read failed.") }
                 if $self->{logger};
             botNotice($self, $nick, 'Database error.');
             return;
         }
-        if (@rows) {
+        if (@$rows) {
             botNotice($self, $nick, 'Reminders set for you:');
-            for my $r (@rows) {
+            for my $r (@$rows) {
                 botNotice($self, $nick, "  [#$r->{id_reminder}] from $r->{from_nick}: $r->{message}");
             }
         } else {
@@ -161,45 +133,17 @@ sub mbRemind_ctx {
 
     # K1: subcommands list and cancel
     if (@args && lc($args[0]) eq 'list') {
-        my ($sth_l, @bind_l);
-        my @rows;
-        my $read_ok = eval {
-            if (isIrcChannelTarget($channel)) {
-                $sth_l = $self->{dbh}->prepare(q{
-                    SELECT r.id_reminder, r.to_nick, r.message, r.created_at
-                    FROM REMINDERS r
-                    JOIN CHANNEL c ON c.id_channel = r.id_channel
-                    WHERE c.name = ? AND r.from_nick = ? AND r.delivered = 0
-                    ORDER BY r.id_reminder ASC LIMIT 10
-                });
-                @bind_l = ($channel, lc($nick));
-            } else {
-                # mb90-B1: en PM, chercher sur tous les canaux
-                $sth_l = $self->{dbh}->prepare(q{
-                    SELECT r.id_reminder, r.to_nick, r.message, r.created_at
-                    FROM REMINDERS r
-                    WHERE r.from_nick = ? AND r.delivered = 0
-                    ORDER BY r.id_reminder ASC LIMIT 10
-                });
-                @bind_l = (lc($nick));
-            }
-            die "prepare failed\n" unless $sth_l;
-            die "execute failed\n" unless $sth_l->execute(@bind_l);
-            while (my $r = $sth_l->fetchrow_hashref) { push @rows, $r; }
-            die "fetch failed\n" if $sth_l->err;
-            1;
-        };
-        # Decide whether the read completed before cleanup can clear DBI errors.
-        eval { $sth_l->finish } if $sth_l;
-        unless ($read_ok) {
+        my $scope = isIrcChannelTarget($channel) ? $channel : undef;
+        my $rows = Mediabot::Reminder::Repository::outgoing_summary($self->{dbh}, $nick, $scope);
+        unless (defined $rows) {
             eval { $self->{logger}->log(1, "mbRemind_ctx(list) database read failed.") }
                 if $self->{logger};
             botNotice($self, $nick, 'Database error.');
             return;
         }
-        if (@rows) {
+        if (@$rows) {
             botNotice($self, $nick, 'Pending reminders:');
-            for my $r (@rows) {
+            for my $r (@$rows) {
                 botNotice($self, $nick,
                     "  [#$r->{id_reminder}] for $r->{to_nick}: $r->{message}");
             }

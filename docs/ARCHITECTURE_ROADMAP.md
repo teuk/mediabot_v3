@@ -2666,3 +2666,9 @@ three callers when an insert fails or the database reports zero rows.
 The repository returns the confirmed pending count across channels or undef on
 a read failure. The command owns the ten-reminder limit and caller notices.
 The existing remind/tell integration scenario checks the limit and DBI failures.
+
+## MB1549 — Share the two short reminder lists
+
+The repository selects the first ten pending rows by ID for the caller as
+recipient or sender. Commands select channel or private scope and render the
+notices. The separate remindlist command retains its chronological listing.

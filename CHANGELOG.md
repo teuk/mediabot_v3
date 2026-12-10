@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1549 — Share the bounded reads for incoming and outgoing reminders
+
+- Route remind show and remind list through the repository, preserving channel
+  scope, private notices and the ten-row limit.
+
 ### MB1548 — Move the sender quota read into the reminder repository
 
 - Creation uses a repository count across all channels. An unavailable count

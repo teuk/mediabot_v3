@@ -3,6 +3,41 @@ package Mediabot::Reminder::Repository;
 use strict;
 use warnings;
 
+# A defined channel restricts the summary even if it has no database row.
+sub incoming_summary {
+    my ($dbh, $nick, $channel) = @_;
+    return _pending_summary($dbh, $nick, $channel, 'to_nick', 'from_nick');
+}
+
+sub outgoing_summary {
+    my ($dbh, $nick, $channel) = @_;
+    return _pending_summary($dbh, $nick, $channel, 'from_nick', 'to_nick');
+}
+
+sub _pending_summary {
+    my ($dbh, $nick, $channel, $owner, $peer) = @_;
+    my ($sth, @rows);
+    my $ok = eval {
+        # The two callers supply fixed column names. IRC values are bound.
+        my $sql = "SELECT r.id_reminder, r.$peer, r.message, r.created_at FROM REMINDERS r ";
+        my @bind;
+        if (defined $channel) {
+            $sql .= 'JOIN CHANNEL c ON c.id_channel = r.id_channel WHERE c.name = ? AND ';
+            push @bind, $channel;
+        } else {
+            $sql .= 'WHERE ';
+        }
+        $sql .= "r.$owner = ? AND r.delivered = 0 ORDER BY r.id_reminder ASC LIMIT 10";
+        $sth = $dbh->prepare($sql) or die "summary prepare failed";
+        $sth->execute(@bind, lc($nick)) or die "summary execute failed";
+        while (my $row = $sth->fetchrow_hashref) { push @rows, $row }
+        die "summary fetch failed" if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok ? \@rows : undef;
+}
+
 # Sender quota spans channels. Undef means the count could not be established.
 sub pending_count_for_sender {
     my ($dbh, $sender) = @_;
