@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1548 — Move the sender quota read into the reminder repository
+
+- Creation uses a repository count across all channels. An unavailable count
+  stops creation, while a confirmed zero permits the usual validation.
+
 ### MB1547 — Share repository insertion for new and recurring reminders
 
 - Route creation and both recurrence schedules through the same repository

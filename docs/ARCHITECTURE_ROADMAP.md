@@ -2660,3 +2660,9 @@ Creation and the daily and weekly recurrence paths now call the same repository
 operation to store a pending reminder. The command still owns the schedule,
 stored tags and IRC response. The two-connection integration case covers all
 three callers when an insert fails or the database reports zero rows.
+
+## MB1548 — Isolate the sender quota read
+
+The repository returns the confirmed pending count across channels or undef on
+a read failure. The command owns the ten-reminder limit and caller notices.
+The existing remind/tell integration scenario checks the limit and DBI failures.

@@ -3,6 +3,26 @@ package Mediabot::Reminder::Repository;
 use strict;
 use warnings;
 
+# Sender quota spans channels. Undef means the count could not be established.
+sub pending_count_for_sender {
+    my ($dbh, $sender) = @_;
+    my ($sth, $count);
+    my $ok = eval {
+        $sth = $dbh->prepare(q{
+            SELECT COUNT(*) AS cnt FROM REMINDERS
+            WHERE from_nick = ? AND delivered = 0
+        }) or die "quota prepare failed\n";
+        $sth->execute(lc($sender)) or die "quota execute failed\n";
+        my $row = $sth->fetchrow_hashref;
+        die "quota fetch failed\n" if $sth->err;
+        $count = $row ? $row->{cnt} : undef;
+        die "quota count unavailable\n" unless defined($count) && $count =~ /\A[0-9]+\z/;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok ? $count : undef;
+}
+
 sub insert_pending {
     my ($dbh, $id_channel, $from, $to, $message) = @_;
     my $sth;
