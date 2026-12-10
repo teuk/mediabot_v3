@@ -68,4 +68,22 @@ sub release_claim {
     return $ok && defined($affected) && $affected > 0;
 }
 
+# True for a delivered occurrence, false for a missing or non-delivered row,
+# undef when the read failed. Cleanup cannot erase a fetch error.
+sub was_delivered {
+    my ($dbh, $id) = @_;
+    my ($sth, $row);
+    my $ok = eval {
+        $sth = $dbh->prepare('SELECT delivered FROM REMINDERS WHERE id_reminder = ?')
+            or die "reminder recurrence prepare failed\n";
+        $sth->execute($id) or die "reminder recurrence execute failed\n";
+        $row = $sth->fetchrow_hashref;
+        die "reminder recurrence fetch failed\n" if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return undef unless $ok;
+    return ($row && defined($row->{delivered}) && $row->{delivered} == 1) ? 1 : 0;
+}
+
 1;

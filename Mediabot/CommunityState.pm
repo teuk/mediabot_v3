@@ -575,28 +575,14 @@ sub deliverReminders {
         # Only recurring reminders need the post-send state check.
         next unless length $recur_tag;
 
-        # mb87-IMP1 / mb88-R1: si le remind est daily, le re-créer pour le lendemain
-        # mb90-IMP1: si le remind est weekly, le re-créer pour la semaine suivante
-        # Guard: ne réinsérer que si delivered=1 (livré normalement), pas delivered=2 (annulé)
-        my ($sth_chk, $check);
-        my $checked = eval {
-            $sth_chk = $dbh->prepare('SELECT delivered FROM REMINDERS WHERE id_reminder = ?')
-                or die "reminder recurrence prepare failed\n";
-            $sth_chk->execute($r->{id_reminder}) or die "reminder recurrence execute failed\n";
-            $check = $sth_chk->fetchrow_hashref;
-            die "reminder recurrence fetch failed\n" if $sth_chk->err;
-            1;
-        };
-        # MB1371: finish may clear a fetch diagnostic. A failed read must not
-        # authorize recurrence or abort delivery of the other pending reminders.
-        eval { $sth_chk->finish } if $sth_chk;
-        unless ($checked) {
+        my $delivered = Mediabot::Reminder::Repository::was_delivered($dbh, $r->{id_reminder});
+        unless (defined $delivered) {
             eval { $self->{logger}->log(1,
                 "deliverReminders: recurrence state unavailable id=$r->{id_reminder}") }
                 if $self->{logger};
             next;
         }
-        next unless $check && defined($check->{delivered}) && $check->{delivered} == 1;
+        next unless $delivered;
         if ($message =~ /^\[daily:(\d{2}:\d{2})\]\s*(.*)/) {
             my ($hhmm, $real_msg) = ($1, $2);
             my ($hh, $mm) = split /:/, $hhmm;

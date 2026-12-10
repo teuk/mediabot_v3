@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1546 — Move the post-delivery reminder read into the repository
+
+- Daily and weekly delivery use the repository to distinguish confirmed
+  delivery, a missing or non-delivered row, and a failed read.
+
 ### MB1545 — Move conditional reminder release into the repository
 
 - Keep claim and release SQL together. Delivery still decides when a refused

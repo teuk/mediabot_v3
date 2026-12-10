@@ -2646,3 +2646,10 @@ The repository now owns the conditional update that restores a refused reminder
 to pending. Delivery retains responsibility for interpreting the transport result.
 An exception with an uncertain send outcome keeps the claim. The existing
 two-connection case exercises cancellation and edits during release.
+
+## MB1546 — Isolate the recurrence state read
+
+The repository reads the original occurrence after output accepts a recurring
+reminder. Delivery uses the result to decide whether to schedule another
+occurrence or log an unavailable state. The mixed-batch test covers both
+schedules, query failures, cancellation, deletion and the following reminder.
