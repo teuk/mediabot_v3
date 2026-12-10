@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1544 — Fix the age shown on morning reminder deliveries
+
+- Suppress the elapsed-age suffix when the creation date’s local noon is
+  still in the future. The stored timestamp remains visible.
+
 ### MB1543 — Mark truncated plugin inventories as partial at collection
 
 - Publish partial coverage and show it in Partyline when the collector reaches

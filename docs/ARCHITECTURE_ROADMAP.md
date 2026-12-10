@@ -2633,3 +2633,9 @@ window and an older reminder with a higher ID, through both entry points.
 The collector includes unexamined packages when determining the inventory
 state. Partyline and new v3 publications share this result. A fully collected
 inventory stays observed when Partyline displays only the first five rows.
+
+## MB1544 — Correct the age shown in reminder delivery
+
+Delivery computes its approximate age from local noon on the creation date.
+Before that reference time it now displays the timestamp alone. The delivery
+case checks the complete IRC reply for a reminder created and sent the same morning.

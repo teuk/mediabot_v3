@@ -538,8 +538,11 @@ sub deliverReminders {
             require Time::Local;
             my ($y,$mo,$d) = ($1,$2,$3);
             my $epoch = eval { Time::Local::timelocal(0,0,12,$d,$mo-1,$y-1900) };
-            if ($epoch) {
-                my $diff = time() - $epoch;
+            my $now = time();
+            # Before local noon on the creation date, the date-only reference
+            # is still in the future. Negative modulo would fabricate an age.
+            if (defined($epoch) && $now >= $epoch) {
+                my $diff = $now - $epoch;
                 my $dy = int($diff/31536000); my $dm = int(($diff%31536000)/2592000);
                 my $dd = int(($diff%2592000)/86400);
                 $ago_str = $dy  ? ", ${dy}y ${dm}m ago"

@@ -113,6 +113,15 @@ sub deliver_1337 {
     return &{ $entry . '::deliverReminders' }($bot, 'Friend', '#test');
 }
 
+{
+    my ($bot,$db)=setup_1337('hello');
+    $MB961::Clock::now=Time::Local::timelocal(0,0,9,10,11,2026);
+    $db->do("UPDATE REMINDERS SET created_at='2026-12-10 08:00:00'");
+    deliver_1337($bot,'Mediabot::CommunityState');
+    is_deeply(\@wire,[['public','#test','Friend: reminder from sender (2026-12-10 08:00:00): hello']],
+        'a morning delivery shows the creation timestamp without a spurious age');
+}
+
 # Two actual DBI connections: the snooze completes after delivery's SELECT,
 # before its conditional UPDATE. All three public function facades are real.
 # MB1058: aliases are proved in 1431; run each scenario once on its owner.
