@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1543 — Mark truncated plugin inventories as partial at collection
+
+- Publish partial coverage and show it in Partyline when the collector reaches
+  its 64-package limit and additional API v3 packages remain unexamined.
+
 ### MB1542 — Stabilize reminder delivery order for identical timestamps
 
 - Use the reminder ID to break creation-time ties before selecting the 20

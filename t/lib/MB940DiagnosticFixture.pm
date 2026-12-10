@@ -118,7 +118,11 @@ sub run_checks {
         for my$i(1..70){my$p=Mediabot::Plugin::ChannelPolicyV3->new(schema=>$schema);
             $m->register_plugin(name=>sprintf('test-%02d',$i),enabled=>0,metadata=>{api=>3,channel_policy=>$p})}
         my$r=collect($b);check(@{$r->{plugins}{packages}}==64 && $r->{plugins}{omitted}==6,'inventory bound absent');
+        check($r->{plugins}{state} eq 'partial' && !$r->{plugins}{unavailable},
+            'six unexamined packages must mark the observation partial');
         my$lines=Mediabot::Diagnostics::Channel->new(bot=>$b)->lines($r);
+        check(scalar(grep {/^Plugins: state=partial; loaded_v3=70; shown=5; omitted=65;/} @$lines),
+            'Partyline must identify the partial inventory and bounded display');
         check(@$lines<=24 && !grep({length($_)>400 || /[\r\n\x1b]/}@$lines),'private report exceeded bound');
         my($raw,$other)=MB938ChannelDiagnosticFixture::wire('telnet','#café',sub{manager($_[0])});
         check($raw=~/Plugin witness:/ && $other!~/Plugin witness|diagnos/,'plugin wire privacy');

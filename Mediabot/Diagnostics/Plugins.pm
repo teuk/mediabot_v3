@@ -56,8 +56,9 @@ sub collect {
         if (!$row) {++$unavailable;$row={name=>"$name",state=>'unavailable'}}
         push @packages,$row;
     }
-    return {state=>$unavailable ? 'partial':'observed',scope=>'loaded_v3_channel',
-        loaded_v3=>$total,legacy_loaded=>scalar(@entries)-$total,omitted=>$total-scalar(@v3),
+    my $omitted = $total - scalar(@v3);
+    return {state=>($unavailable || $omitted) ? 'partial':'observed',scope=>'loaded_v3_channel',
+        loaded_v3=>$total,legacy_loaded=>scalar(@entries)-$total,omitted=>$omitted,
         unavailable=>$unavailable,packages=>\@packages};
 }
 sub lines {

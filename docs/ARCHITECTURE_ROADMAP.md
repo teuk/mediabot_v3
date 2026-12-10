@@ -2627,3 +2627,9 @@ recurrence query fails.
 The repository orders candidates by creation time and then ID before applying
 the 20-row limit. The delivery case exercises a timestamp tie larger than the
 window and an older reminder with a higher ID, through both entry points.
+
+## MB1543 — Report plugin inventory coverage at the source
+
+The collector includes unexamined packages when determining the inventory
+state. Partyline and new v3 publications share this result. A fully collected
+inventory stays observed when Partyline displays only the first five rows.
