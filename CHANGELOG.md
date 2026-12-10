@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1545 — Move conditional reminder release into the repository
+
+- Keep claim and release SQL together. Delivery still decides when a refused
+  output permits retry and reports whether the release was confirmed.
+
 ### MB1544 — Fix the age shown on morning reminder deliveries
 
 - Suppress the elapsed-age suffix when the creation date’s local noon is

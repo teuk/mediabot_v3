@@ -563,22 +563,8 @@ sub deliverReminders {
             "$nick: reminder from $r->{from_nick} ($r->{created_at}$ago_str)$recur_tag: $display_msg");
         unless ($accepted) {
             # MB1100: filtering/full queues refuse before any wire attempt.
-            # Preserve the exact stored tags and release only our claimed row.
-            # HEX compares bytes even under MariaDB's case-insensitive collation.
-            my ($release, $released);
-            my $release_ok = eval {
-                $release = $dbh->prepare(q{
-                    UPDATE REMINDERS SET delivered = 0
-                    WHERE id_reminder = ? AND id_channel = ? AND to_nick = ?
-                      AND from_nick = ? AND delivered = 1 AND HEX(message) = HEX(?)
-                }) or die "reminder release prepare failed\n";
-                $release->execute($r->{id_reminder}, $id_channel, lc($nick),
-                    $r->{from_nick}, $stored_message) or die "reminder release execute failed\n";
-                $released = $release->rows;
-                1;
-            };
-            eval { $release->finish } if $release;
-            my $pending = $release_ok && defined($released) && $released > 0;
+            my $pending = Mediabot::Reminder::Repository::release_claim(
+                $dbh, $r->{id_reminder}, $id_channel, $nick, $r->{from_nick}, $stored_message);
             eval { $self->{logger}->log($pending ? 3 : 1,
                 "deliverReminders: output refused; "
                 . ($pending ? "reminder kept pending" : "claim release not confirmed")

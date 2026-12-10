@@ -2639,3 +2639,10 @@ inventory stays observed when Partyline displays only the first five rows.
 Delivery computes its approximate age from local noon on the creation date.
 Before that reference time it now displays the timestamp alone. The delivery
 case checks the complete IRC reply for a reminder created and sent the same morning.
+
+## MB1545 — Complete the reminder claim and release boundary
+
+The repository now owns the conditional update that restores a refused reminder
+to pending. Delivery retains responsibility for interpreting the transport result.
+An exception with an uncertain send outcome keeps the claim. The existing
+two-connection case exercises cancellation and edits during release.

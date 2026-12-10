@@ -48,4 +48,24 @@ sub claim_pending {
     return ($affected > 0 ? 1 : 0);
 }
 
+# An explicit output refusal permits retry of this exact claimed snapshot.
+# HEX preserves byte equality for scheduling tags under a case-insensitive collation.
+sub release_claim {
+    my ($dbh, $id, $channel_id, $recipient, $sender, $stored_message) = @_;
+    my ($sth, $affected);
+    my $ok = eval {
+        $sth = $dbh->prepare(q{
+            UPDATE REMINDERS SET delivered = 0
+            WHERE id_reminder = ? AND id_channel = ? AND to_nick = ?
+              AND from_nick = ? AND delivered = 1 AND HEX(message) = HEX(?)
+        }) or die "reminder release prepare failed\n";
+        $sth->execute($id, $channel_id, lc($recipient), $sender, $stored_message)
+            or die "reminder release execute failed\n";
+        $affected = $sth->rows;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok && defined($affected) && $affected > 0;
+}
+
 1;
