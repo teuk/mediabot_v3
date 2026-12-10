@@ -89,23 +89,6 @@ sub _reminder_without_deadline {
     return ($2, $text);
 }
 
-sub _store_reminder {
-    my ($dbh, $id_channel, $from, $to, $message) = @_;
-    my $sth;
-    my $stored = eval {
-        $sth = $dbh->prepare(q{
-            INSERT INTO REMINDERS (id_channel, from_nick, to_nick, message)
-            VALUES (?, ?, ?, ?)
-        }) or die 'reminder insert prepare failed';
-        $sth->execute($id_channel, $from, $to, $message)
-            or die 'reminder insert execute failed';
-        my $rows = $sth->rows;
-        defined($rows) && $rows == 1;
-    };
-    eval { $sth->finish } if $sth;
-    return $stored ? 1 : 0;
-}
-
 # ---------------------------------------------------------------------------
 # mbRemind_ctx --- !remind <nick> <message>
 # Store a memo in DB; deliver it next time the target nick speaks.
@@ -465,7 +448,7 @@ sub mbRemind_ctx {
         return;
     }
 
-    unless (_store_reminder($self->{dbh}, $id_channel, lc($nick), lc($target), $message)) {
+    unless (Mediabot::Reminder::Repository::insert_pending($self->{dbh}, $id_channel, lc($nick), lc($target), $message)) {
         eval { $self->{logger}->log(1, 'mbRemind_ctx() reminder insert not confirmed.') };
         botNotice($self, $nick, "Database error.");
         return;
@@ -592,7 +575,7 @@ sub deliverReminders {
                 next;
             }
             my $next_msg = "[daily:$hhmm] [at:$next_ts] $real_msg";
-            if (_store_reminder($dbh, $id_channel, $r->{from_nick}, lc($nick), $next_msg)) {
+            if (Mediabot::Reminder::Repository::insert_pending($dbh, $id_channel, $r->{from_nick}, lc($nick), $next_msg)) {
                 $self->{logger}->log(3, "daily remind re-scheduled for $nick at $hhmm (next: $next_ts)");
             } else {
                 eval { $self->{logger}->log(1,
@@ -608,7 +591,7 @@ sub deliverReminders {
                 next;
             }
             my $next_msg = "[weekly:$target_dow:$hhmm] [at:$next_ts] $real_msg";
-            if (_store_reminder($dbh, $id_channel, $r->{from_nick}, lc($nick), $next_msg)) {
+            if (Mediabot::Reminder::Repository::insert_pending($dbh, $id_channel, $r->{from_nick}, lc($nick), $next_msg)) {
                 $self->{logger}->log(3, "weekly remind re-scheduled for $nick at dow=$target_dow $hhmm (next: $next_ts)");
             } else {
                 eval { $self->{logger}->log(1,

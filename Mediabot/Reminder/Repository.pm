@@ -3,6 +3,23 @@ package Mediabot::Reminder::Repository;
 use strict;
 use warnings;
 
+sub insert_pending {
+    my ($dbh, $id_channel, $from, $to, $message) = @_;
+    my $sth;
+    my $stored = eval {
+        $sth = $dbh->prepare(q{
+            INSERT INTO REMINDERS (id_channel, from_nick, to_nick, message)
+            VALUES (?, ?, ?, ?)
+        }) or die 'reminder insert prepare failed';
+        $sth->execute($id_channel, $from, $to, $message)
+            or die 'reminder insert execute failed';
+        my $rows = $sth->rows;
+        defined($rows) && $rows == 1;
+    };
+    eval { $sth->finish } if $sth;
+    return $stored ? 1 : 0;
+}
+
 # Return the oldest pending snapshots for this recipient, or undef on read
 # failure. The caller filters deadlines and limits the number of IRC replies.
 sub pending_candidates {

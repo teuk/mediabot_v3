@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1547 — Share repository insertion for new and recurring reminders
+
+- Route creation and both recurrence schedules through the same repository
+  write. A successful result requires exactly one inserted row.
+
 ### MB1546 — Move the post-delivery reminder read into the repository
 
 - Daily and weekly delivery use the repository to distinguish confirmed

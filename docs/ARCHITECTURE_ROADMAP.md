@@ -2653,3 +2653,10 @@ The repository reads the original occurrence after output accepts a recurring
 reminder. Delivery uses the result to decide whether to schedule another
 occurrence or log an unavailable state. The mixed-batch test covers both
 schedules, query failures, cancellation, deletion and the following reminder.
+
+## MB1547 — Move reminder insertion into the repository
+
+Creation and the daily and weekly recurrence paths now call the same repository
+operation to store a pending reminder. The command still owns the schedule,
+stored tags and IRC response. The two-connection integration case covers all
+three callers when an insert fails or the database reports zero rows.
