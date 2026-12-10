@@ -715,22 +715,9 @@ sub mbRemindCancel_ctx {
         return;
     }
 
-    # State 2 means cancelled; state 1 is reserved for delivery. Keep
-    # ownership and the pending check in the same statement as the write.
-    my $sql = 'UPDATE REMINDERS SET delivered = 2 WHERE from_nick = ? AND delivered = 0';
-    $sql .= ' AND id_reminder = ?' unless $all;
-    my ($sth, $rows);
-    my $ok = eval {
-        $sth = $self->{dbh}->prepare($sql) or die "prepare failed\n";
-        my @bind = (lc($nick));
-        push @bind, $id unless $all;
-        $sth->execute(@bind) or die "execute failed\n";
-        $rows = $sth->rows;
-        die "unknown affected rows\n" unless defined($rows) && $rows >= 0;
-        1;
-    };
-    eval { $sth->finish } if $sth;
-    unless ($ok) {
+    my $target = $all ? 'all' : $id;
+    my $rows = Mediabot::Reminder::Repository::cancel_pending($self->{dbh}, $nick, $target);
+    unless (defined $rows) {
         eval { $self->{logger}->log(1, 'mbRemindCancel_ctx() database write failed.') }
             if $self->{logger};
         botNotice($self, $nick, 'Database error.');
@@ -744,7 +731,7 @@ sub mbRemindCancel_ctx {
     } else {
         botNotice($self, $nick, "Reminder #$id not found or already delivered.");
     }
-    eval { logBot($self, $ctx->message, $channel, 'remind_cancel', $all ? 'all' : $id) }
+    eval { logBot($self, $ctx->message, $channel, 'remind_cancel', $target) }
         if $rows > 0;
     return 1;
 }

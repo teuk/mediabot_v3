@@ -63,6 +63,29 @@ sub pending_count_for_sender {
     return $ok ? $count : undef;
 }
 
+# Return the confirmed count (including zero), or undef on write failure.
+# Only the explicit 'all' target widens the update to the sender's pending rows.
+sub cancel_pending {
+    my ($dbh, $sender, $target) = @_;
+    return undef unless defined $target;
+    my $sql = 'UPDATE REMINDERS SET delivered = 2 WHERE from_nick = ? AND delivered = 0';
+    my @bind = (lc($sender));
+    if ($target ne 'all') {
+        $sql .= ' AND id_reminder = ?';
+        push @bind, $target;
+    }
+    my ($sth, $rows);
+    my $ok = eval {
+        $sth = $dbh->prepare($sql) or die "cancel prepare failed";
+        $sth->execute(@bind) or die "cancel execute failed";
+        $rows = $sth->rows;
+        die "unknown affected rows" unless defined($rows) && $rows >= 0;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok ? $rows : undef;
+}
+
 sub insert_pending {
     my ($dbh, $id_channel, $from, $to, $message) = @_;
     my $sth;

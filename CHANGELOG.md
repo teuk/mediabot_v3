@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1551 — Move conditional reminder cancellation into the repository
+
+- Single and bulk cancellation share a sender-scoped update. The command
+  keeps argument validation, notices and audit reporting.
+
 ### MB1550 — Stabilize the chronological reminder list
 
 - Show all pending outgoing reminders in creation order, breaking ties by ID.

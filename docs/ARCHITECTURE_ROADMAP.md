@@ -2678,3 +2678,10 @@ notices. The separate remindlist command retains its chronological listing.
 The full sender list uses creation time and then ID. It shares scope, fetch
 and cleanup handling with the short lists while retaining its full row count
 and IRC formatting for deadlines, recurrence and urgency.
+
+## MB1551 — Isolate reminder cancellation
+
+The repository updates pending rows owned by the sender and returns the
+confirmed count or undef. The command validates unsigned IDs, selects bulk
+cancellation explicitly, and audits only confirmed changes. The native
+remind/tell cases cover repeated cancellation and DBI failures.
