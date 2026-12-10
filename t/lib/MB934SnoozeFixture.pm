@@ -83,9 +83,12 @@ sub run_checks {
     my @out;my $group=sub {my ($name,$cb)=@_;my $ok=eval {$cb->();1};push @out,{name=>$name,ok=>$ok?1:0,detail=>$ok?'':"$@"}};
     $group->('documented delays, optional plus and unit order retain exact future timestamps',sub {
         for my $entry (qw(module imported main)) {
-            for my $pair (['1h',3600],['30m',1800],['2h30m',9000],['1d',86400],['1s',1],['+1h',3600],['30m1h',5400],['0d0h1s',1]) {
+            for my $pair (['1h',3600,'1h00m'],['30m',1800,'0h30m'],['2h30m',9000,'2h30m'],
+                          ['1d',86400,'24h00m'],['1s',1,'1s'],['+1h',3600,'1h00m'],
+                          ['30m1h',5400,'1h30m'],['0d0h1s',1,'1s'],['1m30s',90,'0h01m30s']) {
                 my ($b,$db)=setup();my $r=invoke($b,entry=>$entry,args=>['1',$pair->[0]],private=>1);
                 check(snoozed($r),"valid delay refused: $entry $pair->[0]");
+                check($r->{wire}[0][1] eq "Reminder #1 snoozed for $pair->[2].",'incorrect snooze duration');
                 my $msg=$db->selectrow_array('SELECT message FROM REMINDERS WHERE id_reminder=1');
                 check($msg eq '[at:'.(1000+$pair->[1]).'] Un café à préparer','wrong due date or Unicode text');
                 check(!@{$r->{warnings}},'valid delay warning');

@@ -686,8 +686,10 @@ sub mbRemindSnooze_ctx {
             botNotice($self, $nick, "Reminder #$id changed or is no longer pending."); return;
         }
     }
-    my $hm = sprintf('%dh%02dm', int($secs/3600), int(($secs%3600)/60));
-    botNotice($self, $nick, "Reminder #$id snoozed for $hm.");
+    my $duration = $secs < 60 ? "${secs}s"
+        : sprintf('%dh%02dm', int($secs/3600), int(($secs%3600)/60));
+    $duration .= sprintf('%02ds', $secs % 60) if $secs >= 60 && $secs % 60;
+    botNotice($self, $nick, "Reminder #$id snoozed for $duration.");
     return 1;
 }
 

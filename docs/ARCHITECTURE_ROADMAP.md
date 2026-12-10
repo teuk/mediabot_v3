@@ -2685,3 +2685,9 @@ The repository updates pending rows owned by the sender and returns the
 confirmed count or undef. The command validates unsigned IDs, selects bulk
 cancellation explicitly, and audits only confirmed changes. The native
 remind/tell cases cover repeated cancellation and DBI failures.
+
+## MB1552 — Match the snooze confirmation to the saved delay
+
+The IRC command preserves second precision in its success notice. The native
+snooze fixture checks both the exact notice and the stored deadline across
+the module and its two facades.

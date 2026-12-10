@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1552 — Preserve seconds in reminder snooze confirmations
+
+- Show sub-minute delays in seconds and include remaining seconds for mixed
+  durations. Whole-minute confirmations keep their existing format.
+
 ### MB1551 — Move conditional reminder cancellation into the repository
 
 - Single and bulk cancellation share a sender-scoped update. The command
