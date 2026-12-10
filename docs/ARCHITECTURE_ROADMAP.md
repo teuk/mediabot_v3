@@ -2672,3 +2672,9 @@ The existing remind/tell integration scenario checks the limit and DBI failures.
 The repository selects the first ten pending rows by ID for the caller as
 recipient or sender. Commands select channel or private scope and render the
 notices. The separate remindlist command retains its chronological listing.
+
+## MB1550 — Route the detailed reminder list through the repository
+
+The full sender list uses creation time and then ID. It shares scope, fetch
+and cleanup handling with the short lists while retaining its full row count
+and IRC formatting for deadlines, recurrence and urgency.

@@ -1,5 +1,10 @@
 ## [Unreleased] — 3.10dev
 
+### MB1550 — Stabilize the chronological reminder list
+
+- Show all pending outgoing reminders in creation order, breaking ties by ID.
+  The detailed list shares the repository reader used by the short summaries.
+
 ### MB1549 — Share the bounded reads for incoming and outgoing reminders
 
 - Route remind show and remind list through the repository, preserving channel

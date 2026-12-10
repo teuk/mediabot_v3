@@ -1,28 +1,28 @@
-# t/cases/246_usercommands_remindlist.t
-# Verify mbRemindList_ctx structure.
-use strict; use warnings;
-BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
-use File::Spec;
-sub _slurp { open my $fh,'<:raw',$_[0] or die $!; local $/; <$fh> }
-sub _sub { my($s,$n)=@_; my $re=qr/^[ \t]*sub[ \t]+\Q$n\E\b[^{]*\{/m;
-    return undef unless $s=~/$re/g; my($st,$p,$d)=($-[0],pos($s),1);
-    while($p<length($s)){my $c=substr($s,$p,1);$d++ if $c eq '{';$d-- if $c eq '}';
-    return substr($s,$st,$p+1-$st) if $d==0; $p++} undef }
+use strict;
+use warnings;
 use Mediabot::Help::Catalogue ();
+use Mediabot::Reminder::Repository ();
+
+{
+    package MB1550::ListDB;
+    sub prepare { $_[0]{sql} = $_[1]; return $_[0] }
+    sub execute { $_[0]{bind} = [@_[1..$#_]]; return 1 }
+    sub fetchrow_hashref { return }
+    sub err { return 0 }
+    sub finish { ++$_[0]{closed} }
+}
 
 return sub {
     my ($assert) = @_;
-    my $src  = _slurp(File::Spec->catfile('.','Mediabot','CommunityState.pm'));
-    my $body = _sub($src, 'mbRemindList_ctx');
-    $assert->ok(defined $body, 'mbRemindList_ctx sub found');
-    $assert->like($body // '', qr/REMINDERS/,
-        'mbRemindList_ctx queries REMINDERS table');
-    $assert->like($body // '', qr/delivered.*0|WHERE.*nick/i,
-        'mbRemindList_ctx filters pending reminders');
-    $assert->like($body // '', qr/->finish/,
-        'mbRemindList_ctx calls ->finish');
-    $assert->like($body // '', qr/no pending|No.*reminder/i,
-        'mbRemindList_ctx handles empty result');
+    my $db = bless {}, 'MB1550::ListDB';
+    my $rows = Mediabot::Reminder::Repository::outgoing_chronological($db, 'Caller', '#test');
+    $assert->like($db->{sql}, qr/FROM REMINDERS.*r\.from_nick = \? AND r\.delivered = 0/s,
+        'detailed list reads pending reminders from the sender');
+    $assert->like($db->{sql}, qr/ORDER BY r\.created_at ASC, r\.id_reminder ASC\s*\z/,
+        'complete list uses ID to break chronological ties');
+    $assert->is(join(',', @{$db->{bind}}), '#test,caller', 'channel and caller are bound');
+    $assert->is($db->{closed}, 1, 'list statement is closed');
+    $assert->ok(ref($rows) eq 'ARRAY' && !@$rows, 'empty result is a confirmed list');
     $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/remindlist\|/,
         'Catalogue has help entry for !remindlist');
 };

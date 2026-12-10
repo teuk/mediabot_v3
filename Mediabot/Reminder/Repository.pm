@@ -6,19 +6,24 @@ use warnings;
 # A defined channel restricts the summary even if it has no database row.
 sub incoming_summary {
     my ($dbh, $nick, $channel) = @_;
-    return _pending_summary($dbh, $nick, $channel, 'to_nick', 'from_nick');
+    return _pending_list($dbh, $nick, $channel, 'to_nick', 'from_nick', 'r.id_reminder ASC LIMIT 10');
 }
 
 sub outgoing_summary {
     my ($dbh, $nick, $channel) = @_;
-    return _pending_summary($dbh, $nick, $channel, 'from_nick', 'to_nick');
+    return _pending_list($dbh, $nick, $channel, 'from_nick', 'to_nick', 'r.id_reminder ASC LIMIT 10');
 }
 
-sub _pending_summary {
-    my ($dbh, $nick, $channel, $owner, $peer) = @_;
+sub outgoing_chronological {
+    my ($dbh, $nick, $channel) = @_;
+    return _pending_list($dbh, $nick, $channel, 'from_nick', 'to_nick', 'r.created_at ASC, r.id_reminder ASC');
+}
+
+sub _pending_list {
+    my ($dbh, $nick, $channel, $owner, $peer, $order) = @_;
     my ($sth, @rows);
     my $ok = eval {
-        # The two callers supply fixed column names. IRC values are bound.
+        # Callers supply fixed column names and ordering. IRC values are bound.
         my $sql = "SELECT r.id_reminder, r.$peer, r.message, r.created_at FROM REMINDERS r ";
         my @bind;
         if (defined $channel) {
@@ -27,7 +32,7 @@ sub _pending_summary {
         } else {
             $sql .= 'WHERE ';
         }
-        $sql .= "r.$owner = ? AND r.delivered = 0 ORDER BY r.id_reminder ASC LIMIT 10";
+        $sql .= "r.$owner = ? AND r.delivered = 0 ORDER BY $order";
         $sth = $dbh->prepare($sql) or die "summary prepare failed";
         $sth->execute(@bind, lc($nick)) or die "summary execute failed";
         while (my $row = $sth->fetchrow_hashref) { push @rows, $row }

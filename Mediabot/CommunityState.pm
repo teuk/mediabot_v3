@@ -542,52 +542,24 @@ sub mbRemindList_ctx {
     my $nick    = $ctx->nick;
     my $channel = $ctx->channel;
 
-    my ($sth, @bind_rl);
-    my @rows;
-    my $read_ok = eval {
-        if (isIrcChannelTarget($channel)) {
-            $sth = $self->{dbh}->prepare(q{
-                SELECT r.id_reminder, r.to_nick, r.message, r.created_at
-                FROM REMINDERS r
-                JOIN CHANNEL c ON c.id_channel = r.id_channel
-                WHERE r.from_nick = ? AND c.name = ? AND r.delivered = 0
-                ORDER BY r.created_at ASC
-            });
-            @bind_rl = (lc($nick), $channel);
-        } else {
-            # mb90-B1: en PM, afficher tous les reminders cross-canal
-            $sth = $self->{dbh}->prepare(q{
-                SELECT r.id_reminder, r.to_nick, r.message, r.created_at
-                FROM REMINDERS r
-                WHERE r.from_nick = ? AND r.delivered = 0
-                ORDER BY r.created_at ASC
-            });
-            @bind_rl = (lc($nick));
-        }
-        die "prepare failed\n" unless $sth;
-        die "execute failed\n" unless $sth->execute(@bind_rl);
-        while (my $r = $sth->fetchrow_hashref) { push @rows, $r; }
-        die "fetch failed\n" if $sth->err;
-        1;
-    };
-    # Decide whether the read completed before cleanup can clear DBI errors.
-    eval { $sth->finish } if $sth;
-    unless ($read_ok) {
+    my $scope = isIrcChannelTarget($channel) ? $channel : undef;
+    my $rows = Mediabot::Reminder::Repository::outgoing_chronological($self->{dbh}, $nick, $scope);
+    unless (defined $rows) {
         eval { $self->{logger}->log(1, "mbRemindList_ctx() database read failed.") }
             if $self->{logger};
         botNotice($self, $nick, 'Database error.');
         return;
     }
 
-    unless (@rows) {
+    unless (@$rows) {
         botNotice($self, $nick, 'No pending reminders.');
         return 1;
     }
 
     # CC7: enriched listing — remaining time + urgent flag
-    my $total = scalar(@rows);
+    my $total = scalar(@$rows);
     botNotice($self, $nick, "$total pending reminder(s) you have set:");
-    for my $r (@rows) {
+    for my $r (@$rows) {
         my ($deadline, $msg) = _reminder_without_deadline($r->{message});
         $msg =~ s/^\s+|\s+$//g;
         # Render recurrence separately from the user message.
