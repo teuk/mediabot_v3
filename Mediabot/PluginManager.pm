@@ -2470,6 +2470,31 @@ sub _mount_manifest_commands {
 # The core authorizes the raw Mediabot::Context, then replaces it with a
 # bounded InvocationV3. The plugin receives neither the bot, message object,
 # socket nor database handle; output crosses capability-checked sinks only.
+sub _v3_command_policy {
+    my ($self, $key, $entry, $ctx, $command, $channel, $level) = @_;
+    return (undef, 'disabled') unless $self->is_enabled($key);
+    my $policy = $self->_v3_policy_for_entry($entry, $channel);
+    return (undef, 'off') if $policy->{mode} eq 'off';
+    my ($allowed) = _plugin_command_authorized($self->{bot}, $ctx, $level);
+    return (undef, 'denied') unless $allowed;
+    return (undef, 'quarantined') if $self->_v3_resource_quarantined($key,
+        kind => 'command', resource => $command, channel => $policy->{channel});
+    return ($policy, '');
+}
+
+sub migrated_command_help {
+    my ($self, $ctx, $command) = @_;
+    my $registry = $self->_command_registry or return;
+    my $mounted = $registry->command_for($command, 'public') or return;
+    return unless ($mounted->{metadata}{migration} // '') eq 'legacy-public-fallback';
+    my $key = $mounted->{plugin};
+    my $entry = $self->plugin($key) or return;
+    my ($policy) = $self->_v3_command_policy(
+        $key, $entry, $ctx, $mounted->{name}, $ctx->channel, $mounted->{level});
+    return unless $policy && $policy->{mode} eq 'on';
+    return $mounted;
+}
+
 sub _mount_v3_commands {
     my ($self, $key, $entry) = @_;
 
@@ -2532,28 +2557,13 @@ sub _mount_v3_commands {
                     return if $external && eval { $ctx->is_private };
                     my $fallback = $migration && $fallback_handler
                         ? sub { $fallback_handler->($ctx) } : undef;
-                    return $fallback ? $fallback->() : undef
-                        unless $self->is_enabled($key);
-
                     my $channel = scalar(eval { $ctx->channel });
-                    my $policy = $self->_v3_policy_for_entry(
-                        $entry, $channel);
-                    return $fallback ? $fallback->() : undef
-                        if $policy->{mode} eq 'off';
-
-                    my ($authorized, $deny) = _plugin_command_authorized(
-                        $self->{bot}, $ctx, $spec->{level});
-                    unless ($authorized) {
-                        _pm_metric($self->{bot},
-                            'mediabot_plugin_command_denied_total',
-                            { plugin => $key, command => $command });
-                        return $fallback ? $fallback->() : undef;
-                    }
-
-                    if ($self->_v3_resource_quarantined($key,
-                            kind => 'command', resource => $command,
-                            channel => $policy->{channel})) {
-                        $self->_v3_quarantine_blocked($key, 'command');
+                    my ($policy, $reason) = $self->_v3_command_policy(
+                        $key, $entry, $ctx, $command, $channel, $spec->{level});
+                    unless ($policy) {
+                        _pm_metric($self->{bot}, 'mediabot_plugin_command_denied_total',
+                            { plugin => $key, command => $command }) if $reason eq 'denied';
+                        $self->_v3_quarantine_blocked($key, 'command') if $reason eq 'quarantined';
                         return $fallback ? $fallback->() : undef;
                     }
 

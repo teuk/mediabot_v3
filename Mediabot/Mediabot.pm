@@ -2724,6 +2724,15 @@ sub _mbHelpSendInternalCommand {
     my $self = $ctx->bot;
     my $nick = $ctx->nick;
 
+    my $manager = eval { $self->plugin_manager };
+    if ($manager && isIrcChannelTarget($ctx->channel // '')) {
+        if (my $mounted = $manager->migrated_command_help($ctx, $cmd)) {
+            botNotice($self, $nick, "Plugin command: $cmd ($mounted->{plugin})");
+            botNotice($self, $nick, $mounted->{description});
+            return 1;
+        }
+    }
+
     botNotice($self, $nick, "Internal command: $cmd");
     botNotice($self, $nick, "Syntax: " . ($entry->{syntax} // $cmd));
     botNotice($self, $nick, "Level: " . ($entry->{level} // 'unknown'));

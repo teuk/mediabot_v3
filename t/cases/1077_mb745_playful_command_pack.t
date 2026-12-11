@@ -116,6 +116,44 @@ return sub {
             "native Morse sends $expected to $dest");
     }
 
+    {
+        my $manager = $bot->plugin_manager;
+        $manager->load_package_v3('playful-v3', grants => [qw(irc.reply irc.notice)]);
+        $manager->set_v3_channel_policy('playful-v3', '#pilot', mode => 'on');
+        $manager->enable('playful-v3');
+        my (@help, @wire);
+        no warnings qw(redefine once);
+        local *Mediabot::botNotice = sub { push @help, [@_[1, 2]]; 1 };
+        local *Mediabot::botPrivmsg = sub { push @wire, ['playful', @_[1, 2]]; 1 };
+        local *Mediabot::UserCommands::botPrivmsg = sub { push @wire, ['native', @_[1, 2]]; 1 };
+        my $check = sub {
+            my ($channel, $owner) = @_;
+            @help = @wire = ();
+            for my $call (['help', 'morse'], ['morse', qw(-d ... --- ...)]) {
+                my ($name, @args) = @$call;
+                my $request = Mediabot::Context->new(bot=>$bot, nick=>'Tangy',
+                    channel=>$channel, command=>$name, args=>\@args);
+                $bot->command_registry->handler_for($name, 'public')->($request);
+            }
+            my $title = $owner eq 'native' ? 'Internal command: morse' : 'Plugin command: morse (playful-v3)';
+            $assert->is($help[0][1], $title, "$channel identifies the visible $owner handler");
+            $assert->ok(@help && !grep({ $_->[0] ne 'Tangy' } @help), 'help is private');
+            $assert->like(join(' ', map { $_->[1] } @help), qr/morse -d/i, 'help explains decoding');
+            $assert->is(scalar @wire, 1, 'one visible Morse reply');
+            $assert->is(join('|', @{$wire[0] // []}), "$owner|$channel|SOS",
+                "$channel decodes through the advertised handler");
+        };
+        $check->('#pilot', 'playful');
+        $check->('#other', 'native');
+        $manager->set_v3_channel_policy('playful-v3', '#pilot', mode => 'observe');
+        $check->('#pilot', 'native');
+        $manager->set_v3_channel_policy('playful-v3', '#pilot', mode => 'on');
+        $manager->disable('playful-v3');
+        $check->('#pilot', 'native');
+        $manager->unregister_plugin('playful-v3');
+        $check->('#pilot', 'native');
+    }
+
     $plugin->command_choose($authority,
         $invoke->('choose', ['tea', '|', 'coffee', '|', 'tea']));
     $assert->like($replies[-1], qr/Tangy: I choose\.\.\. (?:tea|coffee)!/,

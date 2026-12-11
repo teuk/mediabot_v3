@@ -161,7 +161,7 @@ Source version line: `3.10dev`
 | `moduser` | admin | registry-public, registry-private | `moduser <nick> <field> <value>` | Modify a bot user. |  |
 | `monthstats` | public | registry-public | `monthstats [nick]` | Show activity count per month for the last 12 months. |  |
 | `mood` | public | registry-public | `mood` | Read the channel mood: sentiment, energy, who's driving it, and today's peak hour. |  |
-| `morse` | public | registry-public | `morse <text>` | Encode text in Morse code. |  |
+| `morse` | public | registry-public | `morse <text> or morse -d <code>` | Encode text or decode Morse. Separate letters with spaces and words with /. |  |
 | `mp3` | public | registry-public | `mp3 <query>` | Search or display MP3/radio related information. |  |
 | `msg` | admin | registry-public, registry-private | `msg <nick\|#channel> <text>` | Send a message through the bot. |  |
 | `mvcmd` | authorized | registry-public, registry-private | `mvcmd <old> <new>` | Rename a dynamic PUBLIC_COMMANDS command. |  |

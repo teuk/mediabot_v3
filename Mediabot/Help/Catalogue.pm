@@ -161,7 +161,7 @@ yt|yt <query>|public|Search YouTube when configured.
 8ball|8ball <question>|public|Ask the Magic 8-ball a yes/no question.
 choose|choose <a> | <b>|public|Random pick. Weight opt:N. Deduplicates (empty result → error).
 flip|flip|public|Flip a coin (heads or tails).
-morse|morse <text>|public|Encode text in Morse code.
+morse|morse <text> or morse -d <code>|public|Encode text or decode Morse. Separate letters with spaces and words with /.
 roll|roll [NdN]|public|Roll dice. Defaults to 1d6. Supports NdN format (e.g. 2d6, 1d20).
 slap|slap [nick]|public|Slap a nick with a random object via CTCP ACTION.
 

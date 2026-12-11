@@ -2691,3 +2691,11 @@ remind/tell cases cover repeated cancellation and DBI failures.
 The IRC command preserves second precision in its success notice. The native
 snooze fixture checks both the exact notice and the stored deadline across
 the module and its two facades.
+
+## MB1557 — Channel-aware help for migrated public commands
+
+Direct command help consults the same API v3 policy and eligibility checks as
+dispatch. An authoritative plugin supplies its manifest description. Off,
+observe and disabled packages retain native help. The Morse integration case
+follows help and actual command output across two channels and after rollback.
+Target-host acceptance is pending.
