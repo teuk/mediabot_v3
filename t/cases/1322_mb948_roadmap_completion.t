@@ -171,14 +171,34 @@ sub workshop_cli_1322 {
     return workshop_process_1322(undef, @_);
 }
 
+my $appels_workshop = 0;
 sub workshop_process_1322 {
     my ($input, @args) = @_;
+    my $cli_reelle = (++$appels_workshop == 1);
+    unless ($cli_reelle) {
+        require Mediabot::Plugin::WorkshopV3;
+        require Mediabot::Mediabot;
+        require IO::Async::Loop;
+        require Mediabot::Scheduler;
+    }
     my $pid = open my $child, '-|';
     die "cannot fork workshop validator: $!" unless defined $pid;
     if (!$pid) {
         open STDIN, '<:raw', $input or die $! if defined $input;
         open STDERR, '>&STDOUT' or die $!;
-        exec $^X, 'tools/plugin_v3_workshop.pl', @args or die $!;
+        if ($cli_reelle) {
+            exec $^X, 'tools/plugin_v3_workshop.pl', @args or die $!;
+        }
+
+        local $0 = File::Spec->rel2abs('tools/plugin_v3_workshop.pl');
+        local @ARGV = @args;
+        require FindBin;
+        FindBin::again();
+        local $! = 0;
+        my $result = do $0;
+        die $@ if length $@;
+        die "Cannot read $0: $!" if !defined($result) && $!;
+        exit 0;
     }
     my $output = do { local $/; <$child> };
     my $ok = close $child;
