@@ -93,6 +93,29 @@ return sub {
     }
     $assert->is($native_reply, $encoded, 'native Morse hands the complete encoding to the IRC sender');
 
+    for my $case (
+        [[qw(-d ... --- ... / .- .. -.. .)], 'reply', 'SOS AIDE'],
+        [[qw(-D .-/.---- ----- ?)], 'reply', 'A 10?'],
+        [['-d'], 'notice', 'Syntax: morse -d <Morse code>'],
+        [[qw(-d ... / / ---)], 'notice', 'Invalid Morse. Separate letters with spaces and words with /.'],
+        [['-d', ('.') x 401], 'notice', 'Morse input too long. Split it into shorter messages.'],
+    ) {
+        my ($args, $sink, $expected) = @$case;
+        my @sent;
+        my $request = Mediabot::Context->new(bot=>$bot, nick=>'Tangy', channel=>'#development',
+            command=>'morse', args=>$args);
+        {
+            no warnings qw(redefine once);
+            local *Mediabot::UserCommands::botPrivmsg = sub { push @sent, ['reply', @_[1, 2]]; 1 };
+            local *Mediabot::UserCommands::botNotice = sub { push @sent, ['notice', @_[1, 2]]; 1 };
+            $bot->command_registry->handler_for('morse','public')->($request);
+        }
+        my $dest = $sink eq 'reply' ? '#development' : 'Tangy';
+        $assert->is(scalar @sent, 1, 'native Morse sends exactly one response');
+        $assert->is(join('|', @{$sent[0] // []}), join('|', $sink, $dest, $expected),
+            "native Morse sends $expected to $dest");
+    }
+
     $plugin->command_choose($authority,
         $invoke->('choose', ['tea', '|', 'coffee', '|', 'tea']));
     $assert->like($replies[-1], qr/Tangy: I choose\.\.\. (?:tea|coffee)!/,

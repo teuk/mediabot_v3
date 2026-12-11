@@ -1771,10 +1771,13 @@ sub mbMorse_ctx {
     my $nick    = $ctx->nick;
     my $channel = $ctx->channel;
     my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
+    my $decode = @args && lc($args[0]) eq '-d';
+    shift @args if $decode;
     my $text = uc(join(' ', @args));
     $text =~ s/^\s+|\s+$//g;
+    if ($decode && !length $text) { botNotice($self, $nick, 'Syntax: morse -d <Morse code>'); return; }
     unless ($text ne '') { botNotice($self, $nick, 'Syntax: morse <text>'); return; }
-    if (length($text) > 80) { botNotice($self, $nick, 'Text too long (max 80 chars).'); return; }
+    if (!$decode && length($text) > 80) { botNotice($self, $nick, 'Text too long (max 80 chars).'); return; }
     my %code = (
         A=>'.-',   B=>'-...',  C=>'-.-.',  D=>'-..',   E=>'.',
         F=>'..-.',  G=>'--.',   H=>'....',  I=>'..',    J=>'.---',
@@ -1785,6 +1788,24 @@ sub mbMorse_ctx {
         '4'=>'....-','5'=>'.....','6'=>'-....','7'=>'--...','8'=>'---..',
         '9'=>'----.',
     );
+    if ($decode) {
+        my $too_long = 'Morse input too long. Split it into shorter messages.';
+        if (length($text) > 2400) { botNotice($self, $nick, $too_long); return; }
+        my %letters = (reverse(%code), '?' => '?');
+        my @decoded;
+        for my $word (split m{/}, $text, -1) {
+            my @symbols = split ' ', $word;
+            if (!@symbols || grep { !exists $letters{$_} } @symbols) {
+                botNotice($self, $nick, 'Invalid Morse. Separate letters with spaces and words with /.');
+                return;
+            }
+            push @decoded, join('', map { $letters{$_} } @symbols);
+        }
+        my $message = join(' ', @decoded);
+        if (length($message) > 400) { botNotice($self, $nick, $too_long); return; }
+        botPrivmsg($self, $channel, $message);
+        return 1;
+    }
     my @words = split /\s+/, $text;
     my @enc   = map {
         join(' ', map { $code{$_} // '?' } split //, $_)
