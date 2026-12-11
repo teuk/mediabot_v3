@@ -126,6 +126,10 @@ sub _parse_decimal_literal {
     die "Number too large.\n"
         if $warning =~ /(?:overflow|non-finite|nan|infinity)/i;
 
+    # Only digits before the exponent determine whether the literal was zero.
+    die "Number too small.\n"
+        if $value == 0 && $raw =~ /\A[0.]*[1-9]/;
+
     return _guard_number($value);
 }
 

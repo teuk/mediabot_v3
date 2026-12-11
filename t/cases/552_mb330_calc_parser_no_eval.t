@@ -61,6 +61,13 @@ return sub {
         );
     }
 
+    for my $expr ('1e-99999', '-.01E-99999', '1/1e-99999') {
+        $assert->is(_error_552($expr), 'Number too small.', "underflow reported for $expr");
+    }
+    $assert->is(evaluate_expression('0.00e-99999'), 0, 'zero with a large exponent remains zero');
+    $assert->ok(evaluate_expression('1e-300') > 0, 'representable small literal stays positive');
+    $assert->is(_error_552('1/0e-99999'), 'Division by zero.', 'literal zero keeps division error');
+
     my $pi_result = evaluate_expression('pi*2');
     $assert->ok(abs($pi_result - 6.28318530717958) < 1e-12,
         'pi constant is evaluated without textual substitution');
