@@ -183,13 +183,21 @@ proc ::moon::lookup {now full path {fetch_command ::moon::fetch}} {
     if {!$postponed} {
         if {![catch {
             set body [{*}$fetch_command $now]
-            set event [next_phase [parse $body] $now $full]
-        }] && $event ne {}} {
-            if {$path ne ""} {
-                catch {write_cache $path $body}
-                catch {file delete -- $retry}
+            set events [parse $body]
+            set event [next_phase $events $now $full]
+        }]} {
+            if {$event ne {}} {
+                if {$path ne ""} {
+                    catch {write_cache $path $body}
+                    catch {file delete -- $retry}
+                }
+                return $event
             }
-            return $event
+            # A full-moon miss can still supply the next quarter to !lune.
+            if {$full && $path ne "" && $cached eq {}
+                && [next_phase $events $now 0] ne {}} {
+                catch {write_cache $path $body}
+            }
         }
         if {$retry ne ""} {
             catch {write_cache $retry ""}

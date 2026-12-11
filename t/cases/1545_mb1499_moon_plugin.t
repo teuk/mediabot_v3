@@ -113,6 +113,25 @@ set before_calendar [clock scan "2025-12-30" -format {%Y-%m-%d} -gmt 1]
 expect [::moon::bundled_phase $before_calendar 0] {} {bundled calendar has a starting boundary}
 expect [::moon::status $now ""] 1 {status accepts the bundled calendar without a cache}
 expect [::moon::status $expired ""] 0 {status rejects an expired offline calendar}
+# The fixture ends with a last quarter after its final full moon.
+set cutoff [clock scan "2027-01-23" -format {%Y-%m-%d} -gmt 1]
+set partial "$cache.partial"
+set saved_calendar $::moon::calendar
+set ::moon::calendar "$partial.no-bundled-calendar"
+set before $calls
+expect [::moon::command $english $cutoff $partial fixture_fetch] \
+    [list notice {Lunar phases are temporarily unavailable.}] {full moon unavailable}
+expect [::moon::read_cache $partial] $::env(MB1499_BODY) {remaining quarter cached}
+expect [file exists "$partial.retry"] 1 {full moon retry is bounded}
+file mtime $partial $cutoff
+file mtime "$partial.retry" $cutoff
+set again [expr {$cutoff + 1}]
+expect [::moon::command $french $again $partial outage] \
+    [list reply {🌗 Dernier quartier · 2027-01-29 à 10:55 UTC · USNO}] {remaining quarter delivered}
+expect [::moon::command $english $again $partial outage] \
+    [list notice {Lunar phases are temporarily unavailable.}] {full moon still unavailable}
+expect [expr {$calls - $before}] 1 {both selectors share one provider request}
+set ::moon::calendar $saved_calendar
 set impossible [string map [list {"day":9} {"day":32}] $::env(MB1499_BODY)]
 expect [catch {::moon::parse $impossible}] 1 {invalid provider date}
 set missing [string map [list {"First Quarter"} {"Bad Phase"}] $::env(MB1499_BODY)]
