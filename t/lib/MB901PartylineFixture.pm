@@ -447,7 +447,17 @@ sub run_tools {
             $x =~ /^Available commands:/ && $x =~ /\.help search <text>/ && $x =~ /\.history \[1-10\|find/
                 && $seen==1 && $top==1 && $remind==1 && $x =~ /plugin lifecycle \(v2\)/;
         }],
-        ['help_command', ['.help plugins'], sub {$_[1]{out}=~/^Command help:/ && (()=$_[1]{out}=~/^  \.plugins /mg)==6 && $_[1]{out}!~/^  \.whois /m}],
+        ['help_command', ['.help plugins'], sub {
+            my ($p, $stream) = @_;
+            my @lines = split /\r\n/, $stream->{out};
+            return 0 unless @lines && shift(@lines) eq 'Command help:';
+            return 0 if grep { !/^  \.plugins / } @lines;
+            my $help = join "\n", @lines;
+            for my $command (qw(loaded discoverv3 clearv3data quarantine doctor overviewv3 bootv3 retryv3)) {
+                return 0 unless $help =~ /\b\Q$command\E\b/;
+            }
+            return 1;
+        }],
         ['help_case_dot', ['.HeLp .PiNg'], sub {$_[1]{out}=~/^Command help:\r\n  \.ping / && $_[1]{out}!~/Unknown command/}],
         ['help_alias', ['.help dcc'], sub {$_[1]{out}=~/^Command help:\r\n  \.dccstat /}],
         ['help_search', ['.help search TiMeR'], sub {$_[1]{out}=~/^Command help:/ && $_[1]{out}=~/\.timers / && $_[1]{out}=~/\.scriptdryrun / && $_[1]{out}!~/^  \.raw /m}],
