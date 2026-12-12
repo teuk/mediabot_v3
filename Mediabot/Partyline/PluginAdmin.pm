@@ -364,46 +364,11 @@ sub run {
         # register_plugin : l'instance precedente reste enregistree et active.
         my $plug = $pm->plugin($target);
         if ($plug && ($plug->{metadata}{api} // 0) == 3) {
-            my @grants = @{ $plug->{metadata}{granted_capabilities} || [] };
-            my @policies = $pm->v3_channel_policies($target);
-            my %policy_map = map {
-                $_->{channel} => {
-                    mode => $_->{mode}, config => { %{ $_->{config} || {} } },
-                }
-            } @policies;
-            my $was_enabled = $plug->{enabled} ? 1 : 0;
-            my $unloaded = eval {
-                $pm->unregister_plugin_persistent($target); 1;
-            };
-            unless ($unloaded) {
-                my $err = $@ || 'unload failed';
-                $stream->write("API v3 reload failed before replacement: "
-                    . _plugin_info_text($err, 160) . "\r\n");
+            my $entry = eval { $pm->reload_package_v3_persistent($target) };
+            unless ($entry) {
+                my $error = $@ || 'reload failed';
+                $stream->write("Reload failed: " . _plugin_info_text($error, 180) . "\r\n");
                 return;
-            }
-            my $entry = eval {
-                $pm->load_package_v3_persistent($target,
-                    grants => \@grants,
-                    channel_policies => \%policy_map);
-            };
-            if (!$entry) {
-                (my $err = $@ || 'unknown error') =~ s/\s+\z//;
-                $stream->write("API v3 reload failed; saved built-in handlers are active: "
-                    . _plugin_info_text($err, 160) . "\r\n");
-                return;
-            }
-            if ($was_enabled) {
-                my $enabled = eval {
-                    $pm->set_v3_enabled_persistent($target, 1); 1;
-                };
-                unless ($enabled) {
-                    my $err = $@ || 'activation failed';
-                    eval { $pm->unregister_plugin_persistent($target) };
-                    $err =~ s/\s+\z//;
-                    $stream->write("API v3 reload activation failed; saved built-in handlers are active: "
-                        . _plugin_info_text($err, 150) . "\r\n");
-                    return;
-                }
             }
             $stream->write("Reloaded API v3 package '$target' (version "
                 . ($entry->{version} // '-') . ").\r\n");
@@ -518,7 +483,7 @@ sub run {
                 $stream->write("  cleanup $kind (" . scalar(@$names) . "): $list\r\n");
             }
             $stream->write("  After resolving the conflict or scheduler failure, retry: "
-                . ".plugins unload $report->{plugin}\r\n");
+                . ".plugins $cleanup->{retry} $report->{plugin}\r\n");
         }
         $stream->write("  permissions: $permissions->{status} missing=$missing\r\n");
         $stream->write("  policies: total=$policies->{total} active=$policies->{active}"

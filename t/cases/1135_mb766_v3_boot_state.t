@@ -96,6 +96,27 @@ return sub {
     $assert->is($policy->{config}{endpoint}, $config{endpoint},
         'typed policy configuration survives restart');
 
+    for my $explicit_disable (0, 1) {
+        {
+            no warnings 'redefine';
+            local *Mediabot::PluginManager::_unmount_entry_commands = sub { die "alias conflict\n" };
+            my $ok = eval { $second->reload_package_v3_persistent('short-content-v3'); 1 };
+            $assert->ok(!$ok && $@ =~ /alias conflict/, 'reload reports interrupted removal');
+        }
+        $assert->ok(!$second->is_enabled('short-content-v3'), 'pending instance stays disabled');
+        my $doctor = $second->v3_diagnostic_report('short-content-v3');
+        $assert->is($doctor->{cleanup}{retry}, 'reload', 'doctor remembers the requested operation');
+        $second->set_v3_enabled_persistent('short-content-v3', 0) if $explicit_disable;
+        $second->reload_package_v3_persistent('short-content-v3');
+        my $cold = manager_1135($dir);
+        my $result = $cold->restore_v3_runtime_state;
+        $assert->is(scalar @{$result->{loaded}}, 1, 'retried reload persists the replacement');
+        $assert->is($cold->is_enabled('short-content-v3') ? 1 : 0, $explicit_disable ? 0 : 1,
+            'restart respects original activation and any later explicit disable');
+        $assert->is($cold->v3_channel_policy('short-content-v3', '#test')->{config}{endpoint},
+            $config{endpoint}, 'retried reload preserves channel configuration');
+    }
+
     $second->unregister_plugin_persistent('short-content-v3');
     my $third = manager_1135($dir);
     my $empty = $third->restore_v3_runtime_state;

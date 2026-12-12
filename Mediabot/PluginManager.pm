@@ -1192,12 +1192,36 @@ sub set_v3_enabled_persistent {
         eval { $before ? $self->enable($name) : $self->disable($name) };
         die "PluginManager: API v3 lifecycle was not persisted: $error\n";
     }
+    if (exists $entry->{metadata}{reload_enabled}) {
+        $entry->{metadata}{reload_enabled} = $enabled ? 1 : 0;
+    }
     return 1;
+}
+
+sub reload_package_v3_persistent {
+    my ($self, $name) = @_;
+    my $entry = $self->_v3_diagnostic_entry($name);
+    my $state = $self->_v3_entry_state($entry);
+    my $enable = $entry->{metadata}{reload_enabled} // ($state->{enabled} ? 1 : 0);
+
+    my $removed = eval { $self->unregister_plugin_persistent($name); 1 };
+    unless ($removed) {
+        my $error = _plugin_error_text($@, 'unload failed');
+        if ($self->_v3_entry_is_current($name, $entry) && $entry->{metadata}{job_cleanup_pending}) {
+            # Teardown disabled this instance. A retry needs the pre-reload intent.
+            $entry->{metadata}{reload_enabled} = $enable;
+        }
+        die "API v3 reload failed before replacement: $error\n";
+    }
+    return $self->load_package_v3_persistent($name,
+        grants => $state->{grants}, channel_policies => $state->{policies},
+        enable => $enable);
 }
 
 sub unregister_plugin_persistent {
     my ($self, $name) = @_;
     my $entry = $self->plugin($name) or return 0;
+    delete $entry->{metadata}{reload_enabled};
     my $state = $self->_v3_entry_state($entry);
     return $self->unregister_plugin($name) unless $state;
 

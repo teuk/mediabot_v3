@@ -179,7 +179,9 @@ sub report {
     my $cleanup;
     if ($entry->{metadata}{job_cleanup_pending}) {
         # Copy resource names only. Registrations also contain live callbacks.
-        $cleanup = {};
+        $cleanup = {
+            retry => exists $entry->{metadata}{reload_enabled} ? 'reload' : 'unload',
+        };
         for my $kind (qw(commands jobs)) {
             my @names = map { ref($_) eq 'HASH' ? $_->{name} : $_ }
                 @{ $entry->{"mounted_$kind"} || [] };

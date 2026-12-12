@@ -2716,3 +2716,11 @@ and as a limited package in overviewv3. Doctor lists commands and jobs still
 held by the manager and gives the unload command for retry. These lists
 describe remaining work. Jobs can still be waiting for command cleanup before
 their own removal starts. CI acceptance is pending.
+
+## MB1562 — Keep reload intent across interrupted removal
+
+PluginManager owns API v3 reload, including grants, typed channel policies
+and activation. When teardown pauses, doctor offers the original operation.
+Retrying reload in the same process restores the intended enabled state, and
+an explicit persistent disable while waiting takes precedence. A successful
+replacement is persisted with its final activation. CI acceptance is pending.
