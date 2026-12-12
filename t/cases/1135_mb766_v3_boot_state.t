@@ -85,7 +85,9 @@ return sub {
         $assert->unlike($show->(), qr/private path/, 'boot view omits raw ledger diagnostics');
         my $writer = manager_1135($boot_dir);
         $writer->load_package_v3_persistent('hello-python-v3', grants => ['irc.reply']);
-        $writer->load_package_v3_persistent('short-content-v3', grants => ['irc.reply']);
+        $writer->load_package_v3_persistent('short-content-v3', grants => [qw(http.fetch irc.reply storage.kv)]);
+        $writer->set_v3_channel_policy_persistent('short-content-v3', '#test', mode => 'on', config => \%config);
+        $writer->set_v3_enabled_persistent('short-content-v3', 1);
         {
             no warnings 'redefine';
             my $load = Mediabot::PluginManager->can('load_package_v3');
@@ -95,6 +97,36 @@ return sub {
             };
             $manager->restore_v3_runtime_state;
         }
+        $manager->set_v3_enabled_persistent('hello-python-v3', 1);
+        my $cold = manager_1135($boot_dir);
+        my $recovered = $cold->restore_v3_runtime_state;
+        $assert->is(scalar @{$recovered->{loaded}}, 2, 'unrelated save keeps the failed package at boot');
+        $assert->ok($cold->is_enabled('hello-python-v3'), 'unrelated change is also durable');
+        my $json = JSON::PP->new->canonical;
+        $assert->is($json->encode($cold->v3_runtime_state_snapshot->{packages}{'short-content-v3'}),
+            $json->encode($writer->v3_runtime_state_snapshot->{packages}{'short-content-v3'}),
+            'restored package retains its saved posture');
+
+        my $forgetter = manager_1135($boot_dir);
+        {
+            no warnings 'redefine';
+            local *Mediabot::PluginManager::load_package_v3 = sub { die "package unavailable" };
+            $forgetter->restore_v3_runtime_state;
+        }
+        {
+            no warnings 'redefine';
+            local *Mediabot::Plugin::RuntimeStateFile::store = sub { return (0, 'disk full') };
+            my $ok = eval { $forgetter->unregister_plugin_persistent('short-content-v3'); 1 };
+            $assert->ok(!$ok && $@ =~ /disk full/, 'failed forget can be retried');
+        }
+        my $stream = bless { output => '' }, 'T1135::Stream';
+        Mediabot::Partyline::PluginAdmin::run($stream, 'unload short-content-v3',
+            manager => $forgetter, level => sub { 0 });
+        $assert->like($stream->{output}, qr/Removed 'short-content-v3' from the next API v3 boot/,
+            'owner explicitly forgets an unavailable package');
+        my $after_forget = manager_1135($boot_dir)->restore_v3_runtime_state;
+        $assert->is(join(',', map { $_->{package} } @{$after_forget->{loaded}}), 'hello-python-v3',
+            'explicit forget preserves the other unavailable package');
         $manager->unregister_plugin('hello-python-v3');
         my $copy = $manager->last_v3_restore;
         pop @{$copy->{failed}};
@@ -102,7 +134,7 @@ return sub {
             . "  failed: short-content-v3\r\n  loaded: hello-python-v3\r\n",
             'boot facts survive unload and caller edits, with no raw loader error');
         $manager->restore_v3_runtime_state;
-        $assert->like($show->(), qr/complete loaded=2 failed=0/, 'new restore supersedes old result');
+        $assert->like($show->(), qr/complete loaded=1 failed=0/, 'new restore supersedes old result');
     }
 
     my $first = manager_1135($dir);

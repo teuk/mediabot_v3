@@ -2748,3 +2748,10 @@ PluginManager keeps one in-memory summary of the last completed restore.
 Partyline reads the summary independently of package discovery and current
 plugin state. The snapshot contains only status and validated package names.
 CI acceptance is pending.
+
+## MB1566 — Retain package intent after partial startup
+
+Persistent writes merge live packages with validated records from failed
+restores. A successful write replaces a recovered package's saved record.
+An explicit persistent unload can forget an unavailable package. CI acceptance
+is pending.

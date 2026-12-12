@@ -310,6 +310,17 @@ sub run {
             return;
         }
         unless ($pm->is_registered($target)) {
+            if ($verb eq 'unload') {
+                my $forgotten = eval { $pm->unregister_plugin_persistent($target) };
+                if ($@) {
+                    $stream->write("Unload failed: " . _plugin_info_text($@, 180) . "\r\n");
+                    return;
+                }
+                if ($forgotten) {
+                    $stream->write("Removed '$target' from the next API v3 boot.\r\n");
+                    return;
+                }
+            }
             $stream->write("Unknown plugin '$target' — see .plugins loaded\r\n");
             return;
         }

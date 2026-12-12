@@ -1101,13 +1101,29 @@ sub _validate_v3_runtime_state {
 }
 
 sub store_v3_runtime_state {
-    my ($self) = @_;
+    my ($self, %opts) = @_;
     my $document = eval { $self->v3_runtime_state_snapshot };
     return (0, _plugin_error_text($@, 'cannot snapshot API v3 state'))
         unless $document;
-    return Mediabot::Plugin::RuntimeStateFile::store($document,
+    my $pending = $self->{unrestored_v3_packages} || {};
+    my $packages = $document->{packages};
+    my @resolved;
+    for my $name (keys %$pending) {
+        my $entry = $self->plugin($name);
+        my $recovered = exists($packages->{$name}) && !$entry->{metadata}{job_cleanup_pending};
+        if ($recovered || $name eq ($opts{forget} // '')) {
+            push @resolved, $name;
+        } else {
+            $packages->{$name} = $pending->{$name};
+        }
+    }
+    return (0, "API v3 runtime state exceeds $V3_RUNTIME_STATE_MAX_PACKAGES packages")
+        if keys(%$packages) > $V3_RUNTIME_STATE_MAX_PACKAGES;
+    my ($stored, $error) = Mediabot::Plugin::RuntimeStateFile::store($document,
         max_bytes => $V3_RUNTIME_STATE_MAX_BYTES,
         path => sub { $self->_v3_runtime_state_path(@_) });
+    delete @{$pending}{@resolved} if $stored;
+    return ($stored, $error);
 }
 
 sub _read_v3_runtime_state {
@@ -1149,6 +1165,7 @@ sub last_v3_restore {
 sub _restore_v3_packages_from_ledger {
     my ($self) = @_;
     my ($document, $error, $missing) = $self->_read_v3_runtime_state;
+    delete $self->{unrestored_v3_packages} if $missing;
     return {
         skipped => 1, reason => 'no persisted API v3 state',
         loaded => [], errors => [],
@@ -1184,6 +1201,9 @@ sub _restore_v3_packages_from_ledger {
             error => _plugin_error_text($@, 'API v3 restore failed'),
         };
     }
+    $self->{unrestored_v3_packages} = {
+        map { $_->{package} => $document->{packages}{$_->{package}} } @errors
+    };
     return {
         skipped => 0,
         loaded  => \@loaded,
@@ -1268,13 +1288,21 @@ sub reload_package_v3_persistent {
 
 sub unregister_plugin_persistent {
     my ($self, $name) = @_;
-    my $entry = $self->plugin($name) or return 0;
+    $name = _name($name);
+    return 0 unless defined $name;
+    my $entry = $self->plugin($name);
+    unless ($entry) {
+        return 0 unless exists $self->{unrestored_v3_packages}{$name};
+        my ($stored, $error) = $self->store_v3_runtime_state(forget => $name);
+        die "PluginManager: API v3 unload was not persisted: $error\n" unless $stored;
+        return 1;
+    }
     delete $entry->{metadata}{reload_enabled};
     my $state = $self->_v3_entry_state($entry);
     return $self->unregister_plugin($name) unless $state;
 
     $self->unregister_plugin($name);
-    my ($stored, $error) = $self->store_v3_runtime_state;
+    my ($stored, $error) = $self->store_v3_runtime_state(forget => $name);
     unless ($stored) {
         my $restored = eval {
             $self->load_package_v3(
