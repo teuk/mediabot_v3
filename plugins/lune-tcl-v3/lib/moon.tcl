@@ -173,6 +173,14 @@ proc ::moon::cached_phase {now full path} {
     return [list [next_phase $events $now $full] $age]
 }
 
+proc ::moon::clear_retry_marker {path} {
+    catch {
+        if {[file isfile $path]} {
+            file delete -- $path
+        }
+    }
+}
+
 proc ::moon::lookup {now full path {fetch_command ::moon::fetch}} {
     variable fresh_seconds
     variable retry_seconds
@@ -182,7 +190,7 @@ proc ::moon::lookup {now full path {fetch_command ::moon::fetch}} {
     }
 
     set retry [expr {$path eq "" ? "" : "$path.retry"}]
-    set postponed [expr {$retry ne "" && ![catch {set age [expr {$now - [file mtime $retry]}]}]
+    set postponed [expr {$retry ne "" && [file isfile $retry] && ![catch {set age [expr {$now - [file mtime $retry]}]}]
         && $age >= 0 && $age < $retry_seconds}]
     if {!$postponed} {
         if {![catch {
@@ -193,7 +201,7 @@ proc ::moon::lookup {now full path {fetch_command ::moon::fetch}} {
             if {$event ne {}} {
                 if {$path ne ""} {
                     catch {write_cache $path $body}
-                    catch {file delete -- $retry}
+                    clear_retry_marker $retry
                 }
                 return $event
             }
@@ -274,7 +282,7 @@ proc ::moon::refresh {} {
     if {[catch {write_cache $path $body} message]} {
         error "could not write the cache ($message)."
     }
-    catch {file delete -- "$path.retry"}
+    clear_retry_marker "$path.retry"
     puts "USNO lunar phase cache refreshed."
 }
 

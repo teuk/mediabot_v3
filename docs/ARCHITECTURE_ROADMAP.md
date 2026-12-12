@@ -2925,3 +2925,10 @@ The lunar plugin checks its destination before the final Tcl rename so a
 directory cannot silently collect temporary calendars. The shared writer
 reports failure to explicit refresh, while live lookup can still use the
 validated response in memory. Case 1545 covers the destination and recovery.
+
+## MB1592 — Honor lunar retry markers only when they are files
+
+A directory at the retry-marker path no longer imposes a cooldown. Lookup
+and explicit refresh share file-only marker cleanup. Case 1545 checks that
+the directory survives a successful fetch and that an expired regular
+marker is cleared when the provider recovers.

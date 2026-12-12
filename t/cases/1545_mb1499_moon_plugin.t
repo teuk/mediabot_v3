@@ -143,6 +143,22 @@ file delete $directory_cache
 ::moon::write_cache $directory_cache first
 ::moon::write_cache $directory_cache second
 expect [::moon::read_cache $directory_cache] second {regular cache file can be replaced}
+set retry_cache "$cache.marker-test"
+set marker "$retry_cache.retry"
+file mkdir $marker
+file mtime $marker $now
+set before $calls
+::moon::command $french $now $retry_cache fixture_fetch
+expect [expr {$calls - $before}] 1 {directory mtime cannot postpone provider lookup}
+expect [file isdirectory $marker] 1 {successful lookup leaves unrelated directory in place}
+file delete $marker
+::moon::write_cache $marker ""
+file mtime $marker [expr {$now - $::moon::retry_seconds}]
+file mtime $retry_cache [expr {$now - $::moon::fresh_seconds}]
+set before $calls
+::moon::command $french $now $retry_cache fixture_fetch
+expect [expr {$calls - $before}] 1 {lookup resumes at the real marker deadline}
+expect [file exists $marker] 0 {successful refresh clears expired regular marker}
 set impossible [string map [list {"day":9} {"day":32}] $::env(MB1499_BODY)]
 expect [catch {::moon::parse $impossible}] 1 {invalid provider date}
 set missing [string map [list {"First Quarter"} {"Bad Phase"}] $::env(MB1499_BODY)]
