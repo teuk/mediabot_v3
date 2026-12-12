@@ -997,9 +997,11 @@ sub _v3_entry_state {
             config => { %{ $_->{config} || {} } },
         }
     } @policies;
+    # During interrupted reload the disabled instance is only a cleanup bridge.
+    my $boot_enabled = $entry->{metadata}{reload_enabled} // $entry->{enabled};
     return {
         grants => [ @{ $entry->{metadata}{granted_capabilities} || [] } ],
-        enabled => $entry->{enabled} ? JSON::PP::true : JSON::PP::false,
+        enabled => $boot_enabled ? JSON::PP::true : JSON::PP::false,
         policies => \%policies,
     };
 }
@@ -1192,13 +1194,13 @@ sub set_v3_enabled_persistent {
     my $entry = $self->_v3_diagnostic_entry($name);
     my $before = $entry->{enabled} ? 1 : 0;
     $enabled ? $self->enable($name) : $self->disable($name);
+    my $previous_intent = $entry->{metadata}{reload_enabled};
+    $entry->{metadata}{reload_enabled} = $enabled ? 1 : 0 if defined $previous_intent;
     my ($stored, $error) = $self->store_v3_runtime_state;
     unless ($stored) {
+        $entry->{metadata}{reload_enabled} = $previous_intent if defined $previous_intent;
         eval { $before ? $self->enable($name) : $self->disable($name) };
         die "PluginManager: API v3 lifecycle was not persisted: $error\n";
-    }
-    if (exists $entry->{metadata}{reload_enabled}) {
-        $entry->{metadata}{reload_enabled} = $enabled ? 1 : 0;
     }
     return 1;
 }
@@ -1207,7 +1209,7 @@ sub reload_package_v3_persistent {
     my ($self, $name) = @_;
     my $entry = $self->_v3_diagnostic_entry($name);
     my $state = $self->_v3_entry_state($entry);
-    my $enable = $entry->{metadata}{reload_enabled} // ($state->{enabled} ? 1 : 0);
+    my $enable = $state->{enabled} ? 1 : 0;
 
     # The detached interval is part of reload, not an operator-requested unload.
     my $removed = eval { $self->unregister_plugin($name); 1 };

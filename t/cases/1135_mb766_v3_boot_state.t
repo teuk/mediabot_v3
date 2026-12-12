@@ -128,7 +128,21 @@ return sub {
         $assert->ok(!$second->is_enabled('short-content-v3'), 'pending instance stays disabled');
         my $doctor = $second->v3_diagnostic_report('short-content-v3');
         $assert->is($doctor->{cleanup}{retry}, 'reload', 'doctor remembers the requested operation');
+        {
+            no warnings 'redefine';
+            local *Mediabot::PluginManager::store_v3_runtime_state = sub { return (0, 'disk full') };
+            my $ok = eval { $second->set_v3_enabled_persistent('short-content-v3', 0); 1 };
+            $assert->ok(!$ok && $@ =~ /disk full/, 'rejected disable reports the write failure');
+        }
         $second->set_v3_enabled_persistent('short-content-v3', 0) if $explicit_disable;
+        $second->load_package_v3_persistent('hello-python-v3', grants => ['irc.reply']);
+        my $during = manager_1135($dir);
+        my $reboot = $during->restore_v3_runtime_state;
+        $assert->is(scalar @{$reboot->{loaded}}, 2, 'independent package and pending package both restore');
+        $assert->is($during->is_enabled('short-content-v3') ? 1 : 0, $explicit_disable ? 0 : 1,
+            'another package save preserves the last accepted activation before retry');
+        $assert->ok(!$second->is_enabled('short-content-v3'), 'pending live instance stays inactive');
+        $second->unregister_plugin_persistent('hello-python-v3');
         $second->reload_package_v3_persistent('short-content-v3');
         my $cold = manager_1135($dir);
         my $result = $cold->restore_v3_runtime_state;

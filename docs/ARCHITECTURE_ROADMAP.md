@@ -2733,3 +2733,11 @@ process exits between detach and attach, the previous boot configuration
 remains available to startup. A reported load failure that leaves the slot
 empty persists that removal. The boot-state case exercises both outcomes.
 CI acceptance is pending.
+
+## MB1564 — Isolate a pending reload from unrelated saves
+
+The shared boot ledger records the accepted activation of a package awaiting
+reload, even while the live instance is disabled for cleanup. An explicit
+persistent disable updates that intent only if the save succeeds. The boot
+case loads another package and restores both before the operator retries.
+CI acceptance is pending.
