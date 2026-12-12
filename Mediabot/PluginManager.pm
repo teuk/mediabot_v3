@@ -3231,8 +3231,10 @@ sub _unmount_command_registration {
         return 0 if $current
             && refaddr($current) != refaddr($mounted->{registration});
     }
+    # register_command validates the saved aliases before replacing the slot.
+    # A conflict leaves the disabled bridge callable through its native fallback.
+    return _restore_command_entry($registry, $mounted->{restore}) if $mounted->{restore};
     $registry->unregister_command($mounted->{name}, $mounted->{source});
-    _restore_command_entry($registry, $mounted->{restore}) if $mounted->{restore};
     return 1;
 }
 

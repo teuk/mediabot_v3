@@ -73,6 +73,7 @@ return sub {
         $original{$name} = $handler;
         $bot->{registry}->register_command(
             name => $name, source => 'public', handler => $handler,
+            aliases => $name eq 'roll' ? ['dice'] : [],
             category => 'core', metadata => {
                 builtin => 1, dispatch => 'registry', syntax => $name,
                 migration_fallback => 1,
@@ -146,7 +147,30 @@ return sub {
             "roll discovery for '$term' on " . $context->channel);
     }
 
+    # Another command can acquire a native alias omitted by the plugin.
+    my $registry = $bot->command_registry;
+    my $bridge = $registry->command_for('roll', 'public');
+    my $successor = $registry->register_command(
+        name => 'dice', source => 'public', handler => sub { 1 });
+    my $unloaded = eval { $manager->unregister_plugin('playful-v3'); 1 };
+    my $error = $@;
+    $assert->ok(!$unloaded && $error =~ /alias 'dice' conflicts/,
+        'unload reports the alias that blocks native restoration');
+    $assert->is(refaddr($registry->command_for('roll', 'public')), refaddr($bridge),
+        'failed restoration keeps the mounted bridge');
+    $assert->is(refaddr($registry->command_for('dice', 'public')), refaddr($successor),
+        'failed restoration preserves the other registration');
+    my $before = $legacy_calls;
+    my $roll = $registry->handler_for('roll', 'public');
+    $roll->(T1076::Context->new(nick => 'Tangy', channel => '#development',
+        command => 'roll')) if $roll;
+    $assert->is($legacy_calls, $before + 1,
+        'the disabled bridge still serves the native command while unload is pending');
+
+    $registry->unregister_command('dice', 'public');
     $manager->unregister_plugin('playful-v3');
+    $assert->is(refaddr($registry->handler_for('dice', 'public')), refaddr($original{roll}),
+        'retry restores the native alias and handler together');
     my $restored = $bot->{registry}->command_for('abbrev', 'public');
     $assert->is(refaddr($restored->{handler}), refaddr($original{abbrev}),
         'unload restores the exact built-in handler reference');
