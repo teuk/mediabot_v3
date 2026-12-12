@@ -127,6 +127,7 @@ sub botPrivmsg {
             if (defined($id_channel_set) && $id_channel_set ne "") {
                 $self->{logger}->log(4, "botPrivmsg() channel $sTo has chanset +NoColors");
                 $sMsg =~ s/\cC\d{1,2}(?:,\d{1,2})?|[\cC\cB\cI\cU\cR\cO]//g;
+                return unless length $sMsg;
             }
         }
 
@@ -248,6 +249,7 @@ sub botAction {
 					if (defined($id_channel_set) && ($id_channel_set ne "")) {
 						$self->{logger}->log(4,"botAction() channel $sTo has chanset +NoColors");
 						$sMsg =~ s/\cC\d{1,2}(?:,\d{1,2})?|[\cC\cB\cI\cU\cR\cO]//g;
+						return unless length $sMsg;
 					}
 				}
 				$id_chanset_list = getIdChansetList($self,"AntiFlood");

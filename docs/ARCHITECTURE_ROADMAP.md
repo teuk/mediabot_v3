@@ -2825,3 +2825,10 @@ The immediate ACTION path returns success after writing the frames, including
 for private targets and when an optional pressure observer fails. Missing
 targets and empty filtered payloads return false. Case 1538 checks the
 sender result against the writes recorded by the transport fixture.
+
+## MB1578 — Reject empty NoColors output before AntiFlood admission
+
+Channel PRIVMSG and ACTION senders discard a payload emptied by NoColors
+before charging output budgets, queuing a reply or recording channel history.
+Case 1538 checks both senders with one available credit and with that credit
+already spent. A visible zero survives formatting removal.

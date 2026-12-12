@@ -140,6 +140,22 @@ for my $kind ('privmsg','action') {
  is_deeply($bot->{irc}{wire}, [map { "\1ACTION $_\1" } qw(hello hello sent)],
     'acceptance results correspond to the three writes');
 }
+for my $kind (qw(privmsg action)) {
+ my $send = $kind eq 'privmsg' ? \&Mediabot::IRC::Sender::botPrivmsg : \&Mediabot::IRC::Sender::botAction;
+ my $bot = bot_1171(1);
+ my (@history, @live);
+ local *Mediabot::Helpers::getIdChannelSet = sub { 1 }; # NoColors and AntiFlood
+ local *Mediabot::Helpers::logBotAction = sub { push @history, $_[-1] };
+ local *MB1171::Log::log = sub { push @live, $_[2] if index($_[2], '[LIVE]') == 0 };
+ my $formatting = "\x02\x03" . '04,02' . "\x0f";
+ ok(!$send->($bot, '#test', $formatting), "$kind: stripped payload is refused");
+ is_deeply([\@history, \@live], [[], []], "$kind: stripped payload leaves no history or LIVE event");
+ my $visible = $kind eq 'action' ? "\1ACTION 0\1" : '0';
+ $send->($bot, '#test', "\x02" . '0', {no_defer => 1});
+ is_deeply($bot->{irc}{wire}, [$visible], "$kind: next visible line retains the sole channel credit");
+ ok(!$send->($bot, '#test', $formatting), "$kind: stripped payload is refused even on a full budget");
+ ok(!exists $bot->{_flood_outq}, "$kind: a full budget cannot queue the stripped payload");
+}
 {
  my $bot=bot_1171(1);
  Mediabot::IRC::Sender::botPrivmsg($bot,'#test',('x'x398).'BADWORD'.('y'x400));
