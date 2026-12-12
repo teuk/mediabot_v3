@@ -317,14 +317,16 @@ sub botAction {
 			if (_is_irc_channel_target($sTo) && $self->{wit_dryrun}) {
 				eval { $self->{wit_dryrun}->note_bot_pressure($sTo); };
 			}
+			return 1;
 		}
 		else {
-			$self->{logger}->log(0,"botPrivmsg() ERROR no message specified to send to target");
+			$self->{logger}->log(0,"botAction() ERROR no message specified to send to target");
 		}
 	}
 	else {
 		$self->{logger}->log(0,"botAction() ERROR no target specified to send $sMsg");
 	}
+	return;
 }
 
 sub botNotice {

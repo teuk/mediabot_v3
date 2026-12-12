@@ -125,6 +125,22 @@ for my $kind ('privmsg','action') {
  is_deeply([scalar @writes, @receipts], [2, 1, 2], 'refused ACTION adds neither writes nor receipts');
 }
 {
+ my $bot = bot_1171(5);
+ my $send = \&Mediabot::IRC::Sender::botAction;
+ is($send->($bot, '#test', 'hello'), 1, 'accepted public ACTION reports success');
+ require Mediabot::IRC::Text;
+ local *Mediabot::Helpers::_redact_irc_service_secret_for_log = \&Mediabot::IRC::Text::redact_service_secret;
+ is($send->($bot, 'reader', 'hello'), 1, 'accepted private ACTION reports success');
+ { package MB1577::Observer; sub note_bot_pressure { die "observer unavailable\n" } }
+ $bot->{wit_dryrun} = bless {}, 'MB1577::Observer';
+ is($send->($bot, '#test', 'sent'), 1, 'observer failure after writing cannot reverse acceptance');
+ ok(!$send->($bot, undef, 'missing destination'), 'missing target cannot inherit logger success');
+ local *Mediabot::Helpers::getIdChannelSet = sub { $_[2] eq 'NoColors' ? 1 : undef };
+ ok(!$send->($bot, '#test', "\x02"), 'formatting-only ACTION stripped by NoColors reports refusal');
+ is_deeply($bot->{irc}{wire}, [map { "\1ACTION $_\1" } qw(hello hello sent)],
+    'acceptance results correspond to the three writes');
+}
+{
  my $bot=bot_1171(1);
  Mediabot::IRC::Sender::botPrivmsg($bot,'#test',('x'x398).'BADWORD'.('y'x400));
  $bot->{_badword_cache}{'#test'}{words}=['badword'];

@@ -2818,3 +2818,10 @@ drains and the wire frame when immediate delivery succeeds.
 The ACTION sender now uses the shared IRC write helper. A caller requesting
 write_futures collects one transport result per emitted CTCP frame, in order.
 Case 1538 covers a split ACTION and an immediate-only refusal.
+
+## MB1577 — Report ACTION acceptance independently of observer callbacks
+
+The immediate ACTION path returns success after writing the frames, including
+for private targets and when an optional pressure observer fails. Missing
+targets and empty filtered payloads return false. Case 1538 checks the
+sender result against the writes recorded by the transport fixture.
