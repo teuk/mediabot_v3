@@ -229,6 +229,26 @@ for my $kind (qw(privmsg action)) {
  is_deeply([$old->{wire}, $new->{wire}], [[], [$kind eq 'action' ? "\1ACTION fresh\1" : 'fresh']],
     "$kind: successor delivers only the fresh reply");
 }
+for my $state (qw(disconnected replaced)) {
+ my $bot = bot_1171(5);
+ $bot->{irc}{nick} = 'original';
+ my (@history, @receipts);
+ local *MB1171::IRC::nick_folded = sub { $_[0]{nick} };
+ local *MB1171::IRC::do_NOTICE = sub {
+    delete $_[0]{nick};
+    $bot->{irc} = $state eq 'replaced' ? bless({nick => 'successor'}, 'MB1171::IRC') : undef;
+    return 'submitted';
+ };
+ local *Mediabot::Helpers::logBotAction = sub { push @history, [@_[2..5]] };
+ my $done = eval {
+    Mediabot::IRC::Sender::botNotice($bot, '#test', 'hello', {write_futures => \@receipts});
+    1;
+ };
+ ok($done, "$state: channel history completes after the final NOTICE write");
+ is_deeply(\@receipts, ['submitted'], "$state: completed NOTICE retains its receipt");
+ is_deeply(\@history, [['notice', 'original', '#test', 'hello']],
+    "$state: NOTICE history records the nick used for submission");
+}
 for my $colour ("\x0304,12", "\x04aAbBcC,123456") {
  for my $offset (1 .. length($colour) - 1) {
     my $head = 'x' x (16 - $offset);

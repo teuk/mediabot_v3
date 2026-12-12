@@ -2911,3 +2911,10 @@ PRIVMSG and NOTICE increment their outgoing counters after the transport
 call returns. Case 1538 checks the counts when replacement interrupts a
 batch before its first frame and after its first successful submission.
 These counters measure local submission, not remote delivery.
+
+## MB1590 — Preserve the sender of a submitted channel NOTICE
+
+Channel NOTICE history takes its nick from the sending transport before
+each write and records the row after submission. Case 1538 clears the old
+identity and disconnects or replaces the transport during the final write,
+then checks the receipt and the history row.

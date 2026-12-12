@@ -404,7 +404,8 @@ sub botNotice {
 
         $self->{logger}->log(4, "[DEBUG] botNotice() sending encoded text length=" . length($encoded_text));
 
-        # Envoi du NOTICE
+        # Capture the channel history identity before transport callbacks can change it.
+        my $sender_nick = $is_channel_target ? $irc->nick_folded : undef;
         _write_irc_chunk($self, $irc, 'do_NOTICE', $target, $encoded_text, $send_options);
         $self->{metrics}->inc('mediabot_notice_out_total') if $self->{metrics};
 
@@ -412,7 +413,7 @@ sub botNotice {
             # Channel logs and action history retain the original visible text.
             $self->{logger}->log(0, "-> -$target- $chunk");
             $self->{logger}->log(4, "[DEBUG] botNotice() target is a channel, logging to action log");
-            logBotAction($self, undef, "notice", $self->{irc}->nick_folded, $target, $chunk);
+            logBotAction($self, undef, "notice", $sender_nick, $target, $chunk);
         }
     }
 
