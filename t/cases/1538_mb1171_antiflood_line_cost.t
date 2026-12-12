@@ -281,6 +281,43 @@ for my $kind (qw(privmsg action)) {
  is($bot->{_flood_outq}{'#test'}{armed},0,'failed setup leaves queue rearmable');
 }
 
+{
+ my $bot = bot_1171(5);
+ $bot->{loop} = bless {}, 'MB1172::Loop';
+ my (@ticks, $blocked, $fail_timer);
+ local *Mediabot::Helpers::checkAntiFlood = sub { $blocked };
+ local *Mediabot::Helpers::_arm_flood_drain = \&Mediabot::IRC::DeferredOutput::_arm_flood_drain;
+ local *Mediabot::Helpers::_drain_flood_queue = \&Mediabot::IRC::DeferredOutput::_drain_flood_queue;
+ local *Mediabot::IRC::Timer::countdown = sub {
+    my %args = @_;
+    die "timer unavailable\n" if $fail_timer;
+    push @ticks, $args{on_expire};
+    return {};
+ };
+ my $send = \&Mediabot::IRC::Sender::botPrivmsg;
+ my @expected = map { "queued $_" } 1..30;
+ $blocked = 1;
+ $send->($bot, '#test', $_) for @expected;
+ $blocked = 0;
+ $fail_timer = 1;
+ eval { shift(@ticks)->() };
+ like($@, qr/timer unavailable/, 'timer failure interrupts rearming after the first queued send');
+ my $oversized = 'z' x 401;
+ my $refused = eval { $send->($bot, '#test', $oversized) };
+ ok(!$refused && !$@, 'overflow remains a refusal while the timer is unavailable');
+ $fail_timer = 0;
+ ok(!$send->($bot, '#test', $oversized), 'overflow is still refused after scheduler recovery');
+ is(scalar @ticks, 1, 'refusal rearms the dormant backlog once');
+ $send->($bot, '#test', $oversized);
+ is(scalar @ticks, 1, 'repeated overflow cannot install a second timer');
+ for (1..30) {
+    last unless @ticks;
+    shift(@ticks)->();
+ }
+ is_deeply($bot->{irc}{wire}, \@expected, 'all admitted lines emerge once and in order after recovery');
+ is(scalar @ticks, 0, 'empty recovered queue has no outstanding callback');
+}
+
 # MB1173: use the real sender/drain/guard chain with the controlled guard clock.
 for my $kind ('privmsg','action') {
  my $send=$kind eq 'action'?\&Mediabot::IRC::Sender::botAction:\&Mediabot::IRC::Sender::botPrivmsg;

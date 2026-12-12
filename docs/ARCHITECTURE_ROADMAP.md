@@ -2861,3 +2861,10 @@ refusing an immediate-only write it prunes the queue using the same expiry
 and delivery-context rules as a drain. Live queued lines keep priority and
 the usual channel and connection budgets still apply. Case 1538 exercises
 the exact deadline, a later drain and an active connection silence.
+
+## MB1583 — Resume an unarmed AntiFlood backlog on overflow
+
+When a timer setup fails during a drain, a later response too large for the
+remaining capacity now gives the existing queue another chance to schedule
+delivery. The incoming response is still refused. Case 1538 checks repeated
+refusals, timer ownership and the order of the thirty previously admitted lines.

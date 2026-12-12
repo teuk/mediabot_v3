@@ -100,6 +100,12 @@ sub _defer_flooded_send {
     if (@{$q->{items}} + @items > 30) {
         $self->{logger}->log(3,
             "flood queue full on $to — dropping one $kind message");
+        # A previous timer setup failure may have left accepted lines dormant.
+        # Overflow cannot enqueue the new response but can wake that backlog.
+        if (!$retry && !$q->{armed} && @{$q->{items}} && _flood_queue_current($self, $to, $q)) {
+            eval { Mediabot::Helpers::_arm_flood_drain($self, $to); 1 }
+                or $self->{logger}->log(1, "AntiFlood could not rearm queued output on $to");
+        }
         return undef;
     }
     if ($retry) {
