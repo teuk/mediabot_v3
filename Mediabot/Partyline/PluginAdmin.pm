@@ -418,6 +418,15 @@ sub run {
     # core's decision, capability intersection, bounded failure history and
     # manual quarantine state, plus one bounded installed/loaded portfolio;
     # never configuration values or service objects.
+    if ($mode eq 'bootv3') {
+        my $last = $pm->last_v3_restore;
+        $stream->write("Last API v3 restore: $last->{status} loaded="
+            . scalar(@{ $last->{loaded} }) . " failed=" . scalar(@{ $last->{failed} }) . "\r\n");
+        for my $result (qw(failed loaded)) {
+            $stream->write("  $result: $_\r\n") for @{ $last->{$result} };
+        }
+        return;
+    }
     if ($mode eq 'overviewv3') {
         my $report = eval { $pm->v3_portfolio_report };
         unless ($report) {
@@ -726,7 +735,7 @@ sub run {
             . "|quarantine <name> <kind> <resource> <channel>"
             . "|unquarantine <name> <kind> <resource> <channel>|doctor <name>"
             . "|failures <name>|quarantines <name>"
-            . "|permissions <name>|why <name> <channel>|overviewv3]\r\n");
+            . "|permissions <name>|why <name> <channel>|overviewv3|bootv3]\r\n");
         return;
     }
 

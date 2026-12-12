@@ -1120,6 +1120,34 @@ sub _read_v3_runtime_state {
 
 sub restore_v3_runtime_state {
     my ($self) = @_;
+    my $report = $self->_restore_v3_packages_from_ledger;
+    my @failed = map { $_->{package} } grep { defined $_->{package} } @{ $report->{errors} };
+    my @loaded = map { $_->{package} } @{ $report->{loaded} };
+    my $status = 'complete';
+    if ($report->{skipped}) {
+        $status = 'no_ledger';
+    } elsif (@{ $report->{errors} } && !@failed) {
+        $status = 'ledger_error';
+    } elsif (@failed) {
+        $status = @loaded ? 'partial' : 'failed';
+    }
+    $self->{last_v3_restore} = { status => $status, loaded => \@loaded, failed => \@failed };
+    return $report;
+}
+
+sub last_v3_restore {
+    my ($self) = @_;
+    my $last = $self->{last_v3_restore}
+        or return { status => 'not_run', loaded => [], failed => [] };
+    return {
+        status => $last->{status},
+        loaded => [ @{ $last->{loaded} } ],
+        failed => [ @{ $last->{failed} } ],
+    };
+}
+
+sub _restore_v3_packages_from_ledger {
+    my ($self) = @_;
     my ($document, $error, $missing) = $self->_read_v3_runtime_state;
     return {
         skipped => 1, reason => 'no persisted API v3 state',

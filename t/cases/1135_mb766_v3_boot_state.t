@@ -40,6 +40,11 @@ use POSIX ();
     sub registry { $_[0]{registry} }
 }
 
+{
+    package T1135::Stream;
+    sub write { $_[0]{output} .= $_[1] }
+}
+
 sub manager_1135 {
     my ($dir) = @_;
     require Mediabot::PluginManager;
@@ -56,6 +61,49 @@ return sub {
         json_path => 'name', language => 'en',
         cache_ttl_seconds => 120, max_chars => 200, prefix => 'MB766: ',
     );
+
+    {
+        require Mediabot::Partyline::PluginAdmin;
+        my $boot_dir = tempdir(CLEANUP => 1);
+        my $manager = manager_1135($boot_dir);
+        my $show = sub {
+            my $stream = bless { output => '' }, 'T1135::Stream';
+            Mediabot::Partyline::PluginAdmin::run($stream, 'bootv3', manager => $manager);
+            return $stream->{output};
+        };
+        $assert->like($show->(), qr/not_run loaded=0 failed=0/, 'boot view before first restore');
+        $manager->restore_v3_runtime_state;
+        $assert->like($show->(), qr/no_ledger/, 'boot view distinguishes absent state');
+        {
+            no warnings 'redefine';
+            local *Mediabot::PluginManager::_read_v3_runtime_state = sub {
+                return (undef, 'private path to bad ledger', 0);
+            };
+            $manager->restore_v3_runtime_state;
+        }
+        $assert->like($show->(), qr/ledger_error/, 'boot view identifies a rejected ledger');
+        $assert->unlike($show->(), qr/private path/, 'boot view omits raw ledger diagnostics');
+        my $writer = manager_1135($boot_dir);
+        $writer->load_package_v3_persistent('hello-python-v3', grants => ['irc.reply']);
+        $writer->load_package_v3_persistent('short-content-v3', grants => ['irc.reply']);
+        {
+            no warnings 'redefine';
+            my $load = Mediabot::PluginManager->can('load_package_v3');
+            local *Mediabot::PluginManager::load_package_v3 = sub {
+                die "private loader detail" if $_[1] eq 'short-content-v3';
+                return $load->(@_);
+            };
+            $manager->restore_v3_runtime_state;
+        }
+        $manager->unregister_plugin('hello-python-v3');
+        my $copy = $manager->last_v3_restore;
+        pop @{$copy->{failed}};
+        $assert->is($show->(), "Last API v3 restore: partial loaded=1 failed=1\r\n"
+            . "  failed: short-content-v3\r\n  loaded: hello-python-v3\r\n",
+            'boot facts survive unload and caller edits, with no raw loader error');
+        $manager->restore_v3_runtime_state;
+        $assert->like($show->(), qr/complete loaded=2 failed=0/, 'new restore supersedes old result');
+    }
 
     my $first = manager_1135($dir);
     $first->load_package_v3_persistent('short-content-v3', grants => [

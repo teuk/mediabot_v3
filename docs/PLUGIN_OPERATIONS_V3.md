@@ -34,6 +34,18 @@ KV documents, is now preserved across release rotation. External absolute
 state remains where configured; internal symlinks, traversal and candidate
 merges are rejected.
 
+## Which packages restored at startup?
+
+Run `.plugins bootv3` to see the last restore attempted by this process.
+It lists failed packages first, followed by restored packages. Later loads
+and unloads leave this historical result intact. Use `.plugins overviewv3`
+for current state and the startup log for the detailed error.
+
+`not_run` means this manager has not attempted restoration. `no_ledger`
+means there was no saved document. `ledger_error` means the document could
+not be read or validated. A valid document yields `complete`, `partial`
+or `failed` depending on how many package loads succeeded.
+
 ## What is installed and active across API v3?
 
 ```text

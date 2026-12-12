@@ -2741,3 +2741,10 @@ reload, even while the live instance is disabled for cleanup. An explicit
 persistent disable updates that intent only if the save succeeds. The boot
 case loads another package and restores both before the operator retries.
 CI acceptance is pending.
+
+## MB1565 — Expose the outcome of the last API v3 restore
+
+PluginManager keeps one in-memory summary of the last completed restore.
+Partyline reads the summary independently of package discovery and current
+plugin state. The snapshot contains only status and validated package names.
+CI acceptance is pending.
