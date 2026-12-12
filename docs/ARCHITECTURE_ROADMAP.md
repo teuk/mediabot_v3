@@ -2875,3 +2875,10 @@ After expiry diagnostics, DeferredOutput rechecks that the destination still
 owns the queue before appending a response. Case 1538 retires the registry
 inside the expiry callback, with and without a successor, and checks the
 sender result, pending output, timer requests and successor delivery.
+
+## MB1585 — Refuse an immediate send when expiry retires its queue
+
+If expiry callbacks retire the queue during immediate-only admission, the
+interrupted PRIVMSG or ACTION is refused before a transport write. Case 1538
+replaces the IRC connection during expiry, checks both transports and the
+receipt list, then sends a fresh request on the replacement connection.

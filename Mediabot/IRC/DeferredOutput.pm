@@ -57,9 +57,9 @@ sub has_older_flood_output {
     # Immediate-only sends never reach enqueue, which normally prunes the queue.
     if (ref($options) eq 'HASH' && $options->{no_defer}) {
         _expire_flood_output($self, $target, $q, _flood_queue_now());
-        # Expiration diagnostics can synchronously replace the queue.
-        $queues = $self->{_flood_outq} or return 0;
-        $q = $queues->{$target} or return 0;
+        # If cleanup retired this queue, refuse the in-flight immediate send.
+        # An empty successor belongs to a different delivery context.
+        return 1 unless _flood_queue_current($self, $target, $q);
     }
     return scalar @{$q->{items}};
 }

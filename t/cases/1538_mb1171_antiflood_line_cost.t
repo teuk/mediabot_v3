@@ -381,6 +381,27 @@ for my $foreign (0,1) {
  my $make=sub {my $b=bot_1171(20);$b->{metrics}=bless {},'MB1174::Metrics';
    $b->{logger}=bless {lines=>[]},'MB1174::Log';return $b};
  my $enqueue=sub {Mediabot::IRC::DeferredOutput::_defer_flooded_send($_[0],$_[1],'#test',$_[2],$_[3])};
+ for my $kind (qw(privmsg action)) {
+  my $send = $kind eq 'privmsg' ? \&Mediabot::IRC::Sender::botPrivmsg : \&Mediabot::IRC::Sender::botAction;
+  $now = 100;
+  my $bot = $make->();
+  my $old_irc = $bot->{irc};
+  $enqueue->($bot, 'privmsg', 'expired');
+  local *MB1174::Log::log = sub {
+    return unless $_[2] =~ /AntiFlood expired one queued response/;
+    $bot->{irc} = bless {wire => []}, 'MB1171::IRC';
+    Mediabot::IRC::DeferredOutput::retire_flood_queues($bot, delete $bot->{_flood_outq});
+  };
+  $now = 220;
+  my @writes;
+  is($send->($bot, '#test', 'interrupted', {no_defer => 1, write_futures => \@writes}), 0,
+     "$kind: reconnect during immediate admission refuses the interrupted write");
+  is_deeply([$old_irc->{wire}, $bot->{irc}{wire}, \@writes], [[], [], []],
+     "$kind: neither connection records a write or receipt");
+  $send->($bot, '#test', 'fresh', {no_defer => 1});
+  is_deeply($bot->{irc}{wire}, [$kind eq 'action' ? "\1ACTION fresh\1" : 'fresh'],
+     "$kind: next request uses the replacement connection normally");
+ }
  for my $replacement (0, 1) {
   $now = 100;
   my $bot = $make->();
