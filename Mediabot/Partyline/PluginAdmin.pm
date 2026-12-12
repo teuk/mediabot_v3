@@ -85,7 +85,7 @@ sub run {
     my $legacy_lifecycle_verb =
         $verb =~ /\A(?:load|loadscript|unload|reload|enable|disable|cleardata)\z/;
     my $v3_lifecycle_verb =
-        $verb =~ /\A(?:loadv3|policy|resetpolicy|quarantine|unquarantine|clearv3data)\z/;
+        $verb =~ /\A(?:loadv3|policy|resetpolicy|quarantine|unquarantine|clearv3data|retryv3)\z/;
     if ($legacy_lifecycle_verb || $v3_lifecycle_verb) {
         my $level = $services{level}->();
         my $need_owner = $v3_lifecycle_verb
@@ -96,6 +96,21 @@ sub run {
             return;
         }
 
+        if ($verb eq 'retryv3') {
+            unless (@rest == 1) {
+                $stream->write("Usage: .plugins retryv3 <package>\r\n");
+                return;
+            }
+            my $entry = eval { $pm->retry_v3_restore($rest[0]) };
+            unless ($entry) {
+                my $error = $@ || 'restore failed';
+                $stream->write("API v3 retry failed: " . _plugin_info_text($error, 180) . "\r\n");
+                return;
+            }
+            my $activation = $entry->{enabled} ? 'enabled' : 'disabled';
+            $stream->write("Restored '$entry->{name}' ($activation) from saved boot settings.\r\n");
+            return;
+        }
         if ($verb eq 'loadv3') {
             my ($package, $grant_text) = @rest;
             unless (defined $package && length $package) {
@@ -740,7 +755,7 @@ sub run {
         $stream->write("Usage: .plugins [loaded|config|info <name>"
             . "|load <Module> [name]|loadscript <path> [name]|unload <name>|reload <name>"
             . "|enable <name>|disable <name>|cleardata <name>|discoverv3"
-            . "|loadv3 <package> [caps]|policy <name> <channel> <mode> [key=value ...]"
+            . "|retryv3 <package>|loadv3 <package> [caps]|policy <name> <channel> <mode> [key=value ...]"
             . "|resetpolicy <name> <channel>"
             . "|clearv3data <package>"
             . "|quarantine <name> <kind> <resource> <channel>"

@@ -107,6 +107,33 @@ return sub {
             $json->encode($writer->v3_runtime_state_snapshot->{packages}{'short-content-v3'}),
             'restored package retains its saved posture');
 
+        my $retry = sub {
+            my ($name, $level) = @_;
+            my $stream = bless { output => '' }, 'T1135::Stream';
+            Mediabot::Partyline::PluginAdmin::run($stream, "retryv3 $name",
+                manager => $manager, level => sub { $level });
+            return $stream->{output};
+        };
+        my $healthy = $manager->plugin('hello-python-v3');
+        my $boot_history = $show->();
+        $assert->like($retry->('short-content-v3', 1), qr/requires Owner/, 'retry requires Owner');
+        $assert->like($retry->('missing-v3', 0), qr/No pending restore/, 'retry requires a pending record');
+        {
+            no warnings 'redefine';
+            local *Mediabot::PluginManager::load_package_v3 = sub { die "still unavailable" };
+            $assert->like($retry->('short-content-v3', 0), qr/retry failed/, 'failed retry can be repeated');
+        }
+        $assert->like($retry->('short-content-v3', 0), qr/Restored 'short-content-v3' \(enabled\)/,
+            'retry restores the saved activation');
+        $assert->is($json->encode($manager->v3_runtime_state_snapshot->{packages}{'short-content-v3'}),
+            $json->encode($writer->v3_runtime_state_snapshot->{packages}{'short-content-v3'}),
+            'hot recovery uses the same grants and channel configuration as cold boot');
+        $assert->ok($healthy == $manager->plugin('hello-python-v3'), 'healthy peer keeps the same instance');
+        $assert->is($show->(), $boot_history, 'targeted retry preserves historical boot results');
+        $assert->like($retry->('short-content-v3', 0), qr/already registered/, 'retry cannot replace a live package');
+        $manager->unregister_plugin('short-content-v3');
+        $assert->like($retry->('short-content-v3', 0), qr/No pending restore/, 'successful retry consumes the record');
+
         my $forgetter = manager_1135($boot_dir);
         {
             no warnings 'redefine';

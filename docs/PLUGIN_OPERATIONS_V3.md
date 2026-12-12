@@ -47,7 +47,10 @@ not be read or validated. A valid document yields `complete`, `partial`
 or `failed` depending on how many package loads succeeded.
 
 After a package fails to restore, saves for other packages retain its grants,
-activation and channel policies for the next boot. An Owner can explicitly
+activation and channel policies for the next boot. Once the underlying problem
+is fixed, an Owner can run `.plugins retryv3 <package>` to restore that single
+absent package immediately. A failed attempt can be retried. Use
+`.plugins overviewv3` for current status after recovery. An Owner can explicitly
 remove its saved entry with `.plugins unload <name>` while it is unavailable.
 
 ## What is installed and active across API v3?

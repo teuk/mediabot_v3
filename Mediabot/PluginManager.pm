@@ -1179,14 +1179,7 @@ sub _restore_v3_packages_from_ledger {
     my @errors;
     for my $name (sort keys %{ $document->{packages} }) {
         my $state = $document->{packages}{$name};
-        my $entry = eval {
-            $self->load_package_v3(
-                $name,
-                grants => [ @{ $state->{grants} } ],
-                channel_policies => { %{ $state->{policies} } },
-                enable => $state->{enabled} ? 1 : 0,
-            );
-        };
+        my $entry = eval { $self->_load_v3_saved_package($name, $state) };
         if ($entry) {
             my @policies = $self->v3_channel_policies($name);
             push @loaded, {
@@ -1209,6 +1202,28 @@ sub _restore_v3_packages_from_ledger {
         loaded  => \@loaded,
         errors  => \@errors,
     };
+}
+
+sub _load_v3_saved_package {
+    my ($self, $name, $state) = @_;
+    return $self->load_package_v3($name,
+        grants => [ @{ $state->{grants} } ],
+        channel_policies => { %{ $state->{policies} } },
+        enable => $state->{enabled} ? 1 : 0,
+    );
+}
+
+sub retry_v3_restore {
+    my ($self, $name) = @_;
+    $name = _name($name);
+    die "Missing package name\n" unless defined $name;
+    die "Package '$name' is already registered\n" if $self->is_registered($name);
+    my $pending = $self->{unrestored_v3_packages} || {};
+    my $state = $pending->{$name} or die "No pending restore for '$name'\n";
+    my $entry = $self->_load_v3_saved_package($name, $state)
+        or die "Package '$name' could not be restored\n";
+    delete $pending->{$name};
+    return $entry;
 }
 
 sub load_package_v3_persistent {

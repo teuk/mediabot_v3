@@ -2755,3 +2755,9 @@ Persistent writes merge live packages with validated records from failed
 restores. A successful write replaces a recovered package's saved record.
 An explicit persistent unload can forget an unavailable package. CI acceptance
 is pending.
+
+## MB1567 — Recover one failed startup package from Partyline
+
+Owner-only retryv3 reuses the startup loader with the selected package's
+retained settings. Success consumes its pending record. Other packages and
+the historical boot report keep their current state. CI acceptance is pending.
