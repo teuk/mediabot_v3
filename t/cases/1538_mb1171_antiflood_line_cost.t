@@ -344,6 +344,27 @@ for my $foreign (0,1) {
  my $make=sub {my $b=bot_1171(20);$b->{metrics}=bless {},'MB1174::Metrics';
    $b->{logger}=bless {lines=>[]},'MB1174::Log';return $b};
  my $enqueue=sub {Mediabot::IRC::DeferredOutput::_defer_flooded_send($_[0],$_[1],'#test',$_[2],$_[3])};
+ for my $kind (qw(privmsg action)) {
+  my $send = $kind eq 'privmsg' ? \&Mediabot::IRC::Sender::botPrivmsg : \&Mediabot::IRC::Sender::botAction;
+  $now = 100;
+  my $bot = $make->();
+  $enqueue->($bot, 'privmsg', 'old');
+  $now = 219;
+  ok(!$send->($bot, '#test', 'early', {no_defer => 1}), "$kind: live queued output retains precedence");
+  $now = 220;
+  ok($send->($bot, '#test', 'current', {no_defer => 1}), "$kind: expired backlog releases immediate admission");
+  drain_1171($bot);
+  is_deeply($bot->{irc}{wire}, [$kind eq 'action' ? "\1ACTION current\1" : 'current'],
+     "$kind: a later tick never sends the expired head");
+  is($bot->{metrics}{mediabot_antiflood_expired_responses_total}, 1, "$kind: expired response counted once");
+
+  $bot = $make->();
+  $enqueue->($bot, 'privmsg', 'old');
+  $now += 120;
+  $bot->{_global_af} = {hits => [], silenced_until => $MB1171::Guard::now + 5};
+  ok(!$send->($bot, '#test', 'blocked', {no_defer => 1}), "$kind: expiry preserves an active global silence");
+  is_deeply($bot->{irc}{wire}, [], "$kind: no write during silence");
+ }
  for my $kind ('privmsg','action') {
   $now=100;my $b=$make->();$enqueue->($b,$kind,'x'x900,{ping_started_at=>42});
   my $q=$b->{_flood_outq}{'#test'};my $group=$q->{items}[0][3];

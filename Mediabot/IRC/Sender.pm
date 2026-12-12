@@ -5,7 +5,7 @@ use warnings;
 use utf8;
 use Encode qw(encode);
 use Time::HiRes ();
-use Scalar::Util qw(refaddr);
+use Mediabot::IRC::DeferredOutput qw(has_older_flood_output);
 use Mediabot::Channel::Badwords ();
 
 # Internal implementation reached by Helpers. Callers use IRC::Output or the
@@ -99,13 +99,6 @@ sub _flood_filter_source {
     return lc $source;
 }
 
-sub _has_older_flood_output {
-    my ($self, $target) = @_;
-    my $queues = $self->{_flood_outq} or return 0;
-    my $q = $queues->{$target} or return 0;
-    return @{$q->{items}} && (refaddr($self->{_flood_draining}) // 0) != refaddr($q);
-}
-
 sub botPrivmsg {
     my ($self, $sTo, $sMsg, $send_options) = @_;
 
@@ -151,7 +144,7 @@ sub botPrivmsg {
                 # mb568-B1: differe au lieu de jeter
                 my @af_chunks = _split_text_for_irc($sMsg, 400);
                 my $af_cost = @af_chunks || 1;
-                if (_has_older_flood_output($self, $sTo) || checkAntiFlood($self, $sTo, $af_cost)) {
+                if (has_older_flood_output($self, $sTo, $send_options) || checkAntiFlood($self, $sTo, $af_cost)) {
                     # Contextual replies expire with their conversation. Other
                     # callers keep the historical bounded deferred-send queue.
                     return 0 if ref($send_options) eq 'HASH' && $send_options->{no_defer};
@@ -270,7 +263,7 @@ sub botAction {
 						$self->{logger}->log(4,"botAction() channel $sTo has chanset +AntiFlood");
 						my @af_chunks = _split_text_for_irc($sMsg, 391);
                         my $af_cost = @af_chunks || 1;
-                        if (_has_older_flood_output($self, $sTo) || checkAntiFlood($self,$sTo,$af_cost)) {
+                        if (has_older_flood_output($self, $sTo, $send_options) || checkAntiFlood($self,$sTo,$af_cost)) {
 							return 0 if ref($send_options) eq 'HASH' && $send_options->{no_defer};
 							return _defer_flooded_send($self,'action',$sTo,$sMsg,$send_options);
 						}

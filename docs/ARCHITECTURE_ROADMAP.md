@@ -2853,3 +2853,11 @@ The shared line splitter moves a decimal or hexadecimal colour sequence
 to the next line if the byte boundary falls inside its parameters.
 Case 1538 checks every interior cut in a foreground/background pair and
 changes NoColors while a long PRIVMSG or ACTION waits in AntiFlood.
+
+## MB1582 — Check live AntiFlood backlog for immediate-only replies
+
+DeferredOutput owns the backlog check used by PRIVMSG and ACTION. Before
+refusing an immediate-only write it prunes the queue using the same expiry
+and delivery-context rules as a drain. Live queued lines keep priority and
+the usual channel and connection budgets still apply. Case 1538 exercises
+the exact deadline, a later drain and an active connection silence.

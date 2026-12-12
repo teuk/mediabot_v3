@@ -7,6 +7,9 @@ use Scalar::Util qw(refaddr weaken);
 use Mediabot::IRC::Timer ();
 use Mediabot::IRC::DeliveryContext qw(delivery_context_current);
 use Time::HiRes ();
+use Exporter 'import';
+
+our @EXPORT_OK = qw(has_older_flood_output);
 
 # Existing bounded AntiFlood queue. Keep state keys, head reinsertion, timing
 # and dynamic Helpers callbacks; this is separate from explicit paced batches.
@@ -42,6 +45,23 @@ sub _expire_flood_output {
             if $self->{metrics};
     }
     return scalar keys %expired;
+}
+
+sub has_older_flood_output {
+    my ($self, $target, $options) = @_;
+    my $queues = $self->{_flood_outq} or return 0;
+    my $q = $queues->{$target} or return 0;
+    return 0 unless @{$q->{items}};
+    return 0 if (refaddr($self->{_flood_draining}) // 0) == refaddr($q);
+
+    # Immediate-only sends never reach enqueue, which normally prunes the queue.
+    if (ref($options) eq 'HASH' && $options->{no_defer}) {
+        _expire_flood_output($self, $target, $q, _flood_queue_now());
+        # Expiration diagnostics can synchronously replace the queue.
+        $queues = $self->{_flood_outq} or return 0;
+        $q = $queues->{$target} or return 0;
+    }
+    return scalar @{$q->{items}};
 }
 
 sub _defer_flooded_send {
