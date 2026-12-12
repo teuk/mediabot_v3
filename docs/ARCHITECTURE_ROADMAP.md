@@ -2724,3 +2724,12 @@ and activation. When teardown pauses, doctor offers the original operation.
 Retrying reload in the same process restores the intended enabled state, and
 an explicit persistent disable while waiting takes precedence. A successful
 replacement is persisted with its final activation. CI acceptance is pending.
+
+## MB1563 — Preserve the boot record during plugin replacement
+
+Reload detaches the old instance in memory. The successful path publishes
+the replacement once it has loaded with its intended activation. If the
+process exits between detach and attach, the previous boot configuration
+remains available to startup. A reported load failure that leaves the slot
+empty persists that removal. The boot-state case exercises both outcomes.
+CI acceptance is pending.

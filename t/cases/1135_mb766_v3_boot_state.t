@@ -11,6 +11,7 @@ BEGIN {
 
 use File::Temp qw(tempdir);
 use JSON::PP ();
+use POSIX ();
 
 {
     package T1135::Conf;
@@ -96,6 +97,27 @@ return sub {
     $assert->is($policy->{config}{endpoint}, $config{endpoint},
         'typed policy configuration survives restart');
 
+    # Stop in the actual detach/attach gap, bypassing normal Perl cleanup.
+    my $pid = fork();
+    die "fork: $!" unless defined $pid;
+    unless ($pid) {
+        no warnings 'redefine';
+        local *Mediabot::PluginManager::load_package_v3 = sub {
+            POSIX::_exit($second->is_registered('short-content-v3') ? 72 : 73);
+        };
+        eval { $second->reload_package_v3_persistent('short-content-v3') };
+        POSIX::_exit(74);
+    }
+    waitpid($pid, 0) == $pid or die "waitpid: $!";
+    $assert->is($?, 73 << 8, 'reload interrupted with the old instance detached');
+    my $after_crash = manager_1135($dir);
+    my $boot = $after_crash->restore_v3_runtime_state;
+    $assert->ok(!@{$boot->{errors}} && $after_crash->is_enabled('short-content-v3'),
+        'cold start recovers the enabled package after interrupted replacement');
+    my $json = JSON::PP->new->canonical;
+    $assert->is($json->encode($after_crash->v3_runtime_state_snapshot),
+        $json->encode($document), 'cold start recovers the exact grants and channel policies');
+
     for my $explicit_disable (0, 1) {
         {
             no warnings 'redefine';
@@ -115,6 +137,21 @@ return sub {
             'restart respects original activation and any later explicit disable');
         $assert->is($cold->v3_channel_policy('short-content-v3', '#test')->{config}{endpoint},
             $config{endpoint}, 'retried reload preserves channel configuration');
+    }
+
+    {
+        my $failure_dir = tempdir(CLEANUP => 1);
+        my $manager = manager_1135($failure_dir);
+        $manager->load_package_v3_persistent('short-content-v3', grants => [qw(irc.reply)]);
+        {
+            no warnings 'redefine';
+            local *Mediabot::PluginManager::load_package_v3 = sub { die "replacement rejected\n" };
+            my $ok = eval { $manager->reload_package_v3_persistent('short-content-v3'); 1 };
+            $assert->ok(!$ok && $@ =~ /replacement rejected/, 'completed load failure reaches operator');
+        }
+        my $restart = manager_1135($failure_dir)->restore_v3_runtime_state;
+        $assert->ok(!@{$restart->{loaded}} && !@{$restart->{errors}},
+            'a completed failed replacement leaves the package unloaded at boot');
     }
 
     $second->unregister_plugin_persistent('short-content-v3');

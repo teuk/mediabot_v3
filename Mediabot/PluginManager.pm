@@ -1164,6 +1164,11 @@ sub restore_v3_runtime_state {
 sub load_package_v3_persistent {
     my ($self, $name, %opts) = @_;
     my $entry = $self->load_package_v3($name, %opts);
+    return $self->_persist_loaded_v3_entry($name, $entry);
+}
+
+sub _persist_loaded_v3_entry {
+    my ($self, $name, $entry) = @_;
     my ($stored, $error) = $self->store_v3_runtime_state;
     unless ($stored) {
         $self->unregister_plugin($name);
@@ -1204,7 +1209,8 @@ sub reload_package_v3_persistent {
     my $state = $self->_v3_entry_state($entry);
     my $enable = $entry->{metadata}{reload_enabled} // ($state->{enabled} ? 1 : 0);
 
-    my $removed = eval { $self->unregister_plugin_persistent($name); 1 };
+    # The detached interval is part of reload, not an operator-requested unload.
+    my $removed = eval { $self->unregister_plugin($name); 1 };
     unless ($removed) {
         my $error = _plugin_error_text($@, 'unload failed');
         if ($self->_v3_entry_is_current($name, $entry) && $entry->{metadata}{job_cleanup_pending}) {
@@ -1213,9 +1219,21 @@ sub reload_package_v3_persistent {
         }
         die "API v3 reload failed before replacement: $error\n";
     }
-    return $self->load_package_v3_persistent($name,
-        grants => $state->{grants}, channel_policies => $state->{policies},
-        enable => $enable);
+    my $replacement = eval {
+        $self->load_package_v3($name, grants => $state->{grants},
+            channel_policies => $state->{policies}, enable => $enable);
+    };
+    unless ($replacement) {
+        my $error = _plugin_error_text($@, 'replacement failed');
+        # Preserve the existing cold-start outcome after a completed failure.
+        # An interrupted load, in contrast, never publishes the temporary gap.
+        unless ($self->is_registered($name)) {
+            my ($stored, $why) = $self->store_v3_runtime_state;
+            $error .= "; removal could not be persisted: $why" unless $stored;
+        }
+        die "API v3 replacement failed: $error\n";
+    }
+    return $self->_persist_loaded_v3_entry($name, $replacement);
 }
 
 sub unregister_plugin_persistent {
