@@ -214,7 +214,7 @@ return sub {
         unlink $ledger or die $!;
         $assert->like($recover->(0), qr/ledger is missing/, 'missing repair stays locked');
         my $saved = { enabled => JSON::PP::false, grants => ['irc.reply'], policies => {} };
-        my $records = { 'hello-python-v3' => $saved, 'short-content-v3' => $saved };
+        my $records = { 'hello-python-v3' => $saved, 'short-content-v3' => { %$saved, enabled => JSON::PP::true } };
         open $out, '>:raw', $ledger or die $!;
         print {$out} JSON::PP->new->encode({schema => 1, packages => $records});
         close $out or die $!;
@@ -224,12 +224,18 @@ return sub {
         my ($premature) = $manager->store_v3_runtime_state;
         $assert->ok(!$premature, 'refused repair keeps writes blocked');
 
-        delete $records->{'short-content-v3'};
+        $records->{'short-content-v3'} = $saved;
         open $out, '>:raw', $ledger or die $!;
         print {$out} JSON::PP->new->encode({schema => 1, packages => $records});
         close $out or die $!;
-        $assert->like($recover->(0), qr/accepted: loaded=1 failed=0/, 'owner restores repaired document');
-        $assert->ok($manager->plugin('short-content-v3') == $active, 'unrelated package survives recovery');
+        {
+            local $active->{metadata}{job_cleanup_pending} = 1;
+            $assert->like($recover->(0), qr/already registered/, 'pending teardown cannot be retained');
+        }
+        $assert->like($recover->(0), qr/accepted: loaded=1 failed=0 retained=1/, 'only absent package is loaded');
+        $assert->is(join(',', @{$manager->last_v3_restore->{retained}}), 'short-content-v3',
+            'report names the retained live instance');
+        $assert->ok($manager->plugin('short-content-v3') == $active, 'matching package retains its original instance');
         $assert->like($recover->(0), qr/No rejected boot ledger/, 'duplicate recovery is refused');
         $manager->set_v3_enabled_persistent('hello-python-v3', 1);
         my $cold = manager_1135($broken_dir);

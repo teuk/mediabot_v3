@@ -1153,9 +1153,10 @@ sub restore_v3_runtime_state {
     } elsif (@{ $report->{errors} } && !@failed) {
         $status = 'ledger_error';
     } elsif (@failed) {
-        $status = @loaded ? 'partial' : 'failed';
+        $status = (@loaded || @{$report->{retained} || []}) ? 'partial' : 'failed';
     }
-    $self->{last_v3_restore} = { status => $status, loaded => \@loaded, failed => \@failed };
+    $self->{last_v3_restore} = { status => $status, loaded => \@loaded, failed => \@failed,
+        retained => [ @{$report->{retained} || []} ] };
     return $report;
 }
 
@@ -1167,6 +1168,7 @@ sub last_v3_restore {
         status => $last->{status},
         loaded => [ @{ $last->{loaded} } ],
         failed => [ @{ $last->{failed} } ],
+        retained => [ @{ $last->{retained} || [] } ],
     };
 }
 
@@ -1175,12 +1177,22 @@ sub _restore_v3_packages_from_ledger {
     die "No rejected boot ledger awaiting recovery\n"
         if $opts{after_repair} && !$self->{v3_ledger_read_failed};
     my ($document, $error, $missing) = $self->_read_v3_runtime_state;
+    my %retained;
     if ($opts{after_repair}) {
         die "Repaired boot ledger is missing\n" if $missing;
         die "Repaired boot ledger is unreadable or invalid\n" unless $document;
+        my $json = JSON::PP->new->canonical;
         for my $name (sort keys %{$document->{packages}}) {
-            die "Package '$name' is already registered; restart to apply this ledger\n"
-                if $self->is_registered($name);
+            my $entry = $self->plugin($name) or next;
+            my $live = $self->_v3_entry_state($entry);
+            my $saved = $document->{packages}{$name};
+            # Grants are a set. Typed configuration and activation must match.
+            my $matches = $live && !$entry->{metadata}{job_cleanup_pending}
+                && $json->encode({ %$live, grants => [sort @{$live->{grants}}] })
+                    eq $json->encode({ %$saved, grants => [sort @{$saved->{grants}}] });
+            die "Package '$name' is already registered with conflicting state; restart to apply this ledger\n"
+                unless $matches;
+            $retained{$name} = 1;
         }
     }
     # A rejected document may contain intent for packages absent from memory.
@@ -1198,6 +1210,7 @@ sub _restore_v3_packages_from_ledger {
     my @loaded;
     my @errors;
     for my $name (sort keys %{ $document->{packages} }) {
+        next if $retained{$name};
         my $state = $document->{packages}{$name};
         my $entry = eval { $self->_load_v3_saved_package($name, $state) };
         if ($entry) {
@@ -1220,6 +1233,7 @@ sub _restore_v3_packages_from_ledger {
     return {
         skipped => 0,
         loaded  => \@loaded,
+        retained => [sort keys %retained],
         errors  => \@errors,
     };
 }

@@ -2783,3 +2783,10 @@ Owner-only recoverv3 reuses the boot restoration path after ledger rejection.
 The repaired document must validate and its package names must be free before
 the manager lifts the write block. Unrelated running instances remain available.
 CI acceptance is pending.
+
+## MB1572 — Retain matching live packages during ledger recovery
+
+Recovery compares existing API v3 instances with validated boot records before
+loading any missing package. Matching instances retain their identity and are
+reported separately. Conflicts and pending cleanup still prevent recovery.
+CI acceptance is pending.

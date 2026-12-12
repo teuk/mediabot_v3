@@ -108,7 +108,7 @@ sub run {
                 return;
             }
             $stream->write("Repaired API v3 ledger accepted: loaded=" . scalar(@{$report->{loaded}})
-                . " failed=" . scalar(@{$report->{errors}}) . ". See .plugins bootv3\r\n");
+                . " failed=" . scalar(@{$report->{errors}}) . " retained=" . scalar(@{$report->{retained}}) . ". See .plugins bootv3\r\n");
             return;
         }
         if ($verb eq 'retryv3') {
@@ -466,6 +466,7 @@ sub run {
         for my $result (qw(failed loaded)) {
             $stream->write("  $result: $_\r\n") for @{ $last->{$result} };
         }
+        $stream->write("  retained: $_\r\n") for @{$last->{retained} || []};
         return;
     }
     if ($mode eq 'overviewv3') {

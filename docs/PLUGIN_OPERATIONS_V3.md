@@ -58,9 +58,10 @@ writes. Persistent load, enable, disable, reload and unload requests return
 before they can change the running package. Keep a copy of the rejected file, inspect the startup diagnostic,
 repair the file or restore a known-good backup, then run `.plugins recoverv3`
 as Owner. This reads the repaired ledger once. An absent, invalid or unreadable
-file keeps writes blocked. If a listed package is already registered, the
-command reports its name before loading any package; restart the instance
-to apply that ledger from a clean runtime. Otherwise inspect `.plugins bootv3`
+file keeps writes blocked. A registered API v3 package can stay in place when its
+activation, grants and channel policies match the saved record. The report
+lists it as retained. A conflicting record or pending teardown blocks the
+whole operation before any missing package is loaded. Otherwise inspect `.plugins bootv3`
 for the result and retry individual failed packages as needed. A valid partial restore still permits changes
 to healthy packages.
 
