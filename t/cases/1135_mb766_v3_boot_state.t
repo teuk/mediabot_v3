@@ -175,12 +175,29 @@ return sub {
         my $manager = manager_1135($broken_dir);
         $manager->restore_v3_runtime_state;
         $assert->is($manager->last_v3_restore->{status}, 'ledger_error', 'truncated ledger rejected');
-        my $ok = eval {
-            $manager->load_package_v3_persistent('hello-python-v3', grants => ['irc.reply']);
-            1;
-        };
-        $assert->ok(!$ok && $@ =~ /repair it and restore/, 'persistent load reports the required recovery');
-        $assert->ok(!$manager->is_registered('hello-python-v3'), 'unpersisted load rolls back');
+        my $active = $manager->load_package_v3('short-content-v3', grants => ['irc.reply']);
+        {
+            no warnings 'redefine';
+            my $calls = 0;
+            my $unexpected = sub { ++$calls; die "unexpected lifecycle call" };
+            local *Mediabot::PluginManager::load_package_v3 = $unexpected;
+            local *Mediabot::PluginManager::unregister_plugin = $unexpected;
+            local *Mediabot::PluginManager::enable = $unexpected;
+            local *Mediabot::PluginManager::disable = $unexpected;
+            for my $action (
+                sub { $manager->load_package_v3_persistent('hello-python-v3', grants => ['irc.reply']) },
+                sub { $manager->set_v3_enabled_persistent('short-content-v3', 1) },
+                sub { $manager->set_v3_enabled_persistent('short-content-v3', 0) },
+                sub { $manager->reload_package_v3_persistent('short-content-v3') },
+                sub { $manager->unregister_plugin_persistent('short-content-v3') },
+            ) {
+                my $ok = eval { $action->(); 1 };
+                $assert->ok(!$ok && $@ =~ /repair it and restore/, 'known ledger failure reported before mutation');
+            }
+            $assert->is($calls, 0, 'blocked requests invoke no package lifecycle operation');
+        }
+        $assert->ok($manager->plugin('short-content-v3') == $active, 'original instance remains registered');
+        $manager->unregister_plugin('short-content-v3');
         open my $in, '<:raw', $ledger or die $!;
         my $after = do { local $/; <$in> };
         close $in;

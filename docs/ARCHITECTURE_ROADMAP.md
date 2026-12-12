@@ -2768,3 +2768,11 @@ After a document-level read or validation failure the manager refuses to
 publish a snapshot over the rejected ledger. A subsequent valid restore
 or confirmed missing ledger clears the write block. Package-level failures
 continue through the existing partial-restore path. CI acceptance is pending.
+
+## MB1570 — Reject persistent lifecycle changes before invoking plugin code
+
+A manager that has already rejected the boot ledger now checks that state
+before persistent load, activation, deactivation, reload or removal. This
+avoids running lifecycle hooks or replacing a live instance for a request
+whose save is already known to fail. The final write gate still handles
+direct saves. CI acceptance is pending.

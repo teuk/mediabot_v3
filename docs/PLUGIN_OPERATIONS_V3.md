@@ -54,7 +54,8 @@ absent package immediately. A failed attempt can be retried. Use
 remove its saved entry with `.plugins unload <name>` while it is unavailable.
 
 When bootv3 reports `ledger_error`, this manager refuses API v3 state-file
-writes. Keep a copy of the rejected file, inspect the startup diagnostic,
+writes. Persistent load, enable, disable, reload and unload requests return
+before they can change the running package. Keep a copy of the rejected file, inspect the startup diagnostic,
 repair the file or restore a known-good backup, then restart the instance
 to read the repaired state. A valid partial restore still permits changes
 to healthy packages.

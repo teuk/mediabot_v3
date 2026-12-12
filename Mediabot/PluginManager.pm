@@ -1100,10 +1100,16 @@ sub _validate_v3_runtime_state {
     return (1, undef);
 }
 
+my $ledger_recovery_error = 'boot ledger unreadable or invalid; repair it and restore before saving';
+
+sub _require_v3_ledger_writable {
+    my ($self) = @_;
+    die "PluginManager: $ledger_recovery_error\n" if $self->{v3_ledger_read_failed};
+}
+
 sub store_v3_runtime_state {
     my ($self, %opts) = @_;
-    return (0, 'boot ledger unreadable or invalid; repair it and restore before saving')
-        if $self->{v3_ledger_read_failed};
+    return (0, $ledger_recovery_error) if $self->{v3_ledger_read_failed};
     my $document = eval { $self->v3_runtime_state_snapshot };
     return (0, _plugin_error_text($@, 'cannot snapshot API v3 state'))
         unless $document;
@@ -1232,6 +1238,7 @@ sub retry_v3_restore {
 
 sub load_package_v3_persistent {
     my ($self, $name, %opts) = @_;
+    $self->_require_v3_ledger_writable;
     my $entry = $self->load_package_v3($name, %opts);
     return $self->_persist_loaded_v3_entry($name, $entry);
 }
@@ -1259,6 +1266,7 @@ sub reset_v3_channel_policy_persistent {
 sub set_v3_enabled_persistent {
     my ($self, $name, $enabled) = @_;
     my $entry = $self->_v3_diagnostic_entry($name);
+    $self->_require_v3_ledger_writable;
     my $before = $entry->{enabled} ? 1 : 0;
     $enabled ? $self->enable($name) : $self->disable($name);
     my $previous_intent = $entry->{metadata}{reload_enabled};
@@ -1275,6 +1283,7 @@ sub set_v3_enabled_persistent {
 sub reload_package_v3_persistent {
     my ($self, $name) = @_;
     my $entry = $self->_v3_diagnostic_entry($name);
+    $self->_require_v3_ledger_writable;
     my $state = $self->_v3_entry_state($entry);
     my $enable = $state->{enabled} ? 1 : 0;
 
@@ -1316,6 +1325,7 @@ sub unregister_plugin_persistent {
         die "PluginManager: API v3 unload was not persisted: $error\n" unless $stored;
         return 1;
     }
+    $self->_require_v3_ledger_writable if ($entry->{metadata}{api} // 1) == 3;
     delete $entry->{metadata}{reload_enabled};
     my $state = $self->_v3_entry_state($entry);
     return $self->unregister_plugin($name) unless $state;
