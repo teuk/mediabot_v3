@@ -142,6 +142,16 @@ return sub {
             $assert->is(scalar @wire, 1, 'one visible Morse reply');
             $assert->is(join('|', @{$wire[0] // []}), "$owner|$channel|SOS",
                 "$channel decodes through the advertised handler");
+            for my $query (['AdVaNtAgE', 'playful'], ['Defaults to 1d6', 'native']) {
+                @help = ();
+                my $request = Mediabot::Context->new(bot=>$bot, nick=>'Tangy',
+                    channel=>$channel, command=>'help', args=>['search', $query->[0]]);
+                $bot->command_registry->handler_for('help', 'public')->($request);
+                my @found = grep { $_->[1] =~ /^Matches: .*\broll\b/ } @help;
+                $assert->is(scalar @found, $owner eq $query->[1] ? 1 : 0,
+                    "$channel search for '$query->[0]' follows $owner help");
+                $assert->ok(@help && !grep({ $_->[0] ne 'Tangy' } @help), 'search replies privately');
+            }
         };
         $check->('#pilot', 'playful');
         $check->('#other', 'native');

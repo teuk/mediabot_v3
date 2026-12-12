@@ -126,6 +126,26 @@ return sub {
     $assert->ok($legacy_calls == 3 && !@{ $off->{replies} },
         'other channels still use the existing native handler');
 
+    require Mediabot::Help::Catalogue;
+    my %catalogue = Mediabot::Help::Catalogue::internal_commands();
+    for my $name (sort keys %original) {
+        my $pilot = Mediabot::Help::Catalogue::command_entry(
+            $manager, $on, $name, $catalogue{$name});
+        $assert->is($pilot->{plugin}, 'playful-v3', "$name uses pilot help");
+        my $other = Mediabot::Help::Catalogue::command_entry(
+            $manager, $off, $name, $catalogue{$name});
+        $assert->is($other->{desc}, $catalogue{$name}{desc}, "$name keeps native help elsewhere");
+    }
+
+    for my $example ([$on, 'AdVaNtAgE', 1], [$off, 'advantage', 0],
+                     [$on, 'Defaults to 1d6', 0], [$off, 'Defaults to 1d6', 1]) {
+        my ($context, $term, $expected) = @$example;
+        my @names = Mediabot::Help::Catalogue::search_commands(
+            $manager, $context, \%catalogue, $term);
+        $assert->is(scalar(grep { $_ eq 'roll' } @names), $expected,
+            "roll discovery for '$term' on " . $context->channel);
+    }
+
     $manager->unregister_plugin('playful-v3');
     my $restored = $bot->{registry}->command_for('abbrev', 'public');
     $assert->is(refaddr($restored->{handler}), refaddr($original{abbrev}),

@@ -300,6 +300,30 @@ sub internal_commands {
     return _parse_catalogue(catalogue_text(), $duplicates);
 }
 
+# Resolve against the live channel policy on each help request.
+sub command_entry {
+    my ($manager, $ctx, $name, $native) = @_;
+    return $native unless $manager;
+    my $mount = $manager->migrated_command_help($ctx, $name) or return $native;
+    return {
+        plugin => $mount->{plugin},
+        desc   => $mount->{description},
+        level  => $native->{level},
+    };
+}
+
+sub search_commands {
+    my ($manager, $ctx, $catalogue, $term) = @_;
+    my $needle = lc $term;
+    my @matches;
+    for my $name (sort keys %$catalogue) {
+        my $entry = command_entry($manager, $ctx, $name, $catalogue->{$name});
+        my $text = join ' ', $name, map { $entry->{$_} // '' } qw(syntax level desc);
+        push @matches, $name if index(lc($text), $needle) >= 0;
+    }
+    return @matches;
+}
+
 sub _parse_catalogue {
     my ($raw, $duplicates) = @_;
     my %help;

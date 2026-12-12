@@ -2718,19 +2718,24 @@ sub _mbHelpPublicCommandExists {
     return defined $row ? 1 : 0;
 }
 
+sub _mbHelpChannelManager {
+    my ($ctx) = @_;
+    return undef unless isIrcChannelTarget($ctx->channel // '');
+    return scalar eval { $ctx->bot->plugin_manager };
+}
+
 sub _mbHelpSendInternalCommand {
     my ($ctx, $cmd, $entry) = @_;
 
     my $self = $ctx->bot;
     my $nick = $ctx->nick;
 
-    my $manager = eval { $self->plugin_manager };
-    if ($manager && isIrcChannelTarget($ctx->channel // '')) {
-        if (my $mounted = $manager->migrated_command_help($ctx, $cmd)) {
-            botNotice($self, $nick, "Plugin command: $cmd ($mounted->{plugin})");
-            botNotice($self, $nick, $mounted->{description});
-            return 1;
-        }
+    $entry = Mediabot::Help::Catalogue::command_entry(
+        _mbHelpChannelManager($ctx), $ctx, $cmd, $entry);
+    if ($entry->{plugin}) {
+        botNotice($self, $nick, "Plugin command: $cmd ($entry->{plugin})");
+        botNotice($self, $nick, $entry->{desc});
+        return 1;
     }
 
     botNotice($self, $nick, "Internal command: $cmd");
@@ -2815,23 +2820,8 @@ sub _mbHelpSendSearchResults {
     }
 
     my %internal = _mbHelpInternalCommands();
-    my @matches;
-
-    for my $cmd (sort keys %internal) {
-        my $entry = $internal{$cmd} || {};
-
-        my $haystack = join(
-            ' ',
-            $cmd,
-            $entry->{syntax} // '',
-            $entry->{level}  // '',
-            $entry->{desc}   // '',
-        );
-
-        next unless lc($haystack) =~ /\Q@{[lc($term)]}\E/;
-
-        push @matches, $cmd;
-    }
+    my @matches = Mediabot::Help::Catalogue::search_commands(
+        _mbHelpChannelManager($ctx), $ctx, \%internal, $term);
 
     unless (@matches) {
         botNotice($self, $nick, "No internal command help matched '$term'.");

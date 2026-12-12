@@ -17,6 +17,15 @@ ritual. Nothing is loaded or enabled automatically.
 The pilot must begin on one development channel. Do not configure a second
 channel until the observation window is reviewed.
 
+## Checking command discovery
+
+On the development channel in `on` mode, `help search advantage` lists
+`roll`, and `help roll` describes the plugin's dice modifiers. In a channel
+using the built-in handler, `help search advantage` omits `roll`, and
+`help roll` shows the native dice syntax. Both commands reply by notice to
+the requester. Switching the pilot back to `observe` restores native help
+on the next request.
+
 ## Partyline procedure
 
 As an authenticated Owner:
