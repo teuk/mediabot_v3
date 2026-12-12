@@ -2790,3 +2790,11 @@ Recovery compares existing API v3 instances with validated boot records before
 loading any missing package. Matching instances retain their identity and are
 reported separately. Conflicts and pending cleanup still prevent recovery.
 CI acceptance is pending.
+
+## MB1573 — Follow deferred bulletins across IRC connection replacement
+
+Case 1306 now replays a second news result while AntiFlood is still blocking
+the channel and the bot has switched IRC objects. After repeated drains the
+old transport must have received nothing and the new transport exactly one
+copy of its own bulletin. This exercises parent replay and final delivery
+together. CI acceptance is pending.

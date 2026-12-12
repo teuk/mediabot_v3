@@ -130,7 +130,7 @@ MB881OutputFixture::with_policy(sub {
     local *MB881::IRC::is_connected = sub {1};
     local *Mediabot::Helpers::_arm_flood_drain = sub {1};
     MB881OutputFixture::with_policy(sub {
-        for my $mode (qw(current rejoined reconnected)) {
+        for my $mode (qw(current rejoined reconnected replaced)) {
             my $bot = MB881OutputFixture::new_bot();
             $bot->{loop} = bless {}, 'MB1537::Loop';
             my $state = $bot->{wit_runtime_state} = Mediabot::AI::ConversationRuntimeState->new;
@@ -144,6 +144,24 @@ MB881OutputFixture::with_policy(sub {
             Mediabot::Helpers::_drain_flood_queue($bot, '#test');
             is(scalar @{$bot->{_flood_outq}{'#test'}{items}}, 1, "$mode: blocked news survives one retry");
             is_deeply($bot->{irc}{wire}, [], "$mode: nothing sent while blocked");
+            if ($mode eq 'replaced') {
+                my $previous = $bot->{irc};
+                $state->mark_disconnected;
+                $bot->{irc} = bless {wire => []}, 'MB881::IRC';
+                $state->mark_connected;
+                $state->mark_joined('#test');
+
+                my $current = Mediabot::CommandAsync::_delivery_binding($bot, '#test');
+                Mediabot::CommandAsync::_replay_intents($bot, [['privmsg', '#test', 'fresh bulletin']],
+                    'actualites', $bot->{irc}, $current);
+                is_deeply($bot->{irc}{wire}, [], 'new bulletin waits for AntiFlood on the replacement connection');
+                $bot->{blocked} = 0;
+                Mediabot::Helpers::_drain_flood_queue($bot, '#test') for 1..3;
+                is_deeply($previous->{wire}, [], 'retired connection receives neither bulletin');
+                is_deeply([map { [$_->{target}, $_->{text}] } @{$bot->{irc}{wire}}],
+                    [['#test', 'fresh bulletin']], 'replacement connection receives only its bulletin, once');
+                next;
+            }
             if ($mode eq 'rejoined') {
                 $state->mark_left('#test');
                 $state->mark_joined('#test');
