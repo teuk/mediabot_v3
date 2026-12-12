@@ -108,6 +108,23 @@ for my $kind ('privmsg','action') {
  is_deeply($bot->{irc}{wire}, ["\1ACTION current\1"], 'admitted immediate-only ACTION keeps its wire framing');
 }
 {
+ my (@writes, @receipts);
+ local *MB1171::IRC::do_PRIVMSG = sub {
+    my ($irc, %args) = @_;
+    push @writes, $args{text};
+    return defined(wantarray) ? scalar(@writes) : undef;
+ };
+ my $bot = bot_1171(5);
+ my $send = \&Mediabot::IRC::Sender::botAction;
+ $send->($bot, '#test', 'x' x 400, {no_defer => 1, write_futures => \@receipts});
+ is_deeply(\@writes, [map { "\1ACTION $_\1" } ('x' x 391, 'x' x 9)],
+    'each physical ACTION write has its own complete frame');
+ is_deeply(\@receipts, [1, 2], 'ACTION returns transport receipts in physical write order');
+ $bot = bot_1171(1);
+ $send->($bot, '#test', 'x' x 400, {no_defer => 1, write_futures => \@receipts});
+ is_deeply([scalar @writes, @receipts], [2, 1, 2], 'refused ACTION adds neither writes nor receipts');
+}
+{
  my $bot=bot_1171(1);
  Mediabot::IRC::Sender::botPrivmsg($bot,'#test',('x'x398).'BADWORD'.('y'x400));
  $bot->{_badword_cache}{'#test'}{words}=['badword'];

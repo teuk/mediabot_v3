@@ -2812,3 +2812,9 @@ waiting, and expiry before an overdue timer fires. CI acceptance is pending.
 A channel ACTION with no_defer now returns zero when AntiFlood blocks it or
 earlier output is waiting. Case 1538 checks both refusal paths, subsequent
 drains and the wire frame when immediate delivery succeeds.
+
+## MB1576 — Collect transport write receipts for ACTION frames
+
+The ACTION sender now uses the shared IRC write helper. A caller requesting
+write_futures collects one transport result per emitted CTCP frame, in order.
+Case 1538 covers a split ACTION and an immediate-only refusal.

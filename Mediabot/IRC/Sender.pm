@@ -309,7 +309,7 @@ sub botAction {
 			for my $chunk (@chunks) {
 				next unless defined($chunk) && $chunk ne "";
 				my $payload = utf8::is_utf8($chunk) ? encode("UTF-8", $chunk) : $chunk;
-				$self->{irc}->do_PRIVMSG( target => $sTo, text => "\1ACTION $payload\1" );
+				_write_irc_chunk($self->{irc}, 'do_PRIVMSG', $sTo, "\1ACTION $payload\1", $send_options);
 			}
 			if (_is_irc_channel_target($sTo) && $self->{spark_observer}) {
 				eval { $self->{spark_observer}->note_bot_pressure($sTo); };
