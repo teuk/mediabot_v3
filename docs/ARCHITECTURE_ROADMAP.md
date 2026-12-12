@@ -2832,3 +2832,10 @@ Channel PRIVMSG and ACTION senders discard a payload emptied by NoColors
 before charging output budgets, queuing a reply or recording channel history.
 Case 1538 checks both senders with one available credit and with that credit
 already spent. A visible zero survives formatting removal.
+
+## MB1579 — Verify ACTION framing at the transport boundary
+
+Case 549 invokes the actual sender and records each PRIVMSG write. It checks
+the destination, CTCP framing, byte ceiling, per-frame UTF-8 validity and the
+reassembled payload for accented, emoji and short messages. This replaces
+the source-pattern assertion invalidated by the MB1576 write helper.
