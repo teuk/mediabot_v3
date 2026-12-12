@@ -206,6 +206,24 @@ for my $kind (qw(privmsg action notice)) {
      "$kind/$phase: a fresh call writes on the replacement transport");
  }
 }
+for my $kind (qw(privmsg action)) {
+ my $bot = bot_1171(5);
+ my $old = $bot->{irc};
+ my $new = bless {wire => []}, 'MB1171::IRC';
+ my $blocked = 1;
+ local *Mediabot::Helpers::checkAntiFlood = sub {
+    $bot->{irc} = $new;
+    return $blocked;
+ };
+ my $send = $kind eq 'privmsg' ? \&Mediabot::IRC::Sender::botPrivmsg : \&Mediabot::IRC::Sender::botAction;
+ ok(!$send->($bot, '#test', 'interrupted'), "$kind: transport change during admission refuses deferral");
+ ok(!exists $bot->{_flood_outq}, "$kind: interrupted admission creates no successor queue");
+ ok($send->($bot, '#test', 'fresh'), "$kind: a fresh call can queue on the successor");
+ $blocked = 0;
+ drain_1171($bot) for 1..2;
+ is_deeply([$old->{wire}, $new->{wire}], [[], [$kind eq 'action' ? "\1ACTION fresh\1" : 'fresh']],
+    "$kind: successor delivers only the fresh reply");
+}
 for my $colour ("\x0304,12", "\x04aAbBcC,123456") {
  for my $offset (1 .. length($colour) - 1) {
     my $head = 'x' x (16 - $offset);

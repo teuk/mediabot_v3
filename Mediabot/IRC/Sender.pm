@@ -23,6 +23,14 @@ sub noticeConsoleChan { return Mediabot::Helpers::noticeConsoleChan(@_); }
 sub logBotAction { return Mediabot::Helpers::logBotAction(@_); }
 sub _defer_flooded_send { return Mediabot::Helpers::_defer_flooded_send(@_); }
 
+sub _defer_on_transport {
+    my ($self, $irc, $kind, $target, $text, $options) = @_;
+    return 0 if ref($options) eq 'HASH' && $options->{no_defer};
+    # A policy callback may have replaced the transport before enqueue.
+    return 0 if (refaddr($irc) // 0) != (refaddr($self->{irc}) // 0);
+    return _defer_flooded_send($self, $kind, $target, $text, $options);
+}
+
 # Publish only a complete successful read. Message and ACTION output share
 # the same cache and fallback policy, so a refresh cannot erase known rules.
 sub _badwords_for_channel {
@@ -151,8 +159,7 @@ sub botPrivmsg {
                 if (has_older_flood_output($self, $sTo, $send_options) || checkAntiFlood($self, $sTo, $af_cost)) {
                     # Contextual replies expire with their conversation. Other
                     # callers keep the historical bounded deferred-send queue.
-                    return 0 if ref($send_options) eq 'HASH' && $send_options->{no_defer};
-                    return _defer_flooded_send($self, 'privmsg', $sTo, $sMsg, $send_options);
+                    return _defer_on_transport($self, $irc, 'privmsg', $sTo, $sMsg, $send_options);
                 }
             }
         }
@@ -269,8 +276,7 @@ sub botAction {
 						my @af_chunks = _split_text_for_irc($sMsg, 391);
                         my $af_cost = @af_chunks || 1;
                         if (has_older_flood_output($self, $sTo, $send_options) || checkAntiFlood($self,$sTo,$af_cost)) {
-							return 0 if ref($send_options) eq 'HASH' && $send_options->{no_defer};
-							return _defer_flooded_send($self,'action',$sTo,$sMsg,$send_options);
+							return _defer_on_transport($self, $irc, 'action', $sTo, $sMsg, $send_options);
 						}
 					}
 				}

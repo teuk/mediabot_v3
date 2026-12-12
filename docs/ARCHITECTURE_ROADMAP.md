@@ -2897,3 +2897,10 @@ PRIVMSG, ACTION and NOTICE capture the IRC object at sender entry. The common
 write guard now also detects replacement by a preparation callback before the
 first frame. Case 1538 exercises both sides of that first write and verifies
 the receipts and subsequent independent delivery.
+
+## MB1588 — Bind deferred admission to the sender's transport
+
+A blocked PRIVMSG or ACTION rechecks the transport captured at sender entry
+before handing the line to AntiFlood. Case 1538 replaces IRC inside admission
+and checks refusal, absence of successor queue state and independent delivery
+of a subsequent deferred reply.
