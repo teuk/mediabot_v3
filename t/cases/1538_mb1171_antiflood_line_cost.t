@@ -179,6 +179,29 @@ for my $kind (qw(privmsg action)) {
  drain_1171($bot) for 1..2;
  is_deeply($bot->{irc}{wire}, [], "$kind: newly enabled NoColors applies to the whole deferred source");
 }
+for my $kind (qw(privmsg action notice)) {
+ my $bot = bot_1171(5);
+ my $old = $bot->{irc};
+ my $new = bless {wire => []}, 'MB1171::IRC';
+ my $write = sub {
+    my ($irc, %args) = @_;
+    push @{$irc->{wire}}, $args{text};
+    $bot->{irc} = $new;
+    return 'written';
+ };
+ local *MB1171::IRC::do_PRIVMSG = $write;
+ local *MB1171::IRC::do_NOTICE = $write;
+ my %send = (privmsg => \&Mediabot::IRC::Sender::botPrivmsg, action => \&Mediabot::IRC::Sender::botAction,
+             notice => \&Mediabot::IRC::Sender::botNotice);
+ my @receipts;
+ eval { $send{$kind}->($bot, '#test', 'x' x 810, {write_futures => \@receipts}) };
+ like($@, qr/IRC transport changed/, "$kind: interrupted batch reports a write failure");
+ is_deeply([scalar @{$old->{wire}}, $new->{wire}, \@receipts], [1, [], ['written']],
+    "$kind: only the submitted first frame receives a receipt");
+ $send{$kind}->($bot, '#test', 'fresh');
+ is_deeply($new->{wire}, [$kind eq 'action' ? "\1ACTION fresh\1" : 'fresh'],
+    "$kind: a fresh call writes on the replacement transport");
+}
 for my $colour ("\x0304,12", "\x04aAbBcC,123456") {
  for my $offset (1 .. length($colour) - 1) {
     my $head = 'x' x (16 - $offset);

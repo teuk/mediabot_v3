@@ -2882,3 +2882,11 @@ If expiry callbacks retire the queue during immediate-only admission, the
 interrupted PRIVMSG or ACTION is refused before a transport write. Case 1538
 replaces the IRC connection during expiry, checks both transports and the
 receipt list, then sends a fresh request on the replacement connection.
+
+## MB1586 — Bind a physical IRC write batch to one transport
+
+PRIVMSG, ACTION and NOTICE retain the transport at the start of their write
+loop. If it changes before another frame, the write helper raises a transport
+error so a partial batch cannot report successful completion. Case 1538
+replaces IRC after the first frame and checks both transports, receipts
+and the next independent send.

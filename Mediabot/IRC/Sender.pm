@@ -5,6 +5,7 @@ use warnings;
 use utf8;
 use Encode qw(encode);
 use Time::HiRes ();
+use Scalar::Util qw(refaddr);
 use Mediabot::IRC::DeferredOutput qw(has_older_flood_output);
 use Mediabot::Channel::Badwords ();
 
@@ -65,7 +66,9 @@ sub _timed_ping_text {
 # Only callers that need to acknowledge durable work request write Futures.
 # Leave the ordinary send in void context: the IRC stream then allocates none.
 sub _write_irc_chunk {
-    my ($irc, $method, $target, $text, $options) = @_;
+    my ($self, $irc, $method, $target, $text, $options) = @_;
+    die "IRC transport changed during output\n"
+        unless ref($irc) && ref($self->{irc}) && refaddr($irc) == refaddr($self->{irc});
     if (ref($options) eq 'HASH' && ref($options->{write_futures}) eq 'ARRAY') {
         push @{ $options->{write_futures} }, scalar $irc->$method(target => $target, text => $text);
     }
@@ -207,11 +210,12 @@ sub botPrivmsg {
             $self->{logger}->log(4, 'botPrivmsg: split into '
                 . scalar(@chunks) . ' chunks for ' . ($sTo // '?'));
         }
+        my $irc = $self->{irc};
         for my $chunk (@chunks) {
             next unless defined($chunk) && $chunk ne '';
             $chunk = encode("UTF-8", $chunk) if utf8::is_utf8($chunk);
             $self->{metrics}->inc('mediabot_privmsg_out_total') if $self->{metrics};
-            _write_irc_chunk($self->{irc}, 'do_PRIVMSG', $sTo, $chunk, $send_options);
+            _write_irc_chunk($self, $irc, 'do_PRIVMSG', $sTo, $chunk, $send_options);
         }
     } else {
         $self->{logger}->log(0, "botAction() ERROR no message specified to send to target");
@@ -311,10 +315,11 @@ sub botAction {
 			my $action_overhead = length("\1ACTION \1");   # 9
 			my @chunks = _split_text_for_irc($sMsg, 400 - $action_overhead);
 			@chunks = ($sMsg) unless @chunks;
+			my $irc = $self->{irc};
 			for my $chunk (@chunks) {
 				next unless defined($chunk) && $chunk ne "";
 				my $payload = utf8::is_utf8($chunk) ? encode("UTF-8", $chunk) : $chunk;
-				_write_irc_chunk($self->{irc}, 'do_PRIVMSG', $sTo, "\1ACTION $payload\1", $send_options);
+				_write_irc_chunk($self, $irc, 'do_PRIVMSG', $sTo, "\1ACTION $payload\1", $send_options);
 			}
 			if (_is_irc_channel_target($sTo) && $self->{spark_observer}) {
 				eval { $self->{spark_observer}->note_bot_pressure($sTo); };
@@ -384,6 +389,8 @@ sub botNotice {
         @private_log_chunks = ($safe_log_text) unless @private_log_chunks;
     }
 
+    my $irc = $self->{irc};
+
     for my $chunk (@chunks) {
         next unless defined($chunk) && $chunk ne '';
 
@@ -393,7 +400,7 @@ sub botNotice {
 
         # Envoi du NOTICE
         $self->{metrics}->inc('mediabot_notice_out_total') if $self->{metrics};
-        _write_irc_chunk($self->{irc}, 'do_NOTICE', $target, $encoded_text, $send_options);
+        _write_irc_chunk($self, $irc, 'do_NOTICE', $target, $encoded_text, $send_options);
 
         if ($is_channel_target) {
             # Channel logs and action history retain the original visible text.
