@@ -182,6 +182,7 @@ for my $kind (qw(privmsg action)) {
 for my $kind (qw(privmsg action notice)) {
  for my $phase (qw(before after)) {
   my $bot = bot_1171(5);
+  $bot->{metrics} = bless {}, 'MB1174::Metrics';
   my $old = $bot->{irc};
   my $new = bless {wire => []}, 'MB1171::IRC';
   local *MB1171::Log::log = sub { $bot->{irc} = $new if $phase eq 'before' };
@@ -201,6 +202,10 @@ for my $kind (qw(privmsg action notice)) {
   my $expected = $phase eq 'before' ? [0, [], []] : [1, [], ['written']];
   is_deeply([scalar @{$old->{wire}}, $new->{wire}, \@receipts], $expected,
      "$kind/$phase: only submitted frames receive receipts");
+  if ($kind ne 'action') {
+     is($bot->{metrics}{"mediabot_${kind}_out_total"} // 0, scalar @{$old->{wire}},
+        "$kind/$phase: outgoing metric counts only submitted frames");
+  }
   $send{$kind}->($bot, '#test', 'fresh');
   is_deeply($new->{wire}, [$kind eq 'action' ? "\1ACTION fresh\1" : 'fresh'],
      "$kind/$phase: a fresh call writes on the replacement transport");

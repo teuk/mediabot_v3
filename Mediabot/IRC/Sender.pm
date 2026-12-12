@@ -221,8 +221,8 @@ sub botPrivmsg {
         for my $chunk (@chunks) {
             next unless defined($chunk) && $chunk ne '';
             $chunk = encode("UTF-8", $chunk) if utf8::is_utf8($chunk);
-            $self->{metrics}->inc('mediabot_privmsg_out_total') if $self->{metrics};
             _write_irc_chunk($self, $irc, 'do_PRIVMSG', $sTo, $chunk, $send_options);
+            $self->{metrics}->inc('mediabot_privmsg_out_total') if $self->{metrics};
         }
     } else {
         $self->{logger}->log(0, "botAction() ERROR no message specified to send to target");
@@ -405,8 +405,8 @@ sub botNotice {
         $self->{logger}->log(4, "[DEBUG] botNotice() sending encoded text length=" . length($encoded_text));
 
         # Envoi du NOTICE
-        $self->{metrics}->inc('mediabot_notice_out_total') if $self->{metrics};
         _write_irc_chunk($self, $irc, 'do_NOTICE', $target, $encoded_text, $send_options);
+        $self->{metrics}->inc('mediabot_notice_out_total') if $self->{metrics};
 
         if ($is_channel_target) {
             # Channel logs and action history retain the original visible text.

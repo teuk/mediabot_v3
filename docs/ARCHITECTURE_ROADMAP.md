@@ -2904,3 +2904,10 @@ A blocked PRIVMSG or ACTION rechecks the transport captured at sender entry
 before handing the line to AntiFlood. Case 1538 replaces IRC inside admission
 and checks refusal, absence of successor queue state and independent delivery
 of a subsequent deferred reply.
+
+## MB1589 — Count outgoing IRC lines after transport submission
+
+PRIVMSG and NOTICE increment their outgoing counters after the transport
+call returns. Case 1538 checks the counts when replacement interrupts a
+batch before its first frame and after its first successful submission.
+These counters measure local submission, not remote delivery.
