@@ -179,6 +179,29 @@ for my $kind (qw(privmsg action)) {
  drain_1171($bot) for 1..2;
  is_deeply($bot->{irc}{wire}, [], "$kind: newly enabled NoColors applies to the whole deferred source");
 }
+for my $colour ("\x0304,12", "\x04aAbBcC,123456") {
+ for my $offset (1 .. length($colour) - 1) {
+    my $head = 'x' x (16 - $offset);
+    my @chunks = Mediabot::IRC::TextBudget::_split_text_for_irc($head . $colour . 'Z', 16);
+    is_deeply(\@chunks, [$head, $colour . 'Z'], "colour token stays intact at offset $offset");
+ }
+}
+for my $kind (qw(privmsg action)) {
+ my $enabled = 0;
+ local *Mediabot::Helpers::getIdChannelSet = sub { $_[2] eq 'AntiFlood' || $enabled ? 1 : undef };
+ my $bot = bot_1171(1);
+ my $send = $kind eq 'privmsg' ? \&Mediabot::IRC::Sender::botPrivmsg : \&Mediabot::IRC::Sender::botAction;
+ my $prefix = 'p' x (($kind eq 'action' ? 391 : 400) - 4);
+ $send->($bot, '#test', $prefix . "\x04aAbBcC,123456" . 'tail');
+ $enabled = 1;
+ for (1..2) {
+    $MB1171::Guard::now += 300;
+    $bot->{_af_params}{'#test'}{ts} = $MB1171::Guard::now;
+    drain_1171($bot);
+ }
+ is_deeply($bot->{irc}{wire}, [map { $kind eq 'action' ? "\1ACTION $_\1" : $_ } ($prefix, 'tail')],
+    "$kind: changing NoColors during deferral leaves no colour digits in the delivered text");
+}
 {
  my $bot=bot_1171(1);
  Mediabot::IRC::Sender::botPrivmsg($bot,'#test',('x'x398).'BADWORD'.('y'x400));

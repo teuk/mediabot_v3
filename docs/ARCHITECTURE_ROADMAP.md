@@ -2846,3 +2846,10 @@ Channel messages, ACTION frames and deferred source checks share the same
 formatting removal. Case 1538 covers italic, underline, reverse, monospace,
 strikethrough and hexadecimal colours, including a policy change while
 a split reply waits in the AntiFlood queue.
+
+## MB1581 — Keep IRC colour parameters on one physical line
+
+The shared line splitter moves a decimal or hexadecimal colour sequence
+to the next line if the byte boundary falls inside its parameters.
+Case 1538 checks every interior cut in a foreground/background pair and
+changes NoColors while a long PRIVMSG or ACTION waits in AntiFlood.

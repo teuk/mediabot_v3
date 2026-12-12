@@ -105,6 +105,17 @@ sub _split_text_for_irc {
     my $buf = $text;
     while (length($buf)) {
         my $prefix = _irc_chunk_prefix($buf, $max_bytes);
+        # IRC colour parameters belong to the same physical line as their
+        # control byte. A complete hex foreground/background uses 14 bytes.
+        my $cut = length($prefix);
+        my $start = $cut > 13 ? $cut - 13 : 0;
+        my $edge = substr($buf, $start, $cut - $start + 13);
+        while ($edge =~ /\x03[0-9]{1,2}(?:,[0-9]{1,2})?|\x04[0-9a-fA-F]{6}(?:,[0-9a-fA-F]{6})?/g) {
+            if ($start + $-[0] < $cut && $start + $+[0] > $cut) {
+                $prefix = substr($buf, 0, $start + $-[0]);
+                last;
+            }
+        }
         push @chunks, $prefix;
         last if length($prefix) == length($buf);
         $buf = substr($buf, length($prefix));
