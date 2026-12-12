@@ -132,6 +132,10 @@ proc ::moon::write_cache {path body} {
         } finally {
             close $cache
         }
+        # Tcl rename treats an existing directory as a container.
+        if {[file isdirectory $path]} {
+            error "Cache destination is a directory"
+        }
         file rename -force -- $temporary $path
     } finally {
         file delete -- $temporary

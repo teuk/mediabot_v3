@@ -2918,3 +2918,10 @@ Channel NOTICE history takes its nick from the sending transport before
 each write and records the row after submission. Case 1538 clears the old
 identity and disconnects or replaces the transport during the final write,
 then checks the receipt and the history row.
+
+## MB1591 — Reject directory destinations for lunar cache files
+
+The lunar plugin checks its destination before the final Tcl rename so a
+directory cannot silently collect temporary calendars. The shared writer
+reports failure to explicit refresh, while live lookup can still use the
+validated response in memory. Case 1545 covers the destination and recovery.

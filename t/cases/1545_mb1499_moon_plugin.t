@@ -132,6 +132,17 @@ expect [::moon::command $english $again $partial outage] \
     [list notice {Lunar phases are temporarily unavailable.}] {full moon still unavailable}
 expect [expr {$calls - $before}] 1 {both selectors share one provider request}
 set ::moon::calendar $saved_calendar
+set directory_cache "$cache.directory"
+file mkdir $directory_cache
+expect [catch {::moon::write_cache $directory_cache test}] 1 {directory cache destination rejected}
+expect [glob -nocomplain -directory $directory_cache -types f *] {} {no visible file misplaced}
+expect [glob -nocomplain -directory $directory_cache -types {hidden f} *] {} {no hidden file misplaced}
+expect [::moon::command $french $now $directory_cache fixture_fetch] \
+    [list reply {🌑 Nouvelle lune · 2026-12-09 à 00:52 UTC · USNO}] {valid online phase survives failed cache write}
+file delete $directory_cache
+::moon::write_cache $directory_cache first
+::moon::write_cache $directory_cache second
+expect [::moon::read_cache $directory_cache] second {regular cache file can be replaced}
 set impossible [string map [list {"day":9} {"day":32}] $::env(MB1499_BODY)]
 expect [catch {::moon::parse $impossible}] 1 {invalid provider date}
 set missing [string map [list {"First Quarter"} {"Bad Phase"}] $::env(MB1499_BODY)]
