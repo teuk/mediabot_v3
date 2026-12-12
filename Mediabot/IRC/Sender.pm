@@ -259,7 +259,7 @@ sub botAction {
 						my @af_chunks = _split_text_for_irc($sMsg, 391);
                         my $af_cost = @af_chunks || 1;
                         if (_has_older_flood_output($self, $sTo) || checkAntiFlood($self,$sTo,$af_cost)) {
-							# mb568-B1: differe au lieu de jeter
+							return 0 if ref($send_options) eq 'HASH' && $send_options->{no_defer};
 							return _defer_flooded_send($self,'action',$sTo,$sMsg,$send_options);
 						}
 					}

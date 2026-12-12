@@ -86,6 +86,28 @@ for my $kind ('privmsg','action') {
  is(scalar @futures,3,'one write receipt is collected per emitted line');
 }
 {
+ my $bot = bot_1171(2);
+ my $send = \&Mediabot::IRC::Sender::botAction;
+ is($send->($bot, '#test', 'x' x 900, {no_defer => 1}), 0,
+    'immediate-only ACTION refuses a batch over budget');
+ ok(!exists $bot->{_flood_outq}, 'refused ACTION creates no deferred work');
+
+ $bot = bot_1171(2);
+ $send->($bot, '#test', 'older' x 180);
+ is($send->($bot, '#test', 'transient', {no_defer => 1}), 0,
+    'immediate-only ACTION also refuses to wait behind older lines');
+ for (1..4) {
+    $MB1171::Guard::now += 300;
+    $bot->{_af_params}{'#test'}{ts} = $MB1171::Guard::now;
+    drain_1171($bot);
+ }
+ is_deeply([grep { /transient/ } @{$bot->{irc}{wire}}], [],
+    'later drains never emit the refused ACTION');
+ $bot = bot_1171(2);
+ $send->($bot, '#test', 'current', {no_defer => 1});
+ is_deeply($bot->{irc}{wire}, ["\1ACTION current\1"], 'admitted immediate-only ACTION keeps its wire framing');
+}
+{
  my $bot=bot_1171(1);
  Mediabot::IRC::Sender::botPrivmsg($bot,'#test',('x'x398).'BADWORD'.('y'x400));
  $bot->{_badword_cache}{'#test'}{words}=['badword'];

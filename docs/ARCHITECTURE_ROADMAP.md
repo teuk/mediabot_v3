@@ -2806,3 +2806,9 @@ admission discards expired lines and lines whose channel generation has
 retired before checking capacity again. Live lines keep their order and
 existing timer. Case 1181 covers a channel rejoin with another channel
 waiting, and expiry before an overdue timer fires. CI acceptance is pending.
+
+## MB1575 — Honor immediate-only ACTION delivery
+
+A channel ACTION with no_defer now returns zero when AntiFlood blocks it or
+earlier output is waiting. Case 1538 checks both refusal paths, subsequent
+drains and the wire frame when immediate delivery succeeds.
