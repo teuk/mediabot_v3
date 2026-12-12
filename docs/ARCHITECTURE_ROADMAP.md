@@ -2868,3 +2868,10 @@ When a timer setup fails during a drain, a later response too large for the
 remaining capacity now gives the existing queue another chance to schedule
 delivery. The incoming response is still refused. Case 1538 checks repeated
 refusals, timer ownership and the order of the thirty previously admitted lines.
+
+## MB1584 — Refuse an enqueue interrupted by queue retirement
+
+After expiry diagnostics, DeferredOutput rechecks that the destination still
+owns the queue before appending a response. Case 1538 retires the registry
+inside the expiry callback, with and without a successor, and checks the
+sender result, pending output, timer requests and successor delivery.

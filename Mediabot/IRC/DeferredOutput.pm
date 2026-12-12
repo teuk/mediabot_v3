@@ -70,7 +70,11 @@ sub _defer_flooded_send {
     my $q = $self->{_flood_outq}{$to} //= { items => [], armed => 0 };
     my $retry = (refaddr($self->{_flood_draining}) // 0) == refaddr($q);
     my $now = _flood_queue_now();
-    _expire_flood_output($self, $to, $q, $now) unless $retry;
+    unless ($retry) {
+        _expire_flood_output($self, $to, $q, $now);
+        # Expiration logging can retire this target before the response is queued.
+        return undef unless _flood_queue_current($self, $to, $q);
+    }
     my $response = $retry ? $self->{_flood_response} : undef;
     unless ($response) {
         $response = { expires_at => $now + 120 };
