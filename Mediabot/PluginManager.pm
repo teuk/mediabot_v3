@@ -3243,15 +3243,29 @@ sub _unmount_entry_commands {
     return 0 unless $entry && ref($entry->{mounted_commands}) eq 'ARRAY';
     my $registry = $self->_command_registry;
     return 0 unless $registry;
+    my (@pending, @errors);
     for my $mounted (@{ $entry->{mounted_commands} }) {
-        if (ref($mounted) eq 'HASH') {
-            _unmount_command_registration($registry, $mounted);
-        }
-        else {
-            $registry->unregister_command($mounted, 'public');
+        my $ok = eval {
+            if (ref($mounted) eq 'HASH') {
+                _unmount_command_registration($registry, $mounted);
+            }
+            else {
+                $registry->unregister_command($mounted, 'public');
+            }
+            1;
+        };
+        unless ($ok) {
+            my $detail = _plugin_error_text($@, 'command cleanup failed');
+            my $name = ref($mounted) eq 'HASH' ? $mounted->{name} : $mounted;
+            push @errors, "$name: $detail";
+            push @pending, $mounted;
         }
     }
-    $entry->{mounted_commands} = [];
+    # Completed registrations have returned to the registry. A retry no
+    # longer owns them, even if somebody subsequently vacates their slot.
+    $entry->{mounted_commands} = \@pending;
+    die "PluginManager: command cleanup pending: " . join('; ', @errors) . "\n"
+        if @errors;
     return 1;
 }
 

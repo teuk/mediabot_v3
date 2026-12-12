@@ -2699,3 +2699,12 @@ dispatch. An authoritative plugin supplies its manifest description. Off,
 observe and disabled packages retain native help. The Morse integration case
 follows help and actual command output across two channels and after rollback.
 Target-host acceptance is pending.
+
+## MB1560 — Resume partial command cleanup by registration
+
+After an alias conflict, plugin command cleanup still attempts independent
+registrations. Only failed removals or restorations remain in the plugin's
+mounted command list. A retry can recover a newly available alias without
+reclaiming a native command retired between attempts. The Playful lifecycle
+case exercises two simultaneous conflicts and successive unloads. CI
+acceptance is pending.

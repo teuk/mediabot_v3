@@ -67,13 +67,14 @@ return sub {
 
     my $bot = T1076::Bot->new;
     my %original;
+    my %aliases = (abbrev => ['acronym'], roll => ['dice']);
     my $legacy_calls = 0;
     for my $name (qw(8ball abbrev choose flip morse roll)) {
         my $handler = sub { $legacy_calls++; 1 };
         $original{$name} = $handler;
         $bot->{registry}->register_command(
             name => $name, source => 'public', handler => $handler,
-            aliases => $name eq 'roll' ? ['dice'] : [],
+            aliases => $aliases{$name} || [],
             category => 'core', metadata => {
                 builtin => 1, dispatch => 'registry', syntax => $name,
                 migration_fallback => 1,
@@ -152,6 +153,7 @@ return sub {
     my $bridge = $registry->command_for('roll', 'public');
     my $successor = $registry->register_command(
         name => 'dice', source => 'public', handler => sub { 1 });
+    $registry->register_command(name => 'acronym', source => 'public', handler => sub { 1 });
     my $unloaded = eval { $manager->unregister_plugin('playful-v3'); 1 };
     my $error = $@;
     $assert->ok(!$unloaded && $error =~ /alias 'dice' conflicts/,
@@ -160,6 +162,23 @@ return sub {
         'failed restoration keeps the mounted bridge');
     $assert->is(refaddr($registry->command_for('dice', 'public')), refaddr($successor),
         'failed restoration preserves the other registration');
+    $assert->like($error, qr/alias 'acronym' conflicts/,
+        'unload also identifies the earlier independent conflict');
+    $assert->is(refaddr($registry->handler_for('choose', 'public')), refaddr($original{choose}),
+        'commands after the first conflict already returned to native dispatch');
+
+    # A later owner may retire a restored command before the operator retries.
+    $registry->unregister_command('choose', 'public');
+    $registry->unregister_command('acronym', 'public');
+    my $retry = eval { $manager->unregister_plugin('playful-v3'); 1 };
+    my $retry_error = $@;
+    $assert->ok(!$retry && $retry_error =~ /alias 'dice' conflicts/,
+        'second unload reports the remaining conflict');
+    $assert->is(refaddr($registry->handler_for('acronym', 'public')), refaddr($original{abbrev}),
+        'second unload recovers the alias that became available');
+    $assert->ok(!$registry->has_command('choose', 'public'),
+        'retry cannot resurrect a previously retired registration');
+
     my $before = $legacy_calls;
     my $roll = $registry->handler_for('roll', 'public');
     $roll->(T1076::Context->new(nick => 'Tangy', channel => '#development',
