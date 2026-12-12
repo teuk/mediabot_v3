@@ -56,8 +56,12 @@ remove its saved entry with `.plugins unload <name>` while it is unavailable.
 When bootv3 reports `ledger_error`, this manager refuses API v3 state-file
 writes. Persistent load, enable, disable, reload and unload requests return
 before they can change the running package. Keep a copy of the rejected file, inspect the startup diagnostic,
-repair the file or restore a known-good backup, then restart the instance
-to read the repaired state. A valid partial restore still permits changes
+repair the file or restore a known-good backup, then run `.plugins recoverv3`
+as Owner. This reads the repaired ledger once. An absent, invalid or unreadable
+file keeps writes blocked. If a listed package is already registered, the
+command reports its name before loading any package; restart the instance
+to apply that ledger from a clean runtime. Otherwise inspect `.plugins bootv3`
+for the result and retry individual failed packages as needed. A valid partial restore still permits changes
 to healthy packages.
 
 ## What is installed and active across API v3?

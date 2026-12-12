@@ -662,6 +662,7 @@ sub _cmd_help {
       . "  .plugins [clearv3data] - Owner-only API v3 repository cleanup\r\n"
       . "  .plugins [quarantine|unquarantine] - Owner-only API v3 resource isolation\r\n"
       . "  .plugins [doctor|failures|quarantines|permissions|why] - API v3 read-only diagnostics\r\n"
+      . "  .plugins recoverv3 - restore a repaired boot ledger (Owner)\r\n"
       . "  .plugins retryv3 <package> - retry one failed startup package (Owner)\r\n"
       . "  .plugins bootv3 - last API v3 restore result and package names\r\n"
       . "  .plugins [overviewv3] - bounded API v3 installed/active portfolio\r\n"

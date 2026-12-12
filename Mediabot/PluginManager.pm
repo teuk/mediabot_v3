@@ -1143,8 +1143,8 @@ sub _read_v3_runtime_state {
 }
 
 sub restore_v3_runtime_state {
-    my ($self) = @_;
-    my $report = $self->_restore_v3_packages_from_ledger;
+    my ($self, %opts) = @_;
+    my $report = $self->_restore_v3_packages_from_ledger(%opts);
     my @failed = map { $_->{package} } grep { defined $_->{package} } @{ $report->{errors} };
     my @loaded = map { $_->{package} } @{ $report->{loaded} };
     my $status = 'complete';
@@ -1171,8 +1171,18 @@ sub last_v3_restore {
 }
 
 sub _restore_v3_packages_from_ledger {
-    my ($self) = @_;
+    my ($self, %opts) = @_;
+    die "No rejected boot ledger awaiting recovery\n"
+        if $opts{after_repair} && !$self->{v3_ledger_read_failed};
     my ($document, $error, $missing) = $self->_read_v3_runtime_state;
+    if ($opts{after_repair}) {
+        die "Repaired boot ledger is missing\n" if $missing;
+        die "Repaired boot ledger is unreadable or invalid\n" unless $document;
+        for my $name (sort keys %{$document->{packages}}) {
+            die "Package '$name' is already registered; restart to apply this ledger\n"
+                if $self->is_registered($name);
+        }
+    }
     # A rejected document may contain intent for packages absent from memory.
     $self->{v3_ledger_read_failed} = !$document && !$missing;
     delete $self->{unrestored_v3_packages} if $missing;

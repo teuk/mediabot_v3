@@ -2776,3 +2776,10 @@ before persistent load, activation, deactivation, reload or removal. This
 avoids running lifecycle hooks or replacing a live instance for a request
 whose save is already known to fail. The final write gate still handles
 direct saves. CI acceptance is pending.
+
+## MB1571 — Recover a repaired boot ledger from Partyline
+
+Owner-only recoverv3 reuses the boot restoration path after ledger rejection.
+The repaired document must validate and its package names must be free before
+the manager lifts the write block. Unrelated running instances remain available.
+CI acceptance is pending.

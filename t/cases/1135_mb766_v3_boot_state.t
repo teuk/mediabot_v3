@@ -197,22 +197,44 @@ return sub {
             $assert->is($calls, 0, 'blocked requests invoke no package lifecycle operation');
         }
         $assert->ok($manager->plugin('short-content-v3') == $active, 'original instance remains registered');
-        $manager->unregister_plugin('short-content-v3');
+        my $recover = sub {
+            my ($level) = @_;
+            my $stream = bless { output => '' }, 'T1135::Stream';
+            Mediabot::Partyline::PluginAdmin::run($stream, 'recoverv3',
+                manager => $manager, level => sub { $level });
+            return $stream->{output};
+        };
+        $assert->like($recover->(1), qr/requires Owner/, 'repair requires Owner');
+        $assert->like($recover->(0), qr/unreadable or invalid/, 'invalid repair stays locked');
         open my $in, '<:raw', $ledger or die $!;
         my $after = do { local $/; <$in> };
         close $in;
         $assert->is($after, $damaged, 'failed save leaves the damaged document byte-for-byte intact');
 
+        unlink $ledger or die $!;
+        $assert->like($recover->(0), qr/ledger is missing/, 'missing repair stays locked');
+        my $saved = { enabled => JSON::PP::false, grants => ['irc.reply'], policies => {} };
+        my $records = { 'hello-python-v3' => $saved, 'short-content-v3' => $saved };
         open $out, '>:raw', $ledger or die $!;
-        print {$out} '{"schema":1,"packages":{}}';
+        print {$out} JSON::PP->new->encode({schema => 1, packages => $records});
         close $out or die $!;
+        $assert->like($recover->(0), qr/short-content-v3.*already registered/, 'collision reported before loading');
+        $assert->ok(!$manager->is_registered('hello-python-v3'), 'earlier package was not partially installed');
+        $assert->ok($manager->plugin('short-content-v3') == $active, 'collision leaves running instance intact');
         my ($premature) = $manager->store_v3_runtime_state;
-        $assert->ok(!$premature, 'repair must be read before persistence resumes');
-        $manager->restore_v3_runtime_state;
-        $manager->load_package_v3_persistent('hello-python-v3', grants => ['irc.reply']);
-        my $cold = manager_1135($broken_dir)->restore_v3_runtime_state;
-        $assert->is(join(',', map { $_->{package} } @{$cold->{loaded}}), 'hello-python-v3',
-            'persistence resumes after validated recovery');
+        $assert->ok(!$premature, 'refused repair keeps writes blocked');
+
+        delete $records->{'short-content-v3'};
+        open $out, '>:raw', $ledger or die $!;
+        print {$out} JSON::PP->new->encode({schema => 1, packages => $records});
+        close $out or die $!;
+        $assert->like($recover->(0), qr/accepted: loaded=1 failed=0/, 'owner restores repaired document');
+        $assert->ok($manager->plugin('short-content-v3') == $active, 'unrelated package survives recovery');
+        $assert->like($recover->(0), qr/No rejected boot ledger/, 'duplicate recovery is refused');
+        $manager->set_v3_enabled_persistent('hello-python-v3', 1);
+        my $cold = manager_1135($broken_dir);
+        $cold->restore_v3_runtime_state;
+        $assert->ok($cold->is_enabled('hello-python-v3'), 'persistence resumes after recovery');
     }
 
     my $first = manager_1135($dir);
