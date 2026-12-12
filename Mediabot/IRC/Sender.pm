@@ -104,6 +104,7 @@ sub _flood_filter_source {
 
 sub botPrivmsg {
     my ($self, $sTo, $sMsg, $send_options) = @_;
+    my $irc = $self->{irc};
 
     return unless defined($sTo);
 
@@ -210,7 +211,6 @@ sub botPrivmsg {
             $self->{logger}->log(4, 'botPrivmsg: split into '
                 . scalar(@chunks) . ' chunks for ' . ($sTo // '?'));
         }
-        my $irc = $self->{irc};
         for my $chunk (@chunks) {
             next unless defined($chunk) && $chunk ne '';
             $chunk = encode("UTF-8", $chunk) if utf8::is_utf8($chunk);
@@ -237,6 +237,7 @@ sub botPrivmsg {
 
 sub botAction {
 	my ($self,$sTo,$sMsg,$send_options) = @_;
+	my $irc = $self->{irc};
 	if (defined($sTo)) {
 		unless (defined($sMsg) && $sMsg ne "") {
 			$self->{logger}->log(0,"botAction() ERROR no message specified to send to target");
@@ -315,7 +316,6 @@ sub botAction {
 			my $action_overhead = length("\1ACTION \1");   # 9
 			my @chunks = _split_text_for_irc($sMsg, 400 - $action_overhead);
 			@chunks = ($sMsg) unless @chunks;
-			my $irc = $self->{irc};
 			for my $chunk (@chunks) {
 				next unless defined($chunk) && $chunk ne "";
 				my $payload = utf8::is_utf8($chunk) ? encode("UTF-8", $chunk) : $chunk;
@@ -341,6 +341,7 @@ sub botAction {
 
 sub botNotice {
     my ($self, $target, $text, $send_options) = @_;
+    my $irc = $self->{irc};
 
     # Sanity check: both target and message must be defined and non-empty
     unless (defined $target && $target ne '') {
@@ -389,7 +390,6 @@ sub botNotice {
         @private_log_chunks = ($safe_log_text) unless @private_log_chunks;
     }
 
-    my $irc = $self->{irc};
 
     for my $chunk (@chunks) {
         next unless defined($chunk) && $chunk ne '';

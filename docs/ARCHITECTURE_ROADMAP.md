@@ -2890,3 +2890,10 @@ loop. If it changes before another frame, the write helper raises a transport
 error so a partial batch cannot report successful completion. Case 1538
 replaces IRC after the first frame and checks both transports, receipts
 and the next independent send.
+
+## MB1587 — Capture the transport before preparing immediate writes
+
+PRIVMSG, ACTION and NOTICE capture the IRC object at sender entry. The common
+write guard now also detects replacement by a preparation callback before the
+first frame. Case 1538 exercises both sides of that first write and verifies
+the receipts and subsequent independent delivery.
