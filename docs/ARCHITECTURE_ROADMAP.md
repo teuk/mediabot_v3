@@ -2839,3 +2839,10 @@ Case 549 invokes the actual sender and records each PRIVMSG write. It checks
 the destination, CTCP framing, byte ceiling, per-frame UTF-8 validity and the
 reassembled payload for accented, emoji and short messages. This replaces
 the source-pattern assertion invalidated by the MB1576 write helper.
+
+## MB1580 — Share NoColors formatting removal across channel senders
+
+Channel messages, ACTION frames and deferred source checks share the same
+formatting removal. Case 1538 covers italic, underline, reverse, monospace,
+strikethrough and hexadecimal colours, including a policy change while
+a split reply waits in the AntiFlood queue.

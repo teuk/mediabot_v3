@@ -75,6 +75,16 @@ sub _write_irc_chunk {
     return;
 }
 
+# NoColors is applied both to a wire line and to the original deferred text.
+sub _strip_channel_formatting {
+    my ($text) = @_;
+    $text =~ s/\x03(?:[0-9]{1,2}(?:,[0-9]{1,2})?)?//g;
+    $text =~ s/\x04(?:[0-9A-Fa-f]{6}(?:,[0-9A-Fa-f]{6})?)?//g;
+    # Retain historical stripping of tab, Ctrl-R and Ctrl-U as well.
+    $text =~ s/[\x02\x09\x0f\x11\x12\x15\x16\x1d-\x1f]//g;
+    return $text;
+}
+
 sub _flood_filter_source {
     my ($self, $target, $options) = @_;
     return '' unless ref($options) eq 'HASH' && defined($options->{flood_source_text})
@@ -83,7 +93,7 @@ sub _flood_filter_source {
     my $id = getIdChansetList($self, 'NoColors');
     if (defined($id) && length($id)) {
         my $enabled = getIdChannelSet($self, $target, $id);
-        $source =~ s/\cC\d{1,2}(?:,\d{1,2})?|[\cC\cB\cI\cU\cR\cO]//g
+        $source = _strip_channel_formatting($source)
             if defined($enabled) && length($enabled);
     }
     return lc $source;
@@ -126,7 +136,7 @@ sub botPrivmsg {
             my $id_channel_set = getIdChannelSet($self, $sTo, $id_chanset_list);
             if (defined($id_channel_set) && $id_channel_set ne "") {
                 $self->{logger}->log(4, "botPrivmsg() channel $sTo has chanset +NoColors");
-                $sMsg =~ s/\cC\d{1,2}(?:,\d{1,2})?|[\cC\cB\cI\cU\cR\cO]//g;
+                $sMsg = _strip_channel_formatting($sMsg);
                 return unless length $sMsg;
             }
         }
@@ -248,7 +258,7 @@ sub botAction {
 					my $id_channel_set = getIdChannelSet($self,$sTo,$id_chanset_list);
 					if (defined($id_channel_set) && ($id_channel_set ne "")) {
 						$self->{logger}->log(4,"botAction() channel $sTo has chanset +NoColors");
-						$sMsg =~ s/\cC\d{1,2}(?:,\d{1,2})?|[\cC\cB\cI\cU\cR\cO]//g;
+						$sMsg = _strip_channel_formatting($sMsg);
 						return unless length $sMsg;
 					}
 				}

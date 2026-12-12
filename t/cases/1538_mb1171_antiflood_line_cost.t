@@ -156,6 +156,29 @@ for my $kind (qw(privmsg action)) {
  ok(!$send->($bot, '#test', $formatting), "$kind: stripped payload is refused even on a full budget");
  ok(!exists $bot->{_flood_outq}, "$kind: a full budget cannot queue the stripped payload");
 }
+for my $kind (qw(privmsg action)) {
+ my $send = $kind eq 'privmsg' ? \&Mediabot::IRC::Sender::botPrivmsg : \&Mediabot::IRC::Sender::botAction;
+ my $enabled = 1;
+ local *Mediabot::Helpers::getIdChannelSet = sub { $_[2] eq 'AntiFlood' || $enabled ? 1 : undef };
+ my $bot = bot_1171(5);
+ my $styled = "\x1dA\x1fB\x16C\x11D\x1eE\x04aAbBcC,123456!";
+ $send->($bot, '#test', $styled);
+ my $plain = 'ABCDE!';
+ is_deeply($bot->{irc}{wire}, [$kind eq 'action' ? "\1ACTION $plain\1" : $plain],
+    "$kind: NoColors removes IRC styles and both hexadecimal colours");
+ $enabled = 0;
+ $send->($bot, '#test', $styled);
+ is($bot->{irc}{wire}[-1], $kind eq 'action' ? "\1ACTION $styled\1" : $styled,
+    "$kind: channel with NoColors disabled retains the original styles");
+
+ $bot = bot_1171(1);
+ my $limit = $kind eq 'action' ? 391 : 400;
+ $send->($bot, '#test', ('x' x ($limit - 2)) . "BA\x1dDWORD");
+ $enabled = 1;
+ $bot->{_badword_cache}{'#test'}{words} = ['badword'];
+ drain_1171($bot) for 1..2;
+ is_deeply($bot->{irc}{wire}, [], "$kind: newly enabled NoColors applies to the whole deferred source");
+}
 {
  my $bot=bot_1171(1);
  Mediabot::IRC::Sender::botPrivmsg($bot,'#test',('x'x398).'BADWORD'.('y'x400));
