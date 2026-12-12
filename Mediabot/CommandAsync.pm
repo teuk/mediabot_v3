@@ -279,6 +279,21 @@ sub _queue_news_intents {
             || refaddr($q->{loop}) != refaddr($loop));
     }
     $q ||= $self->{_news_output_q} = {items => [], irc => $irc, loop => $loop};
+    # A worker may finish before the next timer tick clears retired output.
+    # Reclaim only on capacity pressure, without sending or resetting pacing.
+    if (@batch <= $NEWS_OUTPUT_MAX && @{$q->{items}} + @batch > $NEWS_OUTPUT_MAX) {
+        my $now = _news_output_now();
+        my ($expired, $stale) = (0, 0);
+        my @live;
+        for my $item (@{$q->{items}}) {
+            if ($item->{expires} <= $now) { ++$expired; next }
+            if ($item->{binding} && !_delivery_current($self, $item->{binding})) { ++$stale; next }
+            push @live, $item;
+        }
+        $q->{items} = \@live;
+        _news_output_log($self, 'expired') if $expired;
+        _news_output_log($self, 'context_changed') if $stale;
+    }
     if (@{$q->{items}} + @batch > $NEWS_OUTPUT_MAX) {
         _news_output_log($self, 'queue_full');
         return 0; # Reject the whole new batch, preserving the pending order.

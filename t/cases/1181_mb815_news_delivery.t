@@ -116,6 +116,47 @@ my $record = sub { push @sent, [$clock, @_[1,2]]; 1 };
     is(scalar @sent, 1, 'expired delayed lines are not advertised as current news');
     like(join('|', @{$bot->{logger}{lines}}), qr/news output expired/, 'expiry is visible through a fixed diagnostic');
 
+    {
+        require Mediabot::AI::ConversationRuntimeState;
+        local $Mediabot::CommandAsync::NEWS_OUTPUT_MAX = 3;
+        $bot = new_bot(); @sent = (); $clock = 350;
+        my $state = $bot->{wit_runtime_state} = Mediabot::AI::ConversationRuntimeState->new;
+        $state->mark_connected;
+        $state->mark_joined($_) for ('#a', '#b');
+        my $queue = sub {
+            my ($channel, @texts) = @_;
+            my $binding = Mediabot::CommandAsync::_delivery_binding($bot, $channel);
+            return Mediabot::CommandAsync::_replay_intents($bot,
+                [map { ['privmsg', $channel, $_] } @texts], 'actualites', $bot->{irc}, $binding);
+        };
+        $queue->('#a', 'opening', 'stale links', 'stale footer');
+        $queue->('#b', 'still current');
+        $state->mark_left('#a');
+        $state->mark_joined('#a');
+        ok($queue->('#a', 'new opening', 'new links'), 'retired channel lines release capacity before admission');
+        for (1..3) {
+            $clock += 1.5;
+            my $timer = $bot->{_news_output_q}{timer};
+            $timer->fire if $timer;
+        }
+        is_deeply(\@sent, [[350, '#a', 'opening'], [351.5, '#b', 'still current'],
+            [353, '#a', 'new opening'], [354.5, '#a', 'new links']],
+            'reclaiming capacity preserves current lines, FIFO and pacing');
+    }
+
+    {
+        local $Mediabot::CommandAsync::NEWS_OUTPUT_MAX = 2;
+        $bot = new_bot(); @sent = (); $clock = 370;
+        my $pair = [['privmsg', '#a', 'opening'], ['privmsg', '#a', 'links']];
+        $A->can('_replay_intents')->($bot, $pair, 'actualites', $bot->{irc});
+        $clock += $Mediabot::CommandAsync::NEWS_OUTPUT_TTL;
+        ok($A->can('_replay_intents')->($bot, $pair, 'actualites', $bot->{irc}),
+            'expired lines release capacity even before the overdue timer fires');
+        $bot->{_news_output_q}{timer}->fire;
+        is_deeply([map { $_->[2] } @sent], ['opening', 'opening'],
+            'overdue timer starts the fresh bulletin without replaying expired links');
+    }
+
     $bot = new_bot(); @sent = (); $clock = 400;
     $A->can('_replay_intents')->($bot, $batch, 'actualites', $bot->{irc});
     my $pending = scalar @{$bot->{_news_output_q}{items}};

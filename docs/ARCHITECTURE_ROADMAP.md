@@ -2798,3 +2798,11 @@ the channel and the bot has switched IRC objects. After repeated drains the
 old transport must have received nothing and the new transport exactly one
 copy of its own bulletin. This exercises parent replay and final delivery
 together. CI acceptance is pending.
+
+## MB1574 — Reclaim obsolete news lines before rejecting a fresh bulletin
+
+When a complete incoming bulletin would overflow the parent pacing queue,
+admission discards expired lines and lines whose channel generation has
+retired before checking capacity again. Live lines keep their order and
+existing timer. Case 1181 covers a channel rejoin with another channel
+waiting, and expiry before an overdue timer fires. CI acceptance is pending.
