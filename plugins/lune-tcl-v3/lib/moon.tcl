@@ -181,18 +181,24 @@ proc ::moon::clear_retry_marker {path} {
     }
 }
 
+proc ::moon::retry_remaining {now path} {
+    variable retry_seconds
+    if {$path eq "" || ![file isfile "$path.retry"]
+        || [catch {file mtime "$path.retry"} timestamp] || $timestamp > $now} {
+        return 0
+    }
+    return [expr {max(0, $retry_seconds - ($now - $timestamp))}]
+}
+
 proc ::moon::lookup {now full path {fetch_command ::moon::fetch}} {
     variable fresh_seconds
-    variable retry_seconds
     lassign [cached_phase $now $full $path] cached age
     if {$cached ne {} && $age < $fresh_seconds} {
         return $cached
     }
 
     set retry [expr {$path eq "" ? "" : "$path.retry"}]
-    set postponed [expr {$retry ne "" && [file isfile $retry] && ![catch {set age [expr {$now - [file mtime $retry]}]}]
-        && $age >= 0 && $age < $retry_seconds}]
-    if {!$postponed} {
+    if {[retry_remaining $now $path] == 0} {
         if {![catch {
             set body [{*}$fetch_command $now]
             set events [parse $body]
@@ -303,6 +309,10 @@ proc ::moon::status {now path} {
     } else {
         set state [expr {$age < $fresh_seconds ? "fresh" : "stale"}]
         puts "Cache ($state): [summarize_phase $cached]."
+    }
+    set remaining [retry_remaining $now $path]
+    if {$remaining > 0} {
+        puts "Automatic USNO requests deferred for ${remaining}s."
     }
     if {$bundled eq {}} {
         puts "Bundled USNO calendar: no upcoming phase."

@@ -2932,3 +2932,10 @@ A directory at the retry-marker path no longer imposes a cooldown. Lookup
 and explicit refresh share file-only marker cleanup. Case 1545 checks that
 the directory survives a successful fetch and that an expired regular
 marker is cleared when the provider recovers.
+
+## MB1593 — Show the remaining lunar retry delay offline
+
+The lunar plugin status command reports the remaining seconds of an active
+automatic provider cooldown. Lookup and status use the same marker and clock
+calculation. Cached and bundled phase availability still determines the
+status exit code.

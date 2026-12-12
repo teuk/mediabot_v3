@@ -159,6 +159,12 @@ set before $calls
 ::moon::command $french $now $retry_cache fixture_fetch
 expect [expr {$calls - $before}] 1 {lookup resumes at the real marker deadline}
 expect [file exists $marker] 0 {successful refresh clears expired regular marker}
+::moon::write_cache $marker ""
+file mtime $marker [expr {$now - $::moon::retry_seconds + 1}]
+expect [::moon::status $now $retry_cache] 1 {active cooldown preserves offline availability}
+expect [::moon::retry_remaining [expr {$now + 1}] $retry_cache] 0 {cooldown expires at its deadline}
+file mtime $marker [expr {$now + 1}]
+expect [::moon::retry_remaining $now $retry_cache] 0 {future marker imposes no cooldown}
 set impossible [string map [list {"day":9} {"day":32}] $::env(MB1499_BODY)]
 expect [catch {::moon::parse $impossible}] 1 {invalid provider date}
 set missing [string map [list {"First Quarter"} {"Bad Phase"}] $::env(MB1499_BODY)]
@@ -172,6 +178,8 @@ like($out, qr/Bundled USNO calendar: New Moon on 2026-12-09 00:52 UTC/,
     'Offline status describes the available bundled phase');
 like($out, qr/Bundled coverage ends: 2027-12-\d\d \d\d:\d\d UTC/,
     'Offline status reports the end of bundled coverage');
+like($out, qr/^Automatic USNO requests deferred for 1s\.$/m,
+    'Offline status shows the exact remaining automatic retry delay');
 is($err, '', 'Tcl tests have no interpreter errors');
 
 ($status, $out, $err) = run('', $EXECUTABLE_NAME, "$root/tools/plugin_v3_workshop.pl",
