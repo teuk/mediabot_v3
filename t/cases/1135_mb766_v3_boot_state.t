@@ -164,6 +164,40 @@ return sub {
         $assert->like($show->(), qr/complete loaded=1 failed=0/, 'new restore supersedes old result');
     }
 
+    {
+        my $broken_dir = tempdir(CLEANUP => 1);
+        my $ledger = "$broken_dir/.api-v3-runtime-state.json";
+        my $damaged = '{"schema":1,"packages":{"short-content-v3":';
+        open my $out, '>:raw', $ledger or die $!;
+        print {$out} $damaged;
+        close $out or die $!;
+
+        my $manager = manager_1135($broken_dir);
+        $manager->restore_v3_runtime_state;
+        $assert->is($manager->last_v3_restore->{status}, 'ledger_error', 'truncated ledger rejected');
+        my $ok = eval {
+            $manager->load_package_v3_persistent('hello-python-v3', grants => ['irc.reply']);
+            1;
+        };
+        $assert->ok(!$ok && $@ =~ /repair it and restore/, 'persistent load reports the required recovery');
+        $assert->ok(!$manager->is_registered('hello-python-v3'), 'unpersisted load rolls back');
+        open my $in, '<:raw', $ledger or die $!;
+        my $after = do { local $/; <$in> };
+        close $in;
+        $assert->is($after, $damaged, 'failed save leaves the damaged document byte-for-byte intact');
+
+        open $out, '>:raw', $ledger or die $!;
+        print {$out} '{"schema":1,"packages":{}}';
+        close $out or die $!;
+        my ($premature) = $manager->store_v3_runtime_state;
+        $assert->ok(!$premature, 'repair must be read before persistence resumes');
+        $manager->restore_v3_runtime_state;
+        $manager->load_package_v3_persistent('hello-python-v3', grants => ['irc.reply']);
+        my $cold = manager_1135($broken_dir)->restore_v3_runtime_state;
+        $assert->is(join(',', map { $_->{package} } @{$cold->{loaded}}), 'hello-python-v3',
+            'persistence resumes after validated recovery');
+    }
+
     my $first = manager_1135($dir);
     $first->load_package_v3_persistent('short-content-v3', grants => [
         qw(http.fetch irc.reply storage.kv)

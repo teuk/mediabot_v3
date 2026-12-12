@@ -2761,3 +2761,10 @@ is pending.
 Owner-only retryv3 reuses the startup loader with the selected package's
 retained settings. Success consumes its pending record. Other packages and
 the historical boot report keep their current state. CI acceptance is pending.
+
+## MB1569 — Preserve a rejected plugin boot ledger
+
+After a document-level read or validation failure the manager refuses to
+publish a snapshot over the rejected ledger. A subsequent valid restore
+or confirmed missing ledger clears the write block. Package-level failures
+continue through the existing partial-restore path. CI acceptance is pending.

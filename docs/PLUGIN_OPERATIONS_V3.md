@@ -53,6 +53,12 @@ absent package immediately. A failed attempt can be retried. Use
 `.plugins overviewv3` for current status after recovery. An Owner can explicitly
 remove its saved entry with `.plugins unload <name>` while it is unavailable.
 
+When bootv3 reports `ledger_error`, this manager refuses API v3 state-file
+writes. Keep a copy of the rejected file, inspect the startup diagnostic,
+repair the file or restore a known-good backup, then restart the instance
+to read the repaired state. A valid partial restore still permits changes
+to healthy packages.
+
 ## What is installed and active across API v3?
 
 ```text

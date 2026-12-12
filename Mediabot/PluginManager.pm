@@ -1102,6 +1102,8 @@ sub _validate_v3_runtime_state {
 
 sub store_v3_runtime_state {
     my ($self, %opts) = @_;
+    return (0, 'boot ledger unreadable or invalid; repair it and restore before saving')
+        if $self->{v3_ledger_read_failed};
     my $document = eval { $self->v3_runtime_state_snapshot };
     return (0, _plugin_error_text($@, 'cannot snapshot API v3 state'))
         unless $document;
@@ -1165,6 +1167,8 @@ sub last_v3_restore {
 sub _restore_v3_packages_from_ledger {
     my ($self) = @_;
     my ($document, $error, $missing) = $self->_read_v3_runtime_state;
+    # A rejected document may contain intent for packages absent from memory.
+    $self->{v3_ledger_read_failed} = !$document && !$missing;
     delete $self->{unrestored_v3_packages} if $missing;
     return {
         skipped => 1, reason => 'no persisted API v3 state',
