@@ -2708,3 +2708,11 @@ mounted command list. A retry can recover a newly available alias without
 reclaiming a native command retired between attempts. The Playful lifecycle
 case exercises two simultaneous conflicts and successive unloads. CI
 acceptance is pending.
+
+## MB1561 — Make incomplete plugin unloads visible in Partyline
+
+An incomplete API v3 unload appears as `limited (cleanup_pending)` in doctor
+and as a limited package in overviewv3. Doctor lists commands and jobs still
+held by the manager and gives the unload command for retry. These lists
+describe remaining work. Jobs can still be waiting for command cleanup before
+their own removal starts. CI acceptance is pending.

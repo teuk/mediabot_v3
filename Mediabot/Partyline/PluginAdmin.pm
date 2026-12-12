@@ -510,6 +510,16 @@ sub run {
                 . " status=$release->{status}\r\n");
         }
         $stream->write("  lifecycle: $report->{lifecycle}\r\n");
+        if (my $cleanup = $report->{cleanup}) {
+            for my $kind (qw(commands jobs)) {
+                my $names = $cleanup->{$kind};
+                next unless @$names;
+                my $list = _plugin_info_text(join(', ', @$names), 200);
+                $stream->write("  cleanup $kind (" . scalar(@$names) . "): $list\r\n");
+            }
+            $stream->write("  After resolving the conflict or scheduler failure, retry: "
+                . ".plugins unload $report->{plugin}\r\n");
+        }
         $stream->write("  permissions: $permissions->{status} missing=$missing\r\n");
         $stream->write("  policies: total=$policies->{total} active=$policies->{active}"
             . " on=$policies->{on} observe=$policies->{observe} off=$policies->{off}\r\n");

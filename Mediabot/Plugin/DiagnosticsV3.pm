@@ -176,8 +176,22 @@ sub report {
         ? scalar(grep { ref($_) eq 'HASH' && ref($_->{restore}) eq 'HASH' }
             @{ $entry->{mounted_commands} }) : 0;
 
+    my $cleanup;
+    if ($entry->{metadata}{job_cleanup_pending}) {
+        # Copy resource names only. Registrations also contain live callbacks.
+        $cleanup = {};
+        for my $kind (qw(commands jobs)) {
+            my @names = map { ref($_) eq 'HASH' ? $_->{name} : $_ }
+                @{ $entry->{"mounted_$kind"} || [] };
+            $cleanup->{$kind} = [ _list(\@names) ];
+        }
+    }
+
     my ($status, $reason);
-    if (!$entry->{enabled}) {
+    if ($cleanup) {
+        ($status, $reason) = ('limited', 'cleanup_pending');
+    }
+    elsif (!$entry->{enabled}) {
         ($status, $reason) = ('inactive', 'plugin_disabled');
     }
     elsif (!$active) {
@@ -209,6 +223,7 @@ sub report {
         lifecycle   => $entry->{enabled} ? 'enabled' : 'disabled',
         status      => $status,
         reason      => $reason,
+        ($cleanup ? (cleanup => $cleanup) : ()),
         permissions => $permissions,
         policies    => {
             total   => scalar(@$policies),

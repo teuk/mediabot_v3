@@ -61,6 +61,11 @@ use Scalar::Util qw(refaddr);
     sub reply_private { push @{ $_[0]{notices} }, $_[1]; 1 }
 }
 
+{
+    package T1076::Stream;
+    sub write { $_[0]{output} .= $_[1] }
+}
+
 return sub {
     my ($assert) = @_;
     require Mediabot::PluginManager;
@@ -148,6 +153,16 @@ return sub {
             "roll discovery for '$term' on " . $context->channel);
     }
 
+    require Mediabot::Partyline::PluginAdmin;
+    my $read_admin = sub {
+        my ($command) = @_;
+        my $stream = bless { output => '' }, 'T1076::Stream';
+        Mediabot::Partyline::PluginAdmin::run($stream, $command, manager => $manager);
+        return $stream->{output};
+    };
+    $assert->unlike($read_admin->('doctor playful-v3'), qr/cleanup_pending|retry: /,
+        'normal operation does not suggest unloading the plugin');
+
     # Another command can acquire a native alias omitted by the plugin.
     my $registry = $bot->command_registry;
     my $bridge = $registry->command_for('roll', 'public');
@@ -167,6 +182,14 @@ return sub {
     $assert->is(refaddr($registry->handler_for('choose', 'public')), refaddr($original{choose}),
         'commands after the first conflict already returned to native dispatch');
 
+    my $doctor = $read_admin->('doctor playful-v3');
+    $assert->like($doctor, qr/configuration=limited \(cleanup_pending\)/,
+        'doctor distinguishes incomplete unload from an ordinary disabled package');
+    $assert->like($doctor, qr/cleanup commands \(2\): abbrev, roll\r?\n/,
+        'doctor names only outstanding command restorations');
+    $assert->like($doctor, qr/retry: \.plugins unload playful-v3/,
+        'doctor provides the existing recovery command');
+
     # A later owner may retire a restored command before the operator retries.
     $registry->unregister_command('choose', 'public');
     $registry->unregister_command('acronym', 'public');
@@ -178,6 +201,9 @@ return sub {
         'second unload recovers the alias that became available');
     $assert->ok(!$registry->has_command('choose', 'public'),
         'retry cannot resurrect a previously retired registration');
+
+    $assert->like($read_admin->('doctor playful-v3'), qr/cleanup commands \(1\): roll\r?\n/,
+        'doctor follows cleanup progress on the next request');
 
     my $before = $legacy_calls;
     my $roll = $registry->handler_for('roll', 'public');
