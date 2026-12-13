@@ -77,6 +77,21 @@ sub _reminder_next_epoch {
     die "reminder_calendar\n";
 }
 
+# Parse an entire relative duration. Each unit may appear once.
+sub _reminder_duration_seconds {
+    my ($token) = @_;
+    return unless $token =~ /\A\+?(?:[0-9]+[dhms])+\z/;
+    my %scale = (d => 86400, h => 3600, m => 60, s => 1);
+    my %seen;
+    my $seconds = 0;
+    while ($token =~ /([0-9]+)([dhms])/g) {
+        my ($amount, $unit) = ($1, $2);
+        return if $seen{$unit}++;
+        $seconds += $amount * $scale{$unit};
+    }
+    return $seconds;
+}
+
 # Keep BIGINT UNSIGNED identifiers exact when binding SQL parameters.
 sub _reminder_id {
     my ($raw) = @_;
@@ -333,17 +348,8 @@ sub mbRemind_ctx {
     # Recognize Unicode digit lookalikes so they are rejected as schedules,
     # then require ASCII before arithmetic; Perl otherwise coerces them to 0
     # or to an ASCII prefix, silently storing a different delivery time.
-    if ($message =~ s/^(?:dans|in)\s+(\d+)h(?:(\d+)m)?\s+//i) {
-        my ($hours, $minutes) = ($1, $2 // 0);
-        $delay_secs = $hours * 3600 + $minutes * 60
-            if "$hours:$minutes" =~ /\A[0-9]+:[0-9]+\z/;
-    } elsif ($message =~ s/^(?:dans|in)\s+(\d+)([ms])\s+//i) {
-        my ($amount, $unit) = ($1, lc($2));
-        $delay_secs = $amount * ($unit eq 'm' ? 60 : 1) if $amount =~ /\A[0-9]+\z/;
-    } elsif ($message =~ s/^(?:dans|in)\s+(\d+)d\s+//i) {
-        # mb87-B1: support 'in Nd' (jours)
-        my $days = $1;
-        $delay_secs = $days * 86400 if $days =~ /\A[0-9]+\z/;
+    if ($message =~ s/^(?:dans|in)\s+(\+?(?:\d+[dhms])+)\s+//i) {
+        $delay_secs = _reminder_duration_seconds(lc($1)) // 0;
     } elsif ($message =~ s/^(?:dans|in)\s+(\d+)w\s+//i) {
         # mb87-B1: support 'in Nw' (semaines)
         my $weeks = $1;
@@ -614,23 +620,11 @@ sub mbRemindSnooze_ctx {
         botNotice($self, $nick, 'Syntax: remindsnooze <id> <delay>  (e.g. 10 30m or 3 2h)');
         return;
     }
-    # MB934: parse the whole token. Partial matches turned -1h into +1h,
-    # 1.5h into 5h and silently ignored repeated units or trailing text.
-    my $valid_delay = $delay_str =~ /\A\+?(?:[0-9]+[dhms])+\z/;
-    my %unit_seconds = (d => 86400, h => 3600, m => 60, s => 1);
-    my %seen_unit;
-    my $secs = 0;
-    if ($valid_delay) {
-        while ($delay_str =~ /([0-9]+)([dhms])/g) {
-            my ($amount, $unit) = ($1, $2);
-            if ($seen_unit{$unit}++) { $valid_delay = 0; last; }
-            $secs += $amount * $unit_seconds{$unit};
-        }
-    }
-    my $new_ts = $valid_delay ? time() + $secs : undef;
+    my $secs = _reminder_duration_seconds($delay_str);
+    my $new_ts = defined($secs) ? time() + $secs : undef;
     # A huge delay can overflow to Inf/scientific notation, which the delivery
     # parser would not recognize as an [at:digits] tag and could deliver now.
-    unless ($valid_delay && $secs > 0 && "$new_ts" =~ /\A[0-9]+\z/) {
+    unless (defined($secs) && $secs > 0 && "$new_ts" =~ /\A[0-9]+\z/) {
         botNotice($self, $nick, "Invalid delay '$delay_str'. Use 1h, 30m, 2h30m, 1d...");
         return;
     }
