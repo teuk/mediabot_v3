@@ -215,8 +215,16 @@ sub recall {
         JOIN CHANNEL c ON c.id_channel = q.id_channel
            SET q.hits = COALESCE(q.hits, 0) + 1
          WHERE c.name = ? AND q.id_quotes = ?}, $channel, $id);
+    # A successful execute can mean zero rows if the quote disappeared
+    # after the read. Check the count and driver error before cleanup.
+    my $changed = eval {
+        my $rows = $sth->rows;
+        $sth->err ? undef : $rows;
+    };
     eval { $sth->finish };
-    return { ok => 1, status => 'recalled', id => $id };
+    die "QuoteWriteServiceV3: data service unavailable\n"
+        unless defined($changed) && !ref($changed) && "$changed" =~ /\A[01]\z/;
+    return { ok => 1, status => $changed ? 'recalled' : 'not_found', id => $id };
 }
 
 1;

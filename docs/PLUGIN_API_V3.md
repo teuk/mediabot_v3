@@ -722,6 +722,14 @@ global level of Administrator or above, or meets the existing configured
 channel-level threshold. The final prepared delete is constrained by both
 quote id and resolved channel id.
 
+For `quote_recall`, one affected row yields `recalled`. Zero rows yield
+`not_found` with the requested id, for example when a quote disappears
+between display and accounting. Both outcomes carry `ok => 1`. An unknown
+or inconsistent row count or a driver error produces `unavailable` at the
+plugin boundary. The core records the outcome as `recalled`, `not_found`
+or `error` in `mediabot_plugin_v3_data_total`. The `q view` and `q random`
+handlers display the quote once and never retry the increment.
+
 Writes require current policy `on`. `observe` returns a suppressed result and
 never reaches the mutation service; `off` remains inert. MB753 deliberately
 created the boundary without adoption. MB754 grants no capability at startup,

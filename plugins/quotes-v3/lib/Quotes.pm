@@ -120,12 +120,6 @@ sub _delete {
         "($account) deleted. (id: " . _bold($id) . ')');
 }
 
-sub _recall {
-    my ($context, $invocation, $id) = @_;
-    my $result = $context->quote_recall($invocation, $id);
-    return $result && $result->{ok} ? 1 : 0;
-}
-
 sub _view {
     my ($self, $context, $invocation, @args) = @_;
     my $id = _quote_id_argument(@args);
@@ -141,7 +135,8 @@ sub _view {
     $context->reply($invocation,
         '(' . $record->author . ') [id: ' . _bold($record->id) . '] '
             . _excerpt($record->text, 300));
-    _recall($context, $invocation, $record->id);
+    # The core records the counter outcome separately from the visible reply.
+    $context->quote_recall($invocation, $record->id);
     return 1;
 }
 
@@ -217,7 +212,7 @@ sub _random {
     $context->reply($invocation,
         '(' . $record->author . ') [id: ' . _bold($record->id) . '] '
             . _excerpt($record->text, 300));
-    _recall($context, $invocation, $record->id);
+    $context->quote_recall($invocation, $record->id);
     return 1;
 }
 

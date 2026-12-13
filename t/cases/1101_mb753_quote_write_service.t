@@ -34,16 +34,26 @@ BEGIN {
     sub execute {
         my ($self, @bind) = @_;
         push @{ $self->{dbh}{binds} }, \@bind;
-        return $self->{plan}{execute_fail} ? 0 : 1;
+        return 0 if $self->{plan}{execute_fail};
+        return $self->{plan}{execute_result} // 1;
     }
     sub fetchrow_hashref {
         my ($self) = @_;
         my $row = $self->{plan}{rows}[ $self->{at}++ ];
         return defined($row) ? { %$row } : undef;
     }
-    sub err { undef }
-    sub rows { 1 }
-    sub finish { 1 }
+    sub err { $_[0]{plan}{err} }
+    sub rows {
+        my $plan = $_[0]{plan};
+        die "private driver detail\n" if $plan->{rows_die};
+        return exists $plan->{affected} ? $plan->{affected} : 1;
+    }
+    sub finish {
+        my $plan = $_[0]{plan};
+        $plan->{finished}++;
+        delete $plan->{err};
+        return 1;
+    }
 }
 
 return sub {
@@ -145,12 +155,39 @@ return sub {
         delete_level => 100)->{status}, 'deleted',
         'configured channel privilege authorizes deletion');
 
-    $dbh->plan({ rows => [] });
-    my $recalled = $service->recall(channel => '#test', id => 77);
-    $assert->is($recalled->{status}, 'recalled',
-        'recall counter mutation is an explicit bounded operation');
-    $assert->is(join(',', @{ $dbh->{binds}[-1] }), '#test,77',
-        'recall binds both the policy channel and returned quote id');
+    for my $affected (1, 0) {
+        my $plan = { affected => $affected, execute_result => $affected ? 1 : '0E0' };
+        my $before = scalar @{ $dbh->{sql} };
+        $dbh->plan($plan);
+        my $result = $service->recall(channel => '#test', id => 77);
+        $assert->ok($result->{ok} && $result->{id} == 77,
+            'confirmed recall outcome retains the requested id');
+        $assert->is($result->{status}, $affected ? 'recalled' : 'not_found',
+            'only a confirmed increment counts as a recall');
+        $assert->is(scalar @{ $dbh->{sql} }, $before + 1,
+            'the counter uses one statement even when the quote has gone');
+        $assert->like($dbh->{sql}[-1], qr/WHERE c\.name = \? AND q\.id_quotes = \?/,
+            'the update requires both channel and quote id');
+        $assert->is(join(',', @{ $dbh->{binds}[-1] }), '#test,77',
+            'recall binds both the policy channel and returned quote id');
+        $assert->is($plan->{finished}, 1, 'confirmed recall releases its statement');
+    }
+
+    for my $plan (
+        { affected => undef }, { affected => -1 }, { affected => 2 },
+        { affected => 1, err => 1 }, { affected => 0, err => 1 },
+        { rows_die => 1 }, { execute_fail => 1 },
+    ) {
+        my $before = scalar @{ $dbh->{sql} };
+        $dbh->plan($plan);
+        eval { $service->recall(channel => '#test', id => 77) };
+        my $error = $@;
+        $assert->is($error, "QuoteWriteServiceV3: data service unavailable\n",
+            'an unconfirmed increment yields only the bounded service error');
+        $assert->is(scalar @{ $dbh->{sql} }, $before + 1,
+            'an uncertain write is never retried');
+        $assert->is($plan->{finished}, 1, 'a failed recall releases its statement');
+    }
 
     eval { $service->add(
         channel => '#test', principal => $user, text => "bad\nquote") };

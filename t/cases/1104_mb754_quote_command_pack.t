@@ -19,6 +19,7 @@ return sub {
     require Quotes;
 
     my (@reads, @writes, @replies, @notices);
+    my $recall_result = { ok => 1, status => 'recalled', id => 41 };
     my $authority = Mediabot::PluginContext->new(
         plugin => 'quotes-v3',
         requested => [qw(data.quotes.read data.quotes.write irc.reply irc.notice)],
@@ -30,7 +31,7 @@ return sub {
                 Mediabot::Plugin::QuoteRecordV3->new(
                     id => 41, text => 'Alohomora', author => 'Luna',
                     author_id => 7, created_at => '2026-09-20 20:00:00', hits => 3) }
-                if $operation eq 'by_id';
+                if $operation eq 'by_id' || $operation eq 'random';
             return { ok => 1, count => 4 } if $operation eq 'count';
             die "unexpected read $operation";
         },
@@ -41,8 +42,7 @@ return sub {
                 if $operation eq 'add';
             return { ok => 1, status => 'deleted', id => $args->{id} }
                 if $operation eq 'delete';
-            return { ok => 1, status => 'recalled', id => $args->{id} }
-                if $operation eq 'recall';
+            return $recall_result if $operation eq 'recall';
             die "unexpected write $operation";
         },
     );
@@ -132,6 +132,23 @@ return sub {
         'recall is bound to the returned quote id');
     $assert->is($replies[-1], "(Luna) [id: \x0241\x02] Alohomora",
         'q view preserves the historical public rendering');
+
+    for my $outcome ({ ok => 1, status => 'not_found', id => 41 },
+                     { ok => 0, error => 'unavailable' }) {
+        $recall_result = $outcome;
+        for my $args (['v', '41'], ['random']) {
+            my $label = 'q ' . $args->[0] . ' ' . ($outcome->{status} // $outcome->{error});
+            my ($write_count, $reply_count, $notice_count) =
+                (scalar @writes, scalar @replies, scalar @notices);
+            $plugin->command_q($authority, $invoke->('q', $args));
+            $assert->ok(@writes == $write_count + 1 && $writes[-1][0] eq 'recall'
+                && $writes[-1][1]{id} == 41, "$label attempts the recorded id once");
+            $assert->ok(@replies == $reply_count + 1
+                && $replies[-1] eq "(Luna) [id: \x0241\x02] Alohomora",
+                "$label keeps exactly one visible quote");
+            $assert->is(scalar @notices, $notice_count, "$label adds no accounting notice");
+        }
+    }
 
     $plugin->command_q($authority,
         $invoke->('q', ['del', '41']));
