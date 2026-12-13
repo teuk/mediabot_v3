@@ -226,6 +226,13 @@ my $full_date = sprintf('%04d-%02d-%02d', $y2, $m2, $d2);
 like($out, qr/Cache \(fresh\): Full Moon on \Q$full_date\E 12:00 UTC/, 'Full-moon status selects the requested event');
 ($status, $out, $err) = run('', 'tclsh', "$package/lib/moon.tcl", '--status', 'typo');
 is($status >> 8, 2, 'Unknown status selector reports a usage error');
+for my $args (['--refresh', 'full'], ['--stats']) {
+    ($status, $out, $err) = run('{"data":{"handler":"moon_en","args":[]}}',
+        'tclsh', "$package/lib/moon.tcl", @$args);
+    is($status >> 8, 2, "@$args exits with a usage error");
+    is($out, '', "@$args emits no plugin response");
+    like($err, qr/^Usage: .*--status .*--refresh/m, "@$args lists the supported modes");
+}
 ok(!-e $ENV{MB1499_API_CALLED}, 'All workshop tests run offline');
 
 ($status, $out, $err) = run('', 'tclsh', "$package/lib/moon.tcl", '--refresh');

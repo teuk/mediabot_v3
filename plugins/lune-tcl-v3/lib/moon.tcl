@@ -336,14 +336,13 @@ if {[file normalize [info script]] eq [file normalize $::argv0]} {
             }
             exit 1
         }
-    } elseif {[lindex $::argv 0] eq "--status"} {
-        if {$::argv ni {{--status} {--status full}}} {
-            puts stderr {Usage: --status [full]}
-            exit 2
-        }
+    } elseif {$::argv in {{--status} {--status full}}} {
         set full [expr {[llength $::argv] == 2}]
         exit [expr {![::moon::status [clock seconds] [::moon::cache_path] $full]}]
-    } else {
+    } elseif {$::argc == 0} {
         ::moon::main
+    } else {
+        puts stderr {Usage: moon.tcl --status [full] | --refresh}
+        exit 2
     }
 }
