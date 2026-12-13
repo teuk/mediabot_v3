@@ -230,6 +230,12 @@ for my $entry ('Mediabot::CommunityState') {
             invoke_1341($entry,$bot,'mbNote_ctx',('é' x 200));
             is(length($db->selectrow_array(q{SELECT text FROM NOTE WHERE nick='alice'})), 200,
                 "$entry: a 200-character Unicode note still persists");
+            @wire = ();
+            invoke_1341($entry,$bot,'mbNote_ctx','search',('É' x 200));
+            is_deeply(\@wire, [
+                ['Alice',"1/1 note(s) matching '" . ('é' x 200) . "':"],
+                ['Alice','  [1] ' . ('é' x 200)],
+            ], "$entry: search accepts the entire 200-character note");
             invoke_1341($entry,$bot,'mbNote_ctx',('é' x 201));
             is($db->selectrow_array(q{SELECT COUNT(*) FROM NOTE WHERE nick='alice'}), 1,
                 "$entry: oversized note still cannot reach INSERT");

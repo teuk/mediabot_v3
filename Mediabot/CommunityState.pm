@@ -1213,10 +1213,11 @@ sub mbNote_ctx {
     unless ($text ne '') {
         botNotice($self, $nick, 'Syntax: note <message>  or  note search <word>'); return;
     }
-    # FF5: enforce max note length (200 chars)
-    if (length($text) > 200) {
-        botNotice($self, $nick,
-            sprintf('Note too long (%d chars, max 200). Please shorten it.', length($text)));
+    my ($search_text) = $text =~ /\Asearch\s+(.+)\z/is;
+    my $length = length($search_text // $text);
+    if ($length > 200) {
+        my $subject = defined($search_text) ? 'Search' : 'Note';
+        botNotice($self, $nick, "$subject too long ($length chars, max 200). Please shorten it.");
         return 1;
     }
     # mb456-B1: all note operations must see the persisted state after a
@@ -1243,8 +1244,8 @@ sub mbNote_ctx {
     }
 
     # W7: !note search <mot> — search through notes
-    if ($text =~ /^search\s+(.+)/i) {
-        my $query = lc($1);
+    if (defined $search_text) {
+        my $query = lc($search_text);
         my $notes = $self->{_notes}{lc $nick} // [];
         # mb460-B1: keep each hit's index in the FULL notes list. The displayed
         # [N] must match the index that `!notes del <N>` expects; numbering hits
