@@ -264,6 +264,22 @@ sub cancel_1374 {
     my $ok=eval {$bot->command_registry->handler_for($cmd,'public')->($ctx);1};
     return [$ok?'':"$@",dclone(\@wire),dclone(\@audit)];
 }
+{
+    my ($bot, $db) = setup_1374(1);
+    my $syntax = 'Syntax: remindsnooze <id> <delay>  (e.g. 10 30m or 3 2h)';
+    for my $case (
+        ['0', $syntax], ['18446744073709551616', $syntax], ['４', $syntax],
+        ['00018446744073709551615', 'Reminder #18446744073709551615 not found or already delivered.'],
+        ['0004', 'Reminder #4 snoozed for 30s.'],
+    ) {
+        my ($input, $expected) = @$case;
+        my $ctx = Mediabot::Context->new(bot=>$bot, nick=>'Caller', channel=>'#test',
+            command=>'remindsnooze', args=>[$input, '30s']);
+        @wire = ();
+        $bot->command_registry->handler_for('remindsnooze','public')->($ctx);
+        is_deeply(\@wire, [['notice','Caller',$expected]], "remindsnooze handles ID $input");
+    }
+}
 for my $cmd (qw(remind tell)) {
     my ($bot,$db)=setup_1374(1);
     my $before=rows_1374($db);

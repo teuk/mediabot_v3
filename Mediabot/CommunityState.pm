@@ -77,6 +77,16 @@ sub _reminder_next_epoch {
     die "reminder_calendar\n";
 }
 
+# Keep BIGINT UNSIGNED identifiers exact when binding SQL parameters.
+sub _reminder_id {
+    my ($raw) = @_;
+    return unless defined($raw) && !ref($raw);
+    my ($id) = $raw =~ /\A0*([1-9][0-9]{0,19})\z/;
+    return unless defined $id;
+    return if length($id) == 20 && $id gt '18446744073709551615';
+    return $id;
+}
+
 # Creation can put the deadline after recurrence or urgency; snooze puts it
 # first. Remove only that deadline, preserving the remaining tags and body.
 sub _reminder_without_deadline {
@@ -597,8 +607,9 @@ sub mbRemindSnooze_ctx {
     my $channel = $ctx->channel;
     my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
 
-    my ($id, $delay_str) = (shift @args, shift @args);
-    unless (defined($id) && !ref($id) && $id =~ /\A[0-9]+\z/
+    my $id = _reminder_id(shift @args);
+    my $delay_str = shift @args;
+    unless (defined($id)
         && defined($delay_str) && !ref($delay_str) && !@args) {
         botNotice($self, $nick, 'Syntax: remindsnooze <id> <delay>  (e.g. 10 30m or 3 2h)');
         return;
@@ -708,9 +719,7 @@ sub mbRemindCancel_ctx {
     if (ref($args) eq 'ARRAY' && @$args == 1 && defined($args->[0]) && !ref($args->[0])) {
         my $arg = $args->[0];
         $all = lc($arg) eq 'all';
-        # Keep BIGINT UNSIGNED identifiers exact; numeric coercion can round.
-        ($id) = $arg =~ /\A0*([1-9][0-9]{0,19})\z/ unless $all;
-        undef $id if defined($id) && length($id) == 20 && $id gt '18446744073709551615';
+        $id = _reminder_id($arg) unless $all;
     }
     unless ($all || defined($id)) {
         botNotice($self, $nick, 'Syntax: remind cancel <id>|all  (see !remindlist)');
