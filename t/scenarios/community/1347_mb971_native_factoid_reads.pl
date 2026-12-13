@@ -153,6 +153,40 @@ for my $raise (0,1) {
         }
     }
 }
+# MB1643: literal underscores must survive both listing and recall.
+{
+    my ($bot,$db) = setup_1347(1,'');
+    my $entry = 'Mediabot::CommunityState';
+    my $recall = sub { invoke_1347($entry,$bot,{command=>'Whatis',args=>[@_]}) };
+    is($recall->('__quiet__'), '', 'a missing literal marker is a normal lookup');
+    is_deeply(\@wire, [['notice','Reader',"I don't know '__quiet__'. Teach me: learn __quiet__ = ..."]],
+        'explicit lookup gives the teaching notice');
+    is($recall->('__quiet__','__quiet__'), '', 'the shortcut can look up the same keyword');
+    is_deeply(\@wire, [], 'a missing shortcut remains silent');
+
+    $db->do(q{INSERT INTO FACTOID (id_factoid,id_channel,keyword,value,hits) VALUES
+        (30,1,'tea_hot','Tea',0), (31,1,'teaxhot','Other',0),
+        (32,2,'tea_cold','Other channel',0), (33,1,'__quiet__','Silence',0)});
+    for my $case (
+        ['TEA_HOT', '1 factoid(s) on #test: tea_hot'],
+        ['tea_*', '1 factoid(s) on #test: tea_hot'],
+        ['tea?hot', '2 factoid(s) on #test: tea_hot, teaxhot'],
+        ['__quiet__', '1 factoid(s) on #test: __quiet__'],
+    ) {
+        is(invoke_1347($entry,$bot,{command=>'Factoids',args=>[$case->[0]]}), '',
+            "list $case->[0] completes");
+        is_deeply(\@wire, [['notice','Reader',$case->[1]]],
+            "list $case->[0] distinguishes literal underscores from wildcards within the channel");
+    }
+    for my $args (['__quiet__'], ['__quiet__','__quiet__']) {
+        is($recall->(@$args), '', 'recall of a keyword named like the marker completes');
+        is_deeply(\@wire, [['public','#test','__quiet__: Silence']],
+            'the exact keyword is recalled once');
+    }
+    is($db->selectrow_array('SELECT hits FROM FACTOID WHERE id_factoid=33'), 2,
+        'one hit for the explicit recall and one for the shortcut');
+}
+
 # MB1376: malformed list filters cannot silently widen the requested search.
 {
     my ($bot,$db) = setup_1347(1,'');

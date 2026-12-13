@@ -159,7 +159,8 @@ sub command_factoids {
 sub command_whatis {
     my ($self, $context, $invocation) = @_;
     my @args = @{ $invocation->args };
-    my $quiet = @args && $args[0] eq '__quiet__' ? 1 : 0;
+    # Only the two-argument shortcut consumes the marker as a control word.
+    my $quiet = (@args == 2 && $args[0] eq '__quiet__') ? 1 : 0;
     shift @args if $quiet;
 
     unless (_channel_ok($invocation)) {

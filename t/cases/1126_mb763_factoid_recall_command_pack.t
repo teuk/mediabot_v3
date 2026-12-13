@@ -100,6 +100,19 @@ return sub {
         "I don't know 'missing'. Teach me: learn missing = ...",
         'explicit missing lookup preserves the teaching notice');
 
+    for my $args (['__quiet__'], ['__quiet__', '__quiet__']) {
+        my ($before_replies, $before_writes) = (scalar @replies, scalar @writes);
+        $plugin->command_whatis($authority, $invoke->($args));
+        $assert->is(scalar @replies, $before_replies + 1,
+            'literal marker keyword produces one reply via command or shortcut');
+        $assert->is($replies[-1], '__quiet__: a guarded spell',
+            'the marker can be recalled as an ordinary keyword');
+        $assert->is(scalar @writes, $before_writes + 1,
+            'each successful recall requests exactly one increment');
+        $assert->is($writes[-1][1]{keyword}, '__quiet__',
+            'the increment targets the literal keyword');
+    }
+
     my $source = do {
         open my $fh, '<:raw', 'plugins/factoids-v3/lib/Factoids.pm'
             or die $!;

@@ -1540,7 +1540,8 @@ sub mbWhatis_ctx {
     # mb477: "?keyword" quick recall passes a leading __quiet__ sentinel so that
     # a spontaneous "?word" stays silent when nothing is known (no syntax/error
     # spam), while an explicit "!whatis word" still gives feedback.
-    my $quiet = (@args && $args[0] eq '__quiet__') ? 1 : 0;
+    # A lone "__quiet__" is itself a valid keyword for explicit !whatis.
+    my $quiet = (@args == 2 && $args[0] eq '__quiet__') ? 1 : 0;
     shift @args if $quiet;
 
     unless (isIrcChannelTarget($channel)) {
@@ -1739,16 +1740,11 @@ sub mbFactoids_ctx {
 
     my ($sql, @bind);
     if ($pattern ne '') {
-        # translate glob to LIKE, escaping literal % and _
-        my $like = '';
-        for my $ch (split //, $pattern) {
-            if    ($ch eq '*') { $like .= '%'; }
-            elsif ($ch eq '?') { $like .= '_'; }
-            elsif ($ch eq '%') { $like .= '\%'; }
-            elsif ($ch eq '_') { $like .= '\_'; }
-            else               { $like .= $ch; }
-        }
-        $sql  = 'SELECT keyword FROM FACTOID WHERE id_channel = ? AND keyword LIKE ? ORDER BY keyword ASC LIMIT 60';
+        # Match the v3 service: escape literals before translating glob wildcards.
+        my $like = $pattern;
+        $like =~ s/([!%_])/!$1/g;
+        $like =~ tr/*?/%_/;
+        $sql = q{SELECT keyword FROM FACTOID WHERE id_channel = ? AND keyword LIKE ? ESCAPE '!' ORDER BY keyword ASC LIMIT 60};
         @bind = ($id_channel, $like);
     }
     else {
