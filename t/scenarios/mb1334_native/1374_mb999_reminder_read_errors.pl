@@ -122,6 +122,21 @@ sub invoke_1374 {
     my $ok = eval { $bot->command_registry->handler_for($command,'public')->($ctx); 1 };
     return $ok ? '' : "$@";
 }
+# DBI may return unsigned reminder IDs as decimal strings.
+{
+    my ($bot) = setup_1374(1);
+    my @ids = ('7', '9223372036854775808', '18446744073709551615');
+    local *Mediabot::Reminder::Repository::outgoing_chronological = sub {
+        return [map { +{ id_reminder => $_, to_nick => 'Bob', message => 'hello' } } @ids];
+    };
+    for my $channel ('#test', undef) {
+        is(invoke_1374($bot, 'remindlist', $channel), '', 'listing unsigned reminder IDs completes');
+        is_deeply(\@wire, [
+            ['notice', 'Caller', '3 pending reminder(s) you have set:'],
+            map { ['notice', 'Caller', qq{  #$_ -> Bob: "hello"}] } @ids
+        ], 'the caller can copy each reminder ID exactly as stored');
+    }
+}
 for my $kind (qw(show list remindlist)) {
     for my $raise (0,1) {
         my (@actual,@expected);

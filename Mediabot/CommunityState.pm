@@ -579,7 +579,7 @@ sub mbRemindList_ctx {
         }
         my $urgent = ($msg =~ /^\[!\]/) ? ' [URGENT]' : '';
         $msg =~ s/^\[!\]\s*//;
-        botNotice($self, $nick, sprintf('  #%d -> %s%s%s: "%s"%s',
+        botNotice($self, $nick, sprintf('  #%s -> %s%s%s: "%s"%s',
             $r->{id_reminder}, $r->{to_nick}, $due_str, $daily_tag, $msg, $urgent));
     }
     return 1;
