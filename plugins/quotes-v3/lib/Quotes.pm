@@ -78,11 +78,21 @@ sub _add {
         $prefix . 'done. (id: ' . _bold($result->{id}) . ')');
 }
 
+# Never act on the first ID of an ambiguous command. Both v3 services
+# expect canonical positive decimal IDs. Check the range without rounding.
+sub _quote_id_argument {
+    my ($id) = @_;
+    return unless @_ == 1 && defined($id) && !ref($id)
+        && $id =~ /\A[1-9][0-9]{0,19}\z/;
+    return if length($id) == 20 && $id gt '18446744073709551615';
+    return $id;
+}
+
 sub _delete {
     my ($self, $context, $invocation, @args) = @_;
-    my $id = $args[0];
+    my $id = _quote_id_argument(@args);
     return $context->notice($invocation, 'q [del or d] id')
-        unless defined($id) && $id =~ /\A[0-9]+\z/ && $id > 0;
+        unless defined $id;
     my $result = $context->quote_delete($invocation, $id);
     return 1 if ($result->{error} // '') eq 'observe';
     if (($result->{error} // '') eq 'unauthorized') {
@@ -113,9 +123,9 @@ sub _recall {
 
 sub _view {
     my ($self, $context, $invocation, @args) = @_;
-    my $id = $args[0];
+    my $id = _quote_id_argument(@args);
     return $context->notice($invocation, 'q [view or v] id')
-        unless defined($id) && $id =~ /\A[0-9]+\z/ && $id > 0;
+        unless defined $id;
     my $result = $context->quote_by_id($invocation, $id);
     return $context->notice($invocation,
         'Database error while reading quote.') unless $result->{ok};

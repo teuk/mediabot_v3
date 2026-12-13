@@ -135,6 +135,18 @@ return sub {
     $assert->is(scalar @{ $long->{replies} }, 1,
         'the mounted alias confirms the full quote exactly once');
 
+    for my $verb (qw(DEL d VIEW v)) {
+        my $ambiguous = T1105::Context->new(args => [$verb, '41', '42']);
+        $handler->($ambiguous);
+        my $syntax = $verb =~ /^d/i ? 'q [del or d] id' : 'q [view or v] id';
+        $assert->is(join('|', @{ $ambiguous->{notices} }), $syntax,
+            "mounted q $verb refuses two ids with the appropriate notice");
+        $assert->is(scalar @{ $ambiguous->{replies} }, 0,
+            "mounted q $verb issues no public confirmation");
+    }
+    $assert->is($legacy_calls{q}, 2,
+        'ambiguous commands never fall back to another handler in on mode');
+
     $manager->set_v3_channel_policy(
         'quotes-v3', '#development', mode => 'off');
     $handler->($ctx);

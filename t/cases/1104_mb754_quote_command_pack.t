@@ -96,6 +96,32 @@ return sub {
     $assert->is($writes[-1][1]{text}, 'add | Café ☕',
         'only the first add token is removed and literal separators survive');
 
+    for my $verb (qw(del d view v)) {
+        my $syntax = $verb =~ /^d/ ? 'q [del or d] id' : 'q [view or v] id';
+        my ($read_count, $write_count, $reply_count) =
+            (scalar @reads, scalar @writes, scalar @replies);
+        for my $case (
+            ['extra id', '41', '42'], ['extra word', '41', 'please'],
+            ['missing'], ['zero', '0'], ['noncanonical', '0041'],
+            ['mixed digits', "4\x{0661}"], ['trailing newline', "41\n"],
+            ['overflow', '18446744073709551616'], ['long token', '9' x 300],
+        ) {
+            my ($label, @args) = @$case;
+            my $before = scalar @notices;
+            $plugin->command_q($authority, $invoke->('q', [$verb, @args]));
+            $assert->ok(@notices == $before + 1 && $notices[-1] eq $syntax,
+                "q $verb $label gives exactly one private syntax notice");
+        }
+        $assert->is(scalar @reads, $read_count, "invalid q $verb performs no lookup");
+        $assert->is(scalar @writes, $write_count, "invalid q $verb never deletes or increments hits");
+        $assert->is(scalar @replies, $reply_count, "invalid q $verb stays off the channel");
+    }
+
+    my $max_id = '18446744073709551615';
+    $plugin->command_q($authority, $invoke->('q', ['D', $max_id]));
+    $assert->is($writes[-1][1]{id}, $max_id,
+        'the delete alias passes the largest unsigned quote id unchanged');
+
     $plugin->command_q($authority,
         $invoke->('q', ['view', '41']));
     $assert->is($reads[-1][0], 'by_id',
