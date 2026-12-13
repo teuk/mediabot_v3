@@ -1586,9 +1586,11 @@ sub mbCalcLast_ctx {
     # mb331-B3: the documented optional count is now honored. Context keeps
     # the same public/private routing without duplicating transport logic.
     my $shown = min($limit, scalar(@$history));
+    # A reply hook can record another result while these lines are sent.
+    my @entries = @$history[0 .. $shown - 1];
     $ctx->reply('Last ' . $shown . ' calc(s) for ' . $nick . ':');
-    for my $index (0 .. $shown - 1) {
-        $ctx->reply('  ' . $history->[$index]);
+    for my $entry (@entries) {
+        $ctx->reply('  ' . $entry);
     }
 
     return 1;

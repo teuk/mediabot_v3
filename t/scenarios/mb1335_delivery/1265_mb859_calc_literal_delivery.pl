@@ -103,5 +103,28 @@ for my $case (['2.5e+2', '250'], ['0xFF+1', '256'], ['2**-2', '0.25']) {
         'invalid history count is still refused privately');
     is_deeply($bot->{_calc_history}{alice}, \@before,
         'history reads and count refusals leave the shared history unchanged');
+    {
+        no warnings 'redefine';
+        my $reply = \&Mediabot::Context::reply;
+        local *Mediabot::Context::reply = sub {
+            my ($ctx, $text) = @_;
+            my $sent = $reply->(@_);
+            if ($text eq '  sqrt(81) = 9') {
+                Mediabot::DBCommands::mbCalc_ctx(context($bot, undef, '5+6'));
+            }
+            return $sent;
+        };
+        my $sent = $invoke->('calclast', 'Alice', '#history', '2');
+        is_deeply([grep { $_->[1] eq '#history' } @$sent], [
+            ['privmsg', '#history', 'Last 2 calc(s) for Alice:'],
+            ['privmsg', '#history', '  sqrt(81) = 9'],
+            ['privmsg', '#history', '  7-3 = 4'],
+        ], 'a calculation recorded during delivery cannot shift the pending history rows');
+    }
+    is_deeply($invoke->('calclast', 'Alice', undef, '1'), [
+        ['notice', 'Alice', 'Last 1 calc(s) for Alice:'],
+        ['notice', 'Alice', '  5+6 = 11'],
+    ], 'the next request sees the calculation recorded during delivery');
+
 }
 1;
