@@ -166,6 +166,22 @@ return sub {
         $assert->ok(@replies == 1 && !$replies[0]{pub} && $replies[0]{text} =~ /Syntax: convert/,
             'handler rejects trailing words');
 
+        for my $case (
+            ['units', qr/^Unit families: .*duration.*temperature/],
+            ['UNITS DURATION', qr/^duration: d, h, min, s, wk$/],
+            ['units temperature', qr/^temperature: \x{b0}C, \x{b0}F, K$/],
+            ['units typo', qr/^Unknown unit family/],
+            ['units speed extra', qr/^Usage: convert units/],
+        ) {
+            my ($args, $pattern) = @$case;
+            @replies = ();
+            my $query = Mediabot::Context->new(bot=>$bot, nick=>'alice', channel=>'#test',
+                message=>"convert $args", args=>[split / /, $args]);
+            Mediabot::DBCommands::mbConvert_ctx($query);
+            $assert->ok(@replies == 1 && !$replies[0]{pub} && $replies[0]{text} =~ $pattern,
+                "private unit discovery: $args");
+        }
+
         # cas syntaxe insuffisante -> privé
         @replies = ();
         my $ctx2 = Mediabot::Context->new(bot=>$bot, nick=>'alice', channel=>'#test',

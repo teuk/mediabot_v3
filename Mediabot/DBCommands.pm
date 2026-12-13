@@ -3338,6 +3338,14 @@ sub mbConvert_ctx {
     }
 
     require Mediabot::Convert;
+    if (@args && lc($args[0]) eq 'units') {
+        shift @args;
+        my $description = @args > 1 ? 'Usage: convert units [family].'
+                                    : Mediabot::Convert::describe_units(@args);
+        $ctx->reply_private($description);
+        return 1;
+    }
+
     my $value = shift @args;
     my ($from, $to) = Mediabot::Convert::split_units(@args);
     unless (defined $to) {

@@ -131,6 +131,19 @@ my %LABEL = (
     b=>'B', kb=>'kB', mb=>'MB', gb=>'GB', tb=>'TB', kib=>'KiB', mib=>'MiB', gib=>'GiB', tib=>'TiB',
 );
 
+sub describe_units {
+    my ($family) = @_;
+    my $families = join(', ', sort(keys %FAMILY, 'temperature'));
+    return "Unit families: $families. Usage: convert units <family>." unless defined $family;
+
+    $family = lc $family;
+    my $units = $family eq 'temperature' ? \%TEMP
+              : exists $FAMILY{$family} ? $FAMILY{$family}{f}
+              : undef;
+    return "Unknown unit family. Available: $families." unless $units;
+    return "$family: " . join(', ', map { $LABEL{$_} } sort keys %$units);
+}
+
 sub _canon {
     my ($u) = @_;
     return undef unless defined $u;
