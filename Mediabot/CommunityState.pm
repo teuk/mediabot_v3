@@ -770,6 +770,8 @@ sub mbPollVoters_ctx {
     my $channel = $ctx->channel;
     return unless $ctx->require_level('Master');
     my $poll = $self->{_polls}{lc($channel // '')};
+    # Like pollresult, observe expiry while keeping the final ballots readable.
+    _expire_poll_if_due($self, $channel, $poll, 1);
     unless ($poll && %{ $poll->{votes} // {} }) {
         botNotice($self, $nick, 'No poll or no votes on this channel.'); return 1;
     }

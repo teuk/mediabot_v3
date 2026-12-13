@@ -168,4 +168,18 @@ for my $weighted (0, 1) {
             "extra arguments cannot extend an active poll at $now");
     }
 }
+for my $voted (0, 1) {
+    my $bot = setup_1385(1);
+    invoke_1385($bot, 'vote', ['2']) if $voted;
+    @wire = ();
+    my $expected = state_1385($bot);
+    $expected->[0]{'#test'}{active} = 0;
+    $NOW = 2061;
+    invoke_1385($bot, 'pollvoters', [], 'Creator');
+    my $reply = $voted
+        ? [['notice','Creator','Vote breakdown for "Thé ?":'], ['notice','Creator','  [2] Non (1): alice']]
+        : [['notice','Creator','No poll or no votes on this channel.']];
+    is_deeply([state_1385($bot), \@wire], [$expected, $reply],
+        "pollvoters observes expiry privately with $voted ballot(s)");
+}
 done_testing;
