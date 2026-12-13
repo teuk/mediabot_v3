@@ -485,8 +485,9 @@ sub deliverReminders {
 
     $self->{logger}->log(4, "deliverReminders() nick=$nick chan=$channel");
 
-    # S3/fix: ensure DB connection alive before using dbh
-    my $dbh = eval { $self->{db}->ensure_connected } // $self->{dbh};
+    # A failed reconnect must not send a read to the discarded handle.
+    # Callers without a connection owner still supply dbh directly.
+    my $dbh = $self->{db} ? eval { $self->{db}->ensure_connected } : $self->{dbh};
     return unless $dbh;
     # mb414-R1: id canal via le helper central (cache d'abord, mb411).
     my $id_channel = Mediabot::Helpers::channel_id_cached($self, $channel);

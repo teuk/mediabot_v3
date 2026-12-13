@@ -284,3 +284,26 @@ actual delayed replacement, retains the event loop/Partyline and clears request
 state on completion. The deadline includes local output wait, not just remote
 PONG response time. Intentional quit and obsolete callbacks cannot request a new
 reconnect. No extra timer or background worker is introduced.
+
+## MB1653 — MariaDB session recovery
+
+[Mediabot::DB](../Mediabot/DB.pm) owns reconnection. A lost session can
+surface first in a statement such as the seen update on a public message.
+With driver reconnect enabled, a failed reconnect inside `execute` produced
+SIGSEGV in the native error path on DBD::MariaDB 1.22 and 1.24 in an isolated
+exercise. A Perl `eval` cannot catch that signal.
+
+Startup, replacement and worker connections disable driver reconnect. An
+interrupted statement can fail and its outcome may be unknown. Do not retry
+a write on the assumption that it never reached the server. The existing
+five-second tick and callers of `ensure_connected` can open a fresh session.
+The owner checks session settings before updating the bot and its existing
+Auth object. A weak reference lets the owner update these handles even when
+a command reconnects between ticks. Isolated worker sessions stay separate.
+
+If a reconnect fails, `mediabot_db_up` goes to zero. The owner returns no
+handle and publishes no failed candidate. Legacy references may still point
+to the disconnected session until recovery. Reminder delivery waits for a
+live session before reading pending rows. A subsequent JOIN or message can
+trigger delivery again. Callers with only a DBI handle keep their original
+interface. See cases 744 and 1337 for the regression coverage.

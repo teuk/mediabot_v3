@@ -2174,7 +2174,7 @@ $mediabot->{logger}->log(0,"Mediabot v$MAIN_PROG_VERSION started in $sStartedMod
 
 # Initialize Database instance
 $mediabot->{db} = Mediabot::DB->new($mediabot->{conf}, $mediabot->{logger});
-$mediabot->{dbh} = $mediabot->{db}->dbh;  # for compatibility with old code
+$mediabot->{db}->bind_legacy_bot($mediabot);
 
 # mb403-R1: le bloc "set mediabot_db_connected" qui suivait était MORT :
 # $mediabot->{metrics} n'existe pas encore ici (l'objet Metrics est créé plus
@@ -3143,12 +3143,12 @@ sub on_timer_tick {
     $irc //= $mediabot->{irc};
 
     # A4 / mb549-B1: this existing five-second health check is the single
-    # canonical DB keepalive. It both pays for reconnects off the PRIVMSG path
-    # and synchronizes the legacy dbh alias; do not add a second tick ping.
+    # canonical DB keepalive. The DB owner also refreshes legacy handles
+    # when a command restores the connection between ticks.
     if ($mediabot->{db}) {
+        my $previous_dbh = $mediabot->{dbh};
         my $live_dbh = eval { $mediabot->{db}->ensure_connected() };
-        if ($live_dbh && (!$mediabot->{dbh} || $live_dbh != $mediabot->{dbh})) {
-            $mediabot->{dbh} = $live_dbh;
+        if ($live_dbh && (!$previous_dbh || $live_dbh != $previous_dbh)) {
             $mediabot->{logger}->log(2, "on_timer_tick: dbh refreshed after DB reconnect");
         }
     }

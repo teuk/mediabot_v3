@@ -3,6 +3,7 @@ package Mediabot::DB;
 use strict;
 use warnings;
 use DBI;
+use Scalar::Util qw(weaken);
 use Time::HiRes ();
 
 # CHARSET_MODE:
@@ -54,11 +55,13 @@ sub new {
         . ";mariadb_read_timeout=$t_read"
         . ";mariadb_write_timeout=$t_write";
 
+    # MB1653: DBD::MariaDB can segfault inside execute when an implicit
+    # reconnect fails. Only ensure_connected may replace a lost session.
     my %attrs = (
         RaiseError           => 0,
         PrintError           => 0,
         AutoCommit           => 1,
-        mariadb_auto_reconnect => 1,
+        mariadb_auto_reconnect => 0,
         mariadb_init_command => _session_init_sql($mode),
     );
 
@@ -97,8 +100,8 @@ sub new {
 }
 
 # Pass mariadb_init_command as an attribute, never in the DSN: its UTC
-# colon is a legacy DSN separator. The driver replays it on reconnect. Use
-# one static SET statement, not multi-statements or configuration-derived SQL.
+# colon is a legacy DSN separator. Each connection gets one static SET
+# statement using only the supported modes.
 sub _session_init_sql {
     my ($mode) = @_;
     my @set = (q{time_zone = '+00:00'});
@@ -111,8 +114,7 @@ sub _session_init_sql {
     return 'SET SESSION ' . join(', ', @set);
 }
 
-# Explicit setup is checked before publication; driver reconnects replay the
-# equivalent initialization on the SAME handle retained by historical callers.
+# Check each session statement before publishing a new handle.
 sub _session_statement {
     my ($dbh, $logger, $sql, $phase) = @_;
     my $sth;
@@ -195,7 +197,7 @@ sub _connect {
         RaiseError           => 0,
         PrintError           => 0,
         AutoCommit           => 1,
-        mariadb_auto_reconnect => 1,
+        mariadb_auto_reconnect => 0,
         mariadb_init_command => _session_init_sql($mode),
     );
 
@@ -269,6 +271,23 @@ sub dbh {
     return $self->{dbh};
 }
 
+# Legacy consumers keep a DBI handle across events. Publish only initialized
+# replacements, even when a command reconnects before the next timer tick.
+sub bind_legacy_bot {
+    my ($self, $bot) = @_;
+    $self->{legacy_bot} = $bot;
+    weaken($self->{legacy_bot});
+    $self->_refresh_legacy_handles;
+}
+
+sub _refresh_legacy_handles {
+    my ($self) = @_;
+    my $bot = $self->{legacy_bot} or return;
+    my $dbh = $self->{dbh} or return;
+    $bot->{dbh} = $dbh;
+    $bot->{auth}{dbh} = $dbh if $bot->{auth};
+}
+
 # mb550-B1: optional Prometheus projection, injected after construction.
 # Strictly best-effort: without it, health behavior is unchanged.
 sub set_metrics {
@@ -334,6 +353,7 @@ sub ensure_connected {
     };
     my $reconnect_ok = $connect_eval_ok && $new_dbh ? 1 : 0;
     $self->{dbh} = undef unless $reconnect_ok;
+    $self->_refresh_legacy_handles if $reconnect_ok;
 
     my $reconnect_s = Time::HiRes::tv_interval($t1);
     # mb550-B1: reconnects and availability become Prometheus series.

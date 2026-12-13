@@ -194,6 +194,11 @@ return sub {
         my $tick_db_checks = () = $src =~ /my \$live_dbh = eval \{ \$mediabot->\{db\}->ensure_connected\(\) \};/g;
         $assert->ok($tick_db_checks == 1,
             'tick: un seul health check DB canonique');
+        $assert->like($src, qr/^\s*\$mediabot->\{db\}->bind_legacy_bot\(\$mediabot\);/m,
+            'MB1653 startup subscribes legacy consumers to confirmed replacements');
+        my $legacy = _slurp_744(File::Spec->catfile('Mediabot', 'Mediabot.pm'));
+        $assert->unlike($legacy, qr/mariadb_auto_reconnect\}\s*=\s*1\b/,
+            'MB1653 legacy dbConnect cannot opt back into driver replay');
         $assert->unlike($src, qr/db_keepalive/,
             'tick: aucun second keepalive redondant');
         $assert->like($src, qr/SLOW PRIVMSG: processing took/,
@@ -227,29 +232,45 @@ return sub {
                     ? Scalar::Util::refaddr($x->{owner}->dbh)==Scalar::Util::refaddr($x->{parent})
                     : $x->{got} && Scalar::Util::refaddr($x->{owner}->dbh)==Scalar::Util::refaddr($x->{got});
                 push @bad,"$entry/$mode" unless $x->{got} && !$x->{threw} && !$x->{error}
-                    && $h->{attrs}{mariadb_auto_reconnect}==($entry eq 'isolated'?0:1) && $h->{init_calls}==1 && $h->{charset} eq $wanted && $h->{zone} eq '+00:00'
+                    && defined($h->{attrs}{mariadb_auto_reconnect}) && !$h->{attrs}{mariadb_auto_reconnect}
+                    && $h->{init_calls}==1 && $h->{charset} eq $wanted && $h->{zone} eq '+00:00'
                     && @set==($mode eq 'off'?1:4) && $set[-1] eq q{SET time_zone = '+00:00'} && $parent_ok;
             }
         }
         $assert->is(join(',',@bad),'',
-            'MB1092 startup, reconnect and isolated handles share confirmed charset/UTC setup and driver initialization while preserving canonical reconnect compatibility');
+            'MB1653 startup, replacement and isolated handles set charset/UTC with statement reconnect explicitly disabled');
 
         {
             my @opened;
             no warnings qw(redefine once);
             local *DBI::connect=sub {
-        die "session SQL must be a connection attribute, not DSN data\n" if $_[1]=~/mariadb_init_command/;
-        my $init=$_[4]{mariadb_init_command};
-                my $h=MB1092::Handle->new(attrs=>{%{$_[4]}},init=>$init);$h->driver_init;push @opened,$h;$h};
+                die "session SQL must be a connection attribute, not DSN data\n" if $_[1]=~/mariadb_init_command/;
+                my $h=MB1092::Handle->new(attrs=>{%{$_[4]}},init=>$_[4]{mariadb_init_command});
+                $h->driver_init;
+                push @opened,$h;
+                return $h;
+            };
             my $owner=Mediabot::DB->new(conf1092('utf8mb4'),L744->new);
-            my $old=$owner->dbh;$old->{broken}=1;
+            my $old=$owner->dbh;
+            my $bot={db=>$owner};
+            $owner->bind_legacy_bot($bot);
+            $assert->ok($bot->{dbh}==$old && !exists($bot->{auth}),
+                'MB1653 initial binding precedes authentication setup');
+            my $auth=$bot->{auth}={dbh=>$old};
             my $metrics=bless {},'MB1092::Metrics';$owner->set_metrics($metrics);
-            my $fresh=$owner->ensure_connected;my $again=$owner->ensure_connected;
-            $assert->ok($fresh && Scalar::Util::refaddr($fresh)==Scalar::Util::refaddr($old)
-                && Scalar::Util::refaddr($again)==Scalar::Util::refaddr($fresh) && @opened==1 && $fresh->{init_calls}==2
-                && $fresh->{charset} eq 'utf8mb4' && $fresh->{zone} eq '+00:00'
-                && $metrics->{up}==1 && !$metrics->{ok} && !$metrics->{failed},
-                'MB1092 a transparent reconnect restores UTF-8/UTC on the same legacy handle without inventing an explicit reconnect metric');
+            $old->{broken}=1;
+            my $fresh=$owner->ensure_connected;
+            my $again=$owner->ensure_connected;
+            $assert->ok($fresh && $fresh!=$old && $again==$fresh && @opened==2
+                && $fresh->{init_calls}==1 && $fresh->{charset} eq 'utf8mb4' && $fresh->{zone} eq '+00:00'
+                && $metrics->{up}==1 && $metrics->{ok}==1 && !$metrics->{failed},
+                'MB1653 one explicit reconnect restores UTF-8/UTC and the next ping reuses it');
+            $assert->ok($bot->{dbh}==$fresh && $bot->{auth}==$auth && $auth->{dbh}==$fresh,
+                'MB1653 a command reconnect updates bot and existing Auth before the next tick');
+            my $weak=$bot;
+            Scalar::Util::weaken($weak);
+            undef $bot;
+            $assert->ok(!defined($weak),'MB1653 the DB owner does not retain the bot');
         }
         @bad=();
         for my $entry (qw(startup reconnect isolated)) {
@@ -276,12 +297,16 @@ return sub {
                 ($attempt++?():(fault=>'execute_false',at=>4)));push @opened,$h;$h};
             my $dead=MB1092::Handle->new(attrs=>{mariadb_auto_reconnect=>0});$dead->{broken}=1;
             my $owner=bless {conf=>conf1092('utf8mb4'),logger=>L744->new,charset_mode=>'utf8mb4',dbh=>$dead},'Mediabot::DB';
+            my $bot={db=>$owner,auth=>{dbh=>$dead}};
+            $owner->bind_legacy_bot($bot);
             my $metrics=bless {},'MB1092::Metrics';$owner->set_metrics($metrics);
             my $failed=$owner->ensure_connected;my $down=!defined($owner->dbh) && $metrics->{up}==0;
+            $assert->ok($bot->{dbh}==$dead && $bot->{auth}{dbh}==$dead,
+                'MB1653 a rejected session never replaces either legacy handle');
             my $fresh=$owner->ensure_connected;
             $assert->ok(!defined($failed) && $down && $fresh && @opened==2 && $opened[0]{disconnected}==1
                 && $fresh->{zone} eq '+00:00' && $fresh->{charset} eq 'utf8mb4' && $metrics->{up}==1
-                && $metrics->{failed}==1 && $metrics->{ok}==1,
+                && $metrics->{failed}==1 && $metrics->{ok}==1 && $bot->{dbh}==$fresh && $bot->{auth}{dbh}==$fresh,
                 'MB1092 failed session initialization is DB-down, then a clean retry recovers without exposing an uninitialized handle');
         }
         @bad=();

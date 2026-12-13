@@ -114,6 +114,34 @@ sub deliver_1337 {
 }
 
 {
+    package MB1653::Owner;
+    sub ensure_connected {
+        my ($self) = @_;
+        return undef if $self->{state} eq 'down';
+        die "reconnect failed\n" if $self->{state} eq 'exception';
+        return $self->{live};
+    }
+    package MB1653::Discarded;
+    sub prepare { ++$_[0]{reads}; die "discarded handle\n" }
+}
+
+{
+    my ($bot, $db) = setup_1337('deferred');
+    my $old = $bot->{dbh} = bless { reads => 0 }, 'MB1653::Discarded';
+    $bot->{db} = bless { live => $db }, 'MB1653::Owner';
+    for my $state (qw(down exception)) {
+        $bot->{db}{state} = $state;
+        deliver_1337($bot, 'Mediabot::CommunityState');
+        is_deeply([$old->{reads}, scalar(@wire), $db->selectrow_array('SELECT delivered FROM REMINDERS')],
+            [0, 0, 0], "MB1653 $state leaves the reminder pending without touching the old handle");
+    }
+    $bot->{db}{state} = 'up';
+    deliver_1337($bot, 'Mediabot::CommunityState') for 1..2;
+    is_deeply([$old->{reads}, scalar(@wire), $db->selectrow_array('SELECT delivered FROM REMINDERS')],
+        [0, 1, 1], 'MB1653 a new connection delivers the pending reminder exactly once');
+}
+
+{
     my ($bot,$db)=setup_1337('hello');
     $MB961::Clock::now=Time::Local::timelocal(0,0,9,10,11,2026);
     $db->do("UPDATE REMINDERS SET created_at='2026-12-10 08:00:00'");

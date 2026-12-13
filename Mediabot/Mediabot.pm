@@ -1479,7 +1479,8 @@ sub dbConnect {
         clean_and_exit($self, 3) if defined $DBI::err;
     }
 
-    $dbh->{mariadb_auto_reconnect} = 1;
+    # MB1653: never attempt driver reconnection inside a statement.
+    $dbh->{mariadb_auto_reconnect} = 0;
     $self->{logger}->log( 1, "dbConnect() Connected to $dbname.");
 
     foreach my $sql (
