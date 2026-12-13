@@ -885,6 +885,11 @@ sub mbUnvote_ctx {
     unless ($poll && $poll->{active}) {
         botPrivmsg($self, $channel, 'No active poll.'); return 1;
     }
+    my $args = $ctx->args;
+    if (ref($args) eq 'ARRAY' && @$args) {
+        botNotice($self, $nick, 'Syntax: !unvote');
+        return 1;
+    }
     unless (exists $poll->{votes}{lc $nick}) {
         botNotice($self, $nick, 'You have not voted yet.'); return 1;
     }

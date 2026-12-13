@@ -84,6 +84,12 @@ for my $weighted (0, 1) {
     like(join('\n', map { $_->[2] } @wire), qr/Winner: Oui \(75% weighted\)/,
         'a malformed replacement cannot change the weighted result');
     @wire = ();
+    my $before_unvote = state_1385($bot);
+    invoke_1385($bot, 'unvote', ['2'], 'Bob');
+    is_deeply([state_1385($bot), \@wire],
+        [$before_unvote, [['notice','Bob','Syntax: !unvote']]],
+        'an extra argument cannot withdraw a ballot or announce a withdrawal');
+    @wire = ();
     invoke_1385($bot, 'unvote', [], 'Bob');
     is_deeply([$bot->{_polls}{'#test'}{votes}, $wire[0]],
         [{alice => 1}, ['public','#test','Bob cancelled their vote (1 vote(s) remaining).']],
