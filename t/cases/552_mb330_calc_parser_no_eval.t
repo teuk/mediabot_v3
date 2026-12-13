@@ -35,6 +35,8 @@ return sub {
     my ($assert) = @_;
 
     my %exact = (
+        'floor(exp(1)-e)' => 0,
+        'ceil(e/exp(1))'  => 1,
         '2+2'             => 4,
         '2+2*3'           => 8,
         '(2+2)*3'         => 12,

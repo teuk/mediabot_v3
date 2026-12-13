@@ -30,7 +30,7 @@ my $pi = atan2(0, -1);
 our %CONSTANT = (
     pi  => $pi,
     tau => 2 * $pi,
-    e   => 2.71828182845905,
+    e   => exp(1),
 );
 
 my %ARITY = (
