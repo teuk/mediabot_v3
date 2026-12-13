@@ -169,6 +169,15 @@ return sub {
         'historical six-significant-digit formatting preserved');
     $assert->is(format_result(-0.0), '0', 'negative zero is normalized');
 
+    my $unsigned_max = ~0;
+    my $signed_max = $unsigned_max >> 1;
+    for my $integer ($unsigned_max, $signed_max, -$signed_max) {
+        my $reply = Mediabot::SafeCalc::interpret_command("$integer");
+        $assert->is($reply->{text}, "$integer = $integer", 'command renders every native integer digit');
+    }
+    $assert->is(format_result(evaluate_expression('1e100')), '1e+100',
+        'very large floating-point result retains scientific notation');
+
     my $safe = _slurp_552(File::Spec->catfile('.', 'Mediabot', 'SafeCalc.pm'));
     my $db   = _slurp_552(File::Spec->catfile('.', 'Mediabot', 'DBCommands.pm'));
 

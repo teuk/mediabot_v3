@@ -109,10 +109,12 @@ sub format_result {
     # Avoid displaying the slightly surprising string "-0".
     $value = 0 if $value == 0;
 
-    return sprintf('%d', $value)
-        if $value == int($value) && abs($value) < 1e15;
+    # Stringify the integer itself to retain its digits, including unsigned
+    # values outside the signed range of sprintf('%d').
+    my $integer = int($value);
+    return "$integer" if $value == $integer && "$integer" =~ /\A-?[0-9]+\z/;
 
-    # Preserve the historical !calc formatting (six significant digits).
+    # Keep compact output for fractions and large floating-point values.
     return sprintf('%g', $value);
 }
 
