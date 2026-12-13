@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use Mediabot::Plugin::RuntimeStateFile ();
 use File::Spec;
+use Hash::Util::FieldHash qw(fieldhash);
 use JSON::PP ();
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
@@ -48,6 +49,8 @@ sub new {
 
     my $invocation_authority = bless {},
         'Mediabot::Plugin::InvocationAuthorityV3';
+    # One observed key/id per live invocation. Weak keys never retain commands.
+    fieldhash my %factoid_reads;
     return bless {
         bot        => $args{bot},
         plugin_dir => $args{plugin_dir},
@@ -60,6 +63,7 @@ sub new {
         v3_quote_write_service => $args{v3_quote_write_service},
         v3_factoid_service => $args{v3_factoid_service},
         v3_factoid_write_service => $args{v3_factoid_write_service},
+        v3_factoid_reads => \%factoid_reads,
         v3_channel_activity_service => $args{v3_channel_activity_service},
         v3_invocation_authority => $invocation_authority,
         v3_failure_ledgers => {},
@@ -581,9 +585,18 @@ sub _v3_factoids_read {
     );
     my $method = $methods{$operation // ''}
         or die "PluginManager: unsupported factoid data operation\n";
+    delete $self->{v3_factoid_reads}{$invocation} if $method eq 'by_keyword';
     my $result = eval {
-        $self->v3_factoid_service->$method(
+        my $read = $self->v3_factoid_service->$method(
             %$args, channel => $policy->{channel});
+        if ($method eq 'by_keyword' && $policy->{mode} eq 'on'
+                && $read && $read->{ok} && $read->{record}) {
+            my $record = $read->{record};
+            $self->{v3_factoid_reads}{$invocation} = {
+                $record->keyword => $record->id,
+            };
+        }
+        $read;
     };
     unless ($result) {
         my $error = _plugin_error_text($@, 'factoid data read failed');
@@ -714,6 +727,12 @@ sub _v3_factoids_write {
     );
     my $method = $methods{$operation // ''}
         or die "PluginManager: unsupported factoid write operation\n";
+    if ($method eq 'recall') {
+        # Only the core can supply the identity seen by this invocation.
+        $args = { keyword => $args->{keyword} };
+        my $seen = $self->{v3_factoid_reads}{$invocation};
+        $args->{observed_ids} = $seen if $seen;
+    }
     my $principal = eval { $invocation->principal };
     my $result = eval {
         $self->v3_factoid_write_service->$method(

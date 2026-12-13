@@ -633,6 +633,14 @@ operation normalizes one bounded keyword and performs one prepared
 channel-and-keyword-scoped `COALESCE(hits, 0) + 1` update. It accepts no
 counter value, factoid id or caller-selected channel.
 
+For `whatis` and `?keyword`, the core remembers the id from the invocation's
+latest exact lookup. A recall of that keyword also checks the id in the
+same update. If the row disappeared or was replaced, the result is
+`not_found` and the replacement keeps its own count. An unknown row count
+is a service error. In either case the command sends the text it already
+read once, without retrying the update. Standalone keyword recalls remain
+available to plugins with write authority.
+
 MB761 grants `data.factoids.write` to `factoids-v3` and mounts `learn` and
 `forget` through the saved-handler bridge. In `observe`, plugin parsing runs
 silently, the v3 mutation is suppressed before database access, and the exact

@@ -234,18 +234,34 @@ sub recall {
     my ($self, %args) = @_;
     my $channel = _channel($args{channel});
     my $keyword = _keyword($args{keyword});
-    my $dbh = $self->_dbh;
     # A hit must preserve the edit date despite ON UPDATE CURRENT_TIMESTAMP.
-    my $sth = $self->_statement($dbh, q{
+    my $sql = q{
         UPDATE FACTOID f
         JOIN CHANNEL c ON c.id_channel = f.id_channel
            SET f.hits = COALESCE(f.hits, 0) + 1,
                f.updated_at = f.updated_at
-         WHERE c.name = ? AND f.keyword = ?},
-        $channel, $keyword);
+         WHERE c.name = ? AND f.keyword = ?};
+    my @bind = ($channel, $keyword);
+    # A standalone recall still takes a keyword. After a lookup, a new row
+    # under that same keyword must never receive the old row's hit.
+    my $seen = $args{observed_ids};
+    if ($seen && exists $seen->{$keyword}) {
+        my $id = $seen->{$keyword};
+        die "FactoidWriteServiceV3: data service unavailable\n"
+            unless defined($id) && !ref($id) && "$id" =~ /\A[1-9][0-9]*\z/;
+        $sql .= ' AND f.id_factoid = ?';
+        push @bind, $id;
+    }
+    my $sth = $self->_statement($self->_dbh, $sql, @bind);
+    my $changed = eval {
+        my $rows = $sth->rows;
+        $sth->err ? undef : $rows;
+    };
     eval { $sth->finish };
+    die "FactoidWriteServiceV3: data service unavailable\n"
+        unless defined($changed) && !ref($changed) && "$changed" =~ /\A[01]\z/;
     return {
-        ok => 1, status => 'recalled', keyword => $keyword,
+        ok => 1, status => $changed ? 'recalled' : 'not_found', keyword => $keyword,
     };
 }
 

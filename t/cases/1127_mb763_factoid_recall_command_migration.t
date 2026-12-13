@@ -28,7 +28,7 @@ use Scalar::Util qw(refaddr);
             if $args{keyword} eq 'missing';
         return { ok => 1, record =>
             Mediabot::Plugin::FactoidRecordV3->new(
-                id => 11, keyword => $args{keyword}, value => 'Lumos',
+                id => $self->{id} // 11, keyword => $args{keyword}, value => 'Lumos',
                 author => 'Hermione', author_id => 2,
                 created_at => '2026-09-22', updated_at => '2026-09-22',
                 hits => 3) };
@@ -43,7 +43,8 @@ use Scalar::Util qw(refaddr);
     sub recall {
         my ($self, %args) = @_;
         push @{ $self->{calls} }, { %args };
-        return { ok => 1, status => 'recalled', keyword => $args{keyword} };
+        return { ok => 1, status => $self->{status} // 'recalled',
+                 keyword => $args{keyword} };
     }
     sub upsert { die 'upsert not expected' }
     sub delete { die 'delete not expected' }
@@ -131,6 +132,8 @@ return sub {
         'on suppresses the historical recall path');
     $assert->is(scalar @{ $writes->{calls} }, 1,
         'on performs exactly one core-owned recall increment');
+    $assert->is($writes->{calls}[0]{observed_ids}{spell}, 11,
+        'the core binds explicit recall to the row that supplied the text');
     $assert->is($visible->{replies}[-1], 'spell: Lumos',
         'on emits exactly one historical-format channel reply');
 
@@ -142,6 +145,19 @@ return sub {
         'quiet missing shortcut emits no notice');
     $assert->is(scalar @{ $writes->{calls} }, 1,
         'quiet missing shortcut performs no recall mutation');
+
+    $reads->{id} = 12;
+    $writes->{status} = 'not_found';
+    my $replaced = T1127::Context->new(args => ['__quiet__', 'Spell']);
+    $handler->($replaced);
+    $assert->is(scalar @{ $writes->{calls} }, 2,
+        'a replacement after the shortcut lookup causes no second write');
+    $assert->is($writes->{calls}[-1]{observed_ids}{spell}, 12,
+        'a later shortcut uses its own lookup for the same keyword');
+    $assert->is(join('|', @{ $replaced->{replies} }), 'spell: Lumos',
+        'a missed increment still delivers the originally read text once');
+    $assert->is(scalar @{ $replaced->{notices} }, 0,
+        'a missed increment never adds a notice to the shortcut');
 
     $manager->set_v3_channel_policy('factoids-v3', '#test', mode => 'off');
     $handler->($visible);

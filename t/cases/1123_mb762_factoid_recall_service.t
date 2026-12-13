@@ -33,7 +33,9 @@ BEGIN {
         push @{ $self->{dbh}{binds} }, \@bind;
         return $self->{plan}{execute_fail} ? 0 : 1;
     }
-    sub finish { 1 }
+    sub rows { exists $_[0]{plan}{rows} ? $_[0]{plan}{rows} : 1 }
+    sub err { $_[0]{plan}{err} }
+    sub finish { $_[0]{dbh}{finished}++; 1 }
 }
 
 return sub {
@@ -68,8 +70,41 @@ return sub {
         'policy channel is the first bound selector');
     $assert->is($dbh->{binds}[0][1], 'spell',
         'normalized keyword is the second bound selector');
+    $assert->is(scalar @{ $dbh->{binds}[0] }, 2,
+        'standalone recall keeps the keyword-only API');
+
+    my %lookup = (channel => '#Test', keyword => '  Spell  ',
+                  observed_ids => { spell => 41 });
+    for my $rows (1, 0) {
+        my $before = scalar @{ $dbh->{sql} };
+        $dbh->plan({ rows => $rows });
+        my $counted = $service->recall(%lookup);
+        $assert->is($counted->{status}, $rows ? 'recalled' : 'not_found',
+            'only a confirmed increment on the original row counts as recalled');
+        $assert->is(scalar @{ $dbh->{sql} }, $before + 1,
+            'a missing or replaced row never triggers a keyword retry');
+        $assert->like($dbh->{sql}[-1],
+            qr/WHERE c\.name = \? AND f\.keyword = \? AND f\.id_factoid = \?/,
+            'the same update requires channel, keyword and observed identity');
+        $assert->is(join(',', @{ $dbh->{binds}[-1] }), '#Test,spell,41',
+            'the observed id is bound after normalizing the keyword');
+    }
+
+    for my $plan ({ rows => -1 }, { rows => undef }, { rows => 1, err => 1 }) {
+        my $finished = $dbh->{finished};
+        $dbh->plan($plan);
+        eval { $service->recall(%lookup) };
+        $assert->like($@ // '', qr/data service unavailable/,
+            'an unconfirmed counter is never reported as a successful hit');
+        $assert->is($dbh->{finished}, $finished + 1,
+            'an unconfirmed counter still releases its statement');
+    }
 
     my $before = scalar @{ $dbh->{sql} };
+    eval { $service->recall(%lookup, observed_ids => { spell => 0 }) };
+    $assert->like($@ // '', qr/data service unavailable/,
+        'an invalid observed identity cannot become a keyword-only write');
+    $assert->is(scalar @{ $dbh->{sql} }, $before, 'invalid identity reaches no SQL');
     eval { $service->recall(channel => '#Test', keyword => 'bad key') };
     $assert->like($@ // '', qr/invalid keyword/,
         'invalid recall keyword fails closed');
