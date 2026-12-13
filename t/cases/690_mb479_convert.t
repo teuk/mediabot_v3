@@ -87,6 +87,18 @@ return sub {
         $assert->ok(!$ok && $error =~ /different families/, 'minutes and metres stay distinct');
     }
 
+    for my $case (
+        ['1.49', 'mg', 'kg', '1.49 mg = 1.49e-06 kg'],
+        ['-1.51', 'mg', 'kg', '-1.51 mg = -1.51e-06 kg'],
+        ['0.00000149', 'kg', 'mg', '1.49e-06 kg = 1.49 mg'],
+        ['1', 'mg', 'kg', '1 mg = 0.000001 kg'],
+        ['0.5', 'mg', 'kg', '0.5 mg = 5e-07 kg'],
+    ) {
+        my ($value, $from, $to, $expected) = @$case;
+        my ($ok, $result) = Mediabot::Convert::convert($value, $from, $to);
+        $assert->ok($ok && $result eq $expected, "small measurement: $expected");
+    }
+
     # aliases / casse / symboles
     {
         my ($ok,$r) = Mediabot::Convert::convert(1,'Mile','Kilometers');

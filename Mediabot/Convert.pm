@@ -184,14 +184,18 @@ sub split_units {
 
 sub _fmt {
     my ($n) = @_;
-    # up to 6 significant-ish digits, trim trailing zeros
+    my $magnitude = abs($n);
+    return sprintf('%.4g', $n) if $magnitude >= 1e12 || ($magnitude > 0 && $magnitude < 1e-6);
+
     my $s = sprintf('%.6f', $n);
+    if ($magnitude > 0 && $magnitude < 1) {
+        # Six decimal places can discard most of a small measurement. Keep
+        # the familiar fixed spelling when it conveys the same precision.
+        my $precise = sprintf('%.6g', $n);
+        return $precise if $precise != $s;
+    }
     $s =~ s/0+$// if $s =~ /\./;
     $s =~ s/\.$//;
-    # very large/small -> scientific
-    if (abs($n) != 0 && (abs($n) >= 1e12 || abs($n) < 1e-6)) {
-        $s = sprintf('%.4g', $n);
-    }
     return $s;
 }
 
