@@ -80,6 +80,20 @@ return sub {
     $assert->is(evaluate_expression('0^3'), 0, 'a zero base can produce an exact zero');
     $assert->is(evaluate_expression('0^0'), 1, 'zero to the zeroth power retains its value');
 
+    for my $expr (join('*', ('1e-300') x 18), '1e-300' . '/1e300' x 17, 'exp(-100000)') {
+        $assert->is(_error_552($expr), 'Number too small.', "underflow reported: $expr");
+    }
+    for my $expr ('0*1e-300', '-1e-300*0', '0/1e300', '1e-300-1e-300') {
+        $assert->is(evaluate_expression($expr), 0, "exact zero accepted: $expr");
+    }
+    $assert->ok(evaluate_expression('1e-150*1e-150') > 0, 'representable small product survives');
+    $assert->ok(evaluate_expression('1e-150/1e150') > 0, 'representable small quotient survives');
+
+    my $tiny = Mediabot::SafeCalc::interpret_command('exp(-100000)');
+    $assert->is($tiny->{kind}, 'error', 'command routes exponential underflow as an arithmetic error');
+    $assert->is($tiny->{text}, 'calc error: Number too small.', 'command explains the lost magnitude');
+    $assert->ok(!exists $tiny->{audit}, 'an underflow supplies no successful calculation audit');
+
     my $pi_result = evaluate_expression('pi*2');
     $assert->ok(abs($pi_result - 6.28318530717958) < 1e-12,
         'pi constant is evaluated without textual substitution');

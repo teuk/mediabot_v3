@@ -213,7 +213,7 @@ sub _guard_number {
 }
 
 sub _checked {
-    my ($code) = @_;
+    my ($code, $expect_nonzero) = @_;
     my $warning = '';
     my ($value, $ok);
 
@@ -235,7 +235,9 @@ sub _checked {
     die "Number too large.\n"
         if $warning =~ /(?:overflow|non-finite|nan|infinity)/i;
 
-    return _guard_number($value);
+    $value = _guard_number($value);
+    die "Number too small.\n" if $expect_nonzero && $value == 0;
+    return $value;
 }
 
 sub _safe_power {
@@ -253,9 +255,7 @@ sub _safe_power {
     die "Invalid function domain.\n"
         if $base < 0 && $exponent != int($exponent);
 
-    my $value = _checked(sub { $base ** $exponent });
-    die "Number too small.\n" if $base != 0 && $value == 0;
-    return $value;
+    return _checked(sub { $base ** $exponent }, $base != 0);
 }
 
 sub _apply_function {
@@ -302,7 +302,7 @@ sub _apply_function {
         return _checked(sub { log($a[0]) });
     }
 
-    return _checked(sub { exp($a[0]) })          if $name eq 'exp';
+    return _checked(sub { exp($a[0]) }, 1)       if $name eq 'exp';
     return _checked(sub { POSIX::floor($a[0]) }) if $name eq 'floor';
     return _checked(sub { POSIX::ceil($a[0]) })  if $name eq 'ceil';
 
@@ -405,14 +405,14 @@ sub _parse_mul {
     while (1) {
         if ($self->_accept_op('*')) {
             my $right = $self->_parse_unary;
-            $value = Mediabot::SafeCalc::_checked(sub { $value * $right });
+            $value = Mediabot::SafeCalc::_checked(sub { $value * $right }, $value != 0 && $right != 0);
             next;
         }
 
         if ($self->_accept_op('/')) {
             my $right = $self->_parse_unary;
             die "Division by zero.\n" if $right == 0;
-            $value = Mediabot::SafeCalc::_checked(sub { $value / $right });
+            $value = Mediabot::SafeCalc::_checked(sub { $value / $right }, $value != 0);
             next;
         }
 
