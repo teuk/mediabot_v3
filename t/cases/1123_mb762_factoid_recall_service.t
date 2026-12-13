@@ -59,6 +59,9 @@ return sub {
         qr/SET f\.hits = COALESCE\(f\.hits, 0\) \+ 1/,
         'recall performs one null-safe counter increment');
     $assert->like($dbh->{sql}[0],
+        qr/\bf\.updated_at\s*=\s*f\.updated_at\b/i,
+        'the counter write preserves the edit timestamp on the same row');
+    $assert->like($dbh->{sql}[0],
         qr/WHERE c\.name = \? AND f\.keyword = \?/,
         'recall cannot escape channel and keyword scope');
     $assert->is($dbh->{binds}[0][0], '#Test',

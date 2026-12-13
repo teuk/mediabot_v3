@@ -235,10 +235,12 @@ sub recall {
     my $channel = _channel($args{channel});
     my $keyword = _keyword($args{keyword});
     my $dbh = $self->_dbh;
+    # A hit must preserve the edit date despite ON UPDATE CURRENT_TIMESTAMP.
     my $sth = $self->_statement($dbh, q{
         UPDATE FACTOID f
         JOIN CHANNEL c ON c.id_channel = f.id_channel
-           SET f.hits = COALESCE(f.hits, 0) + 1
+           SET f.hits = COALESCE(f.hits, 0) + 1,
+               f.updated_at = f.updated_at
          WHERE c.name = ? AND f.keyword = ?},
         $channel, $keyword);
     eval { $sth->finish };

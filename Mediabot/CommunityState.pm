@@ -1584,7 +1584,9 @@ sub mbWhatis_ctx {
         my $id = $row->{id_factoid};
         die 'factoid recall identity unavailable'
             unless defined($id) && !ref($id) && "$id" =~ /\A[1-9][0-9]*\z/;
-        $up = $dbh->prepare('UPDATE FACTOID SET hits = hits + 1 WHERE id_factoid = ? AND id_channel = ?');
+        # Keep MariaDB's ON UPDATE timestamp at the last edit on a recall.
+        $up = $dbh->prepare(q{UPDATE FACTOID SET hits = hits + 1, updated_at = updated_at
+                              WHERE id_factoid = ? AND id_channel = ?});
         $up->execute($id, $id_channel) if $up;
     };
     eval { $up->finish } if $up;

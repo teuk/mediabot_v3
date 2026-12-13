@@ -14,6 +14,7 @@ use Mediabot::Context;
         my $update = $sql =~ /UPDATE FACTOID/;
         if ($update) {
             $db->{private_updates}++;
+            $db->{private_update_sql} = $sql;
             if ($db->{private_before_update}) {
                 my $cb=delete $db->{private_before_update}; $cb->();
             }
@@ -68,8 +69,8 @@ sub setup_1349 {
     $peer->do('CREATE TABLE CHANSET_LIST(id_chanset_list INTEGER,chanset TEXT)');
     $peer->do(q{CREATE TABLE FACTOID(id_factoid INTEGER PRIMARY KEY AUTOINCREMENT,
         id_channel INTEGER,keyword TEXT,value TEXT,created_by_nick TEXT,hits INTEGER,
-        UNIQUE(id_channel,keyword))});
-    $peer->do(q{INSERT INTO FACTOID VALUES
+        updated_at TEXT NOT NULL DEFAULT '2026-10-01 09:00:00', UNIQUE(id_channel,keyword))});
+    $peer->do(q{INSERT INTO FACTOID (id_factoid,id_channel,keyword,value,created_by_nick,hits) VALUES
         (10,1,'spell','Original text','Author',3),
         (20,2,'spell','Other channel','Other',50)});
     $peer->commit;
@@ -100,7 +101,8 @@ for my $entry ('Mediabot::CommunityState') {
                         $peer->do(q{UPDATE FACTOID SET id_channel=2,keyword='moved' WHERE id_factoid=10});
                     } else {
                         $peer->do('DELETE FROM FACTOID WHERE id_factoid=10');
-                        $peer->do(q{INSERT INTO FACTOID VALUES(11,1,'spell','Replacement text','NewAuthor',7)})
+                        $peer->do(q{INSERT INTO FACTOID (id_factoid,id_channel,keyword,value,created_by_nick,hits)
+                                    VALUES(11,1,'spell','Replacement text','NewAuthor',7)})
                             if $race eq 'replace';
                     }
                 } if $race ne 'none';
@@ -116,6 +118,9 @@ for my $entry ('Mediabot::CommunityState') {
                 is($peer->selectrow_array('SELECT hits FROM FACTOID WHERE id_factoid=20'),50,
                     "$label: same keyword in another channel is untouched");
                 is($db->{private_updates},1,"$label: no fallback or implicit retry by keyword");
+                # SQLite lacks MariaDB's automatic ON UPDATE column behavior.
+                like($db->{private_update_sql}, qr/\bupdated_at\s*=\s*updated_at\b/i,
+                    "$label: recall explicitly preserves the edit timestamp") if $race eq 'none';
                 is($bot->{metrics}{recalls},1,"$label: confirmed public recall metric is retained");
                 is(scalar @warnings,0,"$label: no warning escapes");
             }
