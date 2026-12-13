@@ -1210,6 +1210,9 @@ sub mbNote_ctx {
 
     my $text = join(' ', @args);
     $text =~ s/^\s+|\s+$//g;
+    unless ($text ne '') {
+        botNotice($self, $nick, 'Syntax: note <message>  or  note search <word>'); return;
+    }
     # FF5: enforce max note length (200 chars)
     if (length($text) > 200) {
         botNotice($self, $nick,
@@ -1268,9 +1271,6 @@ sub mbNote_ctx {
             botNotice($self, $nick, "  [" . ($idx + 1) . "] $txt");
         }
         return 1;
-    }
-    unless ($text ne '') {
-        botNotice($self, $nick, 'Syntax: note <message>  or  note search <word>'); return;
     }
     # mb437/mb456: the persisted notes were loaded above before every
     # branch, including export/search and the add cap.

@@ -278,4 +278,13 @@ for my $entry ('Mediabot::CommunityState') {
     }
 }
 
+for my $args ([], ["  ", "\t"]) {
+    my ($bot, $db) = setup_1341(raise => 1);
+    $db->{private_mb965_fault} = 'read.prepare';
+    invoke_1341('Mediabot::CommunityState', $bot, 'mbNote_ctx', @$args);
+    is_deeply([\@wire, $db->{private_mb965_queries}],
+        [[['Alice','Syntax: note <message>  or  note search <word>']], []],
+        'an empty note gives syntax help before a database read');
+}
+
 1;
