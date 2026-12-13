@@ -114,6 +114,17 @@ return sub {
     $assert->is(evaluate_expression('floor(-3.1)'), -4, 'negative fractional floor rounds down');
     $assert->is(evaluate_expression('ceil(-3.9)'), -3, 'negative fractional ceiling rounds up');
 
+    for my $divisor ('10', '-10') {
+        for my $sign ('', '-') {
+            my $integer = $sign . '9007199254740993';
+            my $expected = evaluate_expression('9007199254740993 % 10');
+            $assert->is(evaluate_expression("fmod($integer,$divisor)"), $sign ? -$expected : $expected,
+                "fmod retains the exact remainder and dividend sign for $integer and $divisor");
+        }
+    }
+    $assert->is(evaluate_expression('fmod(-10.5,3)'), -1.5, 'fractional fmod keeps the dividend sign');
+    $assert->is(_error_552('fmod(1,0)'), 'Division by zero.', 'zero divisor remains an error');
+
     my $pi_result = evaluate_expression('pi*2');
     $assert->ok(abs($pi_result - 6.28318530717958) < 1e-12,
         'pi constant is evaluated without textual substitution');

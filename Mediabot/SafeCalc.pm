@@ -330,6 +330,18 @@ sub _apply_function {
 
     if ($name eq 'fmod') {
         die "Division by zero.\n" if $a[1] == 0;
+        # fmod follows the dividend's sign. Perl's % keeps native integer
+        # precision when applied to the two positive magnitudes.
+        if ($a[0] == int($a[0]) && $a[1] == int($a[1])) {
+            my ($dividend, $divisor) = map { abs($_) } @a;
+            return $a[0] if $dividend < $divisor;
+            if ($dividend <= ~0) { # largest native unsigned integer
+                return _checked(sub {
+                    my $remainder = $dividend % $divisor;
+                    return $a[0] < 0 ? -$remainder : $remainder;
+                });
+            }
+        }
         return _checked(sub { POSIX::fmod($a[0], $a[1]) });
     }
 
