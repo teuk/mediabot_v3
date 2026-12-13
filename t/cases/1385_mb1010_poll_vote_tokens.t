@@ -53,18 +53,18 @@ my @invalid = ("1٢", "2１", '١', '１', "1\n", '1e0', '1.0', '-1', '0', '3');
 for my $weighted (0, 1) {
     for my $replacement (0, 1) {
         my (@actual, @expected);
-        for my $token (@invalid) {
+        for my $args ((map { [$_] } @invalid), [], ['1','2'], ['1','please']) {
             my $bot = setup_1385($weighted);
             invoke_1385($bot, 'vote', ['2']) if $replacement;
             @wire = ();
             my $before = state_1385($bot);
-            my $call = invoke_1385($bot, 'vote', [$token]);
+            my $call = invoke_1385($bot, 'vote', $args);
             push @actual, [$call, state_1385($bot), [@wire]];
-            push @expected, [['', [], [$token]], $before,
+            push @expected, [['', [], $args], $before,
                 [['notice', 'Alice', 'Vote: use !vote <number> (1 to 2)']]];
         }
         is_deeply(\@actual, \@expected,
-            ($weighted ? 'weighted' : 'ordinary') . ' poll: malformed numbers neither cast nor replace a ballot, warn, count or audit');
+            ($weighted ? 'weighted' : 'ordinary') . ' poll: malformed vote arguments neither cast nor replace a ballot, warn, count or audit');
     }
 }
 {

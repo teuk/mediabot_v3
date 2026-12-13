@@ -1003,7 +1003,7 @@ sub mbVote_ctx {
     my $n = $args[0] // '';
     # Match the whole ASCII number before Perl's numeric comparisons: mixed
     # Unicode digits can otherwise be partly converted and replace a ballot.
-    unless ($n =~ /\A[0-9]+\z/ && $n >= 1 && $n <= scalar @{ $poll->{options} }) {
+    unless (@args == 1 && $n =~ /\A[0-9]+\z/ && $n >= 1 && $n <= scalar @{ $poll->{options} }) {
         botNotice($self, $nick, 'Vote: use !vote <number> (1 to ' . scalar(@{ $poll->{options} }) . ')');
         return;
     }
