@@ -338,6 +338,13 @@ messages and events return `undef`. The existing `args()` token array retains
 its limits of 32 items and 256 characters per item. Text commands such as
 `learn` can use the joined copy before applying their own byte limit.
 
+`public_argument_tail()` skips the first scalar argument and joins the
+remaining arguments with spaces. It returns an empty string for a missing
+payload and `undef` for private messages, events or text exceeding 512
+characters. The quote commands `q add`, `q a` and `quote add` use this
+accessor so the entire limit is available for the quote. An oversized
+quote receives a notice before any write.
+
 The invocation also exposes `activation_mode`, `config`, `config_value` and
 `output_allowed`. In `observe` mode the handler executes, but reply/notice sinks
 return without writing to IRC. The sink checks current policy again at emission

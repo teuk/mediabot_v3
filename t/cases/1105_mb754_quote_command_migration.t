@@ -63,7 +63,7 @@ use Scalar::Util qw(refaddr);
     sub nick { 'Luna_' }
     sub channel { '#development' }
     sub command { 'q' }
-    sub args { ['add', 'Expecto', 'Patronum'] }
+    sub args { $_[0]{args} // ['add', 'Expecto', 'Patronum'] }
     sub is_private { 0 }
     sub user { T1105::User->new }
     sub message { bless {}, 'T1105::Message' }
@@ -124,6 +124,16 @@ return sub {
         'the adopted command passes bounded text through the core service');
     $assert->is($ctx->{replies}[-1], "(Luna) done. (id: \x0273\x02)",
         'on returns the v3 quote result');
+
+    my @words = map { "word$_" } 1 .. 40;
+    my $long = T1105::Context->new(args => ['a', @words]);
+    $handler->($long);
+    $assert->is(scalar @{ $writes->{calls} }, 2,
+        'the mounted alias makes one additional write');
+    $assert->is($writes->{calls}[-1][1]{text}, join(' ', @words),
+        'the quote service receives all words beyond the 32-token view');
+    $assert->is(scalar @{ $long->{replies} }, 1,
+        'the mounted alias confirms the full quote exactly once');
 
     $manager->set_v3_channel_policy(
         'quotes-v3', '#development', mode => 'off');

@@ -22,20 +22,22 @@ sub _safe_scalar {
     return substr($text, 0, $limit);
 }
 
-# Text commands consume a line, so the token limits must not cut a word
-# or lose the end of a sentence before the command applies its own budget.
-sub _argument_text {
+# Keep the first token separate so a subcommand consumes none of the
+# payload budget. One extra character distinguishes overflow from an exact fit.
+sub _argument_parts {
     my ($args) = @_;
-    my $line = '';
-    my $separator = '';
+    my ($first, $tail);
     for my $value (@$args) {
         next unless defined($value) && !ref($value);
-        $line .= $separator;
-        $line .= _safe_scalar(decode_irc_text($value), 512 - length($line));
-        last if length($line) >= 512;
-        $separator = ' ';
+        if (!defined $first) {
+            $first = _safe_scalar(decode_irc_text($value), 512);
+            next;
+        }
+        $tail = defined($tail) ? $tail . ' ' : '';
+        $tail .= _safe_scalar(decode_irc_text($value), 513 - length($tail));
+        last if length($tail) >= 513;
     }
-    return $line;
+    return [ $first // '', $tail ];
 }
 
 sub _copy_config {
@@ -61,7 +63,7 @@ sub new {
         unless eval { $principal->isa('Mediabot::Plugin::PrincipalV3') };
 
     my @clean_args;
-    my $line;
+    my $parts;
     if (ref($args{args}) eq 'ARRAY') {
         my $clipped = @{ $args{args} } > 32;
         for my $value (@{ $args{args} }) {
@@ -71,7 +73,7 @@ sub new {
             last if @clean_args >= 32;
         }
         # Only keep a second, bounded copy when the token view can lose text.
-        $line = _argument_text($args{args})
+        $parts = _argument_parts($args{args})
             if $clipped && ($args{source} // '') eq 'public' && !$args{is_private};
     }
 
@@ -97,7 +99,7 @@ sub new {
         channel     => _safe_scalar($args{channel}, 128),
         command     => _safe_scalar($args{command}, 32),
         args        => \@clean_args,
-        public_argument_text => $line,
+        public_argument_parts => $parts,
         source      => _safe_scalar($args{source}, 16),
         is_private  => $args{is_private} ? 1 : 0,
         reply_sink  => $args{reply_sink},
@@ -120,10 +122,24 @@ sub source     { _state($_[0])->{source} }
 sub is_private { _state($_[0])->{is_private} ? 1 : 0 }
 sub args       { [ @{ _state($_[0])->{args} } ] }
 
-sub public_argument_text {
+sub _public_argument_parts {
     my $state = _state($_[0]);
-    return undef if $state->{is_private} || $state->{source} ne 'public';
-    return $state->{public_argument_text} // _argument_text($state->{args});
+    return if $state->{is_private} || $state->{source} ne 'public';
+    return @{ $state->{public_argument_parts} // _argument_parts($state->{args}) };
+}
+
+sub public_argument_text {
+    my ($first, $tail) = _public_argument_parts($_[0]);
+    return undef unless defined $first;
+    return $first unless defined $tail;
+    return substr($first . ' ' . $tail, 0, 512);
+}
+
+sub public_argument_tail {
+    my ($first, $tail) = _public_argument_parts($_[0]);
+    return undef unless defined $first;
+    return '' unless defined $tail;
+    return length($tail) > 512 ? undef : $tail;
 }
 
 sub activation_mode { _state($_[0])->{activation} }

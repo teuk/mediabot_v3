@@ -53,9 +53,14 @@ sub _add {
     return $context->notice($invocation,
         'q [add or a] text1 | text2 | ... | textn')
         unless @args && defined($args[0]) && length($args[0]);
-    my $text = join ' ', @args;
+    # The invocation still includes add/a. Read the complete payload after
+    # that token so neither a long word nor the 32-token cap loses text.
+    my $text = $invocation->can('public_argument_tail')
+        ? $invocation->public_argument_tail
+        : join(' ', @args);
     return $context->notice($invocation,
-        'Quote text too long (max 512 chars).') if length($text) > 512;
+        'Quote text too long (max 512 chars).')
+        if !defined($text) || length($text) > 512;
     my $result = $context->quote_add($invocation, $text);
     return 1 if ($result->{error} // '') eq 'observe';
     return $context->notice($invocation,

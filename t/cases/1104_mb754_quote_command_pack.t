@@ -3,6 +3,7 @@
 use strict;
 use warnings;
 use utf8;
+use Encode qw(encode_utf8);
 
 BEGIN {
     use FindBin qw($Bin);
@@ -69,6 +70,31 @@ return sub {
         'q add passes only bounded quote text');
     $assert->is($replies[-1], "(Luna) done. (id: \x0291\x02)",
         'created rendering preserves account attribution and bold id');
+
+    for my $route (['q', 'add'], ['q', 'A'], ['quote', 'ADD']) {
+        my ($command, $verb) = @$route;
+        my $handler = "command_$command";
+        my $label = "$command $verb";
+        my $text = '🦉' x 512;
+        my $before = scalar @writes;
+        $plugin->$handler($authority, $invoke->($command, [$verb, encode_utf8($text)]));
+        $assert->is(scalar @writes, $before + 1, "$label writes the complete quote once");
+        $assert->is($writes[-1][1]{text}, $text,
+            "$label accepts 512 characters without charging the subcommand");
+
+        my $visible = scalar @replies;
+        my $private = scalar @notices;
+        $plugin->$handler($authority, $invoke->($command, [$verb, $text . 'x']));
+        $assert->is(scalar @writes, $before + 1, "$label rejects 513 characters before writing");
+        $assert->is(scalar @replies, $visible, "$label never confirms a partial quote");
+        $assert->is(scalar @notices, $private + 1, "$label sends one length notice");
+        $assert->is($notices[-1], 'Quote text too long (max 512 chars).',
+            "$label preserves the historical length message");
+    }
+
+    $plugin->command_q($authority, $invoke->('q', ['add', 'add', '|', 'Café', encode_utf8('☕')]));
+    $assert->is($writes[-1][1]{text}, 'add | Café ☕',
+        'only the first add token is removed and literal separators survive');
 
     $plugin->command_q($authority,
         $invoke->('q', ['view', '41']));

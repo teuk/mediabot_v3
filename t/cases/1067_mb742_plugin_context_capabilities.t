@@ -74,6 +74,8 @@ return sub {
         'invocation arguments are copied on input and output');
     $assert->is($invocation->public_argument_text, 'one two',
         'short text is reconstructed from the detached argument copy');
+    $assert->is($invocation->public_argument_tail, 'two',
+        'the first argument is excluded from a subcommand payload');
 
     my @long_args = ("a\r\nb\0c", undef, {}, 'x' x 600, ('z') x 40);
     my %params = (
@@ -89,6 +91,20 @@ return sub {
     $assert->is(length($long->args->[1]), 256, 'the token size stays bounded');
     $assert->is($long->public_argument_text, 'a b c ' . ('x' x 506),
         'the detached line is sanitized, scalar-only and capped at 512 characters');
+    $assert->ok(!defined($long->public_argument_tail),
+        'an overlong payload never exposes a shortened value for storage');
+    my @input = ('add', 'a' x 255, 'b' x 256);
+    my $exact = Mediabot::Plugin::InvocationV3->new(%params, args => \@input);
+    push @input, 'extra';
+    $assert->is($exact->public_argument_tail, ('a' x 255) . ' ' . ('b' x 256),
+        'a detached 512-character tail counts the space between arguments');
+    $assert->is(length($exact->public_argument_text), 512,
+        'the existing whole-line accessor retains its own limit');
+    my $over = Mediabot::Plugin::InvocationV3->new(%params, args => \@input);
+    $assert->ok(!defined($over->public_argument_tail),
+        'overflow is detected even when no individual token is clipped');
+    $assert->ok(!defined($private->public_argument_tail) && !defined($event->public_argument_tail),
+        'private messages and events expose no public subcommand payload');
     $assert->ok(!defined($private->public_argument_text) && !defined($event->public_argument_text),
         'private messages and events expose no public command text');
     $assert->ok(!$context->can('bot') && !$context->can('database')
