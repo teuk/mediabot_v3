@@ -48,16 +48,21 @@ sub _syntax {
     return $context->notice($invocation, 'q stats');
 }
 
+# The token view can clip a long word or stop at 32 arguments. Preserve
+# an undefined tail as overflow rather than trying the clipped view.
+sub _quote_tail {
+    my ($invocation, @args) = @_;
+    return $invocation->can('public_argument_tail')
+        ? $invocation->public_argument_tail
+        : join(' ', @args);
+}
+
 sub _add {
     my ($self, $context, $invocation, @args) = @_;
     return $context->notice($invocation,
         'q [add or a] text1 | text2 | ... | textn')
         unless @args && defined($args[0]) && length($args[0]);
-    # The invocation still includes add/a. Read the complete payload after
-    # that token so neither a long word nor the 32-token cap loses text.
-    my $text = $invocation->can('public_argument_tail')
-        ? $invocation->public_argument_tail
-        : join(' ', @args);
+    my $text = _quote_tail($invocation, @args);
     return $context->notice($invocation,
         'Quote text too long (max 512 chars).')
         if !defined($text) || length($text) > 512;
@@ -142,10 +147,19 @@ sub _view {
 
 sub _search {
     my ($self, $context, $invocation, @args) = @_;
+    # Match the v3 quote_read_limits before invalid input can be reported
+    # as a data service failure. Only the query consumes the byte budget.
+    my $display = _quote_tail($invocation, @args);
+    $display =~ s/^\s+|\s+$//g if defined $display;
+    return $context->notice($invocation,
+        'Quote search too long (max 256 UTF-8 bytes).')
+        if !defined($display) || _wire_length($display) > 256;
     return $context->notice($invocation,
         'q [search or s] <text> [word2 ...]')
-        unless @args && defined($args[0]) && length($args[0]);
-    my $display = join ' ', @args;
+        unless length $display;
+    my @words = split /\s+/, lc($display), 9;
+    return $context->notice($invocation,
+        'Too many search words (max 8).') if @words > 8;
     my $result = $context->quote_search(
         $invocation, $display, limit => 51);
     return $context->notice($invocation,
@@ -158,7 +172,6 @@ sub _search {
         qq{More than 50 quotes matching "$display" on }
             . $invocation->channel . ' — please be more specific :)')
         if @records > 50;
-    my @words = grep { length } split /\s+/, lc($display);
     my @scored = map {
         my $record = $_;
         my $text = lc($record->text);

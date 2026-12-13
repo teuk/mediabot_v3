@@ -132,3 +132,12 @@ not change quotes or recall counters.
 MB812 repairs the historical handler used when quotes-v3 is absent, disabled,
 channel-off or observing. The authoritative v3 path retains the same behavior;
 no plugin activation or policy change is needed to install this correction.
+
+### Search limits in quotes-v3 (MB1649)
+
+With the channel policy set to `on`, both `!q search` and `!q s` accept up to
+8 words and 256 UTF-8 bytes of search text. Spaces between words count toward
+the byte limit. The prefix and subcommand are excluded. For example,
+`!q s one two three four five six seven eight nine` sends the caller a private
+notice about the word limit and skips the lookup. If the text exceeds the byte
+limit, the caller gets a length notice and the plugin discards the whole query.

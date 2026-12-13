@@ -2,6 +2,7 @@ use strict;
 use warnings;
 use utf8;
 use DBI;
+use Encode ();
 use Mediabot::Mediabot;
 use Mediabot::Context;
 use Mediabot::Quotes;
@@ -40,7 +41,7 @@ return sub {
     local *Mediabot::Quotes::botPrivmsg=sub{$_[0]->botPrivmsg($_[1],$_[2])};
     local *Mediabot::Quotes::botNotice=sub{$_[0]->botNotice($_[1],$_[2])};
     local *Mediabot::Quotes::logBot=sub{1};
-    my (@output,@warnings);
+    my (@output,@warnings,@queries);
     my $service=Mediabot::Plugin::QuoteServiceV3->new(dbh=>$dbh);
     my $authority=Mediabot::PluginContext->new(
         plugin=>'quotes-v3',requested=>[qw(data.quotes.read irc.reply irc.notice)],
@@ -48,6 +49,7 @@ return sub {
         quotes_read_sink=>sub{
             my ($inv,$operation,$args)=@_;
             die 'Unexpected operation' unless $operation eq 'search';
+            push @queries, $args->{query};
             return $service->search(%$args,channel=>$inv->channel);
         });
     my $principal=Mediabot::Plugin::PrincipalV3->new(authenticated=>0,global_level=>'user');
@@ -110,6 +112,35 @@ return sub {
             "mb812: $path result summary remains capped at ten ids");
         $a->like($text,qr/Best match.*\x02210[\x02\x0f]/,
             "mb812: $path equal scores select newest id");
+    }
+    # MB1649: exercise the real invocation, including the clipped token view.
+    for my $alias ('search', 's') {
+        my $before = scalar @queries;
+        my $word = 'é' x 121;
+        my $query = join ' ', 1 .. 7, $word;
+        $run->('v3', $alias, 1 .. 7, Encode::encode_utf8($word));
+        $a->is(scalar @queries, $before + 1, "q $alias searches once at both limits");
+        $a->is($queries[-1], $query, "q $alias preserves eight words and 256 UTF-8 bytes");
+        $a->is($output[0]{type}, 'privmsg', "q $alias returns a public result at the limit");
+
+        my $length = 'Quote search too long (max 256 UTF-8 bytes).';
+        my $words = 'Too many search words (max 8).';
+        for my $case (
+            ['ninth word', $words, 1 .. 9],
+            ['embedded whitespace', $words, "a b c d\te f g h i"],
+            ['beyond token cap', $words, 1 .. 40],
+            ['257 bytes', $length, 1 .. 7, $word . 'x'],
+            ['clipped token', $length, 'x' x 257],
+            ['tail overflow', $length, 'x' x 513],
+            ['blank query', 'q [search or s] <text> [word2 ...]', " \t "],
+        ) {
+            my ($label, $notice, @args) = @$case;
+            my $text = $run->('v3', $alias, @args);
+            $a->is($text, $notice, "q $alias $label identifies the input problem");
+            $a->ok(@output == 1 && $output[0]{type} eq 'notice' && $output[0]{to} eq 'Teuk',
+                "q $alias $label only notifies the caller");
+            $a->is(scalar @queries, $before + 1, "q $alias $label skips the read service");
+        }
     }
     $a->is($dbh->selectrow_array('SELECT SUM(hits) FROM QUOTES'),0,'mb812: searches do not mutate recall counters');
     $a->is($dbh->selectrow_array('SELECT COUNT(*) FROM QUOTES'),69,'mb812: searches preserve all quote rows');
