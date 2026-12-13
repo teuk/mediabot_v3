@@ -30,6 +30,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check the generated command inventory
+        run: perl tools/mb_architecture_inventory.pl --check docs/generated/COMMAND_INVENTORY.md
+
       # DBD::MariaDB must be compiled after the native connector headers are
       # present. No CPAN installation is performed before this step.
       - name: Install native build and Tcl test dependencies
@@ -164,13 +167,6 @@ jobs:
           node --version
           npm --version
           npm test
-
-      - name: Check the generated command inventory
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PERL5LIB="$GITHUB_WORKSPACE/local/lib/perl5:$GITHUB_WORKSPACE${PERL5LIB:+:$PERL5LIB}"
-          perl tools/mb_architecture_inventory.pl --check docs/generated/COMMAND_INVENTORY.md
 
       - name: Run the startup integrity check
         shell: bash

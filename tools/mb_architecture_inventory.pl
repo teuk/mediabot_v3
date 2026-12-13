@@ -155,6 +155,7 @@ if (defined $check_path) {
     my $full = _resolve_output_path($root, $check_path);
     my $existing = _slurp($full);
     die "command inventory is stale: $check_path\n"
+        . "Regenerate it with: perl tools/mb_architecture_inventory.pl --write $check_path\n"
         unless $existing eq $markdown;
     print "PASS  command inventory matches $check_path\n";
     exit 0;
