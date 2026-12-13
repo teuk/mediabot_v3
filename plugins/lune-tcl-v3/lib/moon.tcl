@@ -298,14 +298,15 @@ proc ::moon::summarize_phase {event} {
     return "$phase on $at"
 }
 
-proc ::moon::status {now path} {
+proc ::moon::status {now path {full 0}} {
     variable fresh_seconds
-    lassign [cached_phase $now 0 $path] cached age
+    set requested [expr {$full ? "full moon" : "phase"}]
+    lassign [cached_phase $now $full $path] cached age
     set events [bundled_events]
-    set bundled [next_bundled_phase $events $now 0]
+    set bundled [next_bundled_phase $events $now $full]
 
     if {$cached eq {}} {
-        puts "Cache: no usable upcoming phase."
+        puts "Cache: no usable upcoming $requested."
     } else {
         set state [expr {$age < $fresh_seconds ? "fresh" : "stale"}]
         puts "Cache ($state): [summarize_phase $cached]."
@@ -315,7 +316,7 @@ proc ::moon::status {now path} {
         puts "Automatic USNO requests deferred for ${remaining}s."
     }
     if {$bundled eq {}} {
-        puts "Bundled USNO calendar: no upcoming phase."
+        puts "Bundled USNO calendar: no upcoming $requested."
     } else {
         puts "Bundled USNO calendar: [summarize_phase $bundled]."
     }
@@ -335,8 +336,13 @@ if {[file normalize [info script]] eq [file normalize $::argv0]} {
             }
             exit 1
         }
-    } elseif {$::argv eq {--status}} {
-        exit [expr {![::moon::status [clock seconds] [::moon::cache_path]]}]
+    } elseif {[lindex $::argv 0] eq "--status"} {
+        if {$::argv ni {{--status} {--status full}}} {
+            puts stderr {Usage: --status [full]}
+            exit 2
+        }
+        set full [expr {[llength $::argv] == 2}]
+        exit [expr {![::moon::status [clock seconds] [::moon::cache_path] $full]}]
     } else {
         ::moon::main
     }

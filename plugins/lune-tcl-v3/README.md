@@ -30,7 +30,10 @@ phase et la prochaine phase qu’il peut fournir. Il sort avec le code
 
 ```bash
 tclsh plugins/lune-tcl-v3/lib/moon.tcl --status
+tclsh plugins/lune-tcl-v3/lib/moon.tcl --status full
 ```
+
+Avec `--status full`, le code de sortie concerne la prochaine pleine lune.
 
 Depuis la racine du dépôt, tu peux préparer le cache avec l’utilisateur
 qui exécute Mediabot. Cette commande dispose d’un délai plus long que
@@ -72,7 +75,8 @@ the cache or the bundled 2026–2027 USNO calendar.
 
 Run `tclsh plugins/lune-tcl-v3/lib/moon.tcl --status` as the bot user
 to check the cache and bundled coverage offline. Exit code `1` means
-that both local sources lack an upcoming phase.
+that both local sources lack an upcoming phase. Use `--status full` to check
+whether either source can answer `!moon full` offline.
 
 Run `tclsh plugins/lune-tcl-v3/lib/moon.tcl --refresh` as the bot user
 to populate the cache or see where a live refresh fails. In the development Partyline as

@@ -131,6 +131,8 @@ expect [::moon::command $french $again $partial outage] \
 expect [::moon::command $english $again $partial outage] \
     [list notice {Lunar phases are temporarily unavailable.}] {full moon still unavailable}
 expect [expr {$calls - $before}] 1 {both selectors share one provider request}
+expect [::moon::status $again $partial] 1 {last quarter still available offline}
+expect [::moon::status $again $partial 1] 0 {full moon unavailable despite remaining quarter}
 set ::moon::calendar $saved_calendar
 set directory_cache "$cache.directory"
 file mkdir $directory_cache
@@ -218,6 +220,12 @@ like($out, qr/passed 2 offline API v3 command step\(s\)/, 'Both language variant
 is($status, 0, 'The offline status CLI succeeds with a fresh cache') or diag $out, $err;
 like($out, qr/Cache \(fresh\): New Moon on \Q$y0\E-\d\d-\d\d 12:00 UTC/,
     'The status CLI reports the next phase from the cache');
+($status, $out, $err) = run('', 'tclsh', "$package/lib/moon.tcl", '--status', 'full');
+is($status, 0, 'Full-moon status accepts a locally available full moon');
+my $full_date = sprintf('%04d-%02d-%02d', $y2, $m2, $d2);
+like($out, qr/Cache \(fresh\): Full Moon on \Q$full_date\E 12:00 UTC/, 'Full-moon status selects the requested event');
+($status, $out, $err) = run('', 'tclsh', "$package/lib/moon.tcl", '--status', 'typo');
+is($status >> 8, 2, 'Unknown status selector reports a usage error');
 ok(!-e $ENV{MB1499_API_CALLED}, 'All workshop tests run offline');
 
 ($status, $out, $err) = run('', 'tclsh', "$package/lib/moon.tcl", '--refresh');

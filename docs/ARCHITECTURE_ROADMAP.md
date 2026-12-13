@@ -2939,3 +2939,10 @@ The lunar plugin status command reports the remaining seconds of an active
 automatic provider cooldown. Lookup and status use the same marker and clock
 calculation. Cached and bundled phase availability still determines the
 status exit code.
+
+## MB1594 — Qualify full-moon availability offline
+
+The lunar plugin accepts --status full to check whether the cache or bundled
+calendar contains an upcoming full moon. Its exit code follows the requested
+phase, including when only a last quarter remains. The ordinary status command
+retains its any-phase check.
