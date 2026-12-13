@@ -21,6 +21,7 @@ use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_
 use Exporter 'import';
 use Mediabot::Helpers;
 use Mediabot::SafeCalc ();
+use Mediabot::CalcHistory ();
 use Mediabot::DynamicTemplate qw(normalize_name name_error template_error template_help);
 use Mediabot::BuiltinCommandCatalog qw(public_command_names);
 
@@ -3274,11 +3275,7 @@ sub mbCalc_ctx {
         return;
     }
 
-    my $self = $ctx->bot;
-    my $history = $self->{_calc_history}{lc $ctx->nick} //= [];
-    unshift @$history, $result->{text};
-    splice @$history, 3;
-
+    Mediabot::CalcHistory::record($ctx->bot, $ctx->nick, $result->{text});
     return _reply_and_log_result($ctx, 'calc', $result);
 }
 

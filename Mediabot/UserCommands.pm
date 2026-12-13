@@ -17,7 +17,7 @@ use POSIX qw(strftime);
 use Time::Local qw(timegm timelocal);
 use Time::Piece;
 use Time::HiRes ();
-use List::Util qw(min);
+use Mediabot::CalcHistory ();
 use Encode ();   # mb630-B1: _irc_bytes appelle Encode::encode directement.
 use Exporter 'import';
 
@@ -1568,7 +1568,7 @@ sub mbCalcLast_ctx {
     my $nick = $ctx->nick;
     my @args = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
 
-    my $limit = 3;
+    my $limit;
     if (@args) {
         unless (@args == 1 && defined($args[0]) && $args[0] =~ /\A[1-3]\z/) {
             $ctx->reply_private('Syntax: calclast [1-3]');
@@ -1577,17 +1577,13 @@ sub mbCalcLast_ctx {
         $limit = int($args[0]);
     }
 
-    my $history = $self->{_calc_history}{lc $nick} // [];
-    unless (@$history) {
+    my @entries = Mediabot::CalcHistory::recent($self, $nick, $limit);
+    my $shown = scalar @entries;
+    unless ($shown) {
         $ctx->reply_private('No calc history yet.');
         return 1;
     }
 
-    # mb331-B3: the documented optional count is now honored. Context keeps
-    # the same public/private routing without duplicating transport logic.
-    my $shown = min($limit, scalar(@$history));
-    # A reply hook can record another result while these lines are sent.
-    my @entries = @$history[0 .. $shown - 1];
     $ctx->reply('Last ' . $shown . ' calc(s) for ' . $nick . ':');
     for my $entry (@entries) {
         $ctx->reply('  ' . $entry);

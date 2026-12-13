@@ -24,6 +24,7 @@ sub _slurp_553 {
 }
 
 use Mediabot::Help::Catalogue ();
+use Mediabot::CalcHistory ();
 
 return sub {
     my ($assert) = @_;
@@ -79,8 +80,17 @@ return sub {
 
     $assert->like($user, qr/Syntax: calclast \[1-3\]/,
         'calclast validates its documented optional count');
-    $assert->like($user, qr/my \$shown = min\(\$limit, scalar\(\@\$history\)\)/,
-        'calclast limits output to the requested available count');
+    my $bot = { _calc_history => { alice => ['old'] } };
+    $assert->is(join(',', Mediabot::CalcHistory::recent($bot, 'ALICE', 2)), 'old',
+        'existing history can be read with fewer entries than requested');
+    Mediabot::CalcHistory::record($bot, 'Alice', $_) for qw(first second third);
+    my @snapshot = Mediabot::CalcHistory::recent($bot, 'alice', 2);
+    Mediabot::CalcHistory::record($bot, 'ALICE', 'fourth');
+    $assert->is(join(',', @snapshot), 'third,second', 'pending rows retain their original order');
+    $assert->is(join(',', Mediabot::CalcHistory::recent($bot, 'Alice')), 'fourth,third,second',
+        'the default history retains three entries across nickname case changes');
+    my @other = Mediabot::CalcHistory::recent($bot, 'Alice_');
+    $assert->is(scalar @other, 0, 'a different nickname has its own history');
     $assert->like($user, qr/\$ctx->reply\('Last ' \. \$shown/,
         'calclast uses Context for public/private routing');
     $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/calclast\|calclast \[1-3\]\|public\|/,
