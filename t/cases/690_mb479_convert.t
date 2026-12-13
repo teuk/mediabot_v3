@@ -51,6 +51,12 @@ return sub {
         my ($ok,$r) = Mediabot::Convert::convert(0,'c','k');
         _approx($assert, _num_of($r), 273.15, 0.001, '0 C = 273.15 K');
     }
+    for my $case ([-459.67, 0], [-459.66999982, 1e-7], [-459.67000018, -1e-7], [32, 273.15]) {
+        my ($fahrenheit, $kelvin) = @$case;
+        my ($ok, $r) = Mediabot::Convert::convert($fahrenheit, 'f', 'k');
+        $assert->is($ok, 1, "$fahrenheit F to K accepted");
+        _approx($assert, _num_of($r), $kelvin, 0, "$fahrenheit F yields $kelvin K");
+    }
     {
         my ($ok,$r) = Mediabot::Convert::convert(1,'kg','lb');
         _approx($assert, _num_of($r), 2.20462, 0.001, '1 kg = ~2.205 lb');

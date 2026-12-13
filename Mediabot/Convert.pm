@@ -175,7 +175,10 @@ sub convert {
         # A same-unit conversion must not lose a small value by subtracting
         # and re-adding a temperature offset through the Celsius pivot.
         my $out = $value;
-        if ($from ne $to) {
+        if ($from eq 'f' && $to eq 'k') {
+            # Anchor the conversion at absolute zero before scaling.
+            $out = ($value + 459.67) * (5/9);
+        } elsif ($from ne $to) {
             my $c = _temp_to_c($value, $from);
             $out = _temp_from_c($c, $to);
         }
