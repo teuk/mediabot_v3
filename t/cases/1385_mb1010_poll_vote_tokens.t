@@ -142,6 +142,12 @@ for my $weighted (0, 1) {
     invoke_1385($bot, 'vote', ['2']);
     @wire = (); @audit = ();
     $NOW = 2060;
+    my $before = state_1385($bot);
+    invoke_1385($bot, 'pollstop', ['#other'], 'Creator');
+    is_deeply([state_1385($bot), \@wire],
+        [$before, [['notice','Creator','Syntax: !pollstop']]],
+        'a channel argument cannot close either poll or publish results');
+    @wire = ();
     invoke_1385($bot, 'pollstop', [], 'Creator');
     is_deeply([$bot->{_polls}{'#test'}{active}, \@wire, \@audit,
                $bot->{metrics}{mediabot_poll_closed_total}, $bot->{metrics}{mediabot_poll_duration_seconds}],

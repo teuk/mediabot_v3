@@ -1112,6 +1112,11 @@ sub mbPollStop_ctx {
     unless ($poll && $poll->{active}) {
         botNotice($self, $nick, 'No active poll.'); return;
     }
+    my $args = $ctx->args;
+    if (ref($args) eq 'ARRAY' && @$args) {
+        botNotice($self, $nick, 'Syntax: !pollstop');
+        return;
+    }
     $poll->{active} = 0;
     $self->{metrics}->inc('mediabot_poll_closed_total') if $self->{metrics};
 
