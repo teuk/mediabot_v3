@@ -155,4 +155,17 @@ for my $weighted (0, 1) {
          [['#test','pollstop','']], 1, 60],
         'manual stop at the exact deadline still reports the winner, records metrics and is audited');
 }
+{
+    my $bot = setup_1385(0);
+    invoke_1385($bot, 'vote', ['2']);
+    for my $now (2059, 2061) {
+        $NOW = $now;
+        @wire = ();
+        my $before = state_1385($bot);
+        invoke_1385($bot, 'pollextend', ['2','minutes'], 'Creator');
+        is_deeply([state_1385($bot), \@wire],
+            [$before, [['notice','Creator','Syntax: !pollextend [seconds]']]],
+            "extra arguments cannot extend an active poll at $now");
+    }
+}
 done_testing;

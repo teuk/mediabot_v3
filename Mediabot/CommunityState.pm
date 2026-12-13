@@ -906,12 +906,16 @@ sub mbPollExtend_ctx {
     my $nick    = $ctx->nick;
     my $channel = $ctx->channel;
     my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
-    my $extra   = defined($args[0]) && $args[0] =~ /\A[0-9]+\z/ ? int($args[0]) : 60;
-    $extra = 10 if $extra < 10; $extra = 600 if $extra > 600;
     my $poll = $self->{_polls}{lc($channel // '')};
     unless ($poll && $poll->{active}) {
         botPrivmsg($self, $channel, 'No active poll.'); return 1;
     }
+    if (@args > 1) {
+        botNotice($self, $nick, 'Syntax: !pollextend [seconds]');
+        return 1;
+    }
+    my $extra   = defined($args[0]) && $args[0] =~ /\A[0-9]+\z/ ? int($args[0]) : 60;
+    $extra = 10 if $extra < 10; $extra = 600 if $extra > 600;
     # mb431-B1: si la deadline est déjà passée (l'expiration est paresseuse,
     # le sondage reste actif tant qu'aucune commande n'a constaté l'échéance),
     # repartir de maintenant. Sinon `deadline_passée + $extra` restait dans le
