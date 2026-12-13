@@ -567,4 +567,13 @@ for my $entry (qw(Mediabot::CommunityState Mediabot::UserCommands Mediabot)) {
         }
     }
 }
+for my $tag ('[daily:09:00]', '[weekly:0:09:00]') {
+    my $body = "[!] Un café\nDeuxième ligne";
+    my ($bot, $db) = setup_1337("$tag [at:100] $body");
+    deliver_1337($bot, 'Mediabot::CommunityState');
+    my $next = $db->selectcol_arrayref('SELECT message FROM REMINDERS WHERE delivered=0');
+    is(scalar @$next, 1, "$tag creates one pending occurrence");
+    like($next->[0] // '', qr/\A\Q$tag\E \[at:[0-9]+\] \Q$body\E\z/,
+        "$tag preserves the complete stored reminder across recurrence");
+}
 done_testing;

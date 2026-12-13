@@ -497,14 +497,16 @@ sub deliverReminders {
                          : $dd  ? ", ${dd}d ago" : '';
             }
         }
-        # mb91-B1: strip les tags récurrents du message affiché
         my $display_msg = $message;
         my $recur_tag = '';
+        my ($schedule, $hhmm, $weekday);
         if ($display_msg =~ s/^\[daily:(\d{2}:\d{2})\]\s*//) {
-            $recur_tag = " [daily $1]";
+            ($schedule, $hhmm) = ('daily', $1);
+            $recur_tag = " [daily $hhmm]";
         } elsif ($display_msg =~ s/^\[weekly:(\d):(\d{2}:\d{2})\]\s*//) {
+            ($schedule, $weekday, $hhmm) = ('weekly', $1, $2);
             my @dn = qw(Sun Mon Tue Wed Thu Fri Sat);
-            $recur_tag = " [weekly $dn[$1] $2]";
+            $recur_tag = " [weekly $dn[$weekday] $hhmm]";
         }
         my $accepted = botPrivmsg($self, $channel,
             "$nick: reminder from $r->{from_nick} ($r->{created_at}$ago_str)$recur_tag: $display_msg");
@@ -520,7 +522,7 @@ sub deliverReminders {
         }
 
         # Only recurring reminders need the post-send state check.
-        next unless length $recur_tag;
+        next unless defined $schedule;
 
         my $delivered = Mediabot::Reminder::Repository::was_delivered($dbh, $r->{id_reminder});
         unless (defined $delivered) {
@@ -530,38 +532,22 @@ sub deliverReminders {
             next;
         }
         next unless $delivered;
-        if ($message =~ /^\[daily:(\d{2}:\d{2})\]\s*(.*)/) {
-            my ($hhmm, $real_msg) = ($1, $2);
-            my ($hh, $mm) = split /:/, $hhmm;
-            my $next_ts = eval { _reminder_next_epoch(time(), $hh, $mm) };
-            unless (defined $next_ts) {
-                $self->{logger}->log(1, 'daily remind has an invalid local schedule');
-                next;
-            }
-            my $next_msg = "[daily:$hhmm] [at:$next_ts] $real_msg";
-            if (Mediabot::Reminder::Repository::insert_pending($dbh, $id_channel, $r->{from_nick}, lc($nick), $next_msg)) {
-                $self->{logger}->log(3, "daily remind re-scheduled for $nick at $hhmm (next: $next_ts)");
-            } else {
-                eval { $self->{logger}->log(1,
-                    "deliverReminders: daily recurrence insert not confirmed id=$r->{id_reminder}") };
-            }
-        } elsif ($message =~ /^\[weekly:(\d):(\d{2}:\d{2})\]\s*(.*)/) {
-            # mb90-IMP1: réinsertion hebdomadaire — calcul du prochain occurrence du DOW+HH:MM
-            my ($target_dow, $hhmm, $real_msg) = ($1, $2, $3);
-            my ($hh, $mm) = split /:/, $hhmm;
-            my $next_ts = eval { _reminder_next_epoch(time(), $hh, $mm, $target_dow, 1) };
-            unless (defined $next_ts) {
-                $self->{logger}->log(1, 'weekly remind has an invalid local schedule');
-                next;
-            }
-            my $next_msg = "[weekly:$target_dow:$hhmm] [at:$next_ts] $real_msg";
-            if (Mediabot::Reminder::Repository::insert_pending($dbh, $id_channel, $r->{from_nick}, lc($nick), $next_msg)) {
-                $self->{logger}->log(3, "weekly remind re-scheduled for $nick at dow=$target_dow $hhmm (next: $next_ts)");
-            } else {
-                eval { $self->{logger}->log(1,
-                    "deliverReminders: weekly recurrence insert not confirmed id=$r->{id_reminder}") };
-            }
-        }  # end recurring remind block
+        my ($hh, $mm) = split /:/, $hhmm;
+        my @week = defined($weekday) ? ($weekday, 1) : ();
+        my $next_ts = eval { _reminder_next_epoch(time(), $hh, $mm, @week) };
+        unless (defined $next_ts) {
+            $self->{logger}->log(1, "$schedule remind has an invalid local schedule");
+            next;
+        }
+        my $when = defined($weekday) ? "dow=$weekday $hhmm" : $hhmm;
+        my $tag = defined($weekday) ? "[weekly:$weekday:$hhmm]" : "[daily:$hhmm]";
+        my $next_msg = "$tag [at:$next_ts] $display_msg";
+        if (Mediabot::Reminder::Repository::insert_pending($dbh, $id_channel, $r->{from_nick}, lc($nick), $next_msg)) {
+            $self->{logger}->log(3, "$schedule remind re-scheduled for $nick at $when (next: $next_ts)");
+        } else {
+            eval { $self->{logger}->log(1,
+                "deliverReminders: $schedule recurrence insert not confirmed id=$r->{id_reminder}") };
+        }
     }  # end for @pending
 }  # end sub deliverReminders
 
