@@ -27,6 +27,21 @@ both the saved handler and API v3 service.
 - anonymous quote authors use nullable attribution; account deletion preserves
   quote text and clears only its attribution.
 
+## Fixed argument counts (MB1651)
+
+The native commands and `quotes-v3` reject extra arguments with one private
+syntax notice before looking up a quote or changing its recall count.
+
+| Command | Arguments |
+| --- | --- |
+| `!q random`, `!q r`, `!q stats` | None |
+| `!quote <nick>` | One author |
+| `!quote count`, `!quotecount` | One optional author prefix |
+| `!topquote`, `!halloffame` | One optional ranking limit |
+
+Use `!q view 42` to display quote 42. The command `!q random 42` returns
+the syntax notice. Quote additions and searches still accept multiple words.
+
 ## Supervised development-channel pilot
 
 Use an authenticated Owner Partyline session. Replace `#development` only if a

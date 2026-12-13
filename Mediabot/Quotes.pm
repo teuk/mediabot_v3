@@ -654,6 +654,8 @@ sub mbQuoteSearch {
 sub mbQuoteRand {
     my ($self, $message, $sNick, $sChannel, @tArgs) = @_;
 
+    return botNotice($self, $sNick, 'q [random or r]') if @tArgs;
+
     my $channel_key = lc($sChannel // '');
     my $last_id = $self->{_quote_last_rand}{$channel_key};
     my $sql_count = "SELECT COUNT(*), COUNT(CASE WHEN q.id_quotes = ? THEN 1 END)
@@ -744,6 +746,8 @@ sub mbQuoteRand {
 
 sub mbQuoteStats {
     my ($self, $message, $sNick, $sChannel, @tArgs) = @_;
+
+    return botNotice($self, $sNick, 'q stats') if @tArgs;
 
     my $sQuery = "SELECT COUNT(*) AS nbQuotes,
                 UNIX_TIMESTAMP(MIN(ts)) AS minDate,
@@ -862,7 +866,7 @@ sub mbQuoteByNick {
     my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
     my $targetNick = $args[0];
 
-    unless (defined $targetNick && $targetNick ne '') {
+    unless (@args == 1 && defined $targetNick && $targetNick ne '') {
         Mediabot::Helpers::botNotice($self, $sNick, "Syntax: quote <nick>");
         return;
     }
@@ -983,7 +987,10 @@ sub mbQuoteByNick {
 # Count quotes by author on the channel.
 # ---------------------------------------------------------------------------
 sub mbQuoteCount_ctx {
-    my ($self, $sNick, $sChannel, $targetNick) = @_;
+    my ($self, $sNick, $sChannel, $targetNick, @extra) = @_;
+
+    return botNotice($self, $sNick, 'Syntax: quote count [nick] or quotecount [nick]')
+        if @extra;
 
     my $total = !defined($targetNick) || $targetNick eq '';
     my ($sql, @bind);
@@ -1044,12 +1051,14 @@ sub mbQuoteCount_ctx {
 # (bumped each time a quote is shown by id or at random). Read-only.
 # ---------------------------------------------------------------------------
 sub mbTopQuote_ctx {
-    my ($self, $sNick, $sChannel, $arg) = @_;
+    my ($self, $sNick, $sChannel, $arg, @extra) = @_;
 
     unless (isIrcChannelTarget($sChannel)) {
         botNotice($self, $sNick, 'Syntax: !topquote [n]  (use it in a channel)');
         return 1;
     }
+    return botNotice($self, $sNick, 'Syntax: topquote [n] or halloffame [n]')
+        if @extra;
 
     my $limit = 5;
     if (defined $arg && $arg =~ /^(\d{1,2})$/) {

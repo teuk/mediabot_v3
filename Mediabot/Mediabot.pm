@@ -2260,14 +2260,14 @@ sub _builtin_public_command_handlers {
         factoid      => sub { my ($ctx) = @_; mbFactoid_ctx($ctx) },     # mb478: factoid details
         quotecount   => sub { my ($ctx) = @_;
             my @a = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
-            mbQuoteCount_ctx($ctx->bot, $ctx->nick, $ctx->channel, $a[0]) },
+            mbQuoteCount_ctx($ctx->bot, $ctx->nick, $ctx->channel, @a) },
 
         topquote     => sub { my ($ctx) = @_;
             my @a = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
-            mbTopQuote_ctx($ctx->bot, $ctx->nick, $ctx->channel, $a[0]) },
+            mbTopQuote_ctx($ctx->bot, $ctx->nick, $ctx->channel, @a) },
         halloffame   => sub { my ($ctx) = @_;
             my @a = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
-            mbTopQuote_ctx($ctx->bot, $ctx->nick, $ctx->channel, $a[0]) },
+            mbTopQuote_ctx($ctx->bot, $ctx->nick, $ctx->channel, @a) },
 
         last         => sub { my ($ctx) = @_; mbLast_ctx($ctx) },
         poll         => sub { my ($ctx) = @_; mbPoll_ctx($ctx) },
@@ -2332,9 +2332,8 @@ sub _builtin_public_command_handlers {
             if (@a && lc($a[0]) eq 'add') {
                 return mbQuotes_ctx($ctx);
             } elsif (@a && lc($a[0]) eq 'count') {
-                shift @{ $ctx->args };
-                my @r = @{ $ctx->args };
-                mbQuoteCount_ctx($ctx->bot, $ctx->nick, $ctx->channel, $r[0]);
+                shift @a;
+                mbQuoteCount_ctx($ctx->bot, $ctx->nick, $ctx->channel, @a);
             } else { mbQuoteByNick($ctx) }
         },
         moduser      => sub { my ($ctx) = @_; mbModUser_ctx($ctx) },

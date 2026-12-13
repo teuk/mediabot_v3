@@ -251,9 +251,9 @@ sub _stats {
 }
 
 sub _by_author {
-    my ($self, $context, $invocation, $target) = @_;
+    my ($self, $context, $invocation, $target, @extra) = @_;
     return $context->notice($invocation, 'Syntax: quote <nick>')
-        unless defined($target) && length($target);
+        unless defined($target) && length($target) && !@extra;
     my $key = $invocation->channel . ':' . lc($target);
     my %common = (author_match => 'prefix');
     $common{exclude_id} = $self->{last_by_author}{$key}
@@ -294,10 +294,14 @@ sub command_q {
         if $subcommand =~ /\A(?:view|v)\z/;
     return $self->_search($context, $invocation, @args)
         if $subcommand =~ /\A(?:search|s)\z/;
-    return $self->_random($context, $invocation)
-        if $subcommand =~ /\A(?:random|r)\z/;
-    return $self->_stats($context, $invocation)
-        if $subcommand eq 'stats';
+    if ($subcommand =~ /\A(?:random|r)\z/) {
+        return $context->notice($invocation, 'q [random or r]') if @args;
+        return $self->_random($context, $invocation);
+    }
+    if ($subcommand eq 'stats') {
+        return $context->notice($invocation, 'q stats') if @args;
+        return $self->_stats($context, $invocation);
+    }
     return _syntax($context, $invocation)
         if $invocation->principal->authenticated;
     return $context->notice($invocation,
@@ -313,26 +317,20 @@ sub command_quote {
     }
     if (@args && lc($args[0]) eq 'count') {
         shift @args;
-        my $target = $args[0];
-        my $result = defined($target) && length($target)
-            ? $context->quote_count($invocation,
-                author => $target, author_match => 'prefix')
-            : $context->quote_count($invocation);
-        return $context->notice($invocation, 'Database error.')
-            unless $result && $result->{ok};
-        my $count = $result->{count} // 0;
-        return $context->reply($invocation,
-            defined($target) && length($target)
-                ? "$target: $count quote(s) on " . $invocation->channel
-                : $invocation->channel . ": $count quote(s) total");
+        return $self->_count($context, $invocation, @args);
     }
-    return $self->_by_author($context, $invocation, $args[0]);
+    return $self->_by_author($context, $invocation, @args);
 }
 
 sub command_quotecount {
     my ($self, $context, $invocation) = @_;
-    my @args = @{ $invocation->args };
-    my $target = $args[0];
+    return $self->_count($context, $invocation, @{ $invocation->args });
+}
+
+sub _count {
+    my ($self, $context, $invocation, $target, @extra) = @_;
+    return $context->notice($invocation, 'Syntax: quote count [nick] or quotecount [nick]')
+        if @extra;
     my $result = defined($target) && length($target)
         ? $context->quote_count($invocation,
             author => $target, author_match => 'prefix')
@@ -355,6 +353,8 @@ sub command_topquote {
         unless is_channel($channel);
 
     my @args = @{ $invocation->args };
+    return $context->notice($invocation, 'Syntax: topquote [n] or halloffame [n]')
+        if @args > 1;
     my $limit = 5;
     if (defined($args[0]) && $args[0] =~ /\A(\d{1,2})\z/) {
         $limit = 0 + $1;

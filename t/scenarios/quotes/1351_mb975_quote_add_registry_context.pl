@@ -14,6 +14,8 @@ use Mediabot::User;
     package MB975::DBI::db; our @ISA = ('DBI::db');
     sub prepare {
         my ($db,$sql,@rest) = @_;
+        $db->{private_quote_queries}++
+            if defined($db->{private_quote_queries}) && $sql =~ /\bQUOTES\b/i;
         my $probe = $sql =~ /SELECT QUOTES\.id_quotes FROM QUOTES JOIN CHANNEL/;
         my $sth = $db->SUPER::prepare($sql,@rest);
         $sth->{private_probe} = $probe ? 1 : 0 if $sth;
@@ -39,6 +41,7 @@ no warnings qw(redefine once);
 my $notice = sub {push @wire,['notice',$_[1],$_[2]];1};
 my $public = sub {push @wire,['public',$_[1],$_[2]];1};
 local *Mediabot::Quotes::botNotice = $notice;
+local *Mediabot::Helpers::botNotice = $notice;
 local *Mediabot::Quotes::botPrivmsg = $public;
 local *Mediabot::botNotice = $notice;
 local *Mediabot::botPrivmsg = $public;
@@ -163,6 +166,57 @@ for my $raise (1) {
         is($peer->selectrow_array('SELECT COUNT(*) FROM QUOTES'),2,
             "$name RaiseError=$raise: failed lookup never writes a quote");
     }
+}
+
+# MB1651: the registry must pass the full argument list to both handlers.
+# In observe mode only the native notice should reach the caller.
+{
+    my ($bot,$db,$peer) = setup_1351(1);
+    my $manager = $bot->plugin_manager;
+    my $count_usage = 'Syntax: quote count [nick] or quotecount [nick]';
+    my $top_usage = 'Syntax: topquote [n] or halloffame [n]';
+    for my $mode (qw(native observe on)) {
+        if ($mode eq 'observe') {
+            $manager->load_package_v3('quotes-v3', grants => [
+                qw(data.quotes.read data.quotes.write irc.reply irc.notice)]);
+            $manager->set_v3_channel_policy('quotes-v3','#test',mode => $mode);
+            $manager->enable('quotes-v3');
+        } elsif ($mode eq 'on') {
+            $manager->set_v3_channel_policy('quotes-v3','#test',mode => $mode);
+        }
+        for my $case (
+            ['q', ['random', '42'], 'q [random or r]'],
+            ['q', ['R', '0'], 'q [random or r]'],
+            ['q', ['STATS', 'extra'], 'q stats'],
+            ['quote', ['Account', 'Other'], 'Syntax: quote <nick>'],
+            ['quote', ['COUNT', 'Ac', 'Other'], $count_usage],
+            ['quotecount', ['Ac', '0'], $count_usage],
+            ['topquote', ['3', '4'], $top_usage],
+            ['halloffame', ['1', 'extra'], $top_usage],
+        ) {
+            my ($name,$args,$usage) = @$case;
+            my $label = "$mode $name @$args";
+            $db->{private_quote_queries} = 0;
+            my ($error,$ctx) = invoke_1351($bot,$name,'guest',@$args);
+            is($error,'',"$label completes without an exception");
+            is_deeply(\@wire,[['notice','Speaker',$usage]],"$label gives only private help");
+            is($db->{private_quote_queries},0,"$label skips quote storage");
+            is_deeply($ctx->args,$args,"$label preserves the original context");
+        }
+        is($peer->selectrow_array('SELECT SUM(hits) FROM QUOTES'),0,
+            "$mode rejected requests never count a recall");
+        for my $case (['quote', ['count', 'Ac']], ['quotecount', ['Ac']]) {
+            my ($name,$args) = @$case;
+            $db->{private_quote_queries} = 0;
+            my ($error,$ctx) = invoke_1351($bot,$name,'authenticated',@$args);
+            is($error,'',"$mode $name accepts one author prefix");
+            ok($db->{private_quote_queries} > 0,"$mode $name reaches quote storage");
+            is_deeply(\@wire,[['public','#test','Ac: 1 quote(s) on #test']],
+                "$mode $name returns one scoped count");
+            is_deeply($ctx->args,$args,"$mode $name keeps the valid arguments intact");
+        }
+    }
+    $manager->unregister_plugin('quotes-v3');
 }
 
 # Exercise the actual reversible plugin bridge, including native fallbacks.
