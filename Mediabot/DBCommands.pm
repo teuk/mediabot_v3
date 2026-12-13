@@ -3249,6 +3249,13 @@ sub Yomomma_ctx {
 #   - Full Context API
 
 
+sub _reply_and_log_result {
+    my ($ctx, $command, $result) = @_;
+    $ctx->reply($result->{text});
+    logBot($ctx->bot, $ctx->message, $ctx->channel, $command, $result->{audit});
+    return 1;
+}
+
 # ---------------------------------------------------------------------------
 # mbCalc_ctx — !calc <expression>
 # Evaluate a safe arithmetic expression and reply with the result.
@@ -3272,9 +3279,7 @@ sub mbCalc_ctx {
     unshift @$history, $result->{text};
     splice @$history, 3;
 
-    $ctx->reply($result->{text});
-    logBot($self, $ctx->message, $ctx->channel, 'calc', $result->{audit});
-    return 1;
+    return _reply_and_log_result($ctx, 'calc', $result);
 }
 
 # ---------------------------------------------------------------------------
@@ -3291,13 +3296,11 @@ sub mbConvert_ctx {
     require Mediabot::Convert;
     my $args = $ctx->args;
     my $result = Mediabot::Convert::interpret_command(ref($args) eq 'ARRAY' ? @$args : ());
-    if ($result->{kind} eq 'conversion') {
-        $ctx->reply($result->{text});
-        logBot($ctx->bot, $ctx->message, $ctx->channel, 'convert', $result->{audit});
-    } else {
-        $ctx->reply_private($result->{text});
-        return if $result->{kind} eq 'usage';
-    }
+    return _reply_and_log_result($ctx, 'convert', $result)
+        if $result->{kind} eq 'conversion';
+
+    $ctx->reply_private($result->{text});
+    return if $result->{kind} eq 'usage';
     return 1;
 }
 
