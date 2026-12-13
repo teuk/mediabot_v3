@@ -138,6 +138,17 @@ return sub {
         "Learned 'spell' for #development.",
         'on returns the v3 learn notice');
 
+    my @words = (map { "word$_" } 1 .. 40);
+    my $sentence = T1121::Context->new(
+        command => 'learn', args => ['spell', '=', @words]);
+    $learn->($sentence);
+    $assert->is(scalar @{ $writes->{calls} }, 2,
+        'the mounted command writes a long sentence exactly once');
+    $assert->is($writes->{calls}[-1][1]{value}, join(' ', @words),
+        'the last words survive the 32-argument token limit');
+    $assert->is(scalar @{ $sentence->{notices} }, 1,
+        'the complete definition receives one confirmation');
+
     my $forget = $bot->{registry}->handler_for('forget', 'public');
     my $forget_ctx = T1121::Context->new(
         command => 'forget', args => ['spell']);

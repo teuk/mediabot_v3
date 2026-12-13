@@ -72,6 +72,25 @@ return sub {
     push @$copied, 'local';
     $assert->is(join(',', @{ $invocation->args }), 'one,two',
         'invocation arguments are copied on input and output');
+    $assert->is($invocation->public_argument_text, 'one two',
+        'short text is reconstructed from the detached argument copy');
+
+    my @long_args = ("a\r\nb\0c", undef, {}, 'x' x 600, ('z') x 40);
+    my %params = (
+        nick => 'Tangy', channel => '#i/o', command => 'v3hello',
+        authority => $context, args => \@long_args, source => 'public',
+        reply_sink => sub { 1 }, notice_sink => sub { 1 },
+    );
+    my $long = Mediabot::Plugin::InvocationV3->new(%params);
+    my $private = Mediabot::Plugin::InvocationV3->new(%params, is_private => 1);
+    my $event = Mediabot::Plugin::InvocationV3->new(%params, source => 'event');
+    @long_args = ('changed');
+    $assert->is(scalar @{ $long->args }, 32, 'the token count stays bounded');
+    $assert->is(length($long->args->[1]), 256, 'the token size stays bounded');
+    $assert->is($long->public_argument_text, 'a b c ' . ('x' x 506),
+        'the detached line is sanitized, scalar-only and capped at 512 characters');
+    $assert->ok(!defined($private->public_argument_text) && !defined($event->public_argument_text),
+        'private messages and events expose no public command text');
     $assert->ok(!$context->can('bot') && !$context->can('database')
             && !$invocation->can('message'),
         'v3 surfaces expose no bot, database or raw message accessor');

@@ -5,6 +5,7 @@ use warnings;
 use utf8;
 
 use Scalar::Util qw(refaddr);
+use Mediabot::IRC::Text qw(decode_irc_text);
 
 my %STATE;
 
@@ -19,6 +20,22 @@ sub _safe_scalar {
     my $text = "$value";
     $text =~ s/[\r\n\0]+/ /g;
     return substr($text, 0, $limit);
+}
+
+# Text commands consume a line, so the token limits must not cut a word
+# or lose the end of a sentence before the command applies its own budget.
+sub _argument_text {
+    my ($args) = @_;
+    my $line = '';
+    my $separator = '';
+    for my $value (@$args) {
+        next unless defined($value) && !ref($value);
+        $line .= $separator;
+        $line .= _safe_scalar(decode_irc_text($value), 512 - length($line));
+        last if length($line) >= 512;
+        $separator = ' ';
+    }
+    return $line;
 }
 
 sub _copy_config {
@@ -44,12 +61,18 @@ sub new {
         unless eval { $principal->isa('Mediabot::Plugin::PrincipalV3') };
 
     my @clean_args;
+    my $line;
     if (ref($args{args}) eq 'ARRAY') {
+        my $clipped = @{ $args{args} } > 32;
         for my $value (@{ $args{args} }) {
             next unless defined($value) && !ref($value);
+            $clipped = 1 if length($value) > 256;
             push @clean_args, _safe_scalar($value, 256);
             last if @clean_args >= 32;
         }
+        # Only keep a second, bounded copy when the token view can lose text.
+        $line = _argument_text($args{args})
+            if $clipped && ($args{source} // '') eq 'public' && !$args{is_private};
     }
 
     die "InvocationV3: reply sink must be CODE\n"
@@ -74,6 +97,7 @@ sub new {
         channel     => _safe_scalar($args{channel}, 128),
         command     => _safe_scalar($args{command}, 32),
         args        => \@clean_args,
+        public_argument_text => $line,
         source      => _safe_scalar($args{source}, 16),
         is_private  => $args{is_private} ? 1 : 0,
         reply_sink  => $args{reply_sink},
@@ -95,6 +119,13 @@ sub command    { _state($_[0])->{command} }
 sub source     { _state($_[0])->{source} }
 sub is_private { _state($_[0])->{is_private} ? 1 : 0 }
 sub args       { [ @{ _state($_[0])->{args} } ] }
+
+sub public_argument_text {
+    my $state = _state($_[0]);
+    return undef if $state->{is_private} || $state->{source} ne 'public';
+    return $state->{public_argument_text} // _argument_text($state->{args});
+}
+
 sub activation_mode { _state($_[0])->{activation} }
 sub config { _copy_config(_state($_[0])->{config}) }
 sub principal { _state($_[0])->{principal} }

@@ -69,6 +69,24 @@ return sub {
     $assert->ok(length($writes[-1][1]{value}) <= 400,
         'learn also respects the character ceiling');
 
+    my $key = 'k' x 64;
+    my $url = 'https://example.org/' . ('x' x 380);
+    my $accented = 'é' x 200;
+    my $edge = 'x' x 399;
+    for my $example (
+        [ ["$key=$url"], $url, 'compact syntax with a 400-byte URL' ],
+        [ [ $key, '=', encode('UTF-8', $accented) ], $accented, '400 UTF-8 bytes' ],
+        [ [ $key, '=', $edge . 'é' ], $edge, 'multibyte character crossing byte 400' ],
+        [ [ $key, '=', 'Thé', encode('UTF-8', 'glacé ☕') ], 'Thé glacé ☕', 'mixed arguments' ],
+    ) {
+        my ($args, $expected, $label) = @$example;
+        my $prior = scalar @writes;
+        $plugin->command_learn($authority, $invoke->('learn', $args));
+        $assert->is(scalar @writes, $prior + 1, "$label reaches the write facade once");
+        $assert->is($writes[-1][1]{keyword}, $key, "$label preserves the full keyword");
+        $assert->is($writes[-1][1]{value}, $expected, "$label respects the value budget");
+    }
+
     my $before = scalar @writes;
     $plugin->command_learn(
         $authority, $invoke->('learn', ['bad keyword', '=', 'value']));

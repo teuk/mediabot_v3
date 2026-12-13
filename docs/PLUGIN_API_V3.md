@@ -332,6 +332,12 @@ the plugin cannot recover the mutable user object. Quote writes additionally
 require an opaque runtime origin carried only by core-created invocations, so
 constructing a lookalike invocation cannot forge a channel or principal.
 
+For public channel commands, `public_argument_text()` joins scalar arguments
+with spaces and returns a sanitized copy of up to 512 characters. Private
+messages and events return `undef`. The existing `args()` token array retains
+its limits of 32 items and 256 characters per item. Text commands such as
+`learn` can use the joined copy before applying their own byte limit.
+
 The invocation also exposes `activation_mode`, `config`, `config_value` and
 `output_allowed`. In `observe` mode the handler executes, but reply/notice sinks
 return without writing to IRC. The sink checks current policy again at emission

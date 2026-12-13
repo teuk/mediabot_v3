@@ -205,7 +205,11 @@ sub command_learn {
         'Syntax: learn <keyword> = <value>  (use it in a channel)')
         unless _channel_ok($invocation);
 
-    my $raw = join ' ', @{ $invocation->args };
+    # Keep the whole definition up to the value budget, even for long URLs
+    # or sentences that exceed the token view. Older cores only expose args.
+    my $raw = $invocation->can('public_argument_text')
+        ? ($invocation->public_argument_text // '')
+        : join(' ', @{ $invocation->args });
     $raw =~ s/^\s+|\s+$//g;
     return $context->notice($invocation,
         'Syntax: learn <keyword> = <value>')
