@@ -94,6 +94,16 @@ return sub {
     $assert->is($tiny->{text}, 'calc error: Number too small.', 'command explains the lost magnitude');
     $assert->ok(!exists $tiny->{audit}, 'an underflow supplies no successful calculation audit');
 
+    my $functions = Mediabot::SafeCalc::interpret_command('FUNCTIONS');
+    $assert->is($functions->{kind}, 'notice', 'function discovery replies privately');
+    $assert->ok(!exists $functions->{audit}, 'function discovery is not a successful calculation');
+    $assert->like($functions->{text}, qr/\bpow\(1,2\)/, 'two-argument functions show both operands');
+    my ($examples) = $functions->{text} =~ /^Function examples: (.+)$/;
+    for my $example (split /, /, $examples // '') {
+        $assert->is(Mediabot::SafeCalc::interpret_command($example)->{kind}, 'result',
+            "advertised example runs: $example");
+    }
+
     my $pi_result = evaluate_expression('pi*2');
     $assert->ok(abs($pi_result - 6.28318530717958) < 1e-12,
         'pi constant is evaluated without textual substitution');

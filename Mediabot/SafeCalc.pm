@@ -64,6 +64,11 @@ sub interpret_command {
     return { kind => 'notice', text => sprintf('Expression too long (max %d chars).', MAX_EXPRESSION_LENGTH) }
         if length($expr) > MAX_EXPRESSION_LENGTH;
 
+    if (lc($expr) eq 'functions') {
+        my @examples = map { $_ . '(' . join(',', 1 .. $ARITY{$_}) . ')' } sort keys %ARITY;
+        return { kind => 'notice', text => 'Function examples: ' . join(', ', @examples) };
+    }
+
     my $value = eval { evaluate_expression($expr) };
     if (my $error = $@) {
         $error =~ s/\s+at\s+.*?\s+line\s+\d+.*\z//s;

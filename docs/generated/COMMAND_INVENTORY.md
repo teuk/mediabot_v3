@@ -57,7 +57,7 @@ Source version line: `3.10dev`
 | `birthdate` | public | registry-public, registry-private | `birthdate [nick]` | Display a stored user birthdate. |  |
 | `birthday` | public | registry-public | `birthday [nick]` | Display birthday information. |  |
 | `book` | public | registry-public | `book [details] <title>` | Find a book on Open Library. Use details for a summary excerpt and subjects. |  |
-| `calc` | public | registry-public | `calc <expression>` | Evaluate a safe calculator expression. |  |
+| `calc` | public | registry-public | `calc <expression>` | Evaluate a safe calculator expression. Use calc functions for runnable examples. |  |
 | `calclast` | public | registry-public | `calclast [1-3 or clear]` | Show your most recent !calc results or clear your own session history. |  |
 | `capabilities` | public | registry-public | `capabilities` | Alias for features. |  |
 | `caps` | public | registry-public | `caps` | Alias for features. |  |
