@@ -70,6 +70,16 @@ return sub {
     $assert->ok(evaluate_expression('1e-300') > 0, 'representable small literal stays positive');
     $assert->is(_error_552('1/0e-99999'), 'Division by zero.', 'literal zero keeps division error');
 
+    for my $expr ('(-4)^0.5', 'pow(-1,-0.5)') {
+        $assert->is(_error_552($expr), 'Invalid function domain.', "non-real power rejected: $expr");
+    }
+    for my $expr ('(1e-300)**100', 'pow(-1e-300,101)') {
+        $assert->is(_error_552($expr), 'Number too small.', "power underflow reported: $expr");
+    }
+    $assert->is(evaluate_expression('(-2)^-3'), -0.125, 'negative base accepts signed integer powers');
+    $assert->is(evaluate_expression('0^3'), 0, 'a zero base can produce an exact zero');
+    $assert->is(evaluate_expression('0^0'), 1, 'zero to the zeroth power retains its value');
+
     my $pi_result = evaluate_expression('pi*2');
     $assert->ok(abs($pi_result - 6.28318530717958) < 1e-12,
         'pi constant is evaluated without textual substitution');

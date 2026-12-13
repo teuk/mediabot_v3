@@ -230,7 +230,12 @@ sub _safe_power {
     die "Division by zero.\n"
         if $base == 0 && $exponent < 0;
 
-    return _checked(sub { $base ** $exponent });
+    die "Invalid function domain.\n"
+        if $base < 0 && $exponent != int($exponent);
+
+    my $value = _checked(sub { $base ** $exponent });
+    die "Number too small.\n" if $base != 0 && $value == 0;
+    return $value;
 }
 
 sub _apply_function {
