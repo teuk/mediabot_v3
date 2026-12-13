@@ -399,12 +399,17 @@ for my $case (
             "$command $prefix $token declines the reminder");
     }
 }
+my $missing_text = 'Missing reminder text after the schedule.';
+my $invalid_clock = 'Invalid time. Use: at HH:MM (00:00-23:59)';
 for my $case (
-    ['remind', qw(Friend dans 30s)],
-    ['tell', qw(! Friend in 1m30s)],
-    ['remind', qw(Friend at 09:00)],
+    [$missing_text, 'remind', qw(Friend dans 30s)],
+    [$missing_text, 'tell', qw(! Friend in 1m30s)],
+    [$missing_text, 'remind', qw(Friend at 09:00)],
+    [$invalid_clock, 'remind', qw(Friend at 9:5 Ping)],
+    [$invalid_clock, 'tell', qw(! Friend at 009:05 Ping)],
+    [$invalid_clock, 'remind', qw(Friend at 9:05:30 Ping)],
 ) {
-    my ($command, @args) = @$case;
+    my ($expected, $command, @args) = @$case;
     my ($bot, $db) = setup_1374(1);
     $bot->{hChannelsNicks} = {'#test'=>['Caller','Friend']};
     my $ctx = Mediabot::Context->new(bot=>$bot, nick=>'Caller', channel=>'#test',
@@ -413,8 +418,8 @@ for my $case (
     @wire = (); @audit = ();
     $bot->command_registry->handler_for($command,'public')->($ctx);
     is_deeply([rows_1374($db), \@wire, \@audit],
-        [$before, [['notice','Caller','Missing reminder text after the schedule.']], []],
-        "$command @args requires a message after the schedule");
+        [$before, [['notice','Caller',$expected]], []],
+        "$command @args rejects the incomplete or invalid schedule");
 }
 is_deeply(\@warnings,[],'reminder reads, quotas and cancellations emit no warnings');
 1;

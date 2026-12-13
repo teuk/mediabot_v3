@@ -369,15 +369,15 @@ sub mbRemind_ctx {
         }
     } elsif ($message =~ s/^tomorrow\s+//i) {
         $delay_secs = 86400;
-    } elsif ($message =~ s/^at\s+(\d{1,2}):(\d{2})(?:\s+|\z)//i) {
-        # mb87-B1: 'at HH:MM' — prochaine occurrence de l'heure (aujourd'hui ou demain)
-        my ($hh, $mm) = ($1, $2);
-        if ("$hh:$mm" =~ /\A[0-9]+:[0-9]+\z/ && $hh < 24 && $mm < 60) {
-            $delay_secs = _reminder_next_epoch($delay_now, $hh, $mm) - $delay_now;
-        } else {
+    } elsif ($message =~ s/^at\s+(\d+(?::\d*)+)(?:\s+|\z)//i) {
+        # Reserve numeric clock tokens so typos cannot become immediate reminders.
+        my $clock = $1;
+        my ($hh, $mm) = $clock =~ /\A([0-9]{1,2}):([0-9]{2})\z/;
+        unless (defined($hh) && $hh < 24 && $mm < 60) {
             botNotice($self, $nick, "Invalid time. Use: at HH:MM (00:00-23:59)");
             return;
         }
+        $delay_secs = _reminder_next_epoch($delay_now, $hh, $mm) - $delay_now;
     } else {
         $delay_requested = 0;
     }
