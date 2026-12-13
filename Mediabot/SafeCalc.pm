@@ -307,9 +307,14 @@ sub _apply_function {
         return _checked(sub { log($a[0]) });
     }
 
-    return _checked(sub { exp($a[0]) }, 1)       if $name eq 'exp';
-    return _checked(sub { POSIX::floor($a[0]) }) if $name eq 'floor';
-    return _checked(sub { POSIX::ceil($a[0]) })  if $name eq 'ceil';
+    return _checked(sub { exp($a[0]) }, 1) if $name eq 'exp';
+
+    if ($name eq 'floor' || $name eq 'ceil') {
+        # POSIX converts to floating point, which can discard low integer bits.
+        return $a[0] if $a[0] == int($a[0]);
+        return _checked(sub { POSIX::floor($a[0]) }) if $name eq 'floor';
+        return _checked(sub { POSIX::ceil($a[0]) });
+    }
 
     if ($name eq 'round') {
         return _checked(sub {

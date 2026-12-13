@@ -104,6 +104,16 @@ return sub {
             "advertised example runs: $example");
     }
 
+    for my $fn (qw(floor ceil)) {
+        for my $integer ('9007199254740993', '-9007199254740993') {
+            # Modulo exposes a lost unit even when display rounding hides it.
+            $assert->is(evaluate_expression("$fn($integer) % 10"), evaluate_expression("$integer % 10"),
+                "$fn preserves the low digit of $integer");
+        }
+    }
+    $assert->is(evaluate_expression('floor(-3.1)'), -4, 'negative fractional floor rounds down');
+    $assert->is(evaluate_expression('ceil(-3.9)'), -3, 'negative fractional ceiling rounds up');
+
     my $pi_result = evaluate_expression('pi*2');
     $assert->ok(abs($pi_result - 6.28318530717958) < 1e-12,
         'pi constant is evaluated without textual substitution');
