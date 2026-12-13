@@ -157,6 +157,10 @@ return sub {
         $assert->ok($pub && $pub->{text} =~ /100 km = 62/, 'handler: 100 km to mi -> réponse publique');
 
         for my $case (
+            ['90 minutes en heures',      '90 min = 1.5 h'],
+            ['2 semaines VERS jours',     '2 wk = 14 d'],
+            ['1 fl oz en ml',             '1 fl oz = 29.57353 ml'],
+            ['1 ft vers in',              '1 ft = 12 in'],
             ['1 fl oz to ml',             '1 fl oz = 29.57353 ml'],
             ['1 cup fluid ounces',        '1 cup = 8 fl oz'],
             ['1 nautical mile in meters', '1 nmi = 1852 m'],
