@@ -4,15 +4,24 @@ use warnings;
 use utf8;
 BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
 
+use MB881OutputFixture ();
+
 return sub {
     my ($assert) = @_;
 
-    my $helpers = do { open my $fh,'<','Mediabot/IRC/Sender.pm' or die $!; local $/; <$fh> };
-    $assert->like(
-        $helpers,
-        qr/sub botPrivmsg .*?_defer_flooded_send.*?return 1;\s*\n}/s,
-        'mb693-904: botPrivmsg reports accepted immediate/deferred delivery',
-    );
+    MB881OutputFixture::with_policy(sub {
+        my $bot = MB881OutputFixture::new_bot();
+        $bot->{policy}{AntiFlood} = 1;
+        $assert->ok(Mediabot::Helpers::botPrivmsg($bot, '#rss', 'now'), 'immediate RSS output accepted');
+        $bot->{blocked} = 1;
+        $assert->ok(Mediabot::Helpers::botPrivmsg($bot, '#rss', 'later'), 'deferred RSS output accepted');
+        $assert->ok(!Mediabot::Helpers::botPrivmsg($bot, '#rss', 'refused', {no_defer => 1}),
+            'refused RSS output cannot acknowledge an announcement');
+        $assert->is(join('|', map { $_->{text} } @{$bot->{irc}{wire}}), 'now', 'only immediate output was written');
+        $bot->{blocked} = 0;
+        Mediabot::Helpers::_drain_flood_queue($bot, '#rss');
+        $assert->is(join('|', map { $_->{text} } @{$bot->{irc}{wire}}), 'now|later', 'only accepted output is delivered');
+    });
 
     my $repo = do { open my $fh,'<','Mediabot/RSS/Repository.pm' or die $!; local $/; <$fh> };
     $assert->like($repo, qr/sub is_feed_enabled .*?SELECT enabled FROM RSS_FEED/s,

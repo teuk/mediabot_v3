@@ -10,9 +10,7 @@
 #       l'ordre d'origine ; re-blocage pendant le drain -> le message
 #       reprend la TETE de file (ordre preserve) ;
 #   [3] file pleine -> abandon trace niveau 3 (jamais silencieux) ;
-#   [4] gardes statiques : plus AUCUN « return undef » sec sur
-#       checkAntiFlood dans botPrivmsg NI botAction — les deux passent par
-#       _defer_flooded_send.
+#   [4] les deux emetteurs publics placent leurs lignes en file dans l'ordre.
 #
 # B. Hygiene d'index dans l'outil analyze :
 #   [5] detection des index redondants (prefixe strict, doublon exact
@@ -25,6 +23,7 @@ BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
 use File::Spec;
 
 use Mediabot::Helpers;
+use MB881OutputFixture ();
 
 sub _slurp_758 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!"; local $/; <$fh> }
 
@@ -119,18 +118,20 @@ return sub {
     }
 
     # ------------------------------------------------------------------
-    # [4] Gardes statiques Helpers
+    # [4] File commune aux deux emetteurs publics
     # ------------------------------------------------------------------
-    {
-        my $src = _slurp_758(File::Spec->catfile('Mediabot', 'IRC', 'Sender.pm'));
-        $assert->unlike($src, qr/return undef if checkAntiFlood/,
-            'botPrivmsg: plus de drop sec');
-        my ($ba) = $src =~ /(sub botAction \{.*?\n\})/s;
-        $assert->ok(defined $ba && $ba !~ /checkAntiFlood\(\$self,\$sTo\)\) \{\n\t*return undef;/,
-            'botAction: plus de drop sec');
-        my $defer_calls = () = $src =~ /_defer_flooded_send\(\$self,/g;
-        $assert->ok($defer_calls >= 2, 'les deux emetteurs passent par la file');
-    }
+    MB881OutputFixture::with_policy(sub {
+        my $bot = MB881OutputFixture::new_bot();
+        $bot->{policy}{AntiFlood} = 1;
+        $bot->{blocked} = 1;
+        $assert->ok(Mediabot::Helpers::botPrivmsg($bot, '#lab', 'first'), 'blocked PRIVMSG accepted');
+        $assert->ok(Mediabot::Helpers::botAction($bot, '#lab', 'second'), 'blocked ACTION accepted');
+        $assert->is(scalar @{$bot->{irc}{wire}}, 0, 'neither blocked line reaches IRC');
+        $bot->{blocked} = 0;
+        Mediabot::Helpers::_drain_flood_queue($bot, '#lab') for 1..2;
+        $assert->is(join('|', map { $_->{text} } @{$bot->{irc}{wire}}),
+            "first|\x01ACTION second\x01", 'drain delivers both kinds in their original order');
+    });
 
     # ------------------------------------------------------------------
     # [5] Detecteur de redondance dans l'outil
