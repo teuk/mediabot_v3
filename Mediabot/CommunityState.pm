@@ -357,15 +357,16 @@ sub mbRemind_ctx {
     my $delay_secs = 0;
     my $delay_requested = 1;
     my $delay_now = time();
-    # Recognize Unicode digit lookalikes so they are rejected as schedules,
-    # then require ASCII before arithmetic; Perl otherwise coerces them to 0
-    # or to an ASCII prefix, silently storing a different delivery time.
-    if ($message =~ s/^(?:dans|in)\s+(\+?(?:\d+[dhms])+)\s+//i) {
-        $delay_secs = _reminder_duration_seconds(lc($1)) // 0;
-    } elsif ($message =~ s/^(?:dans|in)\s+(\d+)w\s+//i) {
-        # mb87-B1: support 'in Nw' (semaines)
-        my $weeks = $1;
-        $delay_secs = $weeks * 7 * 86400 if $weeks =~ /\A[0-9]+\z/;
+    # Recognize complete duration-shaped tokens, including negative and
+    # fractional amounts, so invalid schedules reach the existing rejection.
+    my $amount = qr/[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)/;
+    if ($message =~ s/^(?:dans|in)\s+((?:${amount}[wdhms])+)\s+//i) {
+        my $token = lc($1);
+        if ($token =~ /\A\+?([0-9]+)w\z/) {
+            $delay_secs = $1 * 7 * 86400;
+        } else {
+            $delay_secs = _reminder_duration_seconds($token) // 0;
+        }
     } elsif ($message =~ s/^tomorrow\s+//i) {
         $delay_secs = 86400;
     } elsif ($message =~ s/^at\s+(\d{1,2}):(\d{2})\s+//i) {
