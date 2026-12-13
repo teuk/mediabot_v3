@@ -154,9 +154,17 @@ for my $command (sort keys %entries) {
 if (defined $check_path) {
     my $full = _resolve_output_path($root, $check_path);
     my $existing = _slurp($full);
-    die "command inventory is stale: $check_path\n"
-        . "Regenerate it with: perl tools/mb_architecture_inventory.pl --write $check_path\n"
-        unless $existing eq $markdown;
+    if ($existing ne $markdown) {
+        my @stored = split /(?<=\n)/, $existing;
+        my @expected = split /(?<=\n)/, $markdown;
+        my $index = 0;
+        ++$index while $index < @stored && $index < @expected && $stored[$index] eq $expected[$index];
+        my $line = $index + 1;
+        die "command inventory is stale: $check_path (line $line)\n"
+            . "Stored:    " . _diagnostic_line($stored[$index])
+            . "Generated: " . _diagnostic_line($expected[$index])
+            . "Regenerate it with: perl tools/mb_architecture_inventory.pl --write $check_path\n";
+    }
     print "PASS  command inventory matches $check_path\n";
     exit 0;
 }
@@ -173,6 +181,13 @@ if (defined $write_path) {
 
 print $markdown;
 exit 0;
+
+sub _diagnostic_line {
+    my ($line) = @_;
+    return "<end of file>\n" unless defined $line;
+    return $line if $line =~ /\n\z/;
+    return "$line [no terminating newline]\n";
+}
 
 sub _usage {
     my ($code) = @_;
