@@ -368,5 +368,31 @@ for my $command (qw(remind tell)) {
     }
     is_deeply(\@actual,\@expected,"$command: quota counts pending reminders across channels, excluding other senders and completed rows");
 }
+for my $case (
+    ['remind', 'in', '30s', '30s'], ['tell', 'dans', '1S', '1s'],
+    ['remind', 'in', '0s', undef], ['tell', 'dans', '３s', undef],
+) {
+    my ($command, $prefix, $token, $duration) = @$case;
+    my ($bot, $db) = setup_1374(1);
+    $bot->{hChannelsNicks} = {'#test'=>['Caller','Friend']};
+    my $ctx = Mediabot::Context->new(bot=>$bot, nick=>'Caller', channel=>'#test',
+        command=>$command, args=>['Friend', $prefix, $token, 'Ping']);
+    @wire = ();
+    my $before = time();
+    $bot->command_registry->handler_for($command,'public')->($ctx);
+    my $after = time();
+    my ($stored) = $db->selectrow_array("SELECT message FROM REMINDERS WHERE id_reminder=9");
+    if (defined $duration) {
+        my ($at) = ($stored // '') =~ /\A\[at:([0-9]+)\] Ping\z/;
+        my ($seconds) = $duration =~ /([0-9]+)/;
+        ok(defined($at) && $at >= $before+$seconds && $at <= $after+$seconds,
+            "$command $prefix $token stores the requested deadline");
+        is_deeply(\@wire, [['notice','Caller',"Reminder set for Friend (due in $duration)."]],
+            "$command $prefix $token confirms the delay");
+    } else {
+        is_deeply([$stored, \@wire], [undef, [['notice','Caller','Invalid delay. Use a positive, representable delay.']]],
+            "$command $prefix $token declines the reminder");
+    }
+}
 is_deeply(\@warnings,[],'reminder reads, quotas and cancellations emit no warnings');
 1;

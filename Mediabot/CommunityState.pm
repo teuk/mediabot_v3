@@ -337,9 +337,9 @@ sub mbRemind_ctx {
         my ($hours, $minutes) = ($1, $2 // 0);
         $delay_secs = $hours * 3600 + $minutes * 60
             if "$hours:$minutes" =~ /\A[0-9]+:[0-9]+\z/;
-    } elsif ($message =~ s/^(?:dans|in)\s+(\d+)m\s+//i) {
-        my $minutes = $1;
-        $delay_secs = $minutes * 60 if $minutes =~ /\A[0-9]+\z/;
+    } elsif ($message =~ s/^(?:dans|in)\s+(\d+)([ms])\s+//i) {
+        my ($amount, $unit) = ($1, lc($2));
+        $delay_secs = $amount * ($unit eq 'm' ? 60 : 1) if $amount =~ /\A[0-9]+\z/;
     } elsif ($message =~ s/^(?:dans|in)\s+(\d+)d\s+//i) {
         # mb87-B1: support 'in Nd' (jours)
         my $days = $1;
