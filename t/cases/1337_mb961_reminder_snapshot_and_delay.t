@@ -576,4 +576,19 @@ for my $tag ('[daily:09:00]', '[weekly:0:09:00]') {
     like($next->[0] // '', qr/\A\Q$tag\E \[at:[0-9]+\] \Q$body\E\z/,
         "$tag preserves the complete stored reminder across recurrence");
 }
+{
+    my $body = '[weekly:7:09:00] Ping';
+    my ($bot, $db) = setup_1337($body);
+    $db->do('CREATE TABLE CHANNEL(id_channel INTEGER,name TEXT)');
+    $db->do("INSERT INTO CHANNEL VALUES(7,'#test')");
+    invoke_1337($bot, 'Mediabot::CommunityState', 'mbRemindList_ctx');
+    like($wire[1][2], qr/\Q"$body"\E\z/, 'listing preserves an out-of-range weekday as text');
+    @wire = ();
+    deliver_1337($bot, 'Mediabot::CommunityState');
+    is_deeply(\@wire, [['public','#test',"Friend: reminder from sender (stored): $body"]],
+        'delivery preserves the same text');
+    is($db->selectrow_array('SELECT COUNT(*) FROM REMINDERS WHERE delivered=0'), 0,
+        'an out-of-range weekday creates no recurrence');
+    is_deeply(\@warnings, [], 'an out-of-range weekday emits no warnings');
+}
 done_testing;

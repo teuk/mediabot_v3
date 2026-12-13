@@ -151,6 +151,22 @@ sub _reminder_id {
     return $id;
 }
 
+# List and delivery must agree on which leading text is recurrence metadata.
+# Return the body and its display label first; delivery also needs the schedule.
+sub _reminder_read_recurrence {
+    my ($body) = @_;
+    if ($body =~ s/^\[daily:([0-9]{2}:[0-9]{2})\]\s*//) {
+        my $time = $1;
+        return ($body, " [daily $time]", 'daily', $time, undef);
+    }
+    if ($body =~ s/^\[weekly:([0-6]):([0-9]{2}:[0-9]{2})\]\s*//) {
+        my ($day, $time) = ($1, $2);
+        my @days = qw(Sun Mon Tue Wed Thu Fri Sat);
+        return ($body, " [weekly $days[$day] $time]", 'weekly', $time, $day);
+    }
+    return ($body, '', undef, undef, undef);
+}
+
 # Creation can put the deadline after recurrence or urgency; snooze puts it
 # first. Remove only that deadline, preserving the remaining tags and body.
 sub _reminder_without_deadline {
@@ -497,17 +513,8 @@ sub deliverReminders {
                          : $dd  ? ", ${dd}d ago" : '';
             }
         }
-        my $display_msg = $message;
-        my $recur_tag = '';
-        my ($schedule, $hhmm, $weekday);
-        if ($display_msg =~ s/^\[daily:(\d{2}:\d{2})\]\s*//) {
-            ($schedule, $hhmm) = ('daily', $1);
-            $recur_tag = " [daily $hhmm]";
-        } elsif ($display_msg =~ s/^\[weekly:(\d):(\d{2}:\d{2})\]\s*//) {
-            ($schedule, $weekday, $hhmm) = ('weekly', $1, $2);
-            my @dn = qw(Sun Mon Tue Wed Thu Fri Sat);
-            $recur_tag = " [weekly $dn[$weekday] $hhmm]";
-        }
+        my ($display_msg, $recur_tag, $schedule, $hhmm, $weekday) =
+            _reminder_read_recurrence($message);
         my $accepted = botPrivmsg($self, $channel,
             "$nick: reminder from $r->{from_nick} ($r->{created_at}$ago_str)$recur_tag: $display_msg");
         unless ($accepted) {
@@ -582,14 +589,8 @@ sub mbRemindList_ctx {
     for my $r (@$rows) {
         my ($deadline, $msg) = _reminder_without_deadline($r->{message});
         $msg =~ s/^\s+|\s+$//g;
-        # Render recurrence separately from the user message.
-        my $daily_tag = '';
-        if ($msg =~ s/^\[daily:(\d{2}:\d{2})\]\s*//) {
-            $daily_tag = " [daily $1]";
-        } elsif ($msg =~ s/^\[weekly:(\d):(\d{2}:\d{2})\]\s*//) {
-            my @dow_names = qw(Sun Mon Tue Wed Thu Fri Sat);
-            $daily_tag = " [weekly $dow_names[$1] $2]";
-        }
+        my $recur_tag;
+        ($msg, $recur_tag) = _reminder_read_recurrence($msg);
         my $due_str = '';
         if (defined $deadline) {
             my $sl = $deadline - time();
@@ -600,7 +601,7 @@ sub mbRemindList_ctx {
         my $urgent = ($msg =~ /^\[!\]/) ? ' [URGENT]' : '';
         $msg =~ s/^\[!\]\s*//;
         botNotice($self, $nick, sprintf('  #%s -> %s%s%s: "%s"%s',
-            $r->{id_reminder}, $r->{to_nick}, $due_str, $daily_tag, $msg, $urgent));
+            $r->{id_reminder}, $r->{to_nick}, $due_str, $recur_tag, $msg, $urgent));
     }
     return 1;
 }
