@@ -13,6 +13,7 @@ BEGIN {
 }
 
 use File::Spec;
+use Config ();
 use Mediabot::SafeCalc qw(evaluate_expression format_result);
 
 sub _slurp_552 {
@@ -124,6 +125,21 @@ return sub {
     }
     $assert->is(evaluate_expression('fmod(-10.5,3)'), -1.5, 'fractional fmod keeps the dividend sign');
     $assert->is(_error_552('fmod(1,0)'), 'Division by zero.', 'zero divisor remains an error');
+
+    if ($Config::Config{ivsize} >= 8) {
+        for my $case (
+            ['3^34',                 '16677181699666569'],
+            ['(-3)**35',             '-50031545098999707'],
+            ['pow(3,40)',            '12157665459056928801'],
+            ['pow(3,40) % 10',       '1'],
+        ) {
+            my ($expr, $digits) = @$case;
+            $assert->is(Mediabot::SafeCalc::interpret_command($expr)->{text}, "$expr = $digits",
+                "integer power retains every native digit for $expr");
+        }
+    }
+    $assert->is(evaluate_expression('pow(9,0.5)'), 3, 'fractional exponent still takes the real root');
+    $assert->is(evaluate_expression('2^-3'), 0.125, 'negative exponent still returns a reciprocal');
 
     my $pi_result = evaluate_expression('pi*2');
     $assert->ok(abs($pi_result - 6.28318530717958) < 1e-12,

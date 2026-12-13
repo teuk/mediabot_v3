@@ -262,7 +262,17 @@ sub _safe_power {
     die "Invalid function domain.\n"
         if $base < 0 && $exponent != int($exponent);
 
-    return _checked(sub { $base ** $exponent }, $base != 0);
+    my $value = _checked(sub { $base ** $exponent }, $base != 0);
+    if ($exponent > 1 && $exponent == int($exponent) && abs($base) >= 2
+        && $base == int($base) && abs($value) <= ~0) {
+        # Perl ** can round via floating point even for a native integer
+        # result. With |base| >= 2 this loop takes at most one step per bit.
+        my $factor = int($base);
+        my $exact = 1;
+        $exact *= $factor for 1 .. $exponent;
+        return $exact;
+    }
+    return $value;
 }
 
 sub _apply_function {
