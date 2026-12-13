@@ -151,6 +151,28 @@ sub _reminder_id {
     return $id;
 }
 
+# SQL DATETIME values use the local clock. Older date-only rows retain
+# their noon reference because their creation time is unknown.
+sub _reminder_age_label {
+    my ($created_at, $now) = @_;
+    return '' unless defined $created_at;
+    my ($year, $month, $day, $hour, $minute, $second) = $created_at =~
+        /\A([0-9]{4})-([0-9]{2})-([0-9]{2})(?: ([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?)?\z/;
+    return '' unless defined $year;
+    my $epoch = eval {
+        Time::Local::timelocal($second // 0, $minute // 0, $hour // 12,
+            $day, $month - 1, $year);
+    };
+    return '' unless defined($epoch) && $now >= $epoch;
+    my $elapsed = $now - $epoch;
+    my $years = int($elapsed / 31536000);
+    my $months = int(($elapsed % 31536000) / 2592000);
+    my $days = int(($elapsed % 2592000) / 86400);
+    return ", ${years}y ${months}m ago" if $years;
+    return ", ${months}m ${days}d ago" if $months;
+    return $days ? ", ${days}d ago" : '';
+}
+
 # List and delivery must agree on which leading text is recurrence metadata.
 # Return the body and its display label first; delivery also needs the schedule.
 sub _reminder_read_recurrence {
@@ -495,24 +517,7 @@ sub deliverReminders {
             $self->{logger}->log(1, "deliverReminders: UPDATE failed for id=$r->{id_reminder}: $error");
         }
         next unless $claimed;
-        # IMP15: show how long ago the reminder was set
-        my $ago_str = '';
-        if ($r->{created_at} && $r->{created_at} =~ /^(\d{4})-(\d{2})-(\d{2})/) {
-            require Time::Local;
-            my ($y,$mo,$d) = ($1,$2,$3);
-            my $epoch = eval { Time::Local::timelocal(0,0,12,$d,$mo-1,$y-1900) };
-            my $now = time();
-            # Before local noon on the creation date, the date-only reference
-            # is still in the future. Negative modulo would fabricate an age.
-            if (defined($epoch) && $now >= $epoch) {
-                my $diff = $now - $epoch;
-                my $dy = int($diff/31536000); my $dm = int(($diff%31536000)/2592000);
-                my $dd = int(($diff%2592000)/86400);
-                $ago_str = $dy  ? ", ${dy}y ${dm}m ago"
-                         : $dm  ? ", ${dm}m ${dd}d ago"
-                         : $dd  ? ", ${dd}d ago" : '';
-            }
-        }
+        my $ago_str = _reminder_age_label($r->{created_at}, time());
         my ($display_msg, $recur_tag, $schedule, $hhmm, $weekday) =
             _reminder_read_recurrence($message);
         my $accepted = botPrivmsg($self, $channel,

@@ -122,6 +122,22 @@ sub deliver_1337 {
         'a morning delivery shows the creation timestamp without a spurious age');
 }
 
+for my $case (
+    ['2026-12-10 23:45:12', 23, 45, 11, ''],
+    ['2026-12-10 23:45:12', 23, 45, 12, ', 1d ago'],
+    ['2026-12-10 06:00:00',  6,  0,  0, ', 1d ago'],
+    ['2026-12-10',           11, 59, 59, ''],
+    ['2026-12-10',           12,  0,  0, ', 1d ago'],
+) {
+    my ($stamp, $hour, $minute, $second, $age) = @$case;
+    my ($bot, $db) = setup_1337('Ping');
+    $MB961::Clock::now = Time::Local::timelocal($second,$minute,$hour,11,11,2026);
+    $db->do('UPDATE REMINDERS SET created_at=?', undef, $stamp);
+    deliver_1337($bot, 'Mediabot::CommunityState');
+    is_deeply(\@wire, [['public','#test',"Friend: reminder from sender ($stamp$age): Ping"]],
+        "age of $stamp at $hour:$minute:$second on the next day");
+}
+
 # Two actual DBI connections: the snooze completes after delivery's SELECT,
 # before its conditional UPDATE. All three public function facades are real.
 # MB1058: aliases are proved in 1431; run each scenario once on its owner.
