@@ -324,6 +324,42 @@ for my $entry ('Mediabot::CommunityState') {
          encode_utf8($text)], 'a cached UTF-8 byte string stays intact when matched against characters');
 }
 
+{
+    my ($bot, $db) = setup_1341(raise => 1, count => 0);
+    my $note = Mediabot->new({})->command_registry->handler_for('note', 'public');
+    my $invoke = sub {
+        @wire = ();
+        $note->(Mediabot::Context->new(bot => $bot, nick => 'Alice', channel => '#test',
+            command => 'note', args => [@_]));
+    };
+
+    $invoke->(encode_utf8('é' x 201));
+    is_deeply([\@wire, $db->{private_mb965_queries}],
+        [[['Alice', 'Note too long (201 chars, max 200). Please shorten it.']], []],
+        'an oversized UTF-8 note reports characters and never reads or writes storage');
+
+    my $tail = "glace\x{301} ☕";
+    $invoke->('Thé', encode_utf8($tail));
+    is_deeply([map { $_->{text} } @{$bot->{_notes}{alice} // []}],
+        ["Thé $tail"], 'mixed arguments retain the original accents in the cache');
+    delete $bot->{_notes};
+    $invoke->('search', 'THÉ', encode_utf8('GLACÉ'));
+    is_deeply(\@wire, [
+        ['Alice', "1/1 note(s) matching 'thé glacé':"],
+        ['Alice', "  [1] Thé $tail"],
+    ], 'a fresh search finds the original stored text after the cache is dropped');
+
+    $invoke->(encode_utf8('Café du matin'));
+    my $last = q{SELECT text FROM NOTE WHERE nick='alice' ORDER BY id_note DESC LIMIT 1};
+    is($db->selectrow_array($last), 'Café du matin', 'a short wire note survives the database round trip');
+
+    my $limit = 'é' x 200;
+    $invoke->(encode_utf8($limit));
+    is_deeply([\@wire, $db->selectrow_array($last)],
+        [[['Alice', 'Note saved (#3 total). Use !notes to list.']], $limit],
+        'a 400-byte note containing 200 characters is saved intact');
+}
+
 for my $args ([], ["  ", "\t"]) {
     my ($bot, $db) = setup_1341(raise => 1);
     $db->{private_mb965_fault} = 'read.prepare';

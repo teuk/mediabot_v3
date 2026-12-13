@@ -1210,14 +1210,16 @@ sub mbNote_ctx {
     my $channel = $ctx->channel;
     my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
 
-    my $text = join(' ', @args);
+    # Decode each argument before join can promote UTF-8 bytes to characters
+    # alongside an already decoded word. Count and persist the same text.
+    my $text = join(' ', map { decode_irc_text($_) } @args);
     $text =~ s/^\s+|\s+$//g;
     unless ($text ne '') {
         botNotice($self, $nick, 'Syntax: note <message>  or  note search <word>'); return;
     }
     my ($search_text) = $text =~ /\Asearch\s+(.+)\z/is;
     # Normalize only comparison copies. Keep the original note and its ordinal.
-    $search_text = NFC(decode_irc_text($search_text)) if defined $search_text;
+    $search_text = NFC($search_text) if defined $search_text;
     my $length = length($search_text // $text);
     if ($length > 200) {
         my $subject = defined($search_text) ? 'Search' : 'Note';
