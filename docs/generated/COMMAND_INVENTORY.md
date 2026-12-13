@@ -58,7 +58,7 @@ Source version line: `3.10dev`
 | `birthday` | public | registry-public | `birthday [nick]` | Display birthday information. |  |
 | `book` | public | registry-public | `book [details] <title>` | Find a book on Open Library. Use details for a summary excerpt and subjects. |  |
 | `calc` | public | registry-public | `calc <expression>` | Evaluate a safe calculator expression. |  |
-| `calclast` | public | registry-public | `calclast [1-3]` | Show your most recent !calc results (session memory). |  |
+| `calclast` | public | registry-public | `calclast [1-3 or clear]` | Show your most recent !calc results or clear your own session history. |  |
 | `capabilities` | public | registry-public | `capabilities` | Alias for features. |  |
 | `caps` | public | registry-public | `caps` | Alias for features. |  |
 | `chaninfo` | public | registry-public, registry-private | `chaninfo #channel` | Show information about a bot channel. |  |

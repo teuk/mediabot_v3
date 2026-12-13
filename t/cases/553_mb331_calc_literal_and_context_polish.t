@@ -78,7 +78,7 @@ return sub {
         $assert->is($command->{text}, $text, "reply text for $expr");
     }
 
-    $assert->like($user, qr/Syntax: calclast \[1-3\]/,
+    $assert->like($user, qr/Syntax: calclast \[1-3 or clear\]/,
         'calclast validates its documented optional count');
     my $bot = { _calc_history => { alice => ['old'] } };
     $assert->is(join(',', Mediabot::CalcHistory::recent($bot, 'ALICE', 2)), 'old',
@@ -93,6 +93,6 @@ return sub {
     $assert->is(scalar @other, 0, 'a different nickname has its own history');
     $assert->like($user, qr/\$ctx->reply\('Last ' \. \$shown/,
         'calclast uses Context for public/private routing');
-    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/calclast\|calclast \[1-3\]\|public\|/,
+    $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/calclast\|calclast \[1-3 or clear\]\|public\|/,
         'help advertises the functional calclast count');
 };

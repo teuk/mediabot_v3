@@ -14,6 +14,12 @@ sub record {
     return;
 }
 
+sub clear {
+    my ($bot, $nick) = @_;
+    delete $bot->{_calc_history}{lc $nick} if $bot->{_calc_history};
+    return;
+}
+
 # Return a copy so a later calculation cannot shift rows during IRC delivery.
 sub recent {
     my ($bot, $nick, $limit) = @_;

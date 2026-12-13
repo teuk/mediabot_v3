@@ -168,7 +168,7 @@ slap|slap [nick]|public|Slap a nick with a random object via CTCP ACTION.
 # Analytics / stats
 abbrev|abbrev <text>|public|Generate an acronym from the initials of each word.
 active|active [period]|public|List nicks active in the last N hours or days (e.g. 24h, 7d).
-calclast|calclast [1-3]|public|Show your most recent !calc results (session memory).
+calclast|calclast [1-3 or clear]|public|Show your most recent !calc results or clear your own session history.
 calc|calc <expression>|public|Evaluate a safe calculator expression.
 convert|convert <value> <from> <to>|public|Convert units: length, mass, temperature, volume, speed, data, duration (e.g. convert 90 min h). List compatible units with convert units [family or unit] (e.g. convert units km).
 stats|stats [nick]|public|Show channel/user statistics.

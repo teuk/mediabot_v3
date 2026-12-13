@@ -1568,10 +1568,16 @@ sub mbCalcLast_ctx {
     my $nick = $ctx->nick;
     my @args = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
 
+    if (@args == 1 && defined($args[0]) && lc($args[0]) eq 'clear') {
+        Mediabot::CalcHistory::clear($self, $nick);
+        $ctx->reply_private('Your calc history is now empty.');
+        return 1;
+    }
+
     my $limit;
     if (@args) {
         unless (@args == 1 && defined($args[0]) && $args[0] =~ /\A[1-3]\z/) {
-            $ctx->reply_private('Syntax: calclast [1-3]');
+            $ctx->reply_private('Syntax: calclast [1-3 or clear]');
             return 1;
         }
         $limit = int($args[0]);

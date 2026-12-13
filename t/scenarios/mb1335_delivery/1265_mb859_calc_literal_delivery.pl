@@ -99,7 +99,7 @@ for my $case (['2.5e+2', '250'], ['0xFF+1', '256'], ['2**-2', '0.25']) {
         [sort keys %{$bot->{_calc_history}}]], [\@before, ['3*3 = 9'], ['alice', 'alice_']],
         'separate users retain separate histories and case variants create no extra cache keys');
     is_deeply($invoke->('calclast', 'ALICE', '#history', '4'),
-        [['notice', 'ALICE', 'Syntax: calclast [1-3]']],
+        [['notice', 'ALICE', 'Syntax: calclast [1-3 or clear]']],
         'invalid history count is still refused privately');
     is_deeply($bot->{_calc_history}{alice}, \@before,
         'history reads and count refusals leave the shared history unchanged');
@@ -125,6 +125,18 @@ for my $case (['2.5e+2', '250'], ['0xFF+1', '256'], ['2**-2', '0.25']) {
         ['notice', 'Alice', 'Last 1 calc(s) for Alice:'],
         ['notice', 'Alice', '  5+6 = 11'],
     ], 'the next request sees the calculation recorded during delivery');
+
+    is_deeply($invoke->('calclast', 'ALICE', '#history', 'clear', 'Alice_'),
+        [['notice', 'ALICE', 'Syntax: calclast [1-3 or clear]']],
+        'clear accepts no target nickname');
+    is_deeply($invoke->('calclast', 'ALICE', '#history', 'CLEAR'),
+        [['notice', 'ALICE', 'Your calc history is now empty.']],
+        'clear acknowledges privately even when invoked in a channel');
+    is_deeply($invoke->('calclast', 'alice', undef),
+        [['notice', 'alice', 'No calc history yet.']], 'case variants see the cleared history');
+    is_deeply($invoke->('calclast', 'Alice_', undef),
+        [['notice', 'Alice_', 'Last 1 calc(s) for Alice_:'], ['notice', 'Alice_', '  3*3 = 9']],
+        'clearing one history preserves the other nickname');
 
 }
 1;
