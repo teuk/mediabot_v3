@@ -3,7 +3,7 @@ package Mediabot::Convert;
 # Mediabot::Convert — offline unit conversion (mb479).
 #
 # Pure, dependency-free unit conversion across a few common families:
-#   length, mass, temperature, volume, speed, data (bytes).
+#   length, mass, temperature, volume, speed, duration, data (bytes).
 #
 # Public API:
 #   my ($ok, $result_or_error) = Mediabot::Convert::convert($value, $from, $to);
@@ -11,7 +11,7 @@ package Mediabot::Convert;
 #     - $ok == 0  : $result_or_error is a short error message
 #
 # Design:
-#   - Linear units (length/mass/volume/speed/data) convert through a base unit
+#   - Linear units (length/mass/volume/speed/duration/data) convert through a base unit
 #     via a factor table; from/to must be in the SAME family.
 #   - Temperature is special-cased (affine, not linear) with explicit formulas.
 #   - Unit names are case-insensitive and accept common aliases/symbols.
@@ -66,6 +66,12 @@ my %ALIAS = (
     'mph' => 'mph', 'mi/h' => 'mph',
     'ms'  => 'ms', 'm/s' => 'ms',
     'kn'  => 'kn', 'knot' => 'kn', 'knots' => 'kn',
+    # Fixed durations. "m" and "ms" already name length and speed units.
+    's' => 's', 'second' => 's', 'seconds' => 's', 'seconde' => 's', 'secondes' => 's',
+    'min' => 'min', 'minute' => 'min', 'minutes' => 'min',
+    'h' => 'h', 'hour' => 'h', 'hours' => 'h', 'heure' => 'h', 'heures' => 'h',
+    'd' => 'd', 'day' => 'd', 'days' => 'd', 'jour' => 'd', 'jours' => 'd',
+    'wk' => 'wk', 'week' => 'wk', 'weeks' => 'wk', 'semaine' => 'wk', 'semaines' => 'wk',
     # data (decimal + binary)
     'b' => 'b', 'byte' => 'b', 'bytes' => 'b',
     'kb'=> 'kb','kilobyte' => 'kb', 'kilobytes' => 'kb',
@@ -96,6 +102,10 @@ my %FAMILY = (
         base => 'ms',
         f => { ms=>1, kmh=>0.277777777778, mph=>0.44704, kn=>0.514444444444 },
     },
+    duration => {
+        base => 's',
+        f => { s=>1, min=>60, h=>3600, d=>86400, wk=>604800 },
+    },
     data => {
         base => 'b',
         f => { b=>1, kb=>1e3, mb=>1e6, gb=>1e9, tb=>1e12,
@@ -117,6 +127,7 @@ my %LABEL = (
     c=>'°C', f=>'°F', k=>'K',
     ml=>'ml', l=>'L', gal=>'gal', qt=>'qt', pt=>'pt', cup=>'cup', floz=>'fl oz',
     kmh=>'km/h', mph=>'mph', ms=>'m/s', kn=>'kn',
+    s=>'s', min=>'min', h=>'h', d=>'d', wk=>'wk',
     b=>'B', kb=>'kB', mb=>'MB', gb=>'GB', tb=>'TB', kib=>'KiB', mib=>'MiB', gib=>'GiB', tib=>'TiB',
 );
 

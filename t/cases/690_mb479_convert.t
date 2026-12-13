@@ -70,6 +70,23 @@ return sub {
         _approx($assert, _num_of($r), 1000, 0.001, '1 L = 1000 ml');
     }
 
+    for my $case (
+        [90, 'minutes', 'heures', '90 min = 1.5 h'],
+        [2, 'semaines', 'jours', '2 wk = 14 d'],
+        [0.5, 'day', 'seconds', '0.5 d = 43200 s'],
+        [1, 'seconde', 's', '1 s = 1 s'],
+        [1, 'm', 'cm', '1 m = 100 cm'],
+        [1, 'ms', 'km/h', '1 m/s = 3.6 km/h'],
+    ) {
+        my ($value, $from, $to, $expected) = @$case;
+        my ($ok, $result) = Mediabot::Convert::convert($value, $from, $to);
+        $assert->ok($ok && $result eq $expected, "$value $from to $to gives $expected");
+    }
+    {
+        my ($ok, $error) = Mediabot::Convert::convert(1, 'min', 'm');
+        $assert->ok(!$ok && $error =~ /different families/, 'minutes and metres stay distinct');
+    }
+
     # aliases / casse / symboles
     {
         my ($ok,$r) = Mediabot::Convert::convert(1,'Mile','Kilometers');
