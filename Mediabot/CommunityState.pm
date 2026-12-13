@@ -828,6 +828,24 @@ sub _poll_tally {
         winners => \@winners };
 }
 
+sub _poll_live_lines {
+    my ($poll, $tally) = @_;
+    my $weights = $poll->{weights} // [];
+    my @lines;
+    for my $idx (0 .. $#{ $poll->{options} }) {
+        my $label = $poll->{options}[$idx];
+        my $voters = $tally->{voters}[$idx];
+        my $pct = $tally->{percentages}[$idx];
+        if ($tally->{weighted}) {
+            push @lines, sprintf('[%d] %s (x%d): %d=%d (%d%%)',
+                $idx + 1, $label, $weights->[$idx] // 1, $voters, $tally->{scores}[$idx], $pct);
+        } else {
+            push @lines, sprintf('[%d] %s: %d (%d%%)', $idx + 1, $label, $voters, $pct);
+        }
+    }
+    return @lines;
+}
+
 sub mbPollStatus_ctx {
     my ($ctx) = @_;
     my $self    = $ctx->bot;
@@ -840,21 +858,10 @@ sub mbPollStatus_ctx {
     }
     my $tally = _poll_tally($poll);
     my $total = $tally->{total};
-    my $weights = $poll->{weights} // [];
     my $weighted_label = $tally->{weighted} ? ' [weighted]' : '';
     botPrivmsg($self, $channel, "\"$poll->{question}\"${weighted_label} -- $total vote(s) so far:");
-    for my $idx (0 .. $#{ $poll->{options} }) {
-        my $voters = $tally->{voters}[$idx];
-        my $score = $tally->{scores}[$idx];
-        my $pct = $tally->{percentages}[$idx];
-        if ($tally->{weighted}) {
-            my $w = $weights->[$idx] // 1;
-            botPrivmsg($self, $channel, sprintf('  [%d] %s (x%d): %d=%d (%d%%)',
-                $idx+1, $poll->{options}[$idx], $w, $voters, $score, $pct));
-        } else {
-            botPrivmsg($self, $channel, sprintf('  [%d] %s: %d (%d%%)',
-                $idx+1, $poll->{options}[$idx], $voters, $pct));
-        }
+    for my $line (_poll_live_lines($poll, $tally)) {
+        botPrivmsg($self, $channel, "  $line");
     }
     return 1;
 }
@@ -1025,22 +1032,7 @@ sub mbVote_ctx {
     $self->{metrics}->inc('mediabot_poll_votes_total') if $self->{metrics};
 
     my $tally = _poll_tally($poll);
-    my $weights = $poll->{weights} // [];
-    my @tally;
-    for my $idx (0 .. $#{ $poll->{options} }) {
-        my $voters = $tally->{voters}[$idx];
-        my $score = $tally->{scores}[$idx];
-        my $pct = $tally->{percentages}[$idx];
-        if ($tally->{weighted}) {
-            my $w = $weights->[$idx] // 1;
-            push @tally, sprintf('[%d] %s (x%d): %d=%d (%d%%)',
-                $idx+1, $poll->{options}[$idx], $w, $voters, $score, $pct);
-        } else {
-            push @tally, sprintf('[%d] %s: %d (%d%%)',
-                $idx+1, $poll->{options}[$idx], $voters, $pct);
-        }
-    }
-    botPrivmsg($self, $channel, 'Live tally: ' . join('  ', @tally));
+    botPrivmsg($self, $channel, 'Live tally: ' . join('  ', _poll_live_lines($poll, $tally)));
     logBot($self, $ctx->message, $channel, 'vote', $choice);  # S2/fix
     return 1;
 }
