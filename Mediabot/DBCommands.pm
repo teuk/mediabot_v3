@@ -3331,23 +3331,20 @@ sub mbConvert_ctx {
     my $channel = $ctx->channel;
     my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
 
-    # Only the token between the two units may be an optional separator.
-    # "in" is also the inch unit: preserve it in either unit position.
     @args = grep { defined && $_ ne '' } @args;
-    splice(@args, 2, 1) if @args >= 4 && lc($args[2]) =~ /\A(?:to|in)\z/;
-
-    unless (@args >= 3) {
-        $ctx->reply_private("Syntax: convert <value> <from> <to>  (e.g. convert 100 km mi, convert 100 c f)");
-        return;
-    }
-
-    my ($value, $from, $to) = @args[0,1,2];
     if (length(join(' ', @args)) > 64) {
         $ctx->reply_private("convert: input too long.");
         return;
     }
 
     require Mediabot::Convert;
+    my $value = shift @args;
+    my ($from, $to) = Mediabot::Convert::split_units(@args);
+    unless (defined $to) {
+        $ctx->reply_private("Syntax: convert <value> <from> <to>  (e.g. convert 100 km mi, convert 100 c f)");
+        return;
+    }
+
     my ($ok, $out) = Mediabot::Convert::convert($value, $from, $to);
     if ($ok) {
         $ctx->reply($out);

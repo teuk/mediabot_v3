@@ -135,6 +135,24 @@ sub _canon {
     return $ALIAS{$u};
 }
 
+# IRC splits unit names at spaces. Match both complete names using the same
+# aliases as convert(), keeping "in" available as either inches or a separator.
+sub split_units {
+    my (@words) = @_;
+    return @words if @words == 2;
+    for my $i (1 .. $#words) {
+        my $from = join(' ', @words[0 .. $i - 1]);
+        next unless defined _canon($from);
+        my $start = $i;
+        ++$start if $i < $#words && $words[$i] =~ /\A(?:to|in)\z/i;
+        my $to = join(' ', @words[$start .. $#words]);
+        return ($from, $to) if defined _canon($to);
+    }
+    # Preserve convert()'s unknown-unit diagnostic for the short explicit form.
+    return @words[0, 2] if @words == 3 && $words[1] =~ /\A(?:to|in)\z/i;
+    return ();
+}
+
 sub _fmt {
     my ($n) = @_;
     # up to 6 significant-ish digits, trim trailing zeros

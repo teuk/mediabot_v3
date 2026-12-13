@@ -127,6 +127,28 @@ return sub {
         my ($pub) = grep { $_->{pub} } @replies;
         $assert->ok($pub && $pub->{text} =~ /100 km = 62/, 'handler: 100 km to mi -> réponse publique');
 
+        for my $case (
+            ['1 fl oz to ml',             '1 fl oz = 29.57353 ml'],
+            ['1 cup fluid ounces',        '1 cup = 8 fl oz'],
+            ['1 nautical mile in meters', '1 nmi = 1852 m'],
+            ['1 in to cm',                '1 in = 2.54 cm'],
+            ['1 ft in in',                '1 ft = 12 in'],
+        ) {
+            my ($args, $expected) = @$case;
+            @replies = ();
+            my $multi = Mediabot::Context->new(bot=>$bot, nick=>'alice', channel=>'#test',
+                message=>"convert $args", args=>[split / /, $args]);
+            Mediabot::DBCommands::mbConvert_ctx($multi);
+            $assert->ok(@replies == 1 && $replies[0]{pub} && $replies[0]{text} eq $expected,
+                "handler consumes all units in $args");
+        }
+        @replies = ();
+        my $extra = Mediabot::Context->new(bot=>$bot, nick=>'alice', channel=>'#test',
+            message=>'convert 1 km m junk', args=>[qw(1 km m junk)]);
+        Mediabot::DBCommands::mbConvert_ctx($extra);
+        $assert->ok(@replies == 1 && !$replies[0]{pub} && $replies[0]{text} =~ /Syntax: convert/,
+            'handler rejects trailing words');
+
         # cas syntaxe insuffisante -> privé
         @replies = ();
         my $ctx2 = Mediabot::Context->new(bot=>$bot, nick=>'alice', channel=>'#test',
