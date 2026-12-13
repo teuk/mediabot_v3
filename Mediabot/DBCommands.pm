@@ -3327,39 +3327,15 @@ sub mbCalc_ctx {
 sub mbConvert_ctx {
     my ($ctx) = @_;
 
-    my $self    = $ctx->bot;
-    my $channel = $ctx->channel;
-    my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
-
-    @args = grep { defined && $_ ne '' } @args;
-    if (length(join(' ', @args)) > 64) {
-        $ctx->reply_private("convert: input too long.");
-        return;
-    }
-
     require Mediabot::Convert;
-    if (@args && lc($args[0]) eq 'units') {
-        shift @args;
-        my $description = @args > 1 ? 'Usage: convert units [family].'
-                                    : Mediabot::Convert::describe_units(@args);
-        $ctx->reply_private($description);
-        return 1;
-    }
-
-    my $value = shift @args;
-    my ($from, $to) = Mediabot::Convert::split_units(@args);
-    unless (defined $to) {
-        $ctx->reply_private("Syntax: convert <value> <from> <to>  (e.g. convert 100 km mi, convert 100 c f)");
-        return;
-    }
-
-    my ($ok, $out) = Mediabot::Convert::convert($value, $from, $to);
-    if ($ok) {
-        $ctx->reply($out);
-        logBot($self, $ctx->message, $channel, "convert", "$value $from $to");
-    }
-    else {
-        $ctx->reply_private("convert: $out");
+    my $args = $ctx->args;
+    my $result = Mediabot::Convert::interpret_command(ref($args) eq 'ARRAY' ? @$args : ());
+    if ($result->{kind} eq 'conversion') {
+        $ctx->reply($result->{text});
+        logBot($ctx->bot, $ctx->message, $ctx->channel, 'convert', $result->{audit});
+    } else {
+        $ctx->reply_private($result->{text});
+        return if $result->{kind} eq 'usage';
     }
     return 1;
 }

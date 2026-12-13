@@ -243,4 +243,26 @@ sub convert {
     return (1, _fmt($value) . " $LABEL{$from} = " . _fmt($out) . " $LABEL{$to}");
 }
 
+# Interpret the IRC command arguments without a bot, transport or audit sink.
+sub interpret_command {
+    my @args = grep { defined && $_ ne '' } @_;
+    return { kind => 'usage', text => 'convert: input too long.' }
+        if length(join(' ', @args)) > 64;
+
+    if (@args && lc($args[0]) eq 'units') {
+        shift @args;
+        my $text = @args > 1 ? 'Usage: convert units [family].' : describe_units(@args);
+        return { kind => 'notice', text => $text };
+    }
+
+    my $value = shift @args;
+    my ($from, $to) = split_units(@args);
+    return { kind => 'usage', text => 'Syntax: convert <value> <from> <to>  (e.g. convert 100 km mi, convert 100 c f)' }
+        unless defined $to;
+
+    my ($ok, $text) = convert($value, $from, $to);
+    return { kind => 'notice', text => "convert: $text" } unless $ok;
+    return { kind => 'conversion', text => $text, audit => "$value $from $to" };
+}
+
 1;
