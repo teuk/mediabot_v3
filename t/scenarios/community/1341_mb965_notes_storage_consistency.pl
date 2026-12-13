@@ -3,6 +3,7 @@ use warnings;
 use utf8;
 use Test::More;
 use DBI;
+use Encode qw(encode_utf8);
 use JSON::PP ();
 use Mediabot::Mediabot;
 use Mediabot::Context;
@@ -236,6 +237,12 @@ for my $entry ('Mediabot::CommunityState') {
                 ['Alice',"1/1 note(s) matching '" . ('é' x 200) . "':"],
                 ['Alice','  [1] ' . ('é' x 200)],
             ], "$entry: search accepts the entire 200-character note");
+            @wire = ();
+            invoke_1341($entry,$bot,'mbNote_ctx','search',("E\x{301}" x 200));
+            is_deeply(\@wire, [
+                ['Alice',"1/1 note(s) matching '" . ('é' x 200) . "':"],
+                ['Alice','  [1] ' . ('é' x 200)],
+            ], "$entry: equivalent combining accents match at the search limit");
             invoke_1341($entry,$bot,'mbNote_ctx',('é' x 201));
             is($db->selectrow_array(q{SELECT COUNT(*) FROM NOTE WHERE nick='alice'}), 1,
                 "$entry: oversized note still cannot reach INSERT");
@@ -282,6 +289,39 @@ for my $entry ('Mediabot::CommunityState') {
             [[['Alice', 'Note deleted.']], [$before->[0], $before->[2]]],
             'a corrected command deletes only the requested note');
     }
+}
+
+{
+    my ($bot, $db) = setup_1341(raise => 1, count => 0);
+    my $text = "Cafe\x{301} [2].*";
+    $db->do('INSERT INTO NOTE VALUES(?,?,?)', undef, 10, 'alice', 'Cafe 22');
+    $db->do('INSERT INTO NOTE VALUES(?,?,?)', undef, 20, 'alice', $text);
+    my $before = rows_1341($db);
+    $db->{private_mb965_queries} = [];
+    for my $query ('CAFÉ [2].*', encode_utf8("CAFE\x{301} [2].*")) {
+        @wire = ();
+        invoke_1341('Mediabot::CommunityState', $bot, 'mbNote_ctx', 'search', $query);
+        is_deeply(\@wire, [['Alice', "1/2 note(s) matching 'café [2].*':"],
+            ['Alice', "  [2] $text"]], 'literal search accepts character and UTF-8 input without rewriting the hit');
+    }
+    is_deeply($db->{private_mb965_queries}, ['read'],
+        'the first search loads persisted notes and a second search reuses the cache');
+    is_deeply([$bot->{_notes}{alice}[1]{text}, rows_1341($db)], [$text, $before],
+        'Unicode comparison preserves the original cache and stored rows');
+    @wire = ();
+    invoke_1341('Mediabot::CommunityState', $bot, 'mbNote_ctx', 'search', "e\x{301}" x 201);
+    is_deeply(\@wire, [['Alice', 'Search too long (201 chars, max 200). Please shorten it.']],
+        'the normalized query is still capped at 200 characters');
+    @wire = ();
+    invoke_1341('Mediabot::CommunityState', $bot, 'mbNote_ctx', 'search', 'cafe [2].*');
+    is_deeply(\@wire, [['Alice', "No notes matching 'cafe [2].*'."]],
+        'normalization does not strip accents or expand a pattern');
+    @wire = ();
+    $bot->{_notes}{alice}[1]{text} = encode_utf8($text);
+    invoke_1341('Mediabot::CommunityState', $bot, 'mbNote_ctx', 'search', 'CAFÉ');
+    is_deeply([\@wire, $bot->{_notes}{alice}[1]{text}],
+        [[['Alice', "1/2 note(s) matching 'café':"], ['Alice', '  [2] ' . encode_utf8($text)]],
+         encode_utf8($text)], 'a cached UTF-8 byte string stays intact when matched against characters');
 }
 
 for my $args ([], ["  ", "\t"]) {

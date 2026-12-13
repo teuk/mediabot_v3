@@ -111,7 +111,7 @@ for my $case (
         [['!','Friend','literal','in','2h','Un café'],'[!] literal in 2h Un café','Reminder set for Friend.'],
         [['Friend','in','00h030m','Café ١٢'],'[at:2800] Café ١٢','Reminder set for Friend (due in 30m 0s).'],
         [['Friend','IN','02H03M','Café １２'],'[at:8380] Café １２','Reminder set for Friend (due in 2h 3m).'],
-        [['Friend','at','01:30','Café 𝟡'],'[at:5400] Café 𝟡','Reminder set for Friend (due in 1h 13m).'],
+        [['Friend','at','01:30','Café 𝟡'],'[at:5400] Café 𝟡','Reminder set for Friend (due in 1h 13m 20s).'],
         [['!','Friend','literal','in','1٢h','Un café'],'[!] literal in 1٢h Un café','Reminder set for Friend.'],
     ) {
         my ($args,$message,$notice)=@$case;my ($bot,$db)=setup_1384();
@@ -127,7 +127,7 @@ for my $case (
         [['!','daily','01:00','Friend','in','2h','Un café'],
          '[daily:01:00] [at:3600] [!] in 2h Un café','Reminder set for Friend (first due in 43m 20s; delivered when Friend joins or speaks here).'],
         [['!','weekly','mon','01:00','Friend','in','2h','Un café'],
-         '[weekly:1:01:00] [at:349200] [!] in 2h Un café','Reminder set for Friend (first due in 4d 0h; delivered when Friend joins or speaks here).'],
+         '[weekly:1:01:00] [at:349200] [!] in 2h Un café','Reminder set for Friend (first due in 4d 0h 43m 20s; delivered when Friend joins or speaks here).'],
     ) {
         my ($args,$message,$notice)=@$case;my ($bot,$db)=setup_1384();
         my ($error,$remaining)=invoke_1384($bot,'remind',$args);

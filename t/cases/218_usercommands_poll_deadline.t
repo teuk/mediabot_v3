@@ -125,7 +125,8 @@ sub run {
     my $nick=$a{no_vote} || $kind eq 'unvote_absent_vote'?'Nobody':'Alice';
     my $method=$kind=~/^vote_/ ? 'mbVote_ctx':'mbUnvote_ctx';
     $throw=1 if $kind eq 'vote_expired_output_throw';
-    my $result;my $ok=eval {$result=$handler->($method,$nick,'#test',[2]);1};
+    my $args = $method eq 'mbVote_ctx' ? [2] : [];
+    my $result;my $ok=eval {$result=$handler->($method,$nick,'#test',$args);1};
     my $error=$ok?'':"$@";
     $throw=0;
     my $after=copy($bot->{_polls});

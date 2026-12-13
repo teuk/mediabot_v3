@@ -41,7 +41,8 @@ sub run1090 {
     local *Mediabot::UserCommands::botNotice=sub {push @wire,[$_[1],$_[2]];1};
     local *Mediabot::UserCommands::logBot=sub {push @audit,[@_[2..$#_]];1};
     local $SIG{__WARN__}=sub {push @warnings,@_};
-    my $ctx=Mediabot::Context->new(bot=>$bot,nick=>$a{nick}//'Alice',channel=>$a{channel}//'#test',command=>$method,args=>$a{args}//[1]);
+    my $args = $a{args} // ($method eq 'mbVote_ctx' ? [1] : []);
+    my $ctx=Mediabot::Context->new(bot=>$bot,nick=>$a{nick}//'Alice',channel=>$a{channel}//'#test',command=>$method,args=>$args);
     $ctx->{user}=bless {allow=>$a{allow}//1},'MB1090::Principal';$ctx->{_user_fetched}=1;
     my $prefix=$entry eq 'facade'?'Mediabot::UserCommands::':'Mediabot::CommunityState::';
     {no strict 'refs';&{$prefix.$method}($ctx)}

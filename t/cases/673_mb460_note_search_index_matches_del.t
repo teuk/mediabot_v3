@@ -8,70 +8,17 @@
 # premières notes, l'index affiché ne correspondait pas à l'index de suppression
 # -> l'utilisateur supprimait la mauvaise note.
 #
-# mb460-B1 affiche l'index réel (position dans la liste complète) = celui
-# qu'attend `!notes del`. On valide la sémantique (réplique) + le câblage source.
+# Exercise the real search and delete commands against the same SQLite rows.
+# The displayed index must continue to identify the right note, even when
+# non-matches come before and between hits.
 # =============================================================================
 
 use strict;
 use warnings;
 BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
-use File::Spec;
-
-sub _slurp_673 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!"; local $/; <$fh> }
-
-# Réplique de la sélection corrigée : renvoie la liste [index_complet_1based, texte].
-sub _search_hits {
-    my ($notes, $query) = @_;
-    my @hits;
-    for my $idx (0 .. $#$notes) {
-        my $n   = $notes->[$idx];
-        my $txt = ref($n) eq 'HASH' ? ($n->{text} // '') : ($n // '');
-        push @hits, [ $idx + 1, $txt ] if lc($txt) =~ /\Q\L$query\E/;
-    }
-    return @hits;
-}
 
 return sub {
     my ($assert) = @_;
-
-    # 5 notes ; 'pizza' matche les notes en positions 2 et 4 (1-based).
-    my $notes = [
-        { id => 10, text => 'buy milk' },
-        { id => 11, text => 'order PIZZA tonight' },
-        { id => 12, text => 'call mom' },
-        { id => 13, text => 'pizza dough recipe' },
-        { id => 14, text => 'gym at 6' },
-    ];
-
-    my @hits = _search_hits($notes, 'pizza');
-    $assert->is(scalar(@hits), 2, 'deux correspondances pour "pizza"');
-
-    # Les index affichés doivent être 2 et 4 (positions dans la liste complète),
-    # PAS 1 et 2 (positions dans les hits).
-    $assert->is($hits[0][0], 2, 'premier hit affiché à l\'index 2 (et non 1)');
-    $assert->is($hits[1][0], 4, 'second hit affiché à l\'index 4 (et non 2)');
-
-    # Un !notes del sur l'index affiché supprime bien la note recherchée :
-    # del 4 -> notes->[3] = 'pizza dough recipe'.
-    my $del_index_shown = $hits[1][0];          # 4
-    my $target_note = $notes->[$del_index_shown - 1];
-    $assert->like($target_note->{text}, qr/pizza dough/,
-        'l\'index affiché pointe bien la note recherchée pour !notes del');
-
-    # Recherche insensible à la casse (PIZZA / pizza).
-    $assert->like($hits[0][1], qr/PIZZA/, 'match insensible à la casse');
-
-    # --- Câblage source ------------------------------------------------------
-    my $src = _slurp_673(File::Spec->catfile('.', 'Mediabot', 'CommunityState.pm'));
-    my ($blk) = $src =~ /(# W7: !note search.*?return 1;\n    \}\n    unless \(\$text ne '')/s;
-    $blk //= '';
-    $assert->ok($blk ne '', 'bloc !note search extrait');
-    $assert->like($blk, qr/push \@hits, \[ \$idx, \$n \]/,
-        'search conserve l\'index complet de chaque hit');
-    $assert->like($blk, qr/\[" \. \(\$idx \+ 1\) \. "\]/,
-        'search affiche [idx+1] = index de la liste complète (mb460)');
-    $assert->unlike($blk, qr/for my \$i \(0\.\.\$#hits\)/,
-        'ancien indexage positionnel sur les hits supprimé');
 
     # MB921: exercise both real entry points with cold/warm caches and native
     # SQLite data. Distinct list ordinals and persistent ids detect wrong deletes.
@@ -140,6 +87,29 @@ for my$style(qw(module facade)){
   for my$v(@good){$out{good}{$style}{$warm}{$v->[0]}=run($style,$warm,$v->[1])}
  }
 }
+# Follow the displayed number back to the real DELETE, with gaps in both
+# the search results and the stored IDs. Keep the single-hit check below.
+{
+    my ($bot, $state) = fixture(0);
+    my $db = $bot->{dbh};
+    $db->do('UPDATE NOTE SET text = ? WHERE id_note = ?', undef, 'order PIZZA tonight', 21);
+    $db->do('UPDATE NOTE SET text = ? WHERE id_note = ?', undef, 'pizza for Bob', 200);
+    my $ctx = bless {bot => $bot, args => ['search', 'PiZzA']}, 'MB921::Ctx';
+    Mediabot::CommunityState::mbNote_ctx($ctx);
+    $out{multi} = delete $state->{notices};
+    $state->{notices} = [];
+    my ($ordinal) = ($out{multi}[2][1] // '') =~ /\[([0-9]+)\]/;
+    die 'missing second search ordinal' unless defined $ordinal;
+    $ctx->{args} = ['del', $ordinal];
+    Mediabot::CommunityState::mbNotes_ctx($ctx);
+    $out{delete_reply} = delete $state->{notices};
+    $state->{notices} = [];
+    $out{remaining} = $db->selectall_arrayref('SELECT id_note,nick,text FROM NOTE ORDER BY id_note');
+    $ctx->{args} = ['search','pizza'];
+    Mediabot::CommunityState::mbNote_ctx($ctx);
+    $out{again} = $state->{notices};
+    $db->disconnect;
+}
 # Search's displayed list ordinal must keep selecting the same persisted id.
 {
  my($b,$s)=fixture(0);my$c=bless{bot=>$b,args=>['search','pizza']},'MB921::Ctx';
@@ -162,6 +132,20 @@ MB921_NATIVE
         [77, 'pizza recipe'], [99, 'last']);
     my @all_rows = ((map { [$_->[0], 'alice', $_->[1]] } @base), [200, 'bob', 'other user']);
     my @all_cache = map { {id => $_->[0], text => $_->[1]} } @base;
+    $assert->is($json->encode($r->{multi}), $json->encode([
+        ['Alice', "2/5 note(s) matching 'pizza':"],
+        ['Alice', '  [2] order PIZZA tonight'],
+        ['Alice', '  [4] pizza recipe'],
+    ]), 'search returns only matching personal notes, with their original text and full-list ordinals');
+    $assert->is($json->encode($r->{delete_reply}), $json->encode([['Alice', 'Note deleted.']]),
+        'the displayed second hit can be deleted by its number');
+    $assert->is($json->encode($r->{remaining}), $json->encode([
+        [10, 'alice', 'first'], [21, 'alice', 'order PIZZA tonight'],
+        [35, 'alice', 'third'], [99, 'alice', 'last'], [200, 'bob', 'pizza for Bob'],
+    ]), 'the displayed ordinal deletes id 77 and preserves the other matching notes');
+    $assert->is($json->encode($r->{again}), $json->encode([
+        ['Alice', "1/4 note(s) matching 'pizza':"], ['Alice', '  [2] order PIZZA tonight'],
+    ]), 'a second search sees the updated cache and list size');
     my (@bad, @expected_bad, @good, @expected_good);
     for my $style (qw(module facade)) {
         for my $warm (0, 1) {

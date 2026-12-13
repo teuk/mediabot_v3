@@ -14,6 +14,8 @@ package Mediabot::CommunityState;
 use strict;
 use warnings;
 use utf8;
+use Unicode::Normalize qw(NFC);
+use Mediabot::IRC::Text qw(decode_irc_text);
 use Exporter 'import';
 use Time::Local ();
 use Mediabot::Helpers ();
@@ -1214,6 +1216,8 @@ sub mbNote_ctx {
         botNotice($self, $nick, 'Syntax: note <message>  or  note search <word>'); return;
     }
     my ($search_text) = $text =~ /\Asearch\s+(.+)\z/is;
+    # Normalize only comparison copies. Keep the original note and its ordinal.
+    $search_text = NFC(decode_irc_text($search_text)) if defined $search_text;
     my $length = length($search_text // $text);
     if ($length > 200) {
         my $subject = defined($search_text) ? 'Search' : 'Note';
@@ -1245,7 +1249,7 @@ sub mbNote_ctx {
 
     # W7: !note search <mot> — search through notes
     if (defined $search_text) {
-        my $query = lc($search_text);
+        my $query = NFC(lc($search_text));
         my $notes = $self->{_notes}{lc $nick} // [];
         # mb460-B1: keep each hit's index in the FULL notes list. The displayed
         # [N] must match the index that `!notes del <N>` expects; numbering hits
@@ -1255,7 +1259,8 @@ sub mbNote_ctx {
         for my $idx (0 .. $#$notes) {
             my $n   = $notes->[$idx];
             my $txt = ref($n) eq 'HASH' ? ($n->{text} // '') : ($n // '');
-            push @hits, [ $idx, $n ] if lc($txt) =~ /\Q$query\E/;
+            my $candidate = NFC(decode_irc_text($txt));
+            push @hits, [ $idx, $n ] if index(NFC(lc($candidate)), $query) >= 0;
         }
 
         unless (@hits) {

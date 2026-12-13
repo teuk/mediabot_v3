@@ -31,11 +31,10 @@ return sub {
     $assert->ok($note ne '', 'mbNote_ctx extracted');
     my $load_pos   = index($note, '_notes_ensure_loaded($self, $nick);');
     my $export_pos = index($note, q{if ($text =~ /^export$/i)});
-    my $search_pos = index($note, q{if ($text =~ /^search\s+(.+)/i)});
     my $cap_pos    = index($note, q{>= 10});
     $assert->ok($load_pos >= 0, 'mbNote_ctx loads persisted notes');
     $assert->ok($load_pos < $export_pos, 'load occurs before export');
-    $assert->ok($load_pos < $search_pos, 'load occurs before search');
+    # Scenario 1341 observes the first search read and its cached retry in SQLite.
     $assert->ok($load_pos < $cap_pos, 'load occurs before the add cap');
     my $load_count = () = $note =~ /_notes_ensure_loaded\(\$self, \$nick\);/g;
     $assert->is($load_count, 1, 'one shared load call covers all note branches');
