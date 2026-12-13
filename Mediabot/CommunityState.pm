@@ -92,6 +92,43 @@ sub _reminder_duration_seconds {
     return $seconds;
 }
 
+# Resolve a one-off prefix against the supplied time. Return the message
+# to store and its delay, or a notice explaining why it cannot be stored.
+sub _reminder_one_off_schedule {
+    my ($message, $now) = @_;
+    my $delay_secs;
+    # Recognize complete duration-shaped tokens, including negative and
+    # fractional amounts, so invalid schedules reach the existing rejection.
+    my $amount = qr/[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)/;
+    if ($message =~ s/^(?:dans|in)\s+((?:${amount}[wdhms])+)(?:\s+|\z)//i) {
+        my $token = lc($1);
+        if ($token =~ /\A\+?([0-9]+)w\z/) {
+            $delay_secs = $1 * 7 * 86400;
+        } else {
+            $delay_secs = _reminder_duration_seconds($token) // 0;
+        }
+    } elsif ($message =~ s/^tomorrow\s+//i) {
+        $delay_secs = 86400;
+    } elsif ($message =~ s/^at\s+(\d+(?::\d*)+)(?:\s+|\z)//i) {
+        # Reserve numeric clock tokens so typos cannot become immediate reminders.
+        my $clock = $1;
+        my ($hh, $mm) = $clock =~ /\A([0-9]{1,2}):([0-9]{2})\z/;
+        unless (defined($hh) && $hh < 24 && $mm < 60) {
+            return (undef, undef, 'Invalid time. Use: at HH:MM (00:00-23:59)');
+        }
+        $delay_secs = _reminder_next_epoch($now, $hh, $mm) - $now;
+    } else {
+        return ($message, 0, undef);
+    }
+
+    my $deliver_at = $now + $delay_secs;
+    return (undef, undef, 'Invalid delay. Use a positive, representable delay.')
+        unless $delay_secs > 0 && "$deliver_at" =~ /\A[0-9]+\z/;
+    return (undef, undef, 'Missing reminder text after the schedule.')
+        unless length $message;
+    return ("[at:$deliver_at] $message", $delay_secs, undef);
+}
+
 # The compact formatter already includes minutes below a day and seconds
 # below an hour. Restore the remaining nonzero units for reminder deadlines.
 sub _reminder_duration_text {
@@ -353,49 +390,13 @@ sub mbRemind_ctx {
     my $urgent_delay = $remind_urgent && !$remind_daily && !$remind_weekly;
     $message =~ s/^\[!\] // if $urgent_delay;
 
-    # Q2: parse optional delay prefix — 'dans 2h', 'in 30m', 'dans 1h30m', 'at HH:MM', 'in Nd/Nw'
-    my $delay_secs = 0;
-    my $delay_requested = 1;
-    my $delay_now = time();
-    # Recognize complete duration-shaped tokens, including negative and
-    # fractional amounts, so invalid schedules reach the existing rejection.
-    my $amount = qr/[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)/;
-    if ($message =~ s/^(?:dans|in)\s+((?:${amount}[wdhms])+)(?:\s+|\z)//i) {
-        my $token = lc($1);
-        if ($token =~ /\A\+?([0-9]+)w\z/) {
-            $delay_secs = $1 * 7 * 86400;
-        } else {
-            $delay_secs = _reminder_duration_seconds($token) // 0;
-        }
-    } elsif ($message =~ s/^tomorrow\s+//i) {
-        $delay_secs = 86400;
-    } elsif ($message =~ s/^at\s+(\d+(?::\d*)+)(?:\s+|\z)//i) {
-        # Reserve numeric clock tokens so typos cannot become immediate reminders.
-        my $clock = $1;
-        my ($hh, $mm) = $clock =~ /\A([0-9]{1,2}):([0-9]{2})\z/;
-        unless (defined($hh) && $hh < 24 && $mm < 60) {
-            botNotice($self, $nick, "Invalid time. Use: at HH:MM (00:00-23:59)");
-            return;
-        }
-        $delay_secs = _reminder_next_epoch($delay_now, $hh, $mm) - $delay_now;
-    } else {
-        $delay_requested = 0;
+    my ($scheduled_message, $delay_secs, $schedule_error) =
+        _reminder_one_off_schedule($message, time());
+    if (defined $schedule_error) {
+        botNotice($self, $nick, $schedule_error);
+        return;
     }
-    if ($delay_requested) {
-        # Prefix message with delivery timestamp so deliverReminders can filter
-        my $deliver_at = $delay_now + $delay_secs;
-        # MB961: delivery recognizes only digit timestamps. Inf/scientific
-        # notation would make a huge requested delay look immediately due.
-        unless ($delay_secs > 0 && "$deliver_at" =~ /\A[0-9]+\z/) {
-            botNotice($self, $nick, 'Invalid delay. Use a positive, representable delay.');
-            return;
-        }
-        unless (length $message) {
-            botNotice($self, $nick, 'Missing reminder text after the schedule.');
-            return;
-        }
-        $message = "[at:$deliver_at] $message";
-    }
+    $message = $scheduled_message;
     $message = '[!] ' . $message if $urgent_delay;
     # Include scheduling metadata in the existing VARCHAR(512) budget.
     if (length($message) > 512) {
