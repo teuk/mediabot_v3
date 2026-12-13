@@ -56,7 +56,6 @@ return sub {
         'oversized scientific literal is rejected cleanly');
 
     my $safe = _slurp_553(File::Spec->catfile('.', 'Mediabot', 'SafeCalc.pm'));
-    my $db   = _slurp_553(File::Spec->catfile('.', 'Mediabot', 'DBCommands.pm'));
     my $user = _slurp_553(File::Spec->catfile('.', 'Mediabot', 'UserCommands.pm'));
     my $main = _slurp_553(File::Spec->catfile('.', 'Mediabot', 'Mediabot.pm'));
 
@@ -67,13 +66,16 @@ return sub {
     $assert->unlike($safe, qr/number\s*=>\s*hex\(/,
         'tokenizer no longer calls Perl hex() directly on IRC input');
 
-    $assert->like($db, qr/\$ctx->reply\("\$expr = \$formatted"\)/,
-        'successful calc replies use Context routing');
-    $assert->like($db, qr/\$ctx->reply\("calc error: \$error"\)/,
-        'calculator errors use Context routing');
-    $assert->unlike($db,
-        qr/botPrivmsg\(\$self,\s*\$channel,\s*"(?:calc error: \$error|\$expr = \$formatted)"/,
-        'calc no longer writes success/errors to a possibly undefined channel');
+    for my $case (
+        ['0', 'result', '0 = 0'],
+        ['1/0', 'error', 'calc error: Division by zero.'],
+        ['unknown_name', 'notice', 'Expression not allowed.'],
+    ) {
+        my ($expr, $kind, $text) = @$case;
+        my $command = Mediabot::SafeCalc::interpret_command($expr);
+        $assert->is($command->{kind}, $kind, "delivery decision for $expr");
+        $assert->is($command->{text}, $text, "reply text for $expr");
+    }
 
     $assert->like($user, qr/Syntax: calclast \[1-3\]/,
         'calclast validates its documented optional count');

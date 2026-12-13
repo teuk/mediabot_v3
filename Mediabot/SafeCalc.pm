@@ -55,6 +55,26 @@ my %ARITY = (
     rad2deg => 1,
 );
 
+# Interpret IRC arguments without delivery, history or logging side effects.
+sub interpret_command {
+    my $expr = join(' ', @_);
+    $expr =~ s/^\s+|\s+$//g;
+    return { kind => 'notice', text => 'Syntax: calc <expression>  (e.g. calc 2+2, calc sqrt(16))' }
+        if $expr eq '';
+    return { kind => 'notice', text => sprintf('Expression too long (max %d chars).', MAX_EXPRESSION_LENGTH) }
+        if length($expr) > MAX_EXPRESSION_LENGTH;
+
+    my $value = eval { evaluate_expression($expr) };
+    if (my $error = $@) {
+        $error =~ s/\s+at\s+.*?\s+line\s+\d+.*\z//s;
+        $error =~ s/\s+\z//;
+        return { kind => 'notice', text => $error }
+            if $error =~ /\A(?:Expression not allowed|Invalid characters in expression)\.?\z/;
+        return { kind => 'error', text => "calc error: $error" };
+    }
+    return { kind => 'result', text => "$expr = " . format_result($value), audit => $expr };
+}
+
 sub evaluate_expression {
     my ($expression) = @_;
 

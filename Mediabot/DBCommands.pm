@@ -20,7 +20,7 @@ use Mediabot::IRC::Target ();
 use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 use Exporter 'import';
 use Mediabot::Helpers;
-use Mediabot::SafeCalc qw(evaluate_expression format_result);
+use Mediabot::SafeCalc ();
 use Mediabot::DynamicTemplate qw(normalize_name name_error template_error template_help);
 use Mediabot::BuiltinCommandCatalog qw(public_command_names);
 
@@ -3256,63 +3256,24 @@ sub Yomomma_ctx {
 sub mbCalc_ctx {
     my ($ctx) = @_;
 
-    my $self    = $ctx->bot;
-    my $nick    = $ctx->nick;
-    my $channel = $ctx->channel;
-    my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
-
-    my $expr = join(' ', @args);
-    $expr =~ s/^\s+|\s+$//g;
-
-    unless ($expr ne '') {
-        $ctx->reply_private("Syntax: calc <expression>  (e.g. calc 2+2, calc sqrt(16))");
+    my $args = $ctx->args;
+    my $result = Mediabot::SafeCalc::interpret_command(ref($args) eq 'ARRAY' ? @$args : ());
+    if ($result->{kind} eq 'notice') {
+        $ctx->reply_private($result->{text});
+        return;
+    }
+    if ($result->{kind} eq 'error') {
+        $ctx->reply($result->{text});
         return;
     }
 
-    if (length($expr) > 128) {
-        $ctx->reply_private("Expression too long (max 128 chars).");
-        return;
-    }
-
-    # mb330-B1: the internal calculator no longer evaluates user-controlled
-    # Perl source. Mediabot::SafeCalc tokenizes and parses a strict arithmetic
-    # grammar containing only numbers, constants, operators and explicitly
-    # supported math functions. No identifier can reach Perl's evaluator.
-    my ($result, $error);
-    my $ok = eval {
-        $result = evaluate_expression($expr);
-        1;
-    };
-
-    unless ($ok) {
-        $error = $@ || 'Invalid expression.';
-        $error =~ s/\s+at\s+.*?\s+line\s+\d+.*\z//s;
-        $error =~ s/\s+\z//;
-
-        if ($error =~ /\A(?:Expression not allowed|Invalid characters in expression)\.?\z/) {
-            $ctx->reply_private($error);
-        }
-        else {
-            $ctx->reply("calc error: $error");
-        }
-        return;
-    }
-
-    my $formatted = format_result($result);
-
-    # Preserve the expression exactly as the user typed it. The previous
-    # implementation substituted pi/tau/e with long decimal literals before
-    # displaying and storing history, making otherwise simple results noisy.
-    # Nickname letter case must not split this transient per-user history.
-    # Keep original spelling in replies and audit, as for other nick caches.
-    my $history = $self->{_calc_history}{lc $nick} //= [];
-    unshift @$history, "$expr = $formatted";
+    my $self = $ctx->bot;
+    my $history = $self->{_calc_history}{lc $ctx->nick} //= [];
+    unshift @$history, $result->{text};
     splice @$history, 3;
 
-    # mb331-B2: Context routes public results to the channel and private
-    # commands back to the requesting nick instead of dropping an undef target.
-    $ctx->reply("$expr = $formatted");
-    logBot($self, $ctx->message, $channel, "calc", $expr);
+    $ctx->reply($result->{text});
+    logBot($self, $ctx->message, $ctx->channel, 'calc', $result->{audit});
     return 1;
 }
 

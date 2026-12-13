@@ -133,5 +133,7 @@ return sub {
     $assert->like($safe, qr/MAX_ABS_RESULT/, 'SafeCalc caps result magnitude');
     $assert->unlike($safe, qr/eval\s+\$\w+\b/, 'SafeCalc never string-evals input');
     $assert->unlike($db, qr/eval\s+\$expr\b/, 'mbCalc_ctx no longer string-evals input');
-    $assert->like($db, qr/"\$expr = \$formatted"/, 'history preserves the original expression');
+    my $result = Mediabot::SafeCalc::interpret_command(' 0x10', '+', '1 ');
+    $assert->is($result->{text}, '0x10 + 1 = 17', 'history text preserves the original expression');
+    $assert->is($result->{audit}, '0x10 + 1', 'audit keeps the expression without the answer');
 };
