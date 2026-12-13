@@ -371,6 +371,8 @@ for my $command (qw(remind tell)) {
 for my $case (
     ['remind', 'in', '30s', '30s', 30], ['tell', 'dans', '1S', '1s', 1],
     ['remind', 'dans', '1m30s', '1m 30s', 90], ['tell', 'in', '2H5M', '2h 5m', 7500],
+    ['remind', 'dans', '1h2s', '1h 0m 2s', 3602],
+    ['tell', 'in', '1d2h3m4s', '1d 2h 3m 4s', 93784],
     ['remind', 'in', '1m2m', undef],
     ['remind', 'in', '0s', undef], ['tell', 'dans', '３s', undef],
 ) {

@@ -92,6 +92,18 @@ sub _reminder_duration_seconds {
     return $seconds;
 }
 
+# The compact formatter already includes minutes below a day and seconds
+# below an hour. Restore the remaining nonzero units for reminder deadlines.
+sub _reminder_duration_text {
+    my ($seconds) = @_;
+    my $text = _seconds_to_human($seconds);
+    my $minutes = int(($seconds % 3600) / 60);
+    my $remainder = $seconds % 60;
+    $text .= " ${minutes}m" if $seconds >= 86400 && $minutes;
+    $text .= " ${remainder}s" if $seconds >= 3600 && $remainder;
+    return $text;
+}
+
 # Keep BIGINT UNSIGNED identifiers exact when binding SQL parameters.
 sub _reminder_id {
     my ($raw) = @_;
@@ -405,11 +417,11 @@ sub mbRemind_ctx {
     # (le [at:TS] insere par mb161-B2) au lieu d'un message generique.
     my $delay_info = '';
     if ($delay_secs > 0) {
-        $delay_info = ' (due in ' . Mediabot::UserCommands::_seconds_to_human($delay_secs) . ')';
+        $delay_info = ' (due in ' . _reminder_duration_text($delay_secs) . ')';
     }
     elsif (($remind_daily || $remind_weekly) && $message =~ /\[at:(\d+)\]/) {
         my $first_in = $1 - time();
-        $delay_info = ' (first due in ' . Mediabot::UserCommands::_seconds_to_human($first_in)
+        $delay_info = ' (first due in ' . _reminder_duration_text($first_in)
             . "; delivered when $target joins or speaks here)"
             if $first_in > 0;
     }
@@ -590,8 +602,8 @@ sub mbRemindList_ctx {
         if (defined $deadline) {
             my $sl = $deadline - time();
             $due_str = $sl > 0
-                ? ' [in ' . _seconds_to_human($sl) . ']'
-                : ' [overdue ' . _seconds_to_human(-$sl) . ' ago]';
+                ? ' [in ' . _reminder_duration_text($sl) . ']'
+                : ' [overdue ' . _reminder_duration_text(-$sl) . ' ago]';
         }
         my $urgent = ($msg =~ /^\[!\]/) ? ' [URGENT]' : '';
         $msg =~ s/^\[!\]\s*//;
