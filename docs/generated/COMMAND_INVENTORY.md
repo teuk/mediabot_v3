@@ -83,7 +83,7 @@ Source version line: `3.10dev`
 | `commands` | public | registry-public, registry-private | `commands` | Alias for help commands. |  |
 | `compare` | public | registry-public | `compare <nick1> <nick2>` | Compare message counts between two nicks on the channel. |  |
 | `compat` | public | registry-public | `compat <nick1> [nick2]` | Compare IRC affinity between two nicks. Gated by +Games. |  |
-| `convert` | public | registry-public | `convert <value> <from> <to>` | Convert units: length, mass, temperature, volume, speed, data (e.g. convert 100 km mi). |  |
+| `convert` | public | registry-public | `convert <value> <from> <to>` | Convert units: length, mass, temperature, volume, speed, data, duration (e.g. convert 90 min h). List compatible units with convert units [family or unit] (e.g. convert units km). |  |
 | `countcmd` | authorized | registry-public, registry-private | `countcmd` | Count dynamic PUBLIC_COMMANDS entries. |  |
 | `cstat` | public | registry-public, registry-private | `cstat #channel` | Show channel statistics. |  |
 | `dashboard` | public | registry-public | `dashboard` | Show a compact dashboard for the current channel. |  |

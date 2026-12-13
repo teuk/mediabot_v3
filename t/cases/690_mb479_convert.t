@@ -170,6 +170,11 @@ return sub {
             ['units', qr/^Unit families: .*duration.*temperature/],
             ['UNITS DURATION', qr/^duration: d, h, min, s, wk$/],
             ['units temperature', qr/^temperature: \x{b0}C, \x{b0}F, K$/],
+            ['units km', qr/^length: .*\bmi\b/],
+            ['units fl oz', qr/^volume: .*fl oz/],
+            ['units CELSIUS', qr/^temperature: \x{b0}C, \x{b0}F, K$/],
+            ['units minutes', qr/^duration: /],
+            ['units m/s', qr/^speed: /],
             ['units typo', qr/^Unknown unit family/],
             ['units speed extra', qr/^Usage: convert units/],
         ) {

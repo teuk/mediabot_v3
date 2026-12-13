@@ -132,15 +132,20 @@ my %LABEL = (
 );
 
 sub describe_units {
-    my ($family) = @_;
     my $families = join(', ', sort(keys %FAMILY, 'temperature'));
-    return "Unit families: $families. Usage: convert units <family>." unless defined $family;
+    return "Unit families: $families. Usage: convert units <family or unit>." unless @_;
 
-    $family = lc $family;
-    my $units = $family eq 'temperature' ? \%TEMP
-              : exists $FAMILY{$family} ? $FAMILY{$family}{f}
-              : undef;
-    return "Unknown unit family. Available: $families." unless $units;
+    my $query = join(' ', @_);
+    my $family = lc $query;
+    unless ($family eq 'temperature' || exists $FAMILY{$family}) {
+        my $unit = _canon($query);
+        unless (defined $unit) {
+            return 'Usage: convert units [family or unit].' if @_ > 1;
+            return "Unknown unit family or unit. Available: $families.";
+        }
+        $family = $TEMP{$unit} ? 'temperature' : $UNIT_FAMILY{$unit};
+    }
+    my $units = $family eq 'temperature' ? \%TEMP : $FAMILY{$family}{f};
     return "$family: " . join(', ', map { $LABEL{$_} } sort keys %$units);
 }
 
@@ -251,8 +256,7 @@ sub interpret_command {
 
     if (@args && lc($args[0]) eq 'units') {
         shift @args;
-        my $text = @args > 1 ? 'Usage: convert units [family].' : describe_units(@args);
-        return { kind => 'notice', text => $text };
+        return { kind => 'notice', text => describe_units(@args) };
     }
 
     my $value = shift @args;
