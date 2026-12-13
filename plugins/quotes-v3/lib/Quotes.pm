@@ -140,6 +140,26 @@ sub _view {
     return 1;
 }
 
+# Only the echoed query or quote excerpt may be shortened. The bounded
+# record fields and at most ten complete IDs leave room for the ellipsis.
+sub _search_line {
+    my ($prefix, $text, $suffix) = @_;
+    my $room = 400 - _wire_length($prefix . $suffix);
+    # _excerpt appends its three dots outside the requested content length.
+    $text = _excerpt($text, $room - 3) if _wire_length($text) > $room;
+    return $prefix . $text . $suffix;
+}
+
+sub _search_summary {
+    my ($label, $query, $channel, $suffix) = @_;
+    my $line = qq{$label matching "$query" on $channel$suffix};
+    return $line if _wire_length($line) <= 400;
+
+    # The reply already goes to this channel. Omit its name before
+    # shortening the query so the result count and all IDs stay intact.
+    return _search_line(qq{$label matching "}, $query, qq{"$suffix});
+}
+
 sub _search {
     my ($self, $context, $invocation, @args) = @_;
     # Match the v3 quote_read_limits before invalid input can be reported
@@ -160,12 +180,12 @@ sub _search {
     return $context->notice($invocation,
         'Database error during search.') unless $result->{ok};
     my @records = @{ $result->{records} || [] };
-    return $context->reply($invocation,
-        qq{No quote found matching "$display" on } . $invocation->channel)
+    my $channel = $invocation->channel;
+    return $context->reply($invocation, _search_summary(
+        'No quote found', $display, $channel, ''))
         unless @records;
-    return $context->reply($invocation,
-        qq{More than 50 quotes matching "$display" on }
-            . $invocation->channel . ' — please be more specific :)')
+    return $context->reply($invocation, _search_summary(
+        'More than 50 quotes', $display, $channel, ' — please be more specific :)'))
         if @records > 50;
     my @scored = map {
         my $record = $_;
@@ -181,14 +201,13 @@ sub _search {
     my $last = $count > 10 ? 9 : $count - 1;
     my $ids = join '|', map { $_->[0]->id } @scored[0 .. $last];
     $ids .= ' ...' if $count > 10;
-    $context->reply($invocation,
-        qq{$count quote(s) matching "$display" on }
-            . $invocation->channel . " : $ids");
+    $context->reply($invocation, _search_summary(
+        "$count quote(s)", $display, $channel, " : $ids"));
     my $best = $scored[0][0];
+    my $prefix = 'Best match on ' . $best->created_at . ' by ' . $best->author
+        . ' (id : ' . _bold($best->id) . ') ';
     return $context->reply($invocation,
-        'Best match on ' . $best->created_at . ' by ' . $best->author
-            . ' (id : ' . _bold($best->id) . ') '
-            . _excerpt($best->text, 200));
+        _search_line($prefix, _excerpt($best->text, 200), ''));
 }
 
 sub _random {

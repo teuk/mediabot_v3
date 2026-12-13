@@ -156,3 +156,12 @@ the byte limit. The prefix and subcommand are excluded. For example,
 `!q s one two three four five six seven eight nine` sends the caller a private
 notice about the word limit and skips the lookup. If the text exceeds the byte
 limit, the caller gets a length notice and the plugin discards the whole query.
+
+### Long search replies (MB1652)
+
+Each search reply from `quotes-v3` fits within 400 UTF-8 bytes. If a summary
+would overflow, the plugin first omits the channel name, then shortens the
+displayed query if needed. The search and ranking still use the full query.
+The result count and up to ten ranked IDs stay intact. The best match keeps
+its date, author and ID, with a shorter excerpt when needed. Empty results
+and requests to narrow a search still use a single reply.

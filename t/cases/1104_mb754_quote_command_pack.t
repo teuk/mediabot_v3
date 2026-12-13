@@ -18,7 +18,7 @@ return sub {
     require Mediabot::Plugin::QuoteRecordV3;
     require Quotes;
 
-    my (@reads, @writes, @replies, @notices);
+    my (@reads, @writes, @replies, @notices, @matches);
     my $recall_result = { ok => 1, status => 'recalled', id => 41 };
     my $authority = Mediabot::PluginContext->new(
         plugin => 'quotes-v3',
@@ -33,6 +33,7 @@ return sub {
                     author_id => 7, created_at => '2026-09-20 20:00:00', hits => 3) }
                 if $operation eq 'by_id' || $operation eq 'random';
             return { ok => 1, count => 4 } if $operation eq 'count';
+            return { ok => 1, records => \@matches } if $operation eq 'search';
             die "unexpected read $operation";
         },
         quotes_write_sink => sub {
@@ -50,9 +51,9 @@ return sub {
         authenticated => 1, user_id => 7, account => 'Luna',
         global_level => 'user', channel_level => 0);
     my $invoke = sub {
-        my ($command, $args) = @_;
+        my ($command, $args, $channel) = @_;
         return Mediabot::Plugin::InvocationV3->new(
-            nick => 'Luna_', channel => '#development', command => $command,
+            nick => 'Luna_', channel => ($channel // '#development'), command => $command,
             args => $args, source => 'public', is_private => 0,
             authority => $authority, activation => 'on', config => {},
             principal => $principal,
@@ -163,6 +164,52 @@ return sub {
         'quote count remains a bounded read');
     $assert->is($replies[-1], '#development: 4 quote(s) total',
         'quote count without an author does not count the literal word count');
+
+    # MB1652: use the real 400-byte output guard and detached records.
+    my $query = '🦉' x 64;
+    my $author = 'é' x 128;
+    my $date = '2026-12-13 22:00:00';
+    require Config;
+    my $wide_ids = $Config::Config{uvsize} >= 8;
+    my $stem = $wide_ids ? '1844674407370955160' : '200000000';
+    my @ids = map { $stem . $_ } reverse 0 .. 9;
+    my $search = sub {
+        my ($verb, $channel, $lines) = @_;
+        my ($read_count, $write_count, $reply_count, $notice_count) =
+            (scalar @reads, scalar @writes, scalar @replies, scalar @notices);
+        $plugin->command_q($authority, $invoke->('q', [$verb, $query], $channel));
+        $assert->ok(@reads == $read_count + 1 && $reads[-1][1]{query} eq $query,
+            "q $verb searches once with the complete UTF-8 query");
+        $assert->ok(@writes == $write_count && @notices == $notice_count
+            && @replies == $reply_count + $lines,
+            "q $verb emits only the expected public replies");
+        for my $line (@replies[$reply_count .. $#replies]) {
+            $assert->ok(length(encode_utf8($line)) <= 400, "q $verb respects the byte limit");
+        }
+    };
+    my $empty = qq{No quote found matching "$query"};
+    my $exact = '#' . ('x' x (400 - length(encode_utf8("$empty on #"))));
+    $search->('search', $exact, 1);
+    $assert->is($replies[-1], "$empty on $exact", 'an exact 400-byte reply stays intact');
+    $search->('s', $exact . 'x', 1);
+    $assert->is($replies[-1], $empty, 'one extra byte drops only the redundant channel');
+
+    @matches = map {
+        Mediabot::Plugin::QuoteRecordV3->new(
+            id => $_, text => $query, author => $author, created_at => $date)
+    } (1, reverse @ids);
+    $search->('search', '#test', 2);
+    my $list = join '|', @ids;
+    my $echo = $wide_ids ? qr/🦉+\.\.\./ : qr/\Q$query\E/;
+    $assert->like($replies[-2], qr/\A11 quote\(s\) matching "$echo" : \Q$list\E \.\.\.\z/,
+        'long summary keeps the count, all ten ranked ids and the continuation marker');
+    my $lead = "Best match on $date by $author (id : \x02$ids[0]\x02) ";
+    $assert->like($replies[-1], qr/\A\Q$lead\E🦉+\.\.\.\z/,
+        'long attribution and bold id survive a character-safe excerpt cut');
+    push @matches, ($matches[0]) x 40;
+    $search->('s', '#' . ('é' x 127), 1);
+    $assert->is($replies[-1], qq{More than 50 quotes matching "$query" — please be more specific :)},
+        'the refinement prompt survives a long multibyte channel name');
 
     $assert->ok(!grep { /(?:DBI|prepare|execute)/ } @replies, @notices,
         'the command surface leaks no database primitive');
