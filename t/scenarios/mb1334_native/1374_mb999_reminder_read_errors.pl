@@ -399,5 +399,22 @@ for my $case (
             "$command $prefix $token declines the reminder");
     }
 }
+for my $case (
+    ['remind', qw(Friend dans 30s)],
+    ['tell', qw(! Friend in 1m30s)],
+    ['remind', qw(Friend at 09:00)],
+) {
+    my ($command, @args) = @$case;
+    my ($bot, $db) = setup_1374(1);
+    $bot->{hChannelsNicks} = {'#test'=>['Caller','Friend']};
+    my $ctx = Mediabot::Context->new(bot=>$bot, nick=>'Caller', channel=>'#test',
+        command=>$command, args=>\@args);
+    my $before = rows_1374($db);
+    @wire = (); @audit = ();
+    $bot->command_registry->handler_for($command,'public')->($ctx);
+    is_deeply([rows_1374($db), \@wire, \@audit],
+        [$before, [['notice','Caller','Missing reminder text after the schedule.']], []],
+        "$command @args requires a message after the schedule");
+}
 is_deeply(\@warnings,[],'reminder reads, quotas and cancellations emit no warnings');
 1;

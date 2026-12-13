@@ -360,7 +360,7 @@ sub mbRemind_ctx {
     # Recognize complete duration-shaped tokens, including negative and
     # fractional amounts, so invalid schedules reach the existing rejection.
     my $amount = qr/[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)/;
-    if ($message =~ s/^(?:dans|in)\s+((?:${amount}[wdhms])+)\s+//i) {
+    if ($message =~ s/^(?:dans|in)\s+((?:${amount}[wdhms])+)(?:\s+|\z)//i) {
         my $token = lc($1);
         if ($token =~ /\A\+?([0-9]+)w\z/) {
             $delay_secs = $1 * 7 * 86400;
@@ -369,7 +369,7 @@ sub mbRemind_ctx {
         }
     } elsif ($message =~ s/^tomorrow\s+//i) {
         $delay_secs = 86400;
-    } elsif ($message =~ s/^at\s+(\d{1,2}):(\d{2})\s+//i) {
+    } elsif ($message =~ s/^at\s+(\d{1,2}):(\d{2})(?:\s+|\z)//i) {
         # mb87-B1: 'at HH:MM' — prochaine occurrence de l'heure (aujourd'hui ou demain)
         my ($hh, $mm) = ($1, $2);
         if ("$hh:$mm" =~ /\A[0-9]+:[0-9]+\z/ && $hh < 24 && $mm < 60) {
@@ -388,6 +388,10 @@ sub mbRemind_ctx {
         # notation would make a huge requested delay look immediately due.
         unless ($delay_secs > 0 && "$deliver_at" =~ /\A[0-9]+\z/) {
             botNotice($self, $nick, 'Invalid delay. Use a positive, representable delay.');
+            return;
+        }
+        unless (length $message) {
+            botNotice($self, $nick, 'Missing reminder text after the schedule.');
             return;
         }
         $message = "[at:$deliver_at] $message";
