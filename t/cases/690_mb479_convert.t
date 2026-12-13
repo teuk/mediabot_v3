@@ -99,6 +99,22 @@ return sub {
         $assert->ok($ok && $result eq $expected, "small measurement: $expected");
     }
 
+    for my $case (
+        ["m\x{e8}tres", "centim\x{e8}tres", '2 m = 200 cm'],
+        ["KILOM\x{c8}TRE", "millime\x{300}tres", '2 km = 2000000 mm'],
+        ["m\xc3\xa8tre", 'cm', '2 m = 200 cm'],
+    ) {
+        my ($from, $to, $expected) = @$case;
+        my $result = Mediabot::Convert::interpret_command(2, $from, 'en', $to);
+        $assert->ok($result->{kind} eq 'conversion' && $result->{text} eq $expected,
+            "French metric length aliases: $expected");
+    }
+    {
+        my $result = Mediabot::Convert::interpret_command('units', "kilome\x{300}tres");
+        $assert->ok($result->{kind} eq 'notice' && $result->{text} =~ /^length: /,
+            'unit discovery resolves decomposed French accents');
+    }
+
     # aliases / casse / symboles
     {
         my ($ok,$r) = Mediabot::Convert::convert(1,'Mile','Kilometers');

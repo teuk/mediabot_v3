@@ -22,6 +22,7 @@ use strict;
 use warnings;
 use POSIX ();
 use Encode ();
+use Unicode::Normalize qw(NFC);
 
 use utf8;   # mb621-B1: les litteraux de ce fichier sont des CARACTERES.
             # Sans cela ils sont des OCTETS, et interpoler une variable
@@ -33,9 +34,13 @@ use utf8;   # mb621-B1: les litteraux de ce fichier sont des CARACTERES.
 my %ALIAS = (
     # length
     'mm' => 'mm', 'millimeter' => 'mm', 'millimetre' => 'mm', 'millimeters' => 'mm', 'millimetres' => 'mm',
+    'millimètre' => 'mm', 'millimètres' => 'mm',
     'cm' => 'cm', 'centimeter' => 'cm', 'centimetre' => 'cm', 'centimeters' => 'cm', 'centimetres' => 'cm',
+    'centimètre' => 'cm', 'centimètres' => 'cm',
     'm'  => 'm',  'meter' => 'm', 'metre' => 'm', 'meters' => 'm', 'metres' => 'm',
+    'mètre' => 'm', 'mètres' => 'm',
     'km' => 'km', 'kilometer' => 'km', 'kilometre' => 'km', 'kilometers' => 'km', 'kilometres' => 'km',
+    'kilomètre' => 'km', 'kilomètres' => 'km',
     'in' => 'in', 'inch' => 'in', 'inches' => 'in', '"' => 'in',
     'ft' => 'ft', 'foot' => 'ft', 'feet' => 'ft', "'" => 'ft',
     'yd' => 'yd', 'yard' => 'yd', 'yards' => 'yd',
@@ -159,7 +164,8 @@ sub _canon {
             Encode::FB_CROAK() | Encode::LEAVE_SRC()) };
         $u = $decoded if defined $decoded;
     }
-    $u = lc $u;
+    use feature 'unicode_strings';
+    $u = NFC(lc $u);
     $u =~ s/\s+//g;
     return $ALIAS{$u};
 }
