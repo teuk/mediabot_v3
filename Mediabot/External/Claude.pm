@@ -1099,7 +1099,7 @@ sub claude_ctx {
         # pas vouloir dire resumer la derniere demi-heure. Et le compte reel est
         # annonce, donc l'utilisateur sait toujours ce qui a ete lu.
         $n_msgs = $CLAUDE_SUMMARY_FETCH_CAP if $date_filter;
-        my $dbh = eval { $self->{db}->ensure_connected } // $self->{dbh};
+        my $dbh = Mediabot::Helpers::current_dbh($self);
         unless ($dbh && defined $src_channel) {
             Mediabot::Helpers::botNotice($self, $nick, 'Not available in private or DB not connected.'); return;
         }

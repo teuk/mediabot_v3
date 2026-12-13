@@ -42,7 +42,8 @@ use File::Spec;
 sub _partyline_seen_for_test {
     my ($target, $fault, $raise, @rows) = @_;
     my $db = bless { fault => $fault, raise => $raise, rows => \@rows }, 'MB1442::SeenDB';
-    my $partyline = bless { bot => { db => $db } }, 'Mediabot::Partyline';
+    my $old = bless {fault => '', rows => [@rows]}, 'MB1442::SeenDB';
+    my $partyline = bless { bot => { db => $db, dbh => $old } }, 'Mediabot::Partyline';
     my $stream = bless [], 'MB1442::SeenOutput';
     my $ok = eval { $partyline->_cmd_seen($stream, 'session', $target); 1 };
     return ($ok, join('', @$stream), ($db->{cursor} // {})->{finished} // 0);
@@ -111,6 +112,15 @@ my $case = sub {
     $assert->($pl =~ /FROM USER_SEEN WHERE nick LIKE \? ESCAPE '!'/, 'Partyline .seen wildcard query uses ESCAPE');
 
     require Mediabot::Partyline;
+    {
+        my $old = bless {fault => '', rows => []}, 'MB1442::SeenDB';
+        my $owner = bless {fault => 'connect'}, 'MB1442::SeenDB';
+        my $stream = bless [], 'MB1442::SeenOutput';
+        my $party = bless {bot => {db => $owner, dbh => $old}}, 'Mediabot::Partyline';
+        my $ok = eval { $party->_cmd_purgereminders($stream, 'session'); 1 };
+        $assert->($ok && !$old->{cursor} && join('', @$stream) eq "DB unavailable.\r\n",
+            'MB1654 a failed reconnect cannot purge reminders on the prior handle');
+    }
     my $first = { nick => 'alice', channel => '#example', event_type => 'message',
         seen_at => '2026-11-28 23:15:00', last_msg => 'hello' };
     my $second = { nick => 'alicia', channel => '#other', event_type => 'join',

@@ -1001,6 +1001,21 @@ sub truncate_utf8 {
     return Mediabot::IRC::TextBudget::truncate_utf8(@_);
 }
 
+# MB1654: the connection owner is authoritative even when it fails.
+# An isolated worker can instead have a dedicated dbh and no owner.
+sub current_dbh {
+    my ($bot) = @_;
+    my $db = $bot->{db};
+    return $bot->{dbh} unless defined $db;
+
+    local $@;
+    my $dbh = eval { $db->ensure_connected };
+    if ($@ && $bot->{logger}) {
+        eval { $bot->{logger}->log(1, 'Database connection check failed') };
+    }
+    return $dbh;
+}
+
 sub channel_id_cached {
     my ($self, $channel) = @_;
     return undef unless defined $channel && $channel ne '';
@@ -1008,21 +1023,7 @@ sub channel_id_cached {
     my $obj = $self->{channels}{lc $channel};
     return $obj->get_id if $obj;
 
-    # mb416-B3: the compatibility handle $self->{dbh} can be stale after
-    # Mediabot::DB reconnects. Ask the DB wrapper for its current handle before
-    # falling back, and turn a missing/broken fallback into undef rather than a
-    # runtime exception in every migrated command.
-    my $dbh;
-    my $db_obj = $self->{db};
-    if ($db_obj && eval { $db_obj->can('ensure_connected') }) {
-        $dbh = eval { $db_obj->ensure_connected };
-        if (!$dbh && $@ && $self->{logger}) {
-            (my $err = $@) =~ s/\s+/ /g;
-            $self->{logger}->log(1,
-                "channel_id_cached() DB reconnect failed for $channel: $err");
-        }
-    }
-    $dbh ||= $self->{dbh};
+    my $dbh = current_dbh($self);
     return undef unless $dbh;
 
     my $sth = eval {

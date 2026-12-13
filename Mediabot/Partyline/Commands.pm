@@ -1701,7 +1701,7 @@ sub _cmd_channels {
     my $bot      = $self->{bot};
     my $bot_nick = eval { $bot->{irc}->nick_folded } // '';
     my $chans    = $bot->{channels} || {};
-    my $dbh      = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    my $dbh      = Mediabot::Helpers::current_dbh($bot);
 
     my @names = sort keys %$chans;
     unless (@names) {
@@ -1854,7 +1854,7 @@ sub _cmd_top {
     my ($self, $stream, $id, $args) = @_;
 
     my $bot = $self->{bot};
-    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
     unless ($dbh) {
         $stream->write("DB unavailable.\r\n");
         return;
@@ -1958,7 +1958,7 @@ sub _cmd_remind {
     my ($self, $stream, $id, $args) = @_;
 
     my $bot = $self->{bot};
-    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
 
     my ($target, $message) = ($args =~ /^(\S+)\s+(.+)$/);
     unless ($target && $message) {
@@ -2040,7 +2040,7 @@ sub _cmd_seen {
     }
 
     my $bot = $self->{bot};
-    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
     unless ($dbh) {
         $stream->write("DB error.\r\n"); return;
     }
@@ -2104,7 +2104,8 @@ sub _cmd_purgereminders {
     my ($self, $stream, $id) = @_;
 
     my $bot = $self->{bot};
-    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
+    unless ($dbh) { $stream->write("DB unavailable.\r\n"); return; }
 
     my $sth = $dbh->prepare(q{
         DELETE FROM REMINDERS
@@ -2137,7 +2138,7 @@ sub _cmd_karma {
     }
 
     my $bot = $self->{bot};
-    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
 
     unless ($dbh) {
         $stream->write("DB error.\r\n");
@@ -2395,7 +2396,7 @@ sub _cmd_stats {
     my ($self, $stream, $id, $args) = @_;
 
     my $bot = $self->{bot};
-    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
     return unless $dbh;
 
     # Determine channel
@@ -2864,7 +2865,7 @@ sub _cmd_ai {
             return;
         }
 
-        my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+        my $dbh = Mediabot::Helpers::current_dbh($bot);
         unless ($dbh) {
             $stream->write("DB error.\r\n");
             return;
@@ -3410,7 +3411,7 @@ sub _cmd_stat {
 sub _cmd_dbstats {
     my ($self, $stream, $id) = @_;
     my $bot = $self->{bot};
-    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
     unless ($dbh) { $stream->write("DB not connected.\r\n"); return; }
     my %stats;
     for my $like ('Questions', 'Slow_queries', 'Threads_connected') {
@@ -4032,7 +4033,7 @@ sub _cmd_chanlog {
     my ($chan, $n) = ($1, int($2 // 10));
     $n = 10 if $n < 1; $n = 50 if $n > 50;
     my $bot = $self->{bot};
-    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
     return unless $dbh;
     # mb349-B1: .logs affiche un log de CONVERSATION ([ts] <nick> texte), donc on
     # ne montre que les vrais messages (event_type IN ('public','action')) et plus
@@ -4074,7 +4075,7 @@ sub _cmd_nickinfo {
     }
     my $target = lc($1);
     my $bot = $self->{bot};
-    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
     return unless $dbh;
     # mb109-B1: USER a 'nickname' pas 'nick', pas de email/USER_LOG/USER_HOST
     my $sth = $dbh->prepare(q{
@@ -4124,7 +4125,7 @@ sub _cmd_who_chan {
     }
     $stream->write(scalar(@nicks) . " nick(s) on $chan:\r\n");
     # Try to show level for each nick
-    my $dbh = eval { $bot->{db}->ensure_connected } // $bot->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
     my %levels;
     if ($dbh) {
         eval {

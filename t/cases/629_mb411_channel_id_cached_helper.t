@@ -42,7 +42,12 @@ return sub {
         sub prepare { $_[0]{prepares}++; T629::STH->new($_[0]{id}) }
         package T629::DB;
         sub new { bless { dbh => $_[1], calls => 0 }, $_[0] }
-        sub ensure_connected { $_[0]{calls}++; $_[0]{dbh} }
+        sub ensure_connected {
+            my ($self) = @_;
+            ++$self->{calls};
+            die "connection failed\n" if $self->{throws};
+            return $self->{dbh};
+        }
         package T629::Stale;
         sub prepare { die 'stale compatibility handle used' }
     }
@@ -57,13 +62,36 @@ return sub {
     $assert->ok(!defined Mediabot::Helpers::channel_id_cached({ channels => {} }, '#missing'),
         'cache miss sans DB -> undef, sans exception');
 
+    {
+        my $old = T629::DBH->new(99);
+        my $owner = T629::DB->new(undef);
+        my $probe = {channels => $bot->{channels}, db => $owner, dbh => $old};
+        $assert->is(Mediabot::Helpers::channel_id_cached($probe, '#TEUK'), 42,
+            'MB1654 cached channel ID still works without a database check');
+        $assert->is($owner->{calls}, 0, 'MB1654 cache hit does not ping');
+        for my $throws (0, 1) {
+            $owner->{throws} = $throws;
+            my $id = Mediabot::Helpers::channel_id_cached($probe, '#miss');
+            $assert->ok(!defined($id) && !$old->{prepares},
+                "MB1654 failed connection check cannot read a stale channel ID (throws=$throws)");
+        }
+        $owner->{throws} = 0;
+        $owner->{dbh} = $fresh_dbh;
+        $assert->is(Mediabot::Helpers::channel_id_cached($probe, '#miss'), 77,
+            'MB1654 subsequent lookup uses the recovered session');
+        $assert->is($owner->{calls}, 3, 'MB1654 one connection check per cache miss');
+        $probe->{db} = undef;
+        $assert->is(Mediabot::Helpers::channel_id_cached($probe, '#miss'), 99,
+            'MB1654 a worker with no connection owner can use its dedicated handle');
+    }
+
     # --- 2. Le helper est exporté ------------------------------------------
     my $h = _slurp_629(File::Spec->catfile('.', 'Mediabot', 'Helpers.pm'));
     $assert->like($h, qr/^\s+channel_id_cached$/m, 'présent dans @EXPORT');
     my ($body) = $h =~ /(sub channel_id_cached \{.*?\n\}\n)/s; $body //= '';
     $assert->like($body, qr/\{channels\}\{lc \$channel\}/, 'cache interne consulté d\'abord');
     $assert->like($body, qr/SELECT id_channel FROM CHANNEL WHERE name = \?/, 'SELECT en repli');
-    $assert->like($body, qr/ensure_connected/, 'fallback utilise le handle DB courant (mb416)');
+    $assert->like($body, qr/current_dbh\(\$self\)/, 'fallback utilise le handle DB courant (mb416)');
 
     (my $h_code = $h) =~ s/^\s*#.*$//mg;
     my $nhsel = () = $h_code =~ /SELECT id_channel FROM CHANNEL WHERE name/g;

@@ -17,8 +17,7 @@ sub note_policy_change {
 }
 sub _dbh {
     my ($bot)=@_;
-    my $dbh=eval {$bot->{db}->ensure_connected} if $bot->{db};
-    return $dbh || $bot->{dbh};
+    return Mediabot::Helpers::current_dbh($bot);
 }
 sub _catalogue {
     my ($dbh)=@_;

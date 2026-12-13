@@ -112,6 +112,12 @@ sub _slurp_687 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!";
     sub rows { $_[0]{affected} }
     sub finish { 1 }
 
+    package Unavailable687;
+    sub ensure_connected { return undef }
+
+    package Discarded687;
+    sub prepare { ++$_[0]{reads}; die "discarded connection used\n" }
+
     package FakeDBH687;
     sub new { bless { store => ($_[1] // {}) }, $_[0] }
     sub prepare { my ($self,$sql)=@_; return FakeSTH687->new(sql=>$sql, store=>$self->{store}); }
@@ -150,6 +156,22 @@ return sub {
     use warnings 'redefine';
 
     my %store;   # store partagé entre les sous-cas (persistance simulée)
+
+    {
+        my ($bot,$ctx) = mkctx_687(channel=>'#test',args=>['coffee','=','new']);
+        $bot->{db} = bless {}, 'Unavailable687';
+        $bot->{dbh} = bless {reads=>0}, 'Discarded687';
+        _reset_687();
+        Mediabot::UserCommands::mbLearn_ctx($ctx);
+        $assert->is(join('',map { $_->{text} } @sent), 'learn: database unavailable.',
+            'MB1654 learn reports a failed connection check before querying channel settings');
+        my $quiet = Mediabot::Context->new(bot=>$bot, nick=>'alice', channel=>'#test',
+            args=>['__quiet__','coffee']);
+        _reset_687();
+        Mediabot::UserCommands::mbWhatis_ctx($quiet);
+        $assert->ok(!@sent && !$bot->{dbh}{reads},
+            'MB1654 quick recall stays silent and neither operation uses the stale handle');
+    }
 
     # -------------------------------------------------------------------------
     # 1. learn : enregistre un factoid.

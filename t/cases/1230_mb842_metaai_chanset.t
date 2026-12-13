@@ -43,6 +43,17 @@ is($dbh->selectrow_array('SELECT COUNT(*) FROM CHANNEL_SET WHERE id_chanset_list
 is($dbh->selectrow_array('SELECT COUNT(*) FROM CHANNEL_SET WHERE id_chanset_list=2'),1,'unrelated flags are retained');
 is(channel_policy($bot,$cfg,'#pilot')->{mode},'chanset','registered database selects the channel policy');
 ok(channel_policy($bot,$cfg,'#PILOT')->{enabled},'native policy accepts database case equivalence');
+{
+    package MB1654::PolicyOwner;
+    sub ensure_connected { $_[0]{live} }
+}
+{
+    local $bot->{db} = bless {}, 'MB1654::PolicyOwner';
+    is_deeply(channel_policy($bot,$cfg,'#pilot'), {enabled=>0,mode=>'unavailable'},
+        'MB1654 a previous positive MetaAI setting cannot authorize output during a failed reconnect');
+    $bot->{db}{live} = $dbh;
+    ok(channel_policy($bot,$cfg,'#pilot')->{enabled}, 'MB1654 policy is read again after recovery');
+}
 ok(!channel_policy($bot,$cfg,'#new')->{enabled},'new unflagged channel remains off despite chatGPT');
 my ($id)=$dbh->selectrow_array("SELECT id_chanset_list FROM CHANSET_LIST WHERE chanset='MetaAI'");
 $dbh->do('INSERT INTO CHANNEL_SET(id_channel,id_chanset_list) VALUES(3,?)',undef,$id);

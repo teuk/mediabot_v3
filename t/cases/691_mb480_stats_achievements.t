@@ -107,6 +107,8 @@ sub run {
   public=>[@public],notices=>[@notices],audit=>[@audit]};
  $dbh->disconnect;return $out;
 }
+{ package Stats97::Unavailable; sub ensure_connected { undef } }
+{ package Stats97::Old; sub prepare { ++$_[0]{reads}; die "discarded connection used\n" } }
 my %out;
 my @now=(timegm(0,0,12,4,10,2026),timegm(0,30,1,29,2,2026),
  timegm(0,30,1,25,9,2026),timegm(0,0,12,1,5,2026));
@@ -123,6 +125,14 @@ for my $kind (qw(no_ach without_ach ach_fail self empty future zero presence_onl
 for my $kind (qw(missing malformed)) {$out{controls}{$kind}=run(epoch=>$kind)}
 $out{controls}{before_two_days}=run(elapsed=>2*86400-1);
 $out{controls}{after_two_days}=run(elapsed=>2*86400+1);
+{
+ my $old=bless {reads=>0},'Stats97::Old';
+ my $bot={dbh=>$old,db=>bless({},'Stats97::Unavailable')};
+ my $ctx=Mediabot::Context->new(bot=>$bot,nick=>'Observer',channel=>'#test',args=>['Alice']);
+ @public=();@notices=();@audit=();
+ Mediabot::Stats::Activity::mbStats_ctx($ctx);
+ $out{down}=[$old->{reads},\@public,\@notices,\@audit];
+}
 print JSON::PP->new->canonical->utf8->encode(\%out);
 NATIVE
 open my $pipe,'-|',$^X,'-I.','-It/lib','-e',$probe or die $!;
@@ -130,6 +140,8 @@ my $raw=do {local $/;<$pipe>};close $pipe;
 my $rc=$?;my $data=eval {decode_json($raw)};
 ok($rc==0 && ref($data) eq 'HASH','native stats/SQLite probe completes');
 if ($rc==0 && ref($data) eq 'HASH') {
+ is_deeply($data->{down},[0,[],[['Observer','Database error.']],[]],
+  'MB1654 stats checks the connection before its first activity query');
  my (@bad_age,@bad_labels,@bad_contract);
  for my $key (sort keys %{$data->{ages}}) {
   my $x=$data->{ages}{$key};my $line=$x->{public}[0][1]//'';

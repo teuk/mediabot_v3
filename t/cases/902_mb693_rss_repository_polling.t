@@ -514,6 +514,12 @@ return sub {
         _seed_validators1111($db);
         $db->do('UPDATE RSS_FEED SET enabled=0 WHERE id_rss_feed=4');
         my $runtime=_runtime1111($db);
+        {
+            local $runtime->{bot}{dbh}=$db;
+            local $runtime->{bot}{db}{parent_handle}=undef;
+            $assert->ok(!defined($runtime->_parent_dbh) && !$runtime->tick && !$runtime->inflight_count,
+                'MB1654 no RSS dispatch through a previous parent connection while the owner is down');
+        }
         my $started=$runtime->tick;
         my $retry=$runtime->tick;
         my $failed=_failure_state1111($db);

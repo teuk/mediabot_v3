@@ -307,3 +307,19 @@ to the disconnected session until recovery. Reminder delivery waits for a
 live session before reading pending rows. A subsequent JOIN or message can
 trigger delivery again. Callers with only a DBI handle keep their original
 interface. See cases 744 and 1337 for the regression coverage.
+
+## MB1654 — Choosing a connection after a failed check
+
+Use `Mediabot::Helpers::current_dbh($bot)` when an operation needs to check
+the connection. If the bot has a DB owner, the helper asks it once. A missing
+handle or an exception means the operation has no usable connection. A worker
+with no owner can use its dedicated DBI handle. A cached channel ID still
+requires no database access.
+
+The scheduled health log now reports `db=FAIL` when the owner returns no
+handle. Daily and weekly reports, reminder cleanup and karma cleanup skip
+SQL on a failed check. The next scheduled run uses the current connection.
+RSS parent operations and MetaAI policy reads also stop on a failed check.
+The existing worker connection lifecycle and session initialization remain
+unchanged. This rule covers explicit connection checks. It does not add a ping
+before every DBI call or replay an interrupted operation.

@@ -118,6 +118,14 @@ return sub {
         my $main_src = _slurp_745('mediabot.pl');
         $assert->like($main_src, qr/\$mediabot->\{db\}->set_metrics\(\$mediabot->\{metrics\}\)/,
             'mediabot.pl: injection metrics -> DB apres creation');
+        my ($health) = $main_src =~ /name\s*=>\s*'health_check'(.*?)autostart/s;
+        $assert->like($health // '', qr/my \$db_ok = eval \{ \$mediabot->\{db\}->ensure_connected \} \? 1 : 0;/,
+            'MB1654 health_check reports the returned handle, not just a completed eval');
+        for my $task (qw(karma_log_purge reminder_purge daily_channel_report weekly_channel_report)) {
+            my ($body) = $main_src =~ /name\s*=>\s*'\Q$task\E'(.*?)autostart/s;
+            $assert->like($body // '', qr/Mediabot::Helpers::current_dbh\(\$mediabot\)/,
+                "MB1654 $task checks the connection owner before scheduling SQL");
+        }
     }
 
     # ------------------------------------------------------------------

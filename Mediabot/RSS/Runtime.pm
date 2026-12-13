@@ -57,10 +57,7 @@ sub _log {
 
 sub _parent_dbh {
     my ($self) = @_;
-    my $bot = $self->{bot};
-    my $dbh = eval { $bot->{db}->ensure_connected } if $bot->{db};
-    $dbh ||= $bot->{dbh};
-    return $dbh;
+    return Mediabot::Helpers::current_dbh($self->{bot});
 }
 
 sub _parent_repo {

@@ -2515,7 +2515,7 @@ $scheduler->add(
         my $uptime_str = "${d}d ${h}h ${m}m";
         my $hist_count = scalar keys %{ $mediabot->{_claude_history} // {} };
         my $cd_count   = scalar keys %{ $mediabot->{_karma_cooldown}  // {} };
-        my $db_ok = eval { $mediabot->{db}->ensure_connected; 1 } // 0;
+        my $db_ok = eval { $mediabot->{db}->ensure_connected } ? 1 : 0;
         # FF10: update uptime gauge outside the log string construction.
         eval {
             my $up = time() - ($mediabot->{_start_time} // time());
@@ -2535,12 +2535,15 @@ $scheduler->add(
     name      => 'karma_log_purge',
     interval  => 86400,  # V6: daily purge of KARMA_LOG older than 90 days
     cb        => sub {
-        my $dbh = eval { $mediabot->{db}->ensure_connected } // $mediabot->{dbh};
+        my $dbh = Mediabot::Helpers::current_dbh($mediabot);
         return unless $dbh;
         eval {
             my $sth = $dbh->prepare(
                 'DELETE FROM KARMA_LOG WHERE ts < NOW() - INTERVAL 90 DAY');
-            $sth->execute; $sth->finish;
+            return unless $sth;
+            my $ok = $sth->execute;
+            $sth->finish;
+            return unless $ok;
             $mediabot->{logger}->log(3, 'karma_log_purge: old KARMA_LOG entries removed')
                 if $mediabot->{logger};
         };  # graceful: table may not exist
@@ -2628,7 +2631,7 @@ $scheduler->add(
     cb        => sub {
         my $logger = $mediabot->{logger};
         for my $chan (sort keys %{ $mediabot->{channels} // {} }) {
-            my $dbh = eval { $mediabot->{db}->ensure_connected } // $mediabot->{dbh};
+            my $dbh = Mediabot::Helpers::current_dbh($mediabot);
             next unless $dbh;
             # mb473: per-channel opt-out via +ChannelReport (default on for
             # backward compat). `chanset #chan -ChannelReport` silences reports.
@@ -2702,7 +2705,7 @@ $scheduler->add(
         )
     },  # mb353-B1 / mb354-B1
     cb        => sub {
-        my $dbh = eval { $mediabot->{db}->ensure_connected } // $mediabot->{dbh};
+        my $dbh = Mediabot::Helpers::current_dbh($mediabot);
         return unless $dbh;
         my $logger = $mediabot->{logger};
 
@@ -2811,7 +2814,7 @@ $scheduler->add(
     name      => 'reminder_purge',
     interval  => 86400,   # S6: once per day — delete delivered/cancelled reminders older than 7 days
     cb        => sub {
-        my $dbh = eval { $mediabot->{db}->ensure_connected } // $mediabot->{dbh};
+        my $dbh = Mediabot::Helpers::current_dbh($mediabot);
         return unless $dbh;
         my $sth = $dbh->prepare(q{
             DELETE FROM REMINDERS

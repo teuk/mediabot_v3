@@ -485,9 +485,7 @@ sub deliverReminders {
 
     $self->{logger}->log(4, "deliverReminders() nick=$nick chan=$channel");
 
-    # A failed reconnect must not send a read to the discarded handle.
-    # Callers without a connection owner still supply dbh directly.
-    my $dbh = $self->{db} ? eval { $self->{db}->ensure_connected } : $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     return unless $dbh;
     # mb414-R1: id canal via le helper central (cache d'abord, mb411).
     my $id_channel = Mediabot::Helpers::channel_id_cached($self, $channel);
@@ -1428,6 +1426,8 @@ sub mbLearn_ctx {
         botNotice($self, $nick, "Syntax: learn <keyword> = <value>  (use it in a channel)");
         return;
     }
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, "learn: database unavailable."); return; }
     return unless _factoid_enabled($self, $channel);
 
     my @args = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
@@ -1455,8 +1455,6 @@ sub mbLearn_ctx {
     }
     $value = truncate_utf8($value, 400, '');
 
-    my $dbh = eval { $self->{db}->ensure_connected } // $self->{dbh};
-    unless ($dbh) { botNotice($self, $nick, "learn: database unavailable."); return; }
 
     my $id_channel = _factoid_id_channel($self, $channel);
     unless ($id_channel) { botNotice($self, $nick, "learn: channel not known to the bot."); return; }
@@ -1549,6 +1547,8 @@ sub mbWhatis_ctx {
         botNotice($self, $nick, "Syntax: whatis <keyword>  (use it in a channel)") unless $quiet;
         return;
     }
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, "whatis: database unavailable.") unless $quiet; return; }
     return unless _factoid_enabled($self, $channel);
 
     my $keyword = lc(join(' ', @args));
@@ -1558,8 +1558,6 @@ sub mbWhatis_ctx {
         return;
     }
 
-    my $dbh = eval { $self->{db}->ensure_connected } // $self->{dbh};
-    unless ($dbh) { botNotice($self, $nick, "whatis: database unavailable.") unless $quiet; return; }
     my $id_channel = _factoid_id_channel($self, $channel);
     unless ($id_channel) { botNotice($self, $nick, "whatis: channel not known to the bot.") unless $quiet; return; }
 
@@ -1608,6 +1606,8 @@ sub mbForget_ctx {
         botNotice($self, $nick, "Syntax: forget <keyword>  (use it in a channel)");
         return;
     }
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, "forget: database unavailable."); return; }
     return unless _factoid_enabled($self, $channel);
 
     my @args = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
@@ -1618,8 +1618,6 @@ sub mbForget_ctx {
         return;
     }
 
-    my $dbh = eval { $self->{db}->ensure_connected } // $self->{dbh};
-    unless ($dbh) { botNotice($self, $nick, "forget: database unavailable."); return; }
     my $id_channel = _factoid_id_channel($self, $channel);
     unless ($id_channel) { botNotice($self, $nick, "forget: channel not known to the bot."); return; }
 
@@ -1705,6 +1703,8 @@ sub mbFactoids_ctx {
         botNotice($self, $nick, "Syntax: factoids [pattern]  (use it in a channel)");
         return;
     }
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, "factoids: database unavailable."); return; }
     return unless _factoid_enabled($self, $channel);
 
     my @args = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
@@ -1716,8 +1716,6 @@ sub mbFactoids_ctx {
         return;
     }
 
-    my $dbh = eval { $self->{db}->ensure_connected } // $self->{dbh};
-    unless ($dbh) { botNotice($self, $nick, "factoids: database unavailable."); return; }
     my $id_channel = _factoid_id_channel($self, $channel);
     unless ($id_channel) { botNotice($self, $nick, "factoids: channel not known to the bot."); return; }
 
@@ -1787,6 +1785,8 @@ sub mbFactoid_ctx {
         botNotice($self, $nick, "Syntax: factoid <keyword>  (use it in a channel)");
         return;
     }
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, "factoid: database unavailable."); return; }
     return unless _factoid_enabled($self, $channel);
 
     my @args = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
@@ -1797,8 +1797,6 @@ sub mbFactoid_ctx {
         return;
     }
 
-    my $dbh = eval { $self->{db}->ensure_connected } // $self->{dbh};
-    unless ($dbh) { botNotice($self, $nick, "factoid: database unavailable."); return; }
     my $id_channel = _factoid_id_channel($self, $channel);
     unless ($id_channel) { botNotice($self, $nick, "factoid: channel not known to the bot."); return; }
 

@@ -44,6 +44,11 @@ sub mbStats_ctx {
     my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
 
     my $target = $args[0] ? lc($args[0]) : lc($nick);
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) {
+        botNotice($self, $nick, "Database error.");
+        return;
+    }
     my $channel_timezone = eval {
         my $channel_obj = $self->{channels}{lc($channel // '')};
         $channel_obj ? $channel_obj->get_timezone : undef;
@@ -68,7 +73,7 @@ sub mbStats_ctx {
     # « join date » en « date du premier message ».
     my ($msg_count, $last_msg, $first_seen) = (0, undef, undef);
     my ($last_msg_uts, $first_seen_uts);
-    my $stats_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, q{
+    my $stats_g = Mediabot::Helpers::channel_log_gather($self, $dbh, q{
         SELECT COUNT(*)  AS msg_count,
                MAX(ts)  AS last_msg,
                UNIX_TIMESTAMP(MAX(ts)) AS last_msg_uts
@@ -94,7 +99,7 @@ sub mbStats_ctx {
         botNotice($self, $nick, "Database error.");
         return;
     }
-    my $stats_first_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, q{
+    my $stats_first_g = Mediabot::Helpers::channel_log_gather($self, $dbh, q{
         SELECT MIN(cl.ts) AS first_seen,
                UNIX_TIMESTAMP(MIN(cl.ts)) AS first_seen_uts
         FROM __CLSRC__ cl
@@ -119,7 +124,7 @@ sub mbStats_ctx {
     # mb578-B1: gather indispensable (les pourcentages en dependent) —
     # panne LIVE = echec franc, jamais un pct calcule sur un total absent.
     my $total = 0;
-    my $stats_tot_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, q{
+    my $stats_tot_g = Mediabot::Helpers::channel_log_gather($self, $dbh, q{
         SELECT COUNT(*) AS total
         FROM __CLSRC__ cl
         JOIN CHANNEL c ON c.id_channel = cl.id_channel
@@ -140,13 +145,12 @@ sub mbStats_ctx {
     # S7/fix: fetch karma score for inline display in !stats
     my $karma_str = '';
     {
-        my $dbh_k = eval { $self->{db}->ensure_connected } // $self->{dbh};  # C3/fix
         # mb414-R1: id canal via le helper central (cache d'abord, mb411).
         my $cid_ks = Mediabot::Helpers::channel_id_cached($self, $channel);
         {
             my $rc = defined($cid_ks) ? { id_channel => $cid_ks } : undef;
             if ($rc) {
-                my $sth_k = $dbh_k->prepare(
+                my $sth_k = $dbh->prepare(
                     'SELECT score FROM KARMA WHERE id_channel = ? AND nick = ?');
                 if ($sth_k && $sth_k->execute($rc->{id_channel}, lc($target))) {
                     my $kr = $sth_k->fetchrow_hashref; $sth_k->finish;
@@ -160,7 +164,7 @@ sub mbStats_ctx {
     }
 
     # Last seen (USER_SEEN)
-    my $sth2 = $self->{dbh}->prepare(q{
+    my $sth2 = $dbh->prepare(q{
         SELECT seen_at, event_type, UNIX_TIMESTAMP(seen_at) AS seen_uts
         FROM USER_SEEN WHERE nick = ?
         ORDER BY seen_at DESC LIMIT 1
@@ -181,7 +185,7 @@ sub mbStats_ctx {
     my $level_desc = '';
     my $id_user    = getIdUser($self, $target);
     if ($id_user) {
-        my $sth3 = $self->{dbh}->prepare(q{
+        my $sth3 = $dbh->prepare(q{
             SELECT ul.description
             FROM USER u
             JOIN USER_LEVEL ul ON ul.id_user_level = u.id_user_level
@@ -238,7 +242,7 @@ sub mbStats_ctx {
         # AVANT le seuil — un nick a cheval vif/archive compte sa somme.
         # Chaque requete par table est un index scan groupe, sans HAVING.
         my %rank_counts;
-        my $stats_rank_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh},
+        my $stats_rank_g = Mediabot::Helpers::channel_log_gather($self, $dbh,
             "SELECT cl2.nick AS nick, COUNT(*) AS cnt"
           . " FROM __CLSRC__ cl2 JOIN CHANNEL c2 ON c2.id_channel=cl2.id_channel"
           . " WHERE c2.name=? AND cl2.event_type IN ('public','action')"
