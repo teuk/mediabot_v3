@@ -236,6 +236,81 @@ return sub {
         $assert->ok($e && $e->{text} =~ /different families/, 'handler: erreur -> privé');
     }
 
+    # MB1657: radix conversion must precede decimal and unit parsing.
+    {
+        my %forty_two = (bin=>'101010', oct=>'52', dec=>'42', hex=>'2A');
+        for my $from (sort keys %forty_two) {
+            for my $to (sort keys %forty_two) {
+                my ($ok, $r) = Mediabot::Convert::convert($forty_two{$from}, $from, $to);
+                $assert->ok($ok && $r eq "$forty_two{$from} $from = $forty_two{$to} $to",
+                    "exact radix $from to $to");
+            }
+        }
+        for my $case (
+            ['255 to hex', '255 dec = FF hex'],
+            ['0xFF en binaire', 'FF hex = 11111111 bin'],
+            ['-0b101010 to decimal', '-101010 bin = -42 dec'],
+            ["0o755 en d\x{e9}cimal", '755 oct = 493 dec'],
+            ['FF base 16 to base 10', 'FF hex = 255 dec'],
+            ['255 10 16', '255 dec = FF hex'],
+            ['1E3 hex to dec', '1E3 hex = 483 dec'],
+            ['DEC hex dec', 'DEC hex = 3564 dec'],
+            ['18446744073709551617 dec hex', '18446744073709551617 dec = 10000000000000001 hex'],
+            ['-0.00 dec to oct', '0 dec = 0 oct'],
+            ['12,625 decimal en binaire', '12.625 dec = 1100.101 bin'],
+            ['0.1 dec bin', '0.1 dec = 0.0(0011) bin'],
+            ['4869 hex to string', '48 69 hex = "Hi" string'],
+            ['0x4869 to string', '48 69 hex = "Hi" string'],
+            ['0100100001101001 to string', '01001000 01101001 bin = "Hi" string'],
+            ['110 151 oct en texte', '110 151 oct = "Hi" string'],
+            ['72 105 dec to string', '72 105 dec = "Hi" string'],
+            ['string to hex A B', '"A B" string = 41 20 42 hex'],
+            ['"Hi" to binary', '"Hi" string = 01001000 01101001 bin'],
+            ["caf\x{e9} texte en hexa", "\"caf\x{e9}\" string = 63 61 66 C3 A9 hex"],
+            ["e\x{301} string to hex", "\"e\x{301}\" string = 65 CC 81 hex"],
+            ['F09F90B6 hex to string', "F0 9F 90 B6 hex = \"\x{1f436}\" string"],
+        ) {
+            my $r = Mediabot::Convert::interpret_command(split / /, $case->[0]);
+            $assert->is($r->{text}, $case->[1], 'base conversion and UTF-8 byte order');
+        }
+        my $bot = MockBot->new(cmd_char => '?');
+        my (@logged, $workers);
+        no warnings qw(once redefine);
+        local *Mediabot::DBCommands::logBot = sub { push @logged, $_[4] };
+        local *Mediabot::AsyncWorker::start = sub { ++$workers; return undef };
+        my $run = sub {
+            my ($line) = @_;
+            $bot->reset_replies;
+            my $ctx = Mediabot::Context->new(bot=>$bot, nick=>'alice', channel=>'#test',
+                command=>'convert', message=>$line, args=>[split / /, $line]);
+            Mediabot::DBCommands::mbConvert_ctx($ctx);
+            return [$bot->replies];
+        };
+        my $success = $run->('C3 A9 hex to string');
+        $assert->is($success->[0]{type}, 'privmsg', 'text uses normal channel delivery');
+        $assert->is($success->[0]{text}, "C3 A9 hex = \"\x{e9}\" string", 'strict UTF-8 on the wire');
+        for my $case (
+            ['bases fr', qr/\?convert 48 69 hex en texte/],
+            ['help bases', qr/\?convert 48 69 hex to string/],
+            ['102 bin en dec', qr/2.*invalide en base 2.*\?convert bases fr/],
+            ['89 oct to dec', qr/Invalid digit '8'.*0-7/],
+            ['AG hex dec', qr/Invalid digit 'G'/],
+            ['FFF hex to string', qr/UTF-8 bytes/],
+            ['256 dec to string', qr/0 to 255/],
+            ['C0 AF hex to string', qr/Invalid UTF-8/],
+            ['41 0D 0A 42 hex to string', qr/Control character/],
+            ['01 hex to string', qr/Control character/],
+            ['E280AE hex to string', qr/Control character/],
+            [('A' x 70) . ' string to bin', qr/too long/],
+        ) {
+            my $out = $run->($case->[0]);
+            $assert->ok(@$out == 1 && $out->[0]{type} eq 'notice' && $out->[0]{to} eq 'alice'
+                && $out->[0]{text} =~ $case->[1], 'one guided private reply for ' . $case->[0]);
+        }
+        $assert->is(scalar @logged, 1, 'only a successful result is audited');
+        $assert->is($workers // 0, 0, 'base and text conversions never start a rate worker');
+    }
+
     # MB1656: CLI language, multi-word names, number syntax and symbol collisions.
     for my $case (
         ['3 pieds en cm', '3 ft = 91.44 cm'],

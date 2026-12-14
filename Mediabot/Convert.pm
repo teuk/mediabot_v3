@@ -22,6 +22,7 @@ use strict;
 use warnings;
 use POSIX ();
 use Mediabot::Convert::Currency ();
+use Mediabot::Convert::Bases ();
 use Encode ();
 use Unicode::Normalize qw(NFC);
 
@@ -225,12 +226,13 @@ sub _text {
             Encode::FB_CROAK() | Encode::LEAVE_SRC()) };
         $u = $decoded if defined $decoded;
     }
-    return NFC($u);
+    # NFC belongs to names only. Preserve the bytes of literal string input.
+    return $u;
 }
 
 sub _key {
     use feature 'unicode_strings';
-    my $u = lc _text($_[0]);
+    my $u = lc NFC(_text($_[0]));
     $u =~ s/\s+//g;
     return $u;
 }
@@ -247,9 +249,11 @@ sub describe_units {
     my $opts = ref($_[0]) eq 'HASH' ? shift : {};
     my ($fr, $cmd) = ($opts->{fr}, $opts->{cmd} // '!convert');
     my $families = join(', ', sort map { $fr ? $fr_family{$_} : $_ } keys %fr_family);
-    my $guide = $fr ? "$cmd unités km · $cmd devises" : "$cmd units km · $cmd currencies";
+    my $guide = $fr ? "$cmd unités km · $cmd devises · $cmd bases fr" : "$cmd units km · $cmd currencies · $cmd bases en";
     return ($fr ? "Familles : " : "Unit families: ") . "$families. $guide" unless @_;
     my $q = _key(join(' ', @_));
+    return Mediabot::Convert::Bases::guide($fr, $cmd)
+        if $q =~ /\Abases?\z/ || Mediabot::Convert::Bases::name($q);
     return Mediabot::Convert::Currency::directory($fr, $cmd)
         if $q =~ /\A(?:currenc(?:y|ies)|devises?|monnaies?|fx)\z/;
     my $family = $family_name{$q} // (exists($fr_family{$q}) ? $q : _family(_canon($q)));
@@ -339,6 +343,11 @@ sub _number {
 sub convert {
     my ($value, $from_raw, $to_raw) = @_;
 
+    my ($src, $dst) = map { Mediabot::Convert::Bases::name(_text($_)) } ($from_raw, $to_raw);
+    if ($src && $dst) {
+        my $r = Mediabot::Convert::Bases::convert(0, '!convert', _text($value), $src, $dst);
+        return ($r->{kind} eq 'conversion' ? 1 : 0, $r->{text});
+    }
     my ($valid, $parsed) = _number($value);
     return (0, $parsed) unless $valid;
     $value = $parsed;
@@ -387,8 +396,8 @@ sub _guide {
     my ($fr, $cmd) = @_;
     my $guide = 'https://github.com/teuk/mediabot_v3/wiki/Convert';
     return $fr
-        ? "Syntaxe : $cmd [fr] <valeur> [de] <départ> [en|vers|à|->|→] <arrivée> · $cmd 12,5 EUR en CAD · $cmd 3 pieds en cm · $cmd unités · $cmd devises · $cmd help · $guide"
-        : "Syntax: convert [en] <value> [from] <source> [to|in|into|->|→] <target> · $cmd 12.5 USD to EUR · $cmd 3 ft in cm · $cmd units · $cmd currencies · $cmd aide · $guide";
+        ? "Syntaxe : $cmd [fr] <valeur> [de] <départ> [en|vers|à|->|→] <arrivée> · $cmd 12,5 EUR en CAD · $cmd 3 pieds en cm · $cmd unités · $cmd devises · $cmd bases fr · $cmd help · $guide"
+        : "Syntax: convert [en] <value> [from] <source> [to|in|into|->|→] <target> · $cmd 12.5 USD to EUR · $cmd 3 ft in cm · $cmd units · $cmd currencies · $cmd bases en · $cmd aide · $guide";
 }
 
 sub _notice { return { kind => 'notice', text => $_[0] } }
@@ -423,29 +432,42 @@ sub interpret_command {
     my @args = grep { defined && !ref && length } @_;
     my $cmd = ($opts->{prefix} // '!') . 'convert';
     my $fr = $opts->{fr} // 0;
-    return { kind => 'usage', text => $fr ? "64 caractères maximum. Essaie $cmd aide."
-                                         : "Input too long (64 characters max). Try $cmd help." }
-        if length(join(' ', @args)) > 64;
+    my $length = length(join(' ', @args));
+    return _notice($fr ? "Entrée trop longue. Voir $cmd aide."
+                       : "Input too long. Try $cmd help.") if $length > 320;
     @args = map { _text($_) } @args;
     my $lang = @args && $args[0] =~ /\A(?:fr|en)\z/i ? lc shift(@args) : '';
-    my $mode = lc($args[0] // '');
-    if ($mode =~ /\A(?:help|aide|syntax|syntaxe)\z/) {
-        shift @args;
-        $lang = lc shift(@args) if @args && $args[0] =~ /\A(?:fr|en)\z/i;
-        $fr = $lang ? $lang eq 'fr' : $mode =~ /\A(?:aide|syntaxe)\z/;
-        return _notice(_guide($fr, $cmd));
-    }
-    if ($mode =~ /\A(?:units?|unités?|unites?|currenc(?:y|ies)|devises?|fx)\z/) {
-        shift @args;
-        $fr = $lang ? $lang eq 'fr' : $mode =~ /\A(?:unit[ée]|devise)/;
-        return _notice(describe_units({fr=>$fr, cmd=>$cmd}, @args)) if $mode =~ /^unit/;
-        return _notice(Mediabot::Convert::Currency::directory($fr, $cmd, @args));
-    }
+    my $mode = lc NFC($args[0] // '');
     if ($lang) { $fr = $lang eq 'fr' }
     elsif (grep { /\A(?:de|vers|en|à)\z/i } @args) { $fr = 1 }
     elsif (grep { /\A(?:from|into|to)\z/i } @args) { $fr = 0 }
     elsif (@args && $args[0] =~ /,/) { $fr = 1 }
 
+    my $help = $mode =~ /\A(?:help|aide|syntax|syntaxe)\z/;
+    my $units = $mode =~ /\A(?:units?|unités?|unites?|currenc(?:y|ies)|devises?|fx)\z/;
+    # Literal text and non-decimal digits must be parsed before amount suffixes.
+    # Byte lists can exceed the normal 64-character unit command limit.
+    unless ($help || $units) {
+        my $r = Mediabot::Convert::Bases::interpret($fr, $cmd, $separator, @args);
+        return $r if $r;
+    }
+    return { kind => 'usage', text => $fr ? "64 caractères maximum. Essaie $cmd aide."
+                                         : "Input too long (64 characters max). Try $cmd help." }
+        if $length > 64;
+    if ($help) {
+        shift @args;
+        $lang = lc shift(@args) if @args && $args[0] =~ /\A(?:fr|en)\z/i;
+        $fr = $lang ? $lang eq 'fr' : $mode =~ /\A(?:aide|syntaxe)\z/;
+        return _notice(Mediabot::Convert::Bases::guide($fr, $cmd))
+            if @args && ($args[0] =~ /\Abases?\z/i || Mediabot::Convert::Bases::name($args[0]));
+        return _notice(_guide($fr, $cmd));
+    }
+    if ($units) {
+        shift @args;
+        $fr = $lang ? $lang eq 'fr' : $mode =~ /\A(?:unit[ée]|devise)/;
+        return _notice(describe_units({fr=>$fr, cmd=>$cmd}, @args)) if $mode =~ /^unit/;
+        return _notice(Mediabot::Convert::Currency::directory($fr, $cmd, @args));
+    }
     my $usage = sub { return { kind => 'usage', text => _guide($fr, $cmd) } };
     return $usage->() unless @args;
     my $value = shift @args;

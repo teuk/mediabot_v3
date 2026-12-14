@@ -83,7 +83,7 @@ Source version line: `3.10dev`
 | `commands` | public | registry-public, registry-private | `commands` | Alias for help commands. |  |
 | `compare` | public | registry-public | `compare <nick1> <nick2>` | Compare message counts between two nicks on the channel. |  |
 | `compat` | public | registry-public | `compat <nick1> [nick2]` | Compare IRC affinity between two nicks. Gated by +Games. |  |
-| `convert` | public | registry-public | `convert <value> <from> [to/in/en/vers] <to>` | EN !convert 12.5 USD to EUR · !convert help · !convert units · !convert currencies / FR !convert <valeur> <départ> [en/vers] <arrivée> · !convert 3,5 pieds en cm · !convert aide · !convert unités · !convert devises |  |
+| `convert` | public | registry-public | `convert <value> <from> [to/in/en/vers] <to>` | !convert 255 dec to hex · !convert 48 69 hex to string · !convert 12,5 EUR en CAD · !convert 3 pieds en cm · !convert bases [fr/en] · !convert help / aide · !convert units / unités · !convert currencies / devises |  |
 | `countcmd` | authorized | registry-public, registry-private | `countcmd` | Count dynamic PUBLIC_COMMANDS entries. |  |
 | `cstat` | public | registry-public, registry-private | `cstat #channel` | Show channel statistics. |  |
 | `dashboard` | public | registry-public | `dashboard` | Show a compact dashboard for the current channel. |  |
