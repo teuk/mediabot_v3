@@ -125,7 +125,20 @@ return sub {
     $a->is(scalar @sent,2,'mb809: later poll may send one fresh news at allowed time');
     $repo->insert_item(1,item809(8),announced=>0);
     $now+=10800;
+    {
+        my $reads=0;
+        local *MB809::Repo::is_feed_enabled=sub {
+            die "feed status unavailable\n" if ++$reads == 2;
+            return 1;
+        };
+        $enqueue->($restart,1,item809(8));
+        $a->is($restart->queued_count,1,'failed final feed check retains the paced candidate');
+        $a->is(scalar @sent,2,'failed final feed check prevents output');
+        $a->is($p->status('#35+ans')->{used},2,'failed final feed check consumes no quota');
+    }
     $repo->{enabled}=0;
+    $restart->_drain_ready_channels;
+    $a->is($restart->queued_count,0,'scheduler rechecks and drops a confirmed disabled feed');
     $enqueue->($restart,1,item809(8));
     $a->is(scalar @sent,2,'mb809: disabled feed revalidated before output');
     $a->is($p->status('#35+ans')->{used},2,'mb809: disabled feed consumes no quota');

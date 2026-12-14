@@ -86,7 +86,9 @@ sub _can_manage {
 
 sub _repo {
     my ($ctx) = @_;
-    return Mediabot::RSS::Repository->new(dbh => $ctx->bot->{dbh});
+    my $dbh = Mediabot::Helpers::current_dbh($ctx->bot)
+        or die "RSS database unavailable\n";
+    return Mediabot::RSS::Repository->new(dbh => $dbh);
 }
 
 sub _db_error {

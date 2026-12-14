@@ -8,6 +8,9 @@ use Mediabot::Context;
 use MockBot;
 use MockUser;
 {
+    package MB809::Owner;
+    sub ensure_connected { return $_[0]{current} }
+
     package MB809::Channel;
     sub get_id {$_[0]{id}}
 }
@@ -46,6 +49,16 @@ return sub {
     $bot->{channels}{'#console'}=bless {id=>1},'MB809::Channel';
     my (@acl,@notices);my $permission=1;
     no warnings 'redefine';
+    {
+        my $ctx=Mediabot::Context->new(bot=>$bot,nick=>'reader',channel=>'#console',command=>'rss',args=>[]);
+        local $bot->{dbh}=bless {},'MB809::Stale';
+        local $bot->{db}=bless {},'MB809::Owner';
+        my $old=eval { Mediabot::RSS::Commands::_repo($ctx) };
+        $a->ok(!$old && $@ =~ /RSS database unavailable/,'RSS commands reject stale handles during outages');
+        $bot->{db}{current}=bless {},'MB809::Fresh';
+        my $fresh=Mediabot::RSS::Commands::_repo($ctx);
+        $a->is(ref($fresh->dbh),'MB809::Fresh','RSS commands use the replacement connection');
+    }
     local *Mediabot::RSS::Commands::_repo=sub{$repo};
     local *Mediabot::RSS::Commands::_pacing=sub{$p};
     local *Mediabot::RSS::Commands::checkUserChannelLevel=sub {push @acl,[$_[2],$_[4]];return $permission};

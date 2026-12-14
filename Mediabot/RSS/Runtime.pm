@@ -558,7 +558,18 @@ sub _drain_channel {
     $q->{draining} = 1;
     delete $self->{queued}{ $item->{qid} };
     my $enabled = eval { $repo->is_feed_enabled($item->{feed_id}) };
-    if ($enabled) {
+    if (!defined $enabled) {
+        # A failed read is not a disabled feed. The paced scheduler can retry
+        # this candidate. Legacy delivery reloads pending items from SQL.
+        $self->_log(1, "rss_poll_dispatch: feed status unavailable feed=$item->{feed_id}");
+        if ($paced) {
+            unshift @{$q->{items}}, $item;
+            $self->{queued}{$item->{qid}} = 1;
+            $q->{draining} = 0;
+            return 0;
+        }
+    }
+    elsif ($enabled) {
         my $allowed = !$paced;
         if ($paced) {
             my $slot = eval { $self->{pacing}->reserve($q->{channel}, feed_id => $item->{feed_id}) };
