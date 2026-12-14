@@ -881,58 +881,36 @@ sub _finish_download {
     return;
 }
 
+# Return (1, id) for a match, (1, undef) for a confirmed miss, and
+# an empty list on failure. Never try the weaker key after a read error.
 sub _find_existing_mp3_id {
-    my ($self, %row) = @_;
+    my ($self, $dbh, %row) = @_;
+    my @checks;
+    push @checks, ['SELECT id_mp3 FROM MP3 WHERE id_youtube = ? ORDER BY id_mp3 DESC LIMIT 1',
+        $row{id_youtube}]
+        if length($row{id_youtube} // '');
+    push @checks, ['SELECT id_mp3 FROM MP3 WHERE folder = ? AND filename = ? ORDER BY id_mp3 DESC LIMIT 1',
+        $row{folder}, $row{filename}]
+        if length($row{folder} // '') && length($row{filename} // '');
+    return unless @checks;
 
-    my $dbh = $self->{bot}->{dbh};
-    return undef unless $dbh;
-
-    # Strongest key first: YouTube id, when available.
-    if (defined($row{id_youtube}) && $row{id_youtube} ne '') {
-        my $sth = $dbh->prepare(q{
-            SELECT id_mp3
-            FROM MP3
-            WHERE id_youtube = ?
-            ORDER BY id_mp3 DESC
-            LIMIT 1
-        });
-
-        if ($sth && $sth->execute($row{id_youtube})) {
-            my ($id) = $sth->fetchrow_array;
-            $sth->finish;
-            return $id if $id;
-        }
-        else {
-            $self->_logger(1, "MP3 id_youtube duplicate check failed: $DBI::errstr");
-            $sth->finish if $sth;
-        }
+    for my $check (@checks) {
+        my ($sql, @bind) = @$check;
+        my ($sth, @ids);
+        my $ok = eval {
+            $sth = $dbh->prepare($sql) or die "prepare failed\n";
+            $sth->execute(@bind) or die "execute failed\n";
+            @ids = $sth->fetchrow_array;
+            die "fetch failed\n" if $sth->err;
+            die "invalid MP3 id\n" if @ids && (!defined($ids[0]) || $ids[0] !~ /\A[1-9][0-9]*\z/);
+            1;
+        };
+        eval { $sth->finish } if $sth;
+        return unless $ok;
+        return (1, $ids[0]) if @ids;
     }
-
-    # Fallback key: same file path.
-    if (defined($row{folder}) && $row{folder} ne ''
-        && defined($row{filename}) && $row{filename} ne '') {
-        my $sth = $dbh->prepare(q{
-            SELECT id_mp3
-            FROM MP3
-            WHERE folder = ? AND filename = ?
-            ORDER BY id_mp3 DESC
-            LIMIT 1
-        });
-
-        if ($sth && $sth->execute($row{folder}, $row{filename})) {
-            my ($id) = $sth->fetchrow_array;
-            $sth->finish;
-            return $id if $id;
-        }
-        else {
-            $self->_logger(1, "MP3 path duplicate check failed: $DBI::errstr");
-            $sth->finish if $sth;
-        }
-    }
-
-    return undef;
+    return (1, undef);
 }
-
 
 sub import_directory {
     my ($self, %args) = @_;
@@ -1066,8 +1044,7 @@ sub import_local_file {
 sub _insert_mp3 {
     my ($self, %row) = @_;
 
-    my $dbh = $self->{bot}->{dbh};
-    return unless $dbh;
+    my $dbh = Mediabot::Helpers::current_dbh($self->{bot}) or return;
 
     my %clean = (
         id_user    => $row{id_user} || 0,
@@ -1078,7 +1055,13 @@ sub _insert_mp3 {
         title      => $row{title} || $row{filename} || 'Unknown',
     );
 
-    if (my $existing_id = $self->_find_existing_mp3_id(%clean)) {
+    my ($checked, $existing_id) = $self->_find_existing_mp3_id($dbh, %clean);
+    unless ($checked) {
+        eval { $self->_logger(1, 'MP3 duplicate check failed; catalogue write skipped') };
+        return;
+    }
+
+    if (defined $existing_id) {
         my $sql = q{
             UPDATE MP3
             SET id_user = ?,

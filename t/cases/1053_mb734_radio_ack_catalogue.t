@@ -43,6 +43,7 @@ BEGIN {
     package DBI; our $errstr=''; sub import {}
     $INC{'Mediabot/Helpers.pm'}=__FILE__;
     package Mediabot::Helpers;
+    sub current_dbh { ++$_[0]{checks}; return $_[0]{current} }
     sub import {
         my ($class,@names)=@_; my $caller=caller;
         no strict 'refs';
@@ -61,6 +62,7 @@ use Mediabot::Radio::Request;
     sub _say { push @{$_[0]{messages}},$_[2]; }
     sub _insert_mp3 {
         my($s)=@_;push @{$s->{events}},'catalogue';
+        return $s->SUPER::_insert_mp3(@_[1..$#_]) if $s->{outcome} eq 'real';
         die "fixture SQL failure\n" if $s->{outcome} eq 'exception';
         return $s->{outcome} eq 'failure' ? undef : 7;
     }
@@ -73,6 +75,67 @@ use Mediabot::Radio::Request;
 my $dir=tempdir(CLEANUP=>1);
 my $mp3="$dir/track.mp3";
 open my $audio,'>',$mp3 or die $!;print {$audio} 'fixture';close $audio;
+{
+    package CatalogueDB;
+    sub prepare {
+        my ($db,$sql)=@_;
+        my $kind=$sql =~ /SELECT/ ? ($sql =~ /id_youtube/ ? 'youtube' : 'path')
+            : $sql =~ /UPDATE/ ? 'update' : 'insert';
+        push @{$db->{calls}},$kind;
+        my $fault=$kind eq $db->{target} ? $db->{fault} : '';
+        return undef if $fault eq 'prepare';
+        die "prepare exception\n" if $fault eq 'prepare_die';
+        return bless {db=>$db,kind=>$kind,fault=>$fault},'CatalogueStatement';
+    }
+    sub last_insert_id { 88 }
+    package CatalogueStatement;
+    sub execute {
+        my ($s,@bind)=@_;
+        die "execute exception\n" if $s->{fault} eq 'execute_die';
+        return 0 if $s->{fault} eq 'execute';
+        $s->{db}{updated}=$bind[-1] if $s->{kind} eq 'update';
+        return 1;
+    }
+    sub fetchrow_array {
+        my ($s)=@_;
+        die "fetch exception\n" if $s->{fault} eq 'fetch_die';
+        return (99) if $s->{fault} eq 'partial';
+        return (17) if $s->{kind} eq $s->{db}{match};
+        return ();
+    }
+    sub err { $_[0]{fault} =~ /^(?:fetch|partial)$/ }
+    sub finish { $_[0]{fault}=''; 1 }
+}
+my @checks;
+for my $key (qw(youtube path)) {
+    for my $fault (qw(prepare prepare_die execute execute_die fetch fetch_die partial)) {
+        my $db=bless {calls=>[],target=>$key,fault=>$fault,match=>''},'CatalogueDB';
+        my $s=bless {bot=>{current=>$db},outcome=>'real',events=>[],messages=>[]},'RadioFixture';
+        my ($ok,$reason)=$s->import_local_file(path=>$mp3);
+        my $expected=$key eq 'youtube' ? 'youtube' : 'youtube,path';
+        die "$key $fault import" unless !$ok && $reason eq 'MP3 database insert/update failed'
+            && join(',',@{$db->{calls}}) eq $expected && $s->{bot}{checks}==1;
+        $db->{calls}=[];$s->{events}=[];
+        my $out="$dir/check.out";
+        open my $f,'>',$out or die $!;print {$f} "$mp3\n";close $f;
+        $s->_finish_download(ctx=>bless({},'ContextFixture'),query=>'fixture',id_user=>0,
+            stdout=>$out,stderr=>"$dir/check.err",exitcode=>0,timedout=>0);
+        die "$key $fault download" unless join(',',@{$db->{calls}}) eq $expected
+            && join(',',@{$s->{events}}) eq 'catalogue' && $s->{messages}[-1] =~ /not been queued/
+            && $s->{bot}{checks}==2 && -f $mp3;
+        push @checks,"$key/$fault";
+    }
+}
+for my $case (['youtube','youtube,update',17],['path','youtube,path,update',17],['','youtube,path,insert',88]) {
+    my ($match,$calls,$id)=@$case;
+    my $db=bless {calls=>[],target=>'',fault=>'',match=>$match},'CatalogueDB';
+    my $s=bless {bot=>{current=>$db},outcome=>'real',events=>[]},'RadioFixture';
+    my ($ok,$row)=$s->import_local_file(path=>$mp3);
+    die "catalogue $calls" unless $ok && $row->{id_mp3}==$id
+        && (!$match || $db->{updated}==$id) && join(',',@{$db->{calls}}) eq $calls
+        && $s->{bot}{checks}==1;
+    push @checks,$calls;
+}
 my @result;
 for my $outcome(qw(failure exception success)) {
     my $out="$dir/$outcome.out";my $err="$dir/$outcome.err";
@@ -118,13 +181,14 @@ my $out="$dir/permissions.out";open $f,'>',$out or die $!;print {$f} "$mp3\n";cl
 my $err="$dir/permissions.err";open $f,'>',$err or die $!;close $f;
 $shared->_finish_download(ctx=>bless({},'ContextFixture'),query=>'fixture',id_user=>0,
                          stdout=>$out,stderr=>$err,exitcode=>0,timedout=>0);
-print encode_json({catalogue=>\@result,permissions=>\@permissions,
+print encode_json({checks=>\@checks,catalogue=>\@result,permissions=>\@permissions,
     blocked_events=>$shared->{events},blocked_messages=>$shared->{messages}});
 PROBE
     open my $fh,'-|',$^X,'-I.','-e',$probe or die $!;
     local $/;my $raw=<$fh>//'';close $fh;
     $assert->is($? >> 8,0,'mb734: isolated catalogue failure scenarios execute');
     my $decoded=eval { decode_json($raw) } || {};
+    $assert->is(scalar @{$decoded->{checks} || []},17,'mb1683: both lookup keys reject faults and preserve update/insert priority');
     my $result=$decoded->{catalogue} || [];
     $assert->is(scalar(@$result),3,'mb734: failure, exception and success exercised');
     for my $i (0,1) {
