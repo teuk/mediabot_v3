@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use utf8;
 use Exporter 'import';
+use Mediabot::Helpers ();
 use Mediabot::IRC::Target qw(is_channel);
 use Mediabot::IRC::TextBudget qw(_irc_wire_bytes);
 
@@ -29,9 +30,10 @@ sub userStats_ctx {
     my $nick = $ctx->nick;
 
     my $sql_total = "SELECT COUNT(*) AS nbUsers FROM USER";
-    my ($sth, $total);
+    my ($dbh, $sth, $total);
     my $total_ok = eval {
-        $sth = $bot->{dbh}->prepare($sql_total);
+        $dbh = Mediabot::Helpers::current_dbh($bot) or die "database unavailable\n";
+        $sth = $dbh->prepare($sql_total);
         die "prepare failed\n" unless $sth;
         die "execute failed\n" unless $sth->execute();
         ($total) = $sth->fetchrow_array;
@@ -56,7 +58,7 @@ sub userStats_ctx {
 
     my ($level_sth, @level_parts);
     my $levels_ok = eval {
-        $level_sth = $bot->{dbh}->prepare($sql_levels);
+        $level_sth = $dbh->prepare($sql_levels);
         die "prepare failed\n" unless $level_sth;
         die "execute failed\n" unless $level_sth->execute();
         # II10: collect levels and display as one-liner after confirming EOF.
@@ -124,9 +126,10 @@ sub userInfo_ctx {
         LIMIT 1
     };
 
-    my ($sth, $ref);
+    my ($dbh, $sth, $ref);
     my $profile_ok = eval {
-        $sth = $self->{dbh}->prepare($sQuery);
+        $dbh = Mediabot::Helpers::current_dbh($self) or die "database unavailable\n";
+        $sth = $dbh->prepare($sQuery);
         die "prepare failed\n" unless $sth;
         die "execute failed\n" unless $sth->execute($target);
         $ref = $sth->fetchrow_hashref();
@@ -151,7 +154,7 @@ sub userInfo_ctx {
         my @hostmasks;
         my $hm_sth;
         my $masks_ok = eval {
-            $hm_sth = $self->{dbh}->prepare(
+            $hm_sth = $dbh->prepare(
                 "SELECT hostmask FROM USER_HOSTMASK WHERE id_user=? ORDER BY id_user_hostmask LIMIT 20"
             );
             die "prepare failed\n" unless $hm_sth;
@@ -285,9 +288,10 @@ WHERE c.name = ?
 LIMIT 1
 SQL
 
-    my ($sth, $ref);
+    my ($dbh, $sth, $ref);
     my $read_ok = eval {
-        $sth = $self->{dbh}->prepare($sql);
+        $dbh = Mediabot::Helpers::current_dbh($self) or die "database unavailable\n";
+        $sth = $dbh->prepare($sql);
         die "prepare failed\n" unless $sth;
         die "execute failed\n" unless $sth->execute($target_chan, $greet_nick);
         $ref = $sth->fetchrow_hashref();

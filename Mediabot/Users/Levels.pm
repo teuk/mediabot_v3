@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use utf8;
 use Exporter 'import';
+use Mediabot::Helpers ();
 
 our @EXPORT_OK = qw(
     getIdUserLevel
@@ -19,7 +20,8 @@ sub getIdUserLevel {
     return undef unless defined($sLevel) && $sLevel ne '';
 
     my $sQuery = "SELECT id_user_level FROM USER_LEVEL WHERE description = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "getIdUserLevel() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
@@ -49,7 +51,8 @@ sub getLevelUser {
     return undef unless defined($sUserHandle) && $sUserHandle ne '';
 
     my $sQuery = "SELECT USER_LEVEL.level FROM USER JOIN USER_LEVEL ON USER_LEVEL.id_user_level = USER.id_user_level WHERE USER.nickname = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "getLevelUser() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
@@ -79,7 +82,8 @@ sub getUserLevelDesc {
     return undef unless defined($level) && $level ne '';
 
     my $sQuery = "SELECT description FROM USER_LEVEL WHERE level = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "getUserLevelDesc() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
@@ -110,7 +114,8 @@ sub getUserChannelLevel {
     return 0 unless defined($id_user)  && $id_user  ne '';
 
     my $sQuery = "SELECT USER_CHANNEL.level FROM CHANNEL JOIN USER_CHANNEL ON USER_CHANNEL.id_channel = CHANNEL.id_channel WHERE CHANNEL.name = ? AND USER_CHANNEL.id_user = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "getUserChannelLevel() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)

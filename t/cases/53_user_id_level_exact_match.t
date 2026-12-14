@@ -105,6 +105,17 @@ sub _extract_sub_user_id_level_exact {
     die "end of sub $name not found";
 }
 
+{
+    package MB1672::Owner;
+    sub ensure_connected {
+        my ($self) = @_;
+        die "offline\n" if $self->{throws};
+        return $self->{live};
+    }
+    package MB1672::Stale;
+    sub prepare { die "unexpected use of stale connection\n" }
+}
+
 return sub {
     my ($assert) = @_;
 
@@ -270,5 +281,27 @@ return sub {
     $assert->is(join('|',@{$wire[0]}), 'notice|alice|Syntax (in private): greet #channel <nick>',
         'private lookup without a channel still returns syntax');
     $assert->is(scalar @audit, 0, 'invalid private lookup does not audit a database read');
+    # MB1672: keep the original standalone cases above, then attach an owner.
+    require Mediabot::Users::Levels;
+    $dbh->do('CREATE TABLE USER_LEVEL (id_user_level INTEGER, description TEXT, level INTEGER)');
+    $dbh->do("INSERT INTO USER_LEVEL VALUES (2,'Master',10)");
+    my $owner = bless {}, 'MB1672::Owner';
+    my $bot = {db=>$owner, dbh=>bless({}, 'MB1672::Stale')};
+    for my $throws (0, 1) {
+        $owner->{throws} = $throws;
+        my $id_level = Mediabot::Users::Levels::getIdUserLevel($bot, 'Master');
+        $assert->ok(!defined($id_level), "MB1672: no cached level on failed reconnect ($throws)");
+        my $channel_level = Mediabot::Users::Levels::getUserChannelLevel($bot, undef, '#greet', 1);
+        $assert->is($channel_level, 0, "MB1672: channel lookup preserves zero on failure ($throws)");
+    }
+    $owner->{throws} = 0;
+    $owner->{live} = $dbh;
+    $assert->is(Mediabot::Users::Levels::getIdUserLevel($bot, 'Master'), 2,
+        'MB1672: level lookup follows the replacement handle');
+    @wire=(); @audit=();
+    Mediabot::Users::Profiles::userGreet_ctx(Mediabot::Context->new(
+        bot=>$bot,nick=>'alice',channel=>'#greet',args=>[]));
+    $assert->is(join('|',@{$wire[0] // []}), 'public|#greet|greet on #greet (alice) Hello from #greet',
+        'MB1672: greet uses the replacement handle');
     $dbh->disconnect;
 };
