@@ -17,12 +17,12 @@ local *Mediabot::Helpers::botAction=\&record_output;
 {
     my ($bot,$ctx,$loop)=fixture();
     my ($parent_db,$parent_dbh)=@$bot{qw(db dbh)};
-    my $parent_pid=$;
+    my $parent_pid=$$;
     $bot->{auth}=bless {dbh=>$parent_dbh}, 'Mediabot::Auth';
     local *MB840AsyncFixture::DB::ensure_connected=sub { return $parent_dbh };
     ok(Mediabot::CommandAsync::run_ctx_async($bot,$ctx,'stats',sub {
         my $live=Mediabot::Helpers::current_dbh($bot);
-        my $isolated=$ != $parent_pid && $live && !defined($bot->{db})
+        my $isolated=$$ != $parent_pid && $live && !defined($bot->{db})
             && refaddr($live) != refaddr($parent_dbh)
             && refaddr($live) == refaddr($bot->{dbh})
             && refaddr($live) == refaddr($bot->{auth}{dbh});

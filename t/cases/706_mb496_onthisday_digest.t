@@ -24,6 +24,12 @@ use Mediabot::UserCommands;
 sub _slurp_706 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!"; local $/; <$fh> }
 
 {
+    package Owner1671;
+    sub ensure_connected {
+        my ($self) = @_;
+        die "offline" if $self->{throws};
+        return $self->{live};
+    }
     package L706; sub new { bless {}, shift } sub log { }
     package Chan706;
     sub new { my ($c,%a)=@_; bless { %a }, $c }
@@ -61,6 +67,30 @@ return sub {
     };
 
     # -------------------------------------------------------------------------
+    {
+        @SENT = ();
+        %CHANSET_ON = ('#x|OnThisDayDigest' => 1);
+        my $bot = $mk->('#x' => Chan706->new(name => '#x', id => 1));
+        $bot->{db} = bless {}, 'Owner1671';
+        my @handles;
+        local *Mediabot::UserCommands::_onthisday_lines = sub {
+            my ($self, $id, $channel, %opts) = @_;
+            push @handles, $opts{dbh};
+            return ('history');
+        };
+        for my $throws (0, 1) {
+            $bot->{db}{throws} = $throws;
+            Mediabot::post_onthisday_digest($bot);
+            $assert->is(scalar @handles, 0, "MB1671: no stale history lookup (throws=$throws)");
+            $assert->is(scalar @SENT, 0, "MB1671: no digest during outage (throws=$throws)");
+        }
+        $bot->{db}{throws} = 0;
+        $bot->{db}{live} = 42;
+        my $posted = Mediabot::post_onthisday_digest($bot);
+        $assert->is($posted, 1, 'MB1671: digest resumes after reconnect');
+        $assert->is($handles[0], 42, 'MB1671: history receives the replacement handle');
+    }
+
     # [1a] opt-in : un canal SANS le chanset ne reçoit rien
     # -------------------------------------------------------------------------
     {
@@ -129,7 +159,7 @@ return sub {
         $assert->like($uc, qr/Mediabot::UserCommands::_onthisday_lines\(\$self, \$id_channel, \$channel, %date_opts\)/,
             '[2] la commande délègue à _onthisday_lines (avec date optionnelle)');
         my $med = _slurp_706(File::Spec->catfile('.', 'Mediabot', 'Mediabot.pm'));
-        $assert->like($med, qr/Mediabot::UserCommands::_onthisday_lines\(\$self, \$id_channel, \$channel\)/,
+        $assert->like($med, qr/Mediabot::UserCommands::_onthisday_lines\(\$self, \$id_channel, \$channel, dbh => \$dbh\)/,
             '[2] le digest délègue à _onthisday_lines');
         # garde projet : pas de publictext IS NOT NULL dans la fonction partagée
         my ($otd) = $uc =~ /(sub _onthisday_lines \{.*?\n\})/s; $otd //= '';

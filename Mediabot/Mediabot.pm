@@ -1272,7 +1272,8 @@ sub populateChannels {
     $self->{logger}->log( 3, "populateChannels: Populating channels from database");
 
     my $sQuery = "SELECT id_channel, name, description, topic, tmdb_lang, timezone, `key`, auto_join FROM CHANNEL";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
+    my $sth = $dbh->prepare($sQuery);
     unless ($sth && $sth->execute()) {
         $self->{logger}->log( 1, "SQL Error: " . $DBI::errstr . " Query: $sQuery");
         $sth->finish if $sth;
@@ -1292,7 +1293,7 @@ sub populateChannels {
             timezone    => $ref->{timezone},
             key         => $ref->{key},
             db          => $self->{db},
-            dbh         => $self->{dbh},
+            dbh         => $dbh,
             irc         => $self->{irc},
             logger      => $self->{logger},
             auto_join   => $ref->{auto_join},
@@ -1732,7 +1733,8 @@ sub refresh_channel_hashes {
     $self->{logger}->log(4, "Refreshing channel information from database");
 
     my $sQuery = "SELECT name, description, topic, tmdb_lang, timezone, `key` FROM CHANNEL";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
+    my $sth = $dbh->prepare($sQuery);
     unless ($sth && $sth->execute()) {
         $self->{logger}->log(1, "SQL Error: " . $DBI::errstr . " Query: $sQuery");
         $sth->finish if $sth;
@@ -1748,7 +1750,12 @@ sub refresh_channel_hashes {
         # when the in-memory key is "#glamour".
         $db_info{ lc($ref->{name}) } = $ref;
     }
+    my $fetch_error = $sth->can('err') && $sth->err;
     $sth->finish;
+    if ($fetch_error) {
+        $self->{logger}->log(1, "refresh_channel_hashes: incomplete database read");
+        return;
+    }
 
     foreach my $chan_name (keys %{ $self->{channels} }) {
         my $chan_key = lc($chan_name);
@@ -3867,7 +3874,7 @@ sub archive_channel_log {
     $max_run = 5000    if $max_run < 5000;
     $max_run = 2000000 if $max_run > 2000000;
 
-    my $dbh = $self->{db} ? $self->{db}->ensure_connected() : $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         $self->{logger}->log(1, "archive_channel_log: no database handle available")
             if $self->{logger};
@@ -3988,14 +3995,22 @@ sub purge_channel_log {
             if $self->{logger};
         return 0;
     }
-    my $dbh = $self->{db} ? $self->{db}->ensure_connected() : $self->{dbh};
-    my $sth = $dbh->prepare(
-        "DELETE FROM CHANNEL_LOG WHERE ts < DATE_SUB(NOW(), INTERVAL ? DAY)"
-    ) or return;
-    eval { $sth->execute($days) };
-    if ($@) { $self->{logger}->log(1, "purge_channel_log: $@"); return; }
-    my $rows = $sth->rows // 0;
-    $sth->finish;
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
+    my ($sth, $rows);
+    my $ok = eval {
+        $sth = $dbh->prepare(
+            "DELETE FROM CHANNEL_LOG WHERE ts < DATE_SUB(NOW(), INTERVAL ? DAY)"
+        ) or die "prepare failed";
+        $sth->execute($days) or die "execute failed";
+        $rows = $sth->rows;
+        die "unknown row count" unless defined($rows) && $rows >= 0;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($ok) {
+        $self->{logger}->log(1, "purge_channel_log: deletion not confirmed") if $self->{logger};
+        return;
+    }
 
     if ($rows) {
         my $msg = "purge_channel_log: $rows row(s) deleted (>${days}d)";
@@ -4018,8 +4033,7 @@ sub purge_channel_log {
 # ---------------------------------------------------------------------------
 sub post_onthisday_digest {
     my ($self) = @_;
-    my $dbh = $self->{db} ? eval { $self->{db}->ensure_connected() } : $self->{dbh};
-    $dbh ||= $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     return unless $dbh;
 
     my $posted = 0;
@@ -4038,7 +4052,7 @@ sub post_onthisday_digest {
         my $id_channel = eval { $chan_obj->get_id };
         next unless defined $id_channel;
 
-        my @lines = Mediabot::UserCommands::_onthisday_lines($self, $id_channel, $channel);
+        my @lines = Mediabot::UserCommands::_onthisday_lines($self, $id_channel, $channel, dbh => $dbh);
         next unless @lines;   # nothing on this calendar day: stay quiet
 
         # Post to the channel (bounded), with a small header so it reads as a
@@ -4064,14 +4078,22 @@ sub purge_user_seen {
     my ($self) = @_;
     my $days = int(eval { $self->{conf}->get('main.USER_SEEN_RETENTION_DAYS') } // 180);
     return if $days <= 0;
-    my $dbh = $self->{db} ? $self->{db}->ensure_connected() : $self->{dbh};
-    my $sth = $dbh->prepare(
-        "DELETE FROM USER_SEEN WHERE seen_at < DATE_SUB(NOW(), INTERVAL ? DAY)"
-    ) or return;
-    eval { $sth->execute($days) };
-    if ($@) { $self->{logger}->log(1, "purge_user_seen: $@"); return; }
-    my $rows = $sth->rows // 0;
-    $sth->finish;
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
+    my ($sth, $rows);
+    my $ok = eval {
+        $sth = $dbh->prepare(
+            "DELETE FROM USER_SEEN WHERE seen_at < DATE_SUB(NOW(), INTERVAL ? DAY)"
+        ) or die "prepare failed";
+        $sth->execute($days) or die "execute failed";
+        $rows = $sth->rows;
+        die "unknown row count" unless defined($rows) && $rows >= 0;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($ok) {
+        $self->{logger}->log(1, "purge_user_seen: deletion not confirmed") if $self->{logger};
+        return;
+    }
 
     if ($rows) {
         my $msg = "purge_user_seen: $rows stale nick(s) purged (>${days}d)";

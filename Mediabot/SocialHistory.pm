@@ -2605,7 +2605,7 @@ sub mbOnThisDay_ctx {
 
 sub _onthisday_lines {
     my ($self, $id_channel, $channel_label, %opts) = @_;
-    my $dbh = $self->{dbh};
+    my $dbh = $opts{dbh} // Mediabot::Helpers::current_dbh($self);
     return () unless $dbh && defined $id_channel;
 
     # mb499: optional explicit calendar date (month/day). When omitted, use
