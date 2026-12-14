@@ -22,6 +22,20 @@ sub _slurp_711 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!";
 sub _strip { my ($s)=@_; $s =~ s/\x03\d{0,2}(?:,\d{1,2})?|\x0f|\x02//g; return $s; }
 
 {
+    package Owner1661;
+    sub ensure_connected {
+        my ($owner) = @_;
+        ++$owner->{checks};
+        die "offline\n" if $owner->{throws};
+        return $owner->{live};
+    }
+    package Old1661;
+    sub prepare { ++$_[0]{attempts}; die "stale handle\n" }
+    package Context1661;
+    sub bot { $_[0]{bot} }
+    sub nick { 'tester' }
+    sub channel { '#teuk' }
+    sub args { ['alice'] }
     package STHok711;   # schéma avec hits
     sub new { my ($c,%a)=@_; bless { %a, bumped=>$a{bumped} }, $c }
     sub execute { my ($s,@b)=@_; push @{$s->{cap}}, [@b] if $s->{cap}; 1 }
@@ -57,6 +71,47 @@ return sub {
     no warnings 'once';
     local *Mediabot::Quotes::botPrivmsg = sub { push @SENT, $_[2]; 1 };
     local *Mediabot::Quotes::botNotice  = sub { push @SENT, "NOTICE: $_[2]"; 1 };
+
+    # MB1661: a failed connection check must never revive the cached handle.
+    {
+        my $old = bless { attempts => 0 }, 'Old1661';
+        my $owner = bless { checks => 0 }, 'Owner1661';
+        my $bot = { db => $owner, dbh => $old };
+        my $ctx = bless { bot => $bot }, 'Context1661';
+        my @args = ($bot, undef, 'tester', '#teuk');
+        my @commands = (
+            sub { Mediabot::Quotes::mbQuoteAdd($bot, undef, 1, 'user', 'tester', '#teuk', 'text') },
+            sub { Mediabot::Quotes::mbQuoteDel($bot, undef, 1, undef, 'user', 'tester', '#teuk', 7) },
+            sub { Mediabot::Quotes::mbQuoteView(@args, 7) },
+            sub { Mediabot::Quotes::mbQuoteSearch(@args, 'text') },
+            sub { Mediabot::Quotes::mbQuoteRand(@args) },
+            sub { Mediabot::Quotes::mbQuoteStats(@args) },
+            sub { Mediabot::Quotes::mbQuoteByNick($ctx) },
+            sub { Mediabot::Quotes::mbQuoteCount_ctx($bot, 'tester', '#teuk') },
+            sub { Mediabot::Quotes::mbTopQuote_ctx($bot, 'tester', '#teuk') },
+        );
+        for my $throws (0, 1) {
+            $owner->{throws} = $throws;
+            for my $i (0 .. $#commands) {
+                @SENT = ();
+                my $before = $owner->{checks};
+                my $ok = eval { $commands[$i]->(); 1 };
+                $assert->ok($ok && $owner->{checks} == $before + 1 && @SENT == 1
+                    && $SENT[0] =~ /^NOTICE: .*database unavailable/ && !$old->{attempts},
+                    "MB1661 command $i rejects cached handle (exception=$throws)");
+            }
+        }
+        $owner->{throws} = 0;
+        my (@reads, @writes);
+        $owner->{live} = DBHok711->new(\@reads);
+        @SENT = ();
+        Mediabot::Quotes::mbTopQuote_ctx($bot, 'tester', '#teuk');
+        $assert->ok(@reads == 1 && !$old->{attempts}, 'MB1661 ranking uses replacement connection');
+        $owner->{live} = DBHbump711->new(\@writes);
+        Mediabot::Quotes::_quote_bump_hits($bot, 7);
+        $assert->ok(@writes == 1 && $writes[0]{bind}[0] == 7 && !$old->{attempts},
+            'MB1661 hit increment uses current connection exactly once');
+    }
 
     # --- [1] classement + rendu --------------------------------------------
     {
@@ -124,8 +179,8 @@ return sub {
     # --- [3][4] câblage + intégration --------------------------------------
     {
         my $q = _slurp_711(File::Spec->catfile('.', 'Mediabot', 'Quotes.pm'));
-        $assert->like($q, qr/_quote_bump_hits\(\$self, \$id_quotes\)/, '[3] bump dans mbQuoteView');
-        $assert->like($q, qr/_quote_bump_hits\(\$self, \$ref->\{id_quotes\}\)/, '[3] bump dans mbQuoteRand');
+        $assert->like($q, qr/_quote_bump_hits\(\$self, \$id_quotes, \$dbh\)/, '[3] bump dans mbQuoteView');
+        $assert->like($q, qr/_quote_bump_hits\(\$self, \$ref->\{id_quotes\}, \$dbh\)/, '[3] bump dans mbQuoteRand');
         $assert->like($q, qr/^\s*mbTopQuote_ctx\s*$/m, '[4] mbTopQuote_ctx exporté');
 
         my $med = _slurp_711(File::Spec->catfile('.', 'Mediabot', 'Mediabot.pm'));

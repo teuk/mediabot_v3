@@ -25,13 +25,21 @@ use List::Util qw(min);
 use Mediabot::Helpers;
 use Encode ();
 
+# Check once per command. Keep INSERT and last_insert_id on the same session.
+sub _quote_dbh {
+    my ($self, $nick) = @_;
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    botNotice($self, $nick, 'quote: database unavailable.') unless $dbh;
+    return $dbh;
+}
+
 # mb501: bump a quote's recall counter (hits). Best-effort and tolerant — if
 # the `hits` column isn't there yet (migration not applied), the eval swallows
 # the error and quote display is unaffected.
 sub _quote_bump_hits {
     my ($self, $id_quotes) = @_;
     return unless defined $id_quotes && $id_quotes =~ /^\d+$/;
-    my $dbh = $self->{dbh} or return;
+    my $dbh = $_[2] // Mediabot::Helpers::current_dbh($self) or return;
     eval {
         my $sth = $dbh->prepare('UPDATE QUOTES SET hits = hits + 1 WHERE id_quotes = ?');
         $sth->execute($id_quotes) if $sth;
@@ -204,7 +212,8 @@ sub mbQuoteAdd {
     }
 
     my $sQuery = "SELECT QUOTES.id_quotes FROM QUOTES JOIN CHANNEL ON CHANNEL.id_channel = QUOTES.id_channel WHERE CHANNEL.name = ? AND QUOTES.quotetext = ?";
-    my $sth = eval { $self->{dbh}->prepare($sQuery) };
+    my $dbh = _quote_dbh($self, $sNick) or return;
+    my $sth = eval { $dbh->prepare($sQuery) };
 
     unless ($sth) {
         $self->{logger}->log(1, "mbQuoteAdd() SQL prepare error while checking quote")
@@ -255,7 +264,7 @@ sub mbQuoteAdd {
     my $id_channel = $channel_obj->get_id;
 
     $sQuery = "INSERT INTO QUOTES (id_channel, id_user, quotetext) VALUES (?, ?, ?)";
-    $sth = eval { $self->{dbh}->prepare($sQuery) };
+    $sth = eval { $dbh->prepare($sQuery) };
 
     unless ($sth) {
         $self->{logger}->log(1, "mbQuoteAdd() SQL insert prepare error")
@@ -288,8 +297,8 @@ sub mbQuoteAdd {
     # writes. DBI last_insert_id/mysql_insertid describe the connection's most
     # recent INSERT, so reading them after unlock/progress writes can return an
     # Achievement row id instead of the QUOTES id.
-    my $id_inserted = eval { $self->{dbh}->last_insert_id(undef, undef, undef, undef) };
-    $id_inserted //= eval { $self->{dbh}->{mysql_insertid} };
+    my $id_inserted = eval { $dbh->last_insert_id(undef, undef, undef, undef) };
+    $id_inserted //= eval { $dbh->{mysql_insertid} };
     $id_inserted //= '?';
 
     # mb668 / MB755: achievements are derived from the real QUOTES/FACTOID
@@ -339,7 +348,8 @@ sub mbQuoteDel {
 
     # mb342-B1: récupérer aussi l'auteur (id_user) pour le contrôle de permission.
     my $sQuery = "SELECT QUOTES.id_quotes, QUOTES.id_user, QUOTES.id_channel FROM QUOTES JOIN CHANNEL ON CHANNEL.id_channel = QUOTES.id_channel WHERE CHANNEL.name = ? AND QUOTES.id_quotes = ?";
-    my $sth_sel = eval { $self->{dbh}->prepare($sQuery) };
+    my $dbh = _quote_dbh($self, $sNick) or return;
+    my $sth_sel = eval { $dbh->prepare($sQuery) };
 
     unless ($sth_sel) {
         $self->{logger}->log(1, "mbQuoteDel() SQL prepare error: $DBI::errstr Query: $sQuery")
@@ -418,7 +428,7 @@ sub mbQuoteDel {
     # MB937: bind the channel observed during authorization and check the
     # actual DELETE result. A successful execute may be DBI's true zero (0E0).
     $sQuery = "DELETE FROM QUOTES WHERE id_quotes=? AND id_channel=?";
-    my $sth_del = eval { $self->{dbh}->prepare($sQuery) };
+    my $sth_del = eval { $dbh->prepare($sQuery) };
 
     unless ($sth_del) {
         $self->{logger}->log(1, "mbQuoteDel() SQL delete prepare error: $DBI::errstr Query: $sQuery")
@@ -473,7 +483,8 @@ sub mbQuoteView {
         "LEFT JOIN USER ON USER.id_user = QUOTES.id_user ".
         "WHERE CHANNEL.name = ? AND QUOTES.id_quotes = ?";
 
-    my $sth = eval { $self->{dbh}->prepare($sQuery) };
+    my $dbh = _quote_dbh($self, $sNick) or return;
+    my $sth = eval { $dbh->prepare($sQuery) };
 
     unless ($sth) {
         $self->{logger}->log(1, "mbQuoteView() SQL prepare error")
@@ -524,7 +535,7 @@ sub mbQuoteView {
 
         my $id_q = String::IRC->new($id_quotes)->bold;
         botPrivmsg($self, $sChannel, "($sUserhandle) [id: $id_q] $excerpt");
-        _quote_bump_hits($self, $id_quotes);   # mb501
+        _quote_bump_hits($self, $id_quotes, $dbh);   # mb501
         logBot($self, $message, $sChannel, "q view", @tArgs);
     }
     else {
@@ -571,7 +582,8 @@ sub mbQuoteSearch {
                   ORDER BY q.id_quotes DESC
                   LIMIT ?";
 
-    my $sth = eval { $self->{dbh}->prepare($sQuery) };
+    my $dbh = _quote_dbh($self, $sNick) or return;
+    my $sth = eval { $dbh->prepare($sQuery) };
 
     unless ($sth) {
         $self->{logger}->log(1, "mbQuoteSearch SQL prepare error")
@@ -663,9 +675,10 @@ sub mbQuoteRand {
          JOIN CHANNEL c ON c.id_channel = q.id_channel
          WHERE c.name = ?";
 
+    my $dbh = _quote_dbh($self, $sNick) or return;
     my ($sth_count, $count, $last_count);
     my $count_ok = eval {
-        $sth_count = $self->{dbh}->prepare($sql_count) or die "quote random count prepare failed\n";
+        $sth_count = $dbh->prepare($sql_count) or die "quote random count prepare failed\n";
         $sth_count->execute($last_id, $sChannel) or die "quote random count execute failed\n";
         ($count, $last_count) = $sth_count->fetchrow_array;
         die "quote random count fetch failed\n" if $sth_count->can('err') && $sth_count->err;
@@ -712,7 +725,7 @@ sub mbQuoteRand {
 
     my ($sth, $ref);
     my $read_ok = eval {
-        $sth = $self->{dbh}->prepare($sql) or die "quote random draw prepare failed\n";
+        $sth = $dbh->prepare($sql) or die "quote random draw prepare failed\n";
         $sth->execute(@bind) or die "quote random draw execute failed\n";
         $ref = $sth->fetchrow_hashref;
         die "quote random draw fetch failed\n" if $sth->can('err') && $sth->err;
@@ -738,7 +751,7 @@ sub mbQuoteRand {
     my $text   = $ref->{quotetext} // '';
     $text = _quote_excerpt($text, 300);
     botPrivmsg($self, $sChannel, "($handle) [id: $id_q] $text");
-    _quote_bump_hits($self, $ref->{id_quotes});
+    _quote_bump_hits($self, $ref->{id_quotes}, $dbh);
     logBot($self, $message, $sChannel, "q random", @tArgs);
     return 1;
 }
@@ -756,7 +769,8 @@ sub mbQuoteStats {
                 JOIN CHANNEL ON CHANNEL.id_channel = QUOTES.id_channel
                 WHERE CHANNEL.name = ?";
 
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = _quote_dbh($self, $sNick) or return;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "mbQuoteStats() SQL prepare error: " . $DBI::errstr . " Query : " . $sQuery)
@@ -826,7 +840,7 @@ sub mbQuoteStats {
     # mb93-IMP1: top contributeur
     my $top_contrib_str = '';
     {
-        my $sth_top = $self->{dbh}->prepare(q{
+        my $sth_top = $dbh->prepare(q{
             SELECT u.nickname, COUNT(*) AS cnt
             FROM QUOTES q
             JOIN CHANNEL c ON c.id_channel = q.id_channel
@@ -884,7 +898,8 @@ sub mbQuoteByNick {
     my $like = $target_esc . '%';
 
     # Count matching quotes
-    my $sth_count = $self->{dbh}->prepare(q{
+    my $dbh = _quote_dbh($self, $sNick) or return;
+    my $sth_count = $dbh->prepare(q{
         SELECT COUNT(*) AS cnt
         FROM QUOTES q
         JOIN CHANNEL c ON c.id_channel = q.id_channel
@@ -904,7 +919,7 @@ sub mbQuoteByNick {
     if ($count == 0) {
         # mb124-B2: meme escape pour la pattern fuzzy
         my $fuzzy_like = '%' . $target_esc . '%';
-        my $sth_fuz = $self->{dbh}->prepare(q{
+        my $sth_fuz = $dbh->prepare(q{
             SELECT COUNT(*) AS cnt
             FROM QUOTES q
             JOIN CHANNEL c ON c.id_channel = q.id_channel
@@ -925,7 +940,7 @@ sub mbQuoteByNick {
 
     my $offset = int(rand($count));
 
-    my $sth = $self->{dbh}->prepare(q{
+    my $sth = $dbh->prepare(q{
         SELECT q.id_quotes, q.quotetext, u.nickname AS author
         FROM QUOTES q
         JOIN CHANNEL c ON c.id_channel = q.id_channel
@@ -956,7 +971,7 @@ sub mbQuoteByNick {
         # draws from the full range could exhaust every retry on the same quote.
         my $offset2 = int(rand($count - 1));
         $offset2++ if $offset2 >= $offset;
-        my $sth2 = $self->{dbh}->prepare(q{
+        my $sth2 = $dbh->prepare(q{
                 SELECT q.id_quotes, q.quotetext, u.nickname AS author
                 FROM QUOTES q
                 JOIN CHANNEL c ON c.id_channel = q.id_channel
@@ -1020,9 +1035,10 @@ sub mbQuoteCount_ctx {
 
     # MB976: COUNT must produce a confirmed aggregate row. A failed fetch,
     # including DBI's non-throwing error mode, is not a genuine zero count.
+    my $dbh = _quote_dbh($self, $sNick) or return;
     my ($sth, $row);
     my $ok = eval {
-        $sth = $self->{dbh}->prepare($sql) or die "quote count prepare failed\n";
+        $sth = $dbh->prepare($sql) or die "quote count prepare failed\n";
         $sth->execute(@bind) or die "quote count execute failed\n";
         $row = $sth->fetchrow_hashref;
         die "quote count fetch failed\n" if $sth->can('err') && $sth->err;
@@ -1067,7 +1083,7 @@ sub mbTopQuote_ctx {
         $limit = 10 if $limit > 10;
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) { botNotice($self, $sNick, 'topquote: database unavailable.'); return 1; }
 
     # Tolerant of a pre-migration schema: if `hits` is missing, fall back to a
