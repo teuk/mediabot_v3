@@ -16,6 +16,9 @@ use Mediabot::CommandAsync;
     sub get {$_[0]{values}{$_[1]}}
     package MB817::Log;
     sub log {push @{$_[0]{lines}}, $_[2]; 1}
+    package MB817::Owner;
+    sub ensure_connected { ++$_[0]{checks}; return $_[0]{current} }
+
     package MB817::DB;
     sub prepare {push @{$_[0]{queries}}, $_[1]; bless {db=>$_[0]}, 'MB817::Statement'}
     package MB817::Statement;
@@ -85,6 +88,18 @@ my $run=sub {
     Mediabot::UserCommands::mbHoroscope_ctx($ctx);
     return [map {{%$_}} @out];
 };
+{
+    local $bot->{db} = bless { checks => 0 }, 'MB817::Owner';
+    $run->('Pablo','#room','leo');
+    is($bot->{db}{checks}, 0, 'explicit sign skips birthday connection');
+    my $offline = $run->('Pablo','#room');
+    is(scalar @$offline, 2, 'general horoscope survives a database outage');
+    is(scalar @{$db->{queries}}, 0, 'no birthday read on stale handle');
+    local $bot->{dbh} = undef;
+    $bot->{db}{current} = $db;
+    my $restored = $run->('Pablo','#room');
+    like($restored->[0]{text}, qr/♌ \x02Leo\x02/, 'birthday read resumes on current connection');
+}
 my ($english,$french);
 for my $lang (qw(en fr)) {
     $fr=$lang eq 'fr';

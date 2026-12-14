@@ -163,19 +163,20 @@ sub mbHoroscope_ctx {
     # USER.nickname = cible. Best-effort : sans base, sans user ou sans date
     # valide -> horoscope complet quand même, simplement sans signe.
     my ($sign_name, $sign_glyph, $sign_element);
-    {
-        my $bday;
-        eval {
-            my $sth_b = $self->{dbh}->prepare(
-                "SELECT birthday FROM USER WHERE nickname = ?");
-            if ($sth_b && $sth_b->execute($target)) {
-                my $row_b = $sth_b->fetchrow_hashref;
-                $bday = $row_b->{birthday} if $row_b;
-                $sth_b->finish;
-            }
+    unless ($forced_sign) {
+        my ($sth_b, $bday);
+        my $read_ok = eval {
+            my $dbh = Mediabot::Helpers::current_dbh($self) or die "birthday database unavailable\n";
+            $sth_b = $dbh->prepare("SELECT birthday FROM USER WHERE nickname = ?")
+                or die "birthday prepare failed\n";
+            $sth_b->execute($target) or die "birthday execute failed\n";
+            my $row_b = $sth_b->fetchrow_hashref;
+            die "birthday fetch failed\n" if $sth_b->can('err') && $sth_b->err;
+            $bday = $row_b->{birthday} if $row_b;
             1;
         };
-        if (defined $bday) {
+        eval { $sth_b->finish } if $sth_b;
+        if ($read_ok && defined $bday) {
             ($sign_name, $sign_glyph, $sign_element) =
                 _horoscope_zodiac_from_birthday($bday);
         }

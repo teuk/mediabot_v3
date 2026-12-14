@@ -97,7 +97,10 @@ sub mbSeen_ctx {
             };
             @bind_wc = ($like_pat);
         }
-        my $rows = eval { read_seen_rows($self->{dbh}, $sql_wc, @bind_wc) };
+        my $rows = eval {
+            my $dbh = Mediabot::Helpers::current_dbh($self) or die "seen_database_unavailable\n";
+            read_seen_rows($dbh, $sql_wc, @bind_wc);
+        };
         unless ($rows) {
             botNotice($self, $nick, 'Database error.'); return;
         }
@@ -193,6 +196,12 @@ sub mbSeen_ctx {
         return join(' ', @p) . ' ago';
     };
 
+    my $dbh = eval { Mediabot::Helpers::current_dbh($self) };
+    unless ($dbh) {
+        botNotice($self, $nick, 'Database error.');
+        return;
+    }
+
     # --- 1. Check USER_SEEN first (persisted, covers messages + joins) ---
     # If seen <nick> #channel was requested, keep the persisted lookup scoped
     # to that channel too. Otherwise, keep the historical global lookup.
@@ -225,7 +234,7 @@ sub mbSeen_ctx {
             @bind = ($targetNick);
         }
 
-        my $rows = eval { read_seen_rows($self->{dbh}, $sql, @bind) };
+        my $rows = eval { read_seen_rows($dbh, $sql, @bind) };
         unless ($rows) {
             botNotice($self, $nick, 'Database error.');
             return;
@@ -265,7 +274,7 @@ sub mbSeen_ctx {
         if (defined($chan_for_part) && $id_channel) {
             # mb576-B1: LIMIT 1 par table, la fusion garde la plus recente
             # (le dernier passage d'un ancien vit dans l'archive).
-            my $seen_chan_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh},
+            my $seen_chan_g = Mediabot::Helpers::channel_log_gather($self, $dbh,
                 "SELECT ts, UNIX_TIMESTAMP(ts) AS uts, userhost, publictext, event_type, id_channel_log
                  FROM __CLSRC__ cl
                  WHERE id_channel = ?
@@ -292,7 +301,7 @@ sub mbSeen_ctx {
         }
         else {
             # mb576-B1: LIMIT 1 par table, fusion = le quit le plus recent.
-            my $seen_quit_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh},
+            my $seen_quit_g = Mediabot::Helpers::channel_log_gather($self, $dbh,
                 "SELECT ts, UNIX_TIMESTAMP(ts) AS uts, userhost, publictext, id_channel_log
                  FROM __CLSRC__ cl
                  WHERE nick = ? AND event_type = 'quit'
@@ -399,7 +408,7 @@ sub mbSeen_ctx {
             if (defined $id_channel) {
                 my ($sth_act, $c);
                 my $activity_ok = eval {
-                    $sth_act = $self->{dbh}->prepare(q{
+                    $sth_act = $dbh->prepare(q{
                     SELECT COUNT(*) AS c
                     FROM CHANNEL_LOG
                     WHERE id_channel = ?

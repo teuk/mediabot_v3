@@ -45,6 +45,9 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
             if length($kind) && ($fault eq "$kind.fetch" || ($fault eq "$kind.partial" && $n > 0));
         return $sth->SUPER::fetchrow_hashref;
     }
+    package MB962::Owner;
+    sub ensure_connected { ++$_[0]{checks}; return $_[0]{current} }
+
     package MB962::Conf; sub get { $_[0]{$_[1]} }
     package MB962::Log; sub log { 1 }
     package MB962::Channel; sub get_id { $_[0]{id} }
@@ -98,6 +101,26 @@ sub stored_1338 {
 
 # MB1058: aliases are proved in 1431; run each scenario once on its owner.
 for my $entry ('Mediabot::Users::Seen') {
+    {
+        my ($bot, $db) = setup_1338(cached => 1);
+        stored_1338($db, 'alice', 'CONFIRMED_NORMAL_MESSAGE');
+        $bot->{db} = bless { checks => 0 }, 'MB962::Owner';
+        $bot->{online} = { '#test' => ['Alice'] };
+        invoke_1338($entry, $bot, '#test', 'Alice');
+        like($wire[-1][2], qr/currently online/, 'online response survives database outage');
+        is($bot->{db}{checks}, 0, 'online reply needs no history connection');
+        $bot->{online} = {};
+        for my $target ('Alice', 'Ali*') {
+            @wire = ();
+            invoke_1338($entry, $bot, '#test', $target);
+            is_deeply(\@wire, [['notice', 'Operator', 'Database error.']],
+                "$target never uses a stale handle during an outage");
+        }
+        $bot->{db}{current} = delete $bot->{dbh};
+        @wire = ();
+        invoke_1338($entry, $bot, '#test', 'Alice');
+        like($wire[-1][2], qr/CONFIRMED_NORMAL_MESSAGE/, 'history resumes with current connection');
+    }
     {
         my ($bot, $db) = setup_1338();
         $db->do(q{INSERT INTO history.CHANNEL_LOG_ARCHIVE VALUES(9,'alice',1000,'alice!id@host','ARCHIVE_TARGET','public',2)});
