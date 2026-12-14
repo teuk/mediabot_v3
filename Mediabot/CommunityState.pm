@@ -227,7 +227,9 @@ sub mbRemind_ctx {
     # V9: !remind show — see reminders set FOR the caller (by others)
     if (@args && lc($args[0]) eq 'show') {
         my $scope = isIrcChannelTarget($channel) ? $channel : undef;
-        my $rows = Mediabot::Reminder::Repository::incoming_summary($self->{dbh}, $nick, $scope);
+        my $dbh = Mediabot::Helpers::current_dbh($self);
+        unless ($dbh) { botNotice($self, $nick, 'Database error.'); return; }
+        my $rows = Mediabot::Reminder::Repository::incoming_summary($dbh, $nick, $scope);
         unless (defined $rows) {
             eval { $self->{logger}->log(1, "mbRemind_ctx(show) database read failed.") }
                 if $self->{logger};
@@ -248,7 +250,9 @@ sub mbRemind_ctx {
     # K1: subcommands list and cancel
     if (@args && lc($args[0]) eq 'list') {
         my $scope = isIrcChannelTarget($channel) ? $channel : undef;
-        my $rows = Mediabot::Reminder::Repository::outgoing_summary($self->{dbh}, $nick, $scope);
+        my $dbh = Mediabot::Helpers::current_dbh($self);
+        unless ($dbh) { botNotice($self, $nick, 'Database error.'); return; }
+        my $rows = Mediabot::Reminder::Repository::outgoing_summary($dbh, $nick, $scope);
         unless (defined $rows) {
             eval { $self->{logger}->log(1, "mbRemind_ctx(list) database read failed.") }
                 if $self->{logger};
@@ -364,8 +368,10 @@ sub mbRemind_ctx {
     }
 
     # IMP8: limit pending reminders per sender (max 10) to prevent spam
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Database error.'); return; }
     {
-        my $pending = Mediabot::Reminder::Repository::pending_count_for_sender($self->{dbh}, $nick);
+        my $pending = Mediabot::Reminder::Repository::pending_count_for_sender($dbh, $nick);
         unless (defined $pending) {
             eval { $self->{logger}->log(1, 'mbRemind_ctx() reminder quota read failed.') }
                 if $self->{logger};
@@ -400,7 +406,7 @@ sub mbRemind_ctx {
         }
         # 2. Sinon, vérifier USER_SEEN (nick a déjà parlé sur un canal commun)
         unless ($target_known) {
-            my $sth_seen = $self->{dbh}->prepare(
+            my $sth_seen = $dbh->prepare(
                 'SELECT 1 FROM USER_SEEN WHERE nick = ? LIMIT 1'
             );
             if ($sth_seen && $sth_seen->execute(lc($target))) {
@@ -410,7 +416,7 @@ sub mbRemind_ctx {
         }
         # 3. Sinon, vérifier la table USER (nick enregistré)
         unless ($target_known) {
-            my $sth_user = $self->{dbh}->prepare(
+            my $sth_user = $dbh->prepare(
                 'SELECT 1 FROM USER WHERE nickname = ? LIMIT 1'
             );
             if ($sth_user && $sth_user->execute(lc($target))) {
@@ -452,7 +458,7 @@ sub mbRemind_ctx {
         return;
     }
 
-    unless (Mediabot::Reminder::Repository::insert_pending($self->{dbh}, $id_channel, lc($nick), lc($target), $message)) {
+    unless (Mediabot::Reminder::Repository::insert_pending($dbh, $id_channel, lc($nick), lc($target), $message)) {
         eval { $self->{logger}->log(1, 'mbRemind_ctx() reminder insert not confirmed.') };
         botNotice($self, $nick, "Database error.");
         return;
@@ -576,7 +582,9 @@ sub mbRemindList_ctx {
     my $channel = $ctx->channel;
 
     my $scope = isIrcChannelTarget($channel) ? $channel : undef;
-    my $rows = Mediabot::Reminder::Repository::outgoing_chronological($self->{dbh}, $nick, $scope);
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Database error.'); return; }
+    my $rows = Mediabot::Reminder::Repository::outgoing_chronological($dbh, $nick, $scope);
     unless (defined $rows) {
         eval { $self->{logger}->log(1, "mbRemindList_ctx() database read failed.") }
             if $self->{logger};
@@ -641,8 +649,10 @@ sub mbRemindSnooze_ctx {
     }
     # Keep snooze SQL simple and portable: fetch current message, rewrite the
     # [at:TS] prefix in Perl, then update the message with a normal placeholder.
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Database error.'); return; }
     my $read_pending = sub {
-        my $sth_get = $self->{dbh}->prepare(
+        my $sth_get = $dbh->prepare(
             'SELECT message FROM REMINDERS WHERE id_reminder = ? AND from_nick = ? AND delivered = 0'
         ) or die 'reminder lookup prepare failed';
         my $row;
@@ -677,7 +687,7 @@ sub mbRemindSnooze_ctx {
     }
     my ($sth2, $rows);
     my $update_ok = eval {
-        $sth2 = $self->{dbh}->prepare(
+        $sth2 = $dbh->prepare(
             # Match the exact snapshot even under a case-insensitive SQL collation.
             'UPDATE REMINDERS SET message = ? WHERE id_reminder = ? AND from_nick = ? AND delivered = 0 AND HEX(message) = HEX(?)'
         ) or die 'reminder update prepare failed';
@@ -732,7 +742,9 @@ sub mbRemindCancel_ctx {
     }
 
     my $target = $all ? 'all' : $id;
-    my $rows = Mediabot::Reminder::Repository::cancel_pending($self->{dbh}, $nick, $target);
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Database error.'); return; }
+    my $rows = Mediabot::Reminder::Repository::cancel_pending($dbh, $nick, $target);
     unless (defined $rows) {
         eval { $self->{logger}->log(1, 'mbRemindCancel_ctx() database write failed.') }
             if $self->{logger};
@@ -1181,9 +1193,10 @@ sub _notes_ensure_loaded {
     my ($self, $nick) = @_;
     my $key = lc $nick;
     return 1 if @{ $self->{_notes}{$key} // [] } && !$self->{_notes_reload}{$key};
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
     my ($sth, @db_notes);
     my $loaded = eval {
-        $sth = $self->{dbh}->prepare(
+        $sth = $dbh->prepare(
             'SELECT id_note, text FROM NOTE WHERE nick = ? ORDER BY id_note ASC LIMIT 10'
         ) or die 'note read prepare failed';
         $sth->execute($key) or die 'note read execute failed';
@@ -1286,15 +1299,17 @@ sub mbNote_ctx {
     }
     # MB965: the UI ordinal is never a substitute for a persistent id. Keep
     # the displayed cache unchanged until both the write and id are confirmed.
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Notes unavailable: database error.'); return 1; }
     my ($sth, $db_note_id);
     my $saved = eval {
-        $sth = $self->{dbh}->prepare(
+        $sth = $dbh->prepare(
             'INSERT INTO NOTE (nick, text) VALUES (?, ?)'
         ) or die 'note insert prepare failed';
         $sth->execute(lc($nick), $text) or die 'note insert execute failed';
         my $rows = $sth->rows;
         die 'note insert not confirmed' unless defined($rows) && $rows == 1;
-        $db_note_id = $self->{dbh}->last_insert_id(undef, undef, 'NOTE', 'id_note');
+        $db_note_id = $dbh->last_insert_id(undef, undef, 'NOTE', 'id_note');
         die 'note insert identity unavailable' unless defined($db_note_id)
             && !ref($db_note_id) && "$db_note_id" =~ /\A[0-9]+\z/ && "$db_note_id" =~ /[1-9]/;
         1;
@@ -1348,9 +1363,11 @@ sub mbNotes_ctx {
         }
         if ($idx >= 0 && $idx < scalar @$notes) {
             my $del_id = $notes->[$idx]{id};
+            my $dbh = Mediabot::Helpers::current_dbh($self);
+            unless ($dbh) { botNotice($self, $nick, 'Notes unavailable: database error.'); return 1; }
             my ($sth, $rows);
             my $deleted = eval {
-                $sth = $self->{dbh}->prepare('DELETE FROM NOTE WHERE nick = ? AND id_note = ?')
+                $sth = $dbh->prepare('DELETE FROM NOTE WHERE nick = ? AND id_note = ?')
                     or die 'note delete prepare failed';
                 $sth->execute(lc($nick), $del_id) or die 'note delete execute failed';
                 $rows = $sth->rows;

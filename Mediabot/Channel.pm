@@ -36,8 +36,11 @@ sub _log {
 # cached handle instead of falling back to a connection already known dead.
 sub _current_dbh {
     my ($self) = @_;
-    if ($self->{db} && $self->{db}->can('ensure_connected')) {
-        $self->{dbh} = $self->{db}->ensure_connected();
+    if (defined $self->{db}) {
+        local $@;
+        my $dbh = eval { $self->{db}->ensure_connected() };
+        $self->{dbh} = $dbh;
+        $self->_log(1, "Channel database connection check failed") if $@;
     }
     return $self->{dbh};
 }
@@ -104,7 +107,7 @@ sub get_chanmode        { return shift->{chanmode}; }
 sub get_user_level {
     my ($self, $nickname) = @_;
 
-    return 0 unless $self->_current_dbh;
+    my $dbh = $self->_current_dbh or return 0;
     return 0 unless defined($self->{id}) && defined($nickname) && $nickname ne '';
 
     my $sql = q{
@@ -115,7 +118,7 @@ sub get_user_level {
           AND nickname = ?
     };
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->_log(1, "get_user_level() SQL prepare error: $DBI::errstr Query: $sql");
@@ -149,7 +152,7 @@ sub get_user_info {
         greet    => 'None',
     };
 
-    return $info unless $self->_current_dbh;
+    my $dbh = $self->_current_dbh or return $info;
     return $info unless defined($self->{id}) && defined($nickname) && $nickname ne '';
 
     my $sql = q{
@@ -160,7 +163,7 @@ sub get_user_info {
           AND nickname = ?
     };
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->_log(1, "get_user_info() SQL prepare error: $DBI::errstr Query: $sql");
@@ -330,11 +333,11 @@ sub set_auto_join {
 sub exists_in_db {
     my ($self) = @_;
 
-    return undef unless $self->_current_dbh;
+    my $dbh = $self->_current_dbh or return undef;
     return undef unless defined($self->{name}) && $self->{name} ne '';
 
     my $sql = "SELECT id_channel FROM CHANNEL WHERE name = ?";
-    my $sth = $self->{dbh}->prepare($sql);
+    my $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->_log(1, "exists_in_db() SQL prepare error: $DBI::errstr Query: $sql");
@@ -357,11 +360,11 @@ sub exists_in_db {
 sub create_in_db {
     my ($self) = @_;
 
-    return undef unless $self->_current_dbh;
+    my $dbh = $self->_current_dbh or return undef;
     return undef unless defined($self->{name}) && $self->{name} ne '';
 
     my $sql = "INSERT INTO CHANNEL (name, description, auto_join) VALUES (?, ?, ?)";
-    my $sth = $self->{dbh}->prepare($sql);
+    my $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->_log(1, "create_in_db() SQL prepare error: $DBI::errstr Query: $sql");
@@ -376,7 +379,7 @@ sub create_in_db {
 
     $sth->finish;
 
-    my $id = $self->{dbh}->last_insert_id(undef, undef, undef, undef);
+    my $id = $dbh->last_insert_id(undef, undef, undef, undef);
     $self->{id} = $id if defined $id;
 
     return $self->{id};

@@ -796,7 +796,6 @@ sub is_hailo_excluded_nick {
     my $identity_key = _hailo_irc_nick_key($nick);
     return 0 unless defined $identity_key;
     return 1 if _hailo_config_ignores_nick($self, $identity_key);
-    return 0 unless $self->{dbh};
 
     # mb122-B1: cache TTL 30s. La table HAILO_EXCLUSION_NICK utilise
     # utf8mb4_unicode_ci, so its cache remains lowercase and literal.
@@ -811,8 +810,9 @@ sub is_hailo_excluded_nick {
         }
     }
 
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
     my $sQuery = "SELECT 1 FROM HAILO_EXCLUSION_NICK WHERE nick = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "is_hailo_excluded_nick() SQL prepare error: $DBI::errstr Query: $sQuery")
@@ -828,6 +828,7 @@ sub is_hailo_excluded_nick {
     }
 
     my $excluded = $sth->fetchrow_hashref() ? 1 : 0;
+    if ($sth->can('err') && $sth->err) { $sth->finish; return 0; }
     $sth->finish;
 
     $self->{_hailo_excl_cache}{$cache_key} = { val => $excluded, ts => $now };
@@ -885,8 +886,10 @@ sub hailo_ignore_ctx {
 
     my $target_nick = $args[0];
 
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $caller, 'Database unavailable.'); return; }
     my $sql = "SELECT id_hailo_exclusion_nick FROM HAILO_EXCLUSION_NICK WHERE nick = ?";
-    my $sth = $self->{dbh}->prepare($sql);
+    my $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->{logger}->log(1, "hailo_ignore_ctx() SQL prepare error (SELECT): $DBI::errstr | Query: $sql")
@@ -909,10 +912,15 @@ sub hailo_ignore_ctx {
         return;
     }
 
+    if ($sth->can('err') && $sth->err) {
+        $sth->finish;
+        botNotice($self, $caller, 'Database error while checking Hailo ignore.');
+        return;
+    }
     $sth->finish;
 
     $sql = "INSERT INTO HAILO_EXCLUSION_NICK (nick) VALUES (?)";
-    $sth = $self->{dbh}->prepare($sql);
+    $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->{logger}->log(1, "hailo_ignore_ctx() SQL prepare error (INSERT): $DBI::errstr | Query: $sql")
@@ -992,8 +1000,10 @@ sub hailo_unignore_ctx {
 
     my $target_nick = $args[0];
 
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $caller, 'Database unavailable.'); return; }
     my $sql = "SELECT id_hailo_exclusion_nick FROM HAILO_EXCLUSION_NICK WHERE nick = ?";
-    my $sth = $self->{dbh}->prepare($sql);
+    my $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->{logger}->log(1, "hailo_unignore_ctx() SQL prepare error (SELECT): $DBI::errstr | Query: $sql")
@@ -1011,6 +1021,11 @@ sub hailo_unignore_ctx {
     }
 
     my $row = $sth->fetchrow_hashref;
+    if ($sth->can('err') && $sth->err) {
+        $sth->finish;
+        botNotice($self, $caller, 'Database error while checking Hailo ignore.');
+        return;
+    }
     $sth->finish;
 
     unless ($row) {
@@ -1021,7 +1036,7 @@ sub hailo_unignore_ctx {
     my $id_excl = $row->{id_hailo_exclusion_nick};
 
     $sql = "DELETE FROM HAILO_EXCLUSION_NICK WHERE id_hailo_exclusion_nick = ?";
-    $sth = $self->{dbh}->prepare($sql);
+    $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->{logger}->log(1, "hailo_unignore_ctx() SQL prepare error (DELETE): $DBI::errstr | Query: $sql")
@@ -1123,7 +1138,6 @@ sub get_hailo_channel_ratio {
     my ($self, $sChannel) = @_;
 
     return -1 unless defined($sChannel) && $sChannel ne '';
-    return -1 unless $self->{dbh};
 
     # mb432-R1: cache avec TTL. hailo_should_chatter() est appelé à CHAQUE
     # message public d'un canal ; sans cache, get_hailo_channel_ratio faisait
@@ -1138,8 +1152,9 @@ sub get_hailo_channel_ratio {
         return $cached->{ratio};
     }
 
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return -1;
     my $sQuery = "SELECT HAILO_CHANNEL.ratio FROM HAILO_CHANNEL JOIN CHANNEL ON CHANNEL.id_channel = HAILO_CHANNEL.id_channel WHERE CHANNEL.name = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "get_hailo_channel_ratio() SQL prepare error: $DBI::errstr Query: $sQuery")
@@ -1159,6 +1174,7 @@ sub get_hailo_channel_ratio {
         $ratio = $ref->{ratio};
     }
 
+    if ($sth->can('err') && $sth->err) { $sth->finish; return -1; }
     $sth->finish;
     # mb432-R1: mémoriser (y compris -1 = non configuré, pour éviter de
     # re-SELECT à chaque message sur un canal sans ratio).
@@ -1198,8 +1214,9 @@ sub set_hailo_channel_ratio {
         return undef;
     }
 
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
     my $sQuery = "SELECT ratio FROM HAILO_CHANNEL WHERE id_channel = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "set_hailo_channel_ratio() SQL prepare error (SELECT): $DBI::errstr | Query: $sQuery")
@@ -1215,11 +1232,12 @@ sub set_hailo_channel_ratio {
     }
 
     my $ref_check = $sth->fetchrow_hashref();
+    if ($sth->can('err') && $sth->err) { $sth->finish; return undef; }
     $sth->finish;
 
     if ($ref_check) {
         $sQuery = "UPDATE HAILO_CHANNEL SET ratio = ? WHERE id_channel = ?";
-        $sth = $self->{dbh}->prepare($sQuery);
+        $sth = $dbh->prepare($sQuery);
 
         unless ($sth) {
             $self->{logger}->log(1, "set_hailo_channel_ratio() SQL prepare error (UPDATE): $DBI::errstr | Query: $sQuery")
@@ -1245,7 +1263,7 @@ sub set_hailo_channel_ratio {
     }
 
     $sQuery = "INSERT INTO HAILO_CHANNEL (id_channel, ratio) VALUES (?, ?)";
-    $sth = $self->{dbh}->prepare($sQuery);
+    $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "set_hailo_channel_ratio() SQL prepare error (INSERT): $DBI::errstr | Query: $sQuery")
@@ -1500,7 +1518,7 @@ sub hailo_chatter_ctx {
 sub check_birthdays_today {
     my ($self) = @_;
 
-    my $dbh = $self->{db} ? $self->{db}->ensure_connected() : $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     return unless $dbh;
 
     my @t   = localtime;
