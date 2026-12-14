@@ -151,7 +151,7 @@ return sub {
             my @args = $label eq 'empty' ? () : ('LuNa');
             $plugin->command_heatmap($authority, $invoke->('heatmap', \@args, $channel));
             Mediabot::Stats::Activity::mbHeatmap_ctx(Mediabot::Context->new(
-                bot => {}, nick => 'Luna', channel => $channel, args => \@args));
+                bot => { dbh => 1 }, nick => 'Luna', channel => $channel, args => \@args));
             my @expected = ("luna activity by hour on $channel ($total msgs total):");
             for my $b (0 .. 3) {
                 my ($count, $color_name, $length) = @{$blocks->[$b]};
@@ -178,7 +178,7 @@ return sub {
         @replies = @notices = @legacy = @legacy_notices = ();
         $plugin->command_heatmap($authority, $invoke->('heatmap', []));
         Mediabot::Stats::Activity::mbHeatmap_ctx(Mediabot::Context->new(
-            bot => {}, nick => 'Luna', channel => '#test', args => []));
+            bot => { dbh => 1 }, nick => 'Luna', channel => '#test', args => []));
         $assert->is(scalar(@replies) + scalar(@legacy), 0,
             'mb1375: unavailable reads never publish a partial chart');
         $assert->is(join('|', @notices, @{$legacy_notices[0]}),

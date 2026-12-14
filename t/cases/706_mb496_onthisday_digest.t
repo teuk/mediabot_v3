@@ -156,7 +156,7 @@ return sub {
         my $uc = _slurp_706(File::Spec->catfile('.', 'Mediabot', 'UserCommands.pm'))
              . "\n" . _slurp_706(File::Spec->catfile('.', 'Mediabot', 'SocialHistory.pm'));
         $assert->like($uc, qr/sub _onthisday_lines \{/, '[2] _onthisday_lines existe');
-        $assert->like($uc, qr/Mediabot::UserCommands::_onthisday_lines\(\$self, \$id_channel, \$channel, %date_opts\)/,
+        $assert->like($uc, qr/Mediabot::UserCommands::_onthisday_lines\(\$self, \$id_channel, \$channel, %date_opts, dbh => \$dbh\)/,
             '[2] la commande délègue à _onthisday_lines (avec date optionnelle)');
         my $med = _slurp_706(File::Spec->catfile('.', 'Mediabot', 'Mediabot.pm'));
         $assert->like($med, qr/Mediabot::UserCommands::_onthisday_lines\(\$self, \$id_channel, \$channel, dbh => \$dbh\)/,
