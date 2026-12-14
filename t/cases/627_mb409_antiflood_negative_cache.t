@@ -128,7 +128,7 @@ return sub {
         my %last=(prepare=>0,execute=>1,fetch=>2,finish=>3);
         $deep->($handle->{calls},[ @{$calls}[0..$last{$op}] ],'exception stops at the same statement operation');
     }
-    # A failed refresh retains confirmed cache bytes/age, admits globally, and
+    # A legacy cache without channel identity admits globally on failure and
     # retries next time. Never turn an error into a successful negative cache.
     for my $op (qw(prepare execute)) {
         $now=2000;
@@ -155,6 +155,25 @@ return sub {
     require Mediabot::IRC::OutputBudget;
     no warnings 'redefine';
     local *Mediabot::IRC::OutputBudget::now=sub {$now};
+    {
+        my $stale = bless { calls => [] }, 'MB1210::DB';
+        my $live = bless { calls => [], throw => 'fetch', exception => "offline\n" }, 'MB1210::DB';
+        my $old = {ts=>1000,id_channel=>42,nbmsg_max=>1,duration=>60,timetowait=>15};
+        my $subject = {dbh=>$stale,logger=>bless({},'MB1209::Log'),
+            channels=>{'#teuk'=>bless({},'MB1209::Channel')},_af_params=>{'#teuk'=>dclone($old)}};
+        my $checks = 0;
+        my $policy = {%$hooks, current_dbh=>sub { ++$checks == 1 ? undef : $live }};
+        my $send = sub { Mediabot::IRC::OutputPolicy::checkAntiFlood($subject,'#teuk',$_[0],$policy) };
+        $now = 2000;
+        $assert->is($send->(1),0,'outage still allows available channel credit');
+        $assert->is($send->(2),1,'throwing refresh still enforces the confirmed channel limit');
+        $deep->($subject->{_af_params}{'#teuk'},$old,'cleanup preserves active rules without renewing them');
+        $deep->($stale->{calls},[],'unavailable owner never falls back to stale DBI');
+        delete $live->{throw};
+        $assert->is($send->(1),0,'confirmed removal restores global-only admission');
+        $assert->is($send->(1),0,'fresh negative cache skips connection check');
+        $assert->is($checks,3,'only expired rules request a connection');
+    }
     my $fixture=sub {
         my $h=DBI->connect('dbi:SQLite:dbname=:memory:','','',
           {RootClass=>'MB1366::DBI',RaiseError=>0,PrintError=>0,AutoCommit=>1});

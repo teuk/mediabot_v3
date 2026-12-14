@@ -43,7 +43,9 @@ sub _badwords_for_channel {
     return $cache->{words} // []
         if $cache && ($now - ($cache->{ts} // 0)) <= 300;
 
-    my $result = Mediabot::Channel::Badwords::read($self->{dbh}, $target);
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    my $result = $dbh ? Mediabot::Channel::Badwords::read($dbh, $target)
+                      : { status => 'error' };
     if ($result->{status} eq 'ok') {
         $self->{_badword_cache}{$key} = { ts => $now, words => $result->{words} };
         return $result->{words};

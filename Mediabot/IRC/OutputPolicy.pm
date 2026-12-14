@@ -7,7 +7,7 @@ use Scalar::Util ();
 # Owns output admission, channel parameter caching and global/channel budgets.
 # State remains on the bot so existing invalidation and reconnect cleanup share
 # the same objects. This module never loads Helpers or the IRC transport.
-# The compatibility facade supplies clock, config_int, reply and console hooks;
+# The compatibility facade supplies clock, config_int, current_dbh, reply and console hooks;
 # callbacks retain their historical arguments, exception policy and call order.
 # OutputBudget owns monotonic credit accrual. Channel::FloodRules owns the
 # read-only SQL boundary; cache freshness and failure decisions stay here.
@@ -79,7 +79,14 @@ sub checkAntiFlood {
         }
         my $id_channel = $channel_obj->get_id;
         require Mediabot::Channel::FloodRules;
-        my $result = Mediabot::Channel::FloodRules::read($self->{dbh}, $id_channel);
+        # The facade resolves the connection only on a cache miss. Standalone
+        # callers without an owner can still supply an isolated DBI handle.
+        my $result = eval {
+            my $dbh = $hooks->{current_dbh} ? $hooks->{current_dbh}->($self)
+                    : defined $self->{db} ? $self->{db}->ensure_connected : $self->{dbh};
+            $dbh ? Mediabot::Channel::FloodRules::read($dbh, $id_channel)
+                 : { status => 'error', error => 'connection unavailable' };
+        } || { status => 'error', error => 'rule refresh failed' };
         if ($result->{status} ne 'error') {
             my $ref = $result->{row};
             if ($ref) {
@@ -103,8 +110,12 @@ sub checkAntiFlood {
                 return $global_check->(1);
             }
         } else {
-            $self->{logger}->log(1, "checkAntiFlood() DB error: $result->{error}");
-            return $global_check->(1);
+            my $error = $result->{error} // 'rule refresh failed';
+            $self->{logger}->log(1, "checkAntiFlood() DB error: $error");
+            # Keep enforcing confirmed limits without extending the refresh TTL.
+            # A reused name alone cannot identify the original channel.
+            return $global_check->(1) unless defined $id_channel
+                && defined $pc->{id_channel} && $pc->{id_channel} eq $id_channel;
         }
     }
 
@@ -179,6 +190,9 @@ sub checkAntiFlood {
             }
             # Also clean params cache
             for my $chan (keys %{ $self->{_af_params} // {} }) {
+                # Active channels can still be using expired rules during an outage.
+                my $state = $self->{_af}{$chan};
+                next if $state && ($now - ($state->{first} // 0)) <= $params_state_ttl;
                 delete $self->{_af_params}{$chan}
                     if ($now - ($self->{_af_params}{$chan}{ts} // 0)) > $params_state_ttl;
             }

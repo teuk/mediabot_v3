@@ -1265,6 +1265,7 @@ sub checkAntiFlood {
     return Mediabot::IRC::OutputPolicy::checkAntiFlood($self, $channel, $cost, {
         clock      => sub { time() },
         config_int => sub { _af_conf_int(@_) },
+        current_dbh => sub { current_dbh(@_) },
         reply      => sub { botPrivmsg(@_) },
         console    => sub { noticeConsoleChan(@_) },
     });

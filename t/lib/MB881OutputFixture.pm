@@ -94,9 +94,26 @@ sub finish {
     return $s->{db}{mode} eq 'finish_false' ? 0 : 1;
 }
 package MB881OutputFixture;
+{
+    package MB1688::Owner;
+    sub ensure_connected { ++$_[0]{checks}; return $_[0]{current} }
+}
 sub check_badword_read_contracts {
     require Test::More;
     require Mediabot::IRC::Sender;
+    {
+        my $bot = new_bot();
+        my $owner = $bot->{db} = bless {checks=>0}, 'MB1688::Owner';
+        my $cache = $bot->{_badword_cache}{'#room'} = {ts=>1,words=>['old']};
+        my $read = sub { Mediabot::IRC::Sender::_badwords_for_channel($bot,'#Room') };
+        Test::More::is_deeply($read->(),['old'],'offline owner retains confirmed badwords');
+        Test::More::is($cache->{ts},1,'outage leaves refresh due');
+        Test::More::is_deeply($bot->{dbh}{queries},[],'stale badword handle is never queried');
+        $owner->{current} = bless {queries=>[],words=>['New'],finishes=>0}, 'MB881::DBH';
+        Test::More::is_deeply($read->(),['new'],'recovery publishes current badwords');
+        $read->();
+        Test::More::is($owner->{checks},2,'fresh badwords skip connection checks');
+    }
     for my $mode (qw(success empty prepare_false prepare_throw execute_false execute_throw fetch_throw partial_error bad_row bad_value err_throw finish_throw finish_false)) {
         my $bot=new_bot();
         my $rows=$mode eq 'empty' ? [] : $mode eq 'bad_row' ? [{badword=>'partial'},[]]
