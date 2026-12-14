@@ -20,6 +20,7 @@ use utf8;
 use Exporter 'import';
 use Time::Local ();
 use Encode ();
+use Mediabot::Helpers ();
 
 our @EXPORT_OK = qw(
     _fmt_n
@@ -115,7 +116,7 @@ sub mbAwards_ctx {
     }
     my $days = ($period eq '30d') ? 30 : 7;
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         botNotice($self, $nick, 'awards: database unavailable.');
         return 1;
@@ -294,8 +295,8 @@ sub _yearbook_day_label {
 }
 
 sub _yearbook_collect {
-    my ($self, $id_channel, $year, $as_of) = @_;
-    my $dbh = $self->{dbh};
+    my ($self, $id_channel, $year, $as_of, $dbh) = @_;
+    $dbh //= Mediabot::Helpers::current_dbh($self);
     return unless $dbh && defined($id_channel) && $id_channel =~ /^\d+$/;
     return unless defined($year) && $year =~ /^\d{4}$/;
 
@@ -446,7 +447,7 @@ sub mbYearbook_ctx {
     }
     $year = int($year);
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         botNotice($self, $nick, 'yearbook: database unavailable.');
         return 1;
@@ -459,7 +460,7 @@ sub mbYearbook_ctx {
         return 1;
     }
 
-    my $yb = _yearbook_collect($self, $id_channel, $year, $as_of);
+    my $yb = _yearbook_collect($self, $id_channel, $year, $as_of, $dbh);
     unless ($yb) {
         botNotice($self, $nick, "yearbook: no usable channel history found for $year.");
         return 1;
@@ -535,7 +536,7 @@ sub mbMemory_ctx {
         return;
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         botNotice($self, $nick, "memory: database unavailable.");
         return;
@@ -551,6 +552,7 @@ sub mbMemory_ctx {
     my $lookup_failed = 0;
     my @lines = Mediabot::UserCommands::_memory_lines(
         $self, $id_channel, $channel, (defined($day) ? (day => $day) : ()),
+        dbh => $dbh,
         on_error => sub { $lookup_failed = 1 },
     );
     unless (@lines) {
@@ -585,7 +587,7 @@ sub _memory_find {
         botNotice($self, $nick, 'memory find: channel not known to the bot.');
         return;
     }
-    my $dbh = $self->{db} ? eval { $self->{db}->ensure_connected } : $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         botNotice($self, $nick, 'memory find: database unavailable.');
         return;
@@ -627,7 +629,7 @@ sub _memory_date {
 
 sub _memory_lines {
     my ($self, $id_channel, $channel_label, %opts) = @_;
-    my $dbh = $self->{dbh};
+    my $dbh = $opts{dbh} // Mediabot::Helpers::current_dbh($self);
     return () unless $dbh && defined $id_channel;
     my $requested_day = exists($opts{day}) ? _memory_date($opts{day}) : undef;
     return () if exists($opts{day}) && !defined($requested_day);
@@ -915,7 +917,11 @@ sub mbProfil_ctx {
         botNotice($self, $nick, 'Syntax: !profil [nick]  (must be in a channel)'); return;
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) {
+        botNotice($self, $nick, 'Database error.');
+        return;
+    }
     my %stats;
 
     # 1. Compte total + premier message + dernier message
@@ -1147,7 +1153,11 @@ sub mbDashboard_ctx {
         botNotice($self, $nick, 'Syntax: !dashboard  (must be in a channel)'); return;
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) {
+        botNotice($self, $nick, 'Database error.');
+        return;
+    }
     # 1. Vue globale — total msgs, distinct nicks, période
     # mb576-B1: agregats par table fusionnes en Perl. Les nicks distincts
     # passent par un set (sommer des COUNT(DISTINCT) par table compterait
@@ -1390,7 +1400,7 @@ sub mbMood_ctx {
         }
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) { botNotice($self, $nick, 'mood: database unavailable.'); return; }
 
     # mb712-B1: freeze one database-native observation boundary before any IRC
@@ -1714,7 +1724,11 @@ sub mbLeaderboard_ctx {
         return 1;
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) {
+        botNotice($self, $nick, 'Database error.');
+        return;
+    }
 
     my $period_suffix = $period_label ? " last $period_label" : '';
     my $cl_period_sql = $period_label ? " AND cl.ts >= NOW() - INTERVAL $period_num $period_unit_sql" : '';
@@ -1949,7 +1963,11 @@ sub mbChronos_ctx {
         return 1;
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) {
+        botNotice($self, $nick, 'Database error.');
+        return;
+    }
     # 1. Premier message du canal (avec auteur)
     # mb576-B1: LIMIT 1 par table, la fusion garde le plus ANCIEN (il vit
     # generalement dans l'archive).
@@ -2337,7 +2355,7 @@ sub mbRecap_ctx {
         }
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         botNotice($self, $nick, "recap: database unavailable.");
         return;
@@ -2560,7 +2578,7 @@ sub mbOnThisDay_ctx {
         }
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) { botNotice($self, $nick, "onthisday: database unavailable."); return; }
 
     my $channel_obj = $self->{channels}{lc $channel};
@@ -2592,7 +2610,7 @@ sub mbOnThisDay_ctx {
         }
     }
 
-    my @lines = Mediabot::UserCommands::_onthisday_lines($self, $id_channel, $channel, %date_opts);
+    my @lines = Mediabot::UserCommands::_onthisday_lines($self, $id_channel, $channel, %date_opts, dbh => $dbh);
     unless (@lines) {
         my $when = %date_opts ? "on that date" : "on this day";
         botNotice($self, $nick, "Nothing recorded on this channel $when in earlier years — yet.");
@@ -2804,7 +2822,7 @@ sub mbMilestone_ctx {
         }
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) { botNotice($self, $nick, "milestone: database unavailable."); return; }
 
     my $channel_obj = $self->{channels}{lc $channel};

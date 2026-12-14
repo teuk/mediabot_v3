@@ -11,6 +11,9 @@ use Time::Local ();
 BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
 
 {
+    package YOwner849;
+    sub ensure_connected { ++$_[0]{checks}; return $_[0]{current} }
+
     package YChan849;
     sub new { bless { id => $_[1] }, $_[0] }
     sub get_id { $_[0]{id} }
@@ -159,7 +162,20 @@ return sub {
         return { live_ok=>1, tainted=>0, rows=>4 };
     };
 
-    my $ok = eval { Mediabot::UserCommands::mbYearbook_ctx($ctx); 1 };
+    my $ok;
+    {
+        local $bot->{db} = bless { checks => 0 }, 'YOwner849';
+        local $bot->{dbh} = YDBH849->new;
+        Mediabot::UserCommands::mbYearbook_ctx($ctx);
+        $assert->is(join('', @sent), 'NOTICE: yearbook: database unavailable.',
+            'yearbook reports a connection outage instead of empty history');
+        $assert->is($gather_calls, 0, 'no history reads during an outage');
+        @sent = ();
+        $bot->{db}{current} = $dbh;
+        $ok = eval { Mediabot::UserCommands::mbYearbook_ctx($ctx); 1 };
+        $assert->is($bot->{db}{checks}, 2, 'one connection check per yearbook request');
+        $assert->is(scalar @{ $bot->{dbh}{sql} }, 0, 'never query the stale handle');
+    }
     $assert->ok($ok, 'mb667-849: default yearbook executes on merged live/archive data');
 
     my $out = join("\n", @sent);
