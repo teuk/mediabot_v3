@@ -129,8 +129,9 @@ sub _extract_sub_whois_user_lookup_safety {
     sub execute {
         my ($self, @bind) = @_;
         $self->{db}{bind}{$self->{op}} = join('|', @bind);
-        die 'private DBI details' if $self->{fault} eq 'write-lost';
         return undef if $self->{fault} eq "$self->{op}-execute";
+        return 1 unless $self->{op} eq 'write';
+        die 'private DBI details' if $self->{fault} eq 'write-lost';
         return $self->{fault} eq 'write-zero' ? '0E0' : 1;
     }
     sub fetchrow_hashref {

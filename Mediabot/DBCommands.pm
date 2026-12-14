@@ -3280,26 +3280,34 @@ sub mbCalc_ctx {
 }
 
 # ---------------------------------------------------------------------------
-# mbConvert_ctx — !convert <value> <from> [to|in] <to>
-# mb479: offline unit conversion (length, mass, temperature, volume, speed,
-# data). Delegates to Mediabot::Convert (pure, no eval, no network).
-# Examples:
-#   !convert 100 km mi        !convert 100 c f
-#   !convert 1 kg in lb       !convert 10 mi to km
+# mbConvert_ctx — offline units and asynchronous currency conversion.
+# Use the same delivery and audit rules for cached and deferred successes.
 # ---------------------------------------------------------------------------
 sub mbConvert_ctx {
     my ($ctx) = @_;
-
     require Mediabot::Convert;
     my $args = $ctx->args;
-    my $result = Mediabot::Convert::interpret_command(ref($args) eq 'ARRAY' ? @$args : ());
-    return _reply_and_log_result($ctx, 'convert', $result)
-        if $result->{kind} eq 'conversion';
-
-    $ctx->reply_private($result->{text});
-    return if $result->{kind} eq 'usage';
-    return 1;
+    my $bot = $ctx->bot;
+    my $prefix = eval { $bot->{conf}->get('main.MAIN_PROG_CMD_CHAR') } || '!';
+    my $options = {prefix => $prefix};
+    my @words = ref($args) eq 'ARRAY' ? @$args : ();
+    my $result = Mediabot::Convert::interpret_command($options, @words);
+    # Local unit successes require no language or network lookup.
+    if ($result->{kind} ne 'conversion'
+        && (eval { Mediabot::Helpers::channel_lang($bot, $ctx->channel) } // '') =~ /^fr(?:$|[-_])/i) {
+        $result = Mediabot::Convert::interpret_command({%$options, fr => 1}, @words);
+    }
+    my $deliver = sub {
+        my ($answer) = @_;
+        return _reply_and_log_result($ctx, 'convert', $answer)
+            if $answer->{kind} eq 'conversion';
+        $ctx->reply_private($answer->{text});
+        return if $answer->{kind} eq 'usage';
+        return 1;
+    };
+    return $deliver->($result) unless $result->{kind} eq 'currency';
+    require Mediabot::External::ExchangeRates;
+    return Mediabot::External::ExchangeRates::dispatch($ctx, $result, $deliver);
 }
-
 
 1;

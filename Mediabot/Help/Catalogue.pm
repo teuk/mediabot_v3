@@ -170,7 +170,7 @@ abbrev|abbrev <text>|public|Generate an acronym from the initials of each word.
 active|active [period]|public|List nicks active in the last N hours or days (e.g. 24h, 7d).
 calclast|calclast [1-3 or clear]|public|Show your most recent !calc results or clear your own session history.
 calc|calc <expression>|public|Evaluate a safe calculator expression. Use calc functions for runnable examples.
-convert|convert <value> <from> <to>|public|Convert units: length, mass, temperature, volume, speed, data, duration (e.g. convert 90 min h). List compatible units with convert units [family or unit] (e.g. convert units km).
+convert|convert <value> <from> [to/in/en/vers] <to>|public|EN !convert 12.5 USD to EUR · !convert help · !convert units · !convert currencies / FR !convert <valeur> <départ> [en/vers] <arrivée> · !convert 3,5 pieds en cm · !convert aide · !convert unités · !convert devises
 stats|stats [nick]|public|Show channel/user statistics.
 top|top [limit]|public|Show top channel activity statistics.
 compare|compare <nick1> <nick2>|public|Compare message counts between two nicks on the channel.

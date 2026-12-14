@@ -65,7 +65,7 @@ for my $channel ('#test',undef) {
     Mediabot::DBCommands::mbConvert_ctx($ctx);
     my @replies = $bot->replies;
     is_deeply([map { [@{$_}{qw(type to text)}] } @replies],
-        [['notice','alice','convert: value is outside the supported numeric range']],
+        [['notice','alice','convert: value is outside the supported numeric range. Try !convert 1 km to m.']],
         'underflow sends exactly one private range error');
     is(scalar @logged,0,'underflow does not log a successful conversion');
 }

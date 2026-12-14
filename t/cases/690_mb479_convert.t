@@ -159,10 +159,10 @@ return sub {
         require Mediabot::DBCommands;
 
         my @replies;
-        no warnings 'redefine';
+        no warnings qw(redefine once);
         local *Mediabot::Context::reply         = sub { push @replies, { pub=>1, text=>$_[1] } };
         local *Mediabot::Context::reply_private = sub { push @replies, { pub=>0, text=>$_[1] } };
-        use warnings 'redefine';
+        use warnings qw(redefine once);
 
         my $bot = MockBot->new;
         # cas OK : "100 km to mi" (séparateur 'to' toléré)
@@ -236,6 +236,116 @@ return sub {
         $assert->ok($e && $e->{text} =~ /different families/, 'handler: erreur -> privé');
     }
 
+    # MB1656: CLI language, multi-word names, number syntax and symbol collisions.
+    for my $case (
+        ['3 pieds en cm', '3 ft = 91.44 cm'],
+        ['2,5kg vers livres', '2.5 kg = 5.511557 lb'],
+        ['3 ft in in', '3 ft = 36 in'],
+        ['1 cup to fl oz', '1 cup = 8 fl oz'],
+        ['1 To en Go', '1 TB = 1000 GB'],
+        ['8 bits to B', '8 bit = 1 B'],
+        ['1 hectare en m2', "1 ha = 10000 m\x{b2}"],
+        ['1 from kWh into kJ', '1 kWh = 3600 kJ'],
+        ['1 de bar en Pa', '1 bar = 100000 Pa'],
+        ['2 kW -> W', '2 kW = 2000 W'],
+        ['180 deg to rad', "180 \x{b0} = 3.141593 rad"],
+        ['2 MHz in Hz', '2 MHz = 2000000 Hz'],
+        ['12 eur to EUR', '12 EUR = 12 EUR'],
+        ['1 CUP to CUP', '1 CUP = 1 CUP'],
+    ) {
+        my $r = Mediabot::Convert::interpret_command(split / /, $case->[0]);
+        $assert->is($r->{text}, $case->[1], "local conversion $case->[0]");
+    }
+    for my $case (
+        ['12,5 euros en dollars canadiens', 'EUR', 'CAD'],
+        ['12.5 British pounds to US dollars', 'GBP', 'USD'],
+        ["12.5\x{20ac} to CHF", 'EUR', 'CHF'],
+        ['CA$12.5 into dollars', 'CAD', 'USD'],
+        ['12.5 USD CUP', 'USD', 'CUP'],
+        ['12,5 livres en euros', 'GBP', 'EUR'],
+    ) {
+        my $r = Mediabot::Convert::interpret_command(split / /, $case->[0]);
+        $assert->is(join('/', @$r{qw(kind value from to)}), "currency/12.5/$case->[1]/$case->[2]",
+            "resolved $case->[0] without network access");
+    }
+    for my $case (
+        ['help', qr/!convert 12\.5 USD to EUR/], ['aide', qr/!convert 12,5 EUR en CAD/],
+        ['devises C', qr/\bCAD\b.*\bCHF\b/], ['currencies USD', qr/10 USD to EUR/],
+        ['fr 4 kg m', qr/Familles incompatibles.*!convert unit\x{e9}s kg/],
+        ['12 EUR en USDA', qr/Devise inconnue.*!convert devises/],
+        ['10 kg to EUR', qr/currency needs another currency/],
+        ['1 EUR', qr/!convert 10 EUR to USD/], ['1 km to', qr/Missing target.*!convert units km/],
+        ['en xyz km mi', qr/Start with a number/], ['1,3.2 EUR USD', qr/Nombre attendu/],
+    ) {
+        my $r = Mediabot::Convert::interpret_command(split / /, $case->[0]);
+        $assert->ok($r->{kind} eq 'notice' && $r->{text} =~ $case->[1], "guided notice for $case->[0]");
+    }
+
+    # Exercise the actual dispatch, delaying the worker completion manually.
+    # No external HTTP or real IRC connection in the suite.
+    {
+        require Mediabot::External::ExchangeRates;
+        my $bot = MockBot->new;
+        delete $bot->{irc};
+        $bot->{loop} = {};
+        my (@work, @logs);
+        my $clock = 5;
+        my $day = Mediabot::External::ExchangeRates::_day(time());
+        my $rows = [
+            {base=>'EUR', quote=>'USD', rate=>1.25, date=>$day},
+            {base=>'EUR', quote=>'CAD', rate=>1.50, date=>$day},
+        ];
+        no warnings qw(once redefine);
+        local *Mediabot::DBCommands::logBot = sub { push @logs, $_[4] };
+        local *Mediabot::External::ExchangeRates::_now = sub { $clock };
+        local *Mediabot::AsyncWorker::start = sub {
+            my ($class, %args) = @_;
+            push @work, $args{on_done};
+            return 1;
+        };
+        my $send = sub {
+            my ($who, $text) = @_;
+            my $ctx = Mediabot::Context->new(bot=>$bot, nick=>$who, channel=>'#test',
+                command=>'convert', message=>$text, args=>[split / /, $text]);
+            Mediabot::DBCommands::mbConvert_ctx($ctx);
+        };
+        $send->('alice', '10 USD to CAD');
+        $send->('bob', '10 euros en dollars canadiens');
+        $assert->is(scalar @work, 1, 'one table refresh for two pending requests');
+        $assert->is(scalar @logs, 0, 'pending requests have no success audit');
+        $work[0]->({ok=>1, value=>$rows});
+        $work[0]->({ok=>0});
+        $send->('eve', '10 CAD to EUR');
+        my @out = $bot->replies;
+        $assert->is(scalar @work, 1, 'fresh cache serves the inverse pair');
+        $assert->is(scalar @out, 3, 'each result delivered once');
+        $assert->is($out[0]{text}, "10 USD \x{2248} 12.00 CAD (Frankfurter \x{b7} $day)", 'dated cross rate');
+        $assert->like($out[1]{text}, qr/15,00 CAD/, 'French quote');
+        $assert->like($out[2]{text}, qr/6\.67 EUR/, 'inverse quote');
+        $assert->is(join(',', @logs), '10 USD CAD,10 EUR CAD,10 CAD EUR', 'one audit for each success');
+        $clock += 3601;
+        $send->('bob', '10 EUR en USD');
+        $work[1]->({ok=>0});
+        $send->('carol', '10 CAD to EUR');
+        @out = $bot->replies;
+        $assert->is(scalar @work, 2, 'backoff suppresses a retry after failure');
+        $assert->is("$out[3]{type}/$out[3]{to}", 'notice/bob', 'no expired result leaked on failure');
+        $assert->is("$out[4]{type}/$out[4]{to}", 'notice/carol', 'caller-specific private backoff');
+        $assert->is(scalar @logs, 3, 'no successful audit on failure');
+        $clock += 31;
+        $send->('alice', '10 EUR to USD');
+        $bot->{irc} = bless {}, 'Reconnected1656';
+        $work[2]->({ok=>1, value=>$rows});
+        $assert->is(scalar @logs, 3, 'no delivery after transport changed');
+        for my $bad ({date=>'1999-02-01'}, {date=>'2099-12-01'}, {base=>'CAD'},
+                     {rate=>0}, {rate=>'-1'}, {rate=>'Inf'}, {rate=>[]}, {rate=>'1e300'}) {
+            my $table = Mediabot::External::ExchangeRates::_quotes([{ %{$rows->[0]}, %$bad }], time());
+            $assert->ok(!$table, 'unsafe or stale rate ignored');
+        }
+        $assert->ok(!Mediabot::External::ExchangeRates::_quotes([$rows->[0],$rows->[0]],time()),
+            'duplicate quote is ambiguous');
+    }
+
     # -------------------------------------------------------------------------
     # 4. Intégration : export, dispatch, help.
     # -------------------------------------------------------------------------
@@ -246,7 +356,7 @@ return sub {
         $assert->like($med,
             qr/convert\s*=>\s*sub\s*\{\s*my \(\$ctx\) = \@_;\s*mbConvert_ctx/,
             'convert dans le handler registry-native');
-        $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/^convert\|convert <value> <from> <to>/m, 'convert documenté');
+        $assert->like(Mediabot::Help::Catalogue::catalogue_text(), qr/^convert\|convert <value> <from> \[to\/in\/en\/vers\] <to>.*currencies/m, 'convert documenté');
         $assert->ok(-f File::Spec->catfile('.', 'Mediabot', 'Convert.pm'), 'module Convert.pm présent');
     }
 };
