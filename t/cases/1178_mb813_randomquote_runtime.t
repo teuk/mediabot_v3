@@ -71,6 +71,33 @@ return sub {
     $a->ok($done && $done->{ok} && $done->{value}{ok},'mb813: real worker selects using isolated DB handle');
     $a->is($done->{value}{record}{id},2,'mb813: isolated worker returns channel quote');
     $a->is($dbh->selectrow_array('SELECT COUNT(*) FROM QUOTES'),3,'mb813: parent DB still usable and quote rows preserved');
+    {
+        my $probe=MB813RandomQuoteFixture->new;
+        my $runtime=$probe->{runtime};
+        my $owner=$probe->{bot}{db};
+        $probe->{state}->configure('#test',900,10800);
+        $probe->{now}+=900;
+        local $owner->{dbh}=undef;
+        $a->is($runtime->tick,0,'offline scheduler ignores stale bot handle');
+        $a->ok(!eval {$runtime->channel_status('#test');1},'status reports unavailable database');
+        $owner->{dbh}=$probe->{dbh};
+        local $probe->{bot}{dbh}=undef;
+        $a->is($runtime->channel_status('#test')->{quotes},2,'status uses recovered connection');
+        $a->is($runtime->tick,1,'failed discovery did not claim the due quote');
+        my $pending=shift @MB813::Worker::jobs;
+        my $checks=$owner->{checks};
+        my $value=$pending->{child}->();
+        $a->ok($value->{ok} && $value->{record},'isolated quote lookup succeeds');
+        $a->is($owner->{checks},$checks,'child never checks the parent connection');
+        $owner->{dbh}=undef;
+        my $before=scalar @sent;
+        MB813::Worker->complete($pending,{ok=>1,value=>$value});
+        $a->is(scalar @sent,$before,'failed channel recheck suppresses delivery');
+        $a->is($owner->{checks},$checks+1,'delivery rechecks the current connection');
+        local *MB813::DB::connect_isolated_handle=sub { die 'connection failed' };
+        my $failure=$runtime->_child('#test',{});
+        $a->is($failure->{error},'isolated database unavailable','isolated connection exceptions stay contained');
+    }
     # Pool is bounded even when several channels become due together.
     my $pool=MB813RandomQuoteFixture->new;
     $pool->{dbh}->do('INSERT INTO CHANNEL_SET VALUES (2,1),(3,1)');

@@ -14,6 +14,7 @@ use MockUser;
 }
 {
     package MB813::DB;
+    sub ensure_connected { ++$_[0]{checks}; return $_[0]{dbh} }
     sub connect_isolated_handle {
         my ($self)=@_;$self->{connections}++;
         return (DBI->connect($self->{dsn},'','',{RaiseError=>1,PrintError=>0,sqlite_unicode=>1}),undef);
@@ -45,7 +46,7 @@ sub new {
     $dbh->do(q{INSERT INTO QUOTES VALUES (1,1,1,'First quote','2026-10-03',0),(2,1,NULL,'Anonymous quote','2026-10-03',0),(3,2,NULL,'Other quote','2026-10-03',0)});
     my $bot=MockBot->new(dbh=>$dbh,mock_user=>MockUser->new(auth=>1,level=>'Administrator'));
     bless $bot->{irc},'MB813::IRC';$bot->{irc}{connected}=1;$bot->{_start_time}=1;
-    $bot->{db}=bless {dsn=>$dsn},'MB813::DB';
+    $bot->{db}=bless {dsn=>$dsn,dbh=>$dbh,checks=>0},'MB813::DB';
     $bot->{wit_runtime_state}=Mediabot::AI::ConversationRuntimeState->new;
     $bot->{wit_runtime_state}->mark_connected;
     $bot->{wit_runtime_state}->mark_joined('#test');

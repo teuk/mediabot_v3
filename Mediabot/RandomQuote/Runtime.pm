@@ -28,7 +28,9 @@ sub _log {
     eval {$self->{bot}{logger}->log(1,'RandomQuote: '.substr($text,0,240))};
 }
 sub _dbh {
-    my ($self)=@_;my $dbh=$self->{bot}{dbh} or die 'database unavailable';return $dbh;
+    my ($self)=@_;
+    my $dbh=Mediabot::Helpers::current_dbh($self->{bot}) or die 'database unavailable';
+    return $dbh;
 }
 sub _rows {
     my ($self,$sql,@bind)=@_;my $sth=$self->_dbh->prepare($sql) or die 'database prepare failed';
@@ -103,11 +105,11 @@ sub _select_quote {
 }
 sub _child {
     my ($self,$channel,$ticket)=@_;my $bot=$self->{bot};
+    # After fork, inherited handles are for destructor protection only.
+    # Never reconnect the scheduler's session from this process.
     eval {$bot->{dbh}{InactiveDestroy}=1 if $bot->{dbh}};
     eval {$bot->{db}{dbh}{InactiveDestroy}=1 if $bot->{db} && $bot->{db}{dbh}};
-    return {ok=>0,error=>'isolated database unavailable'}
-        unless $bot->{db} && $bot->{db}->can('connect_isolated_handle');
-    my ($dbh,$err)=$bot->{db}->connect_isolated_handle;
+    my ($dbh)=eval { $bot->{db}->connect_isolated_handle };
     return {ok=>0,error=>'isolated database unavailable'} unless $dbh;
     my $result=eval {$self->_select_quote($dbh,$channel,$ticket)};
     eval {$dbh->disconnect};
