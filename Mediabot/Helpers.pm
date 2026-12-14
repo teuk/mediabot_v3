@@ -160,15 +160,16 @@ sub get_user_from_message {
     require Mediabot::Auth;
     require Mediabot::User;
 
+    my $dbh = current_dbh($self) or return;
     $self->{auth} ||= Mediabot::Auth->new(
-        dbh     => $self->{dbh},
+        dbh     => $dbh,
         logger  => $self->{logger},
         bot     => $self,            # mb372-B1: allow logout to invalidate bot caches
         metrics => $self->{metrics}, # mb362-B1: preserve Auth gauge on lazy init
     );
 
     require Mediabot::User::Lookup;
-    my $lookup = Mediabot::User::Lookup::open_candidates($self->{dbh});
+    my $lookup = Mediabot::User::Lookup::open_candidates($dbh);
     my $sth = $lookup->{statement};
     unless ($lookup->{ok}) {
         $self->{logger}->log(1, " get_user_from_message() SQL Error: $DBI::errstr");
@@ -191,9 +192,9 @@ sub get_user_from_message {
 
     my $user = Mediabot::User->new({
         %$best_row,
-        dbh => $self->{dbh},
+        dbh => $dbh,
     });
-    $user->load_level($self->{dbh});
+    $user->load_level($dbh);
 
     $self->_dbg_auth_snapshot('pre-auto', $user, $nick, $fullmask);
 
@@ -264,7 +265,7 @@ sub getUserhandle {
     }
 
     # 2) Fallback DB direct
-    my $dbh = $self->{dbh} // eval { $self->{db}->dbh };
+    my $dbh = current_dbh($self);
     return unless $dbh;
 
     my $row = eval {
@@ -290,7 +291,8 @@ sub getIdUser {
     return undef unless defined($sUserhandle) && $sUserhandle ne '';
 
     my $sQuery = "SELECT id_user FROM USER WHERE nickname = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = current_dbh($self) or return undef;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "getIdUser() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
@@ -341,7 +343,7 @@ sub noticeConsoleChan {
 sub logBot {
     my ($self, $message, $channel, $action, @args) = @_;
 
-    return unless $self->{dbh};  # Abort if the database handle is not available
+    my $dbh = current_dbh($self) or return;
 
     # Try to retrieve the User object from the message
     my $user = $self->get_user_from_message($message);
@@ -361,7 +363,7 @@ sub logBot {
 
     # Prepare the SQL query
     my $sql = "INSERT INTO ACTIONS_LOG (ts, id_user, id_channel, hostmask, action, args) VALUES (?, ?, ?, ?, ?, ?)";
-    my $sth = $self->{dbh}->prepare($sql) or do {
+    my $sth = $dbh->prepare($sql) or do {
         $self->{logger}->log(0, "logBot() SQL prepare failed: $DBI::errstr");
         return;
     };
@@ -580,13 +582,20 @@ sub checkUserLevel {
 
     # mb111-IMP4: cache la table USER_LEVEL (statique — change jamais en runtime)
     unless ($self->{_user_level_cache}) {
-        my $sth = $self->{dbh}->prepare("SELECT description, level FROM USER_LEVEL");
-        if ($sth && $sth->execute) {
+        my $dbh = current_dbh($self) or return 0;
+        my ($sth, %levels);
+        my $ok = eval {
+            $sth = $dbh->prepare("SELECT description, level FROM USER_LEVEL") or die "prepare failed\n";
+            $sth->execute or die "execute failed\n";
             while (my $r = $sth->fetchrow_hashref) {
-                $self->{_user_level_cache}{lc($r->{description})} = $r->{level};
+                $levels{lc($r->{description})} = $r->{level};
             }
-            $sth->finish;
-        }
+            die "fetch failed\n" if $sth->can('err') && $sth->err;
+            1;
+        };
+        eval { $sth->finish } if $sth;
+        return 0 unless $ok && keys %levels;
+        $self->{_user_level_cache} = \%levels;
     }
 
     my $required_level = $self->{_user_level_cache}{lc($sLevelRequired)};
@@ -604,31 +613,24 @@ sub checkUserLevel {
 sub userCount {
     my ($self) = @_;
 
-    my $sQuery = "SELECT count(*) as nbUser FROM USER";
-    my $sth = $self->{dbh}->prepare($sQuery);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "userCount() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
-            if $self->{logger};
-        return 0;
+    # Registration needs a confirmed count. An unavailable count is not zero.
+    my $dbh = current_dbh($self) or return undef;
+    my ($sth, $count);
+    my $ok = eval {
+        $sth = $dbh->prepare("SELECT count(*) as nbUser FROM USER") or die "prepare failed\n";
+        $sth->execute or die "execute failed\n";
+        my $row = $sth->fetchrow_hashref or die "missing count\n";
+        die "fetch failed\n" if $sth->can('err') && $sth->err;
+        $count = $row->{nbUser};
+        die "invalid count\n" unless defined($count) && $count =~ /\A[0-9]+\z/;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($ok) {
+        $self->{logger}->log(1, "userCount() database read failed") if $self->{logger};
+        return undef;
     }
-
-    unless ($sth->execute()) {
-        $self->{logger}->log(1, "userCount() SQL execute error : " . $DBI::errstr . " Query : " . $sQuery)
-            if $self->{logger};
-        $sth->finish;
-        return 0;
-    }
-
-    my $nbUser = 0;
-    if (my $ref = $sth->fetchrow_hashref()) {
-        $nbUser = $ref->{nbUser} // 0;
-        $self->{logger}->log(4, "userCount() $nbUser")
-            if $self->{logger};
-    }
-
-    $sth->finish;
-    return $nbUser;
+    return $count;
 }
 
 
@@ -644,7 +646,7 @@ sub getMessageHostmask {
 
 sub userAdd {
     my ($self, $hostmask, $nickname, $plain_password, $level_name, $username) = @_;
-    my $dbh    = $self->{dbh} || ($self->{db} && $self->{db}->dbh);
+    my $dbh    = current_dbh($self);
     my $logger = $self->{logger};
 
     return undef unless $dbh;
@@ -768,7 +770,8 @@ sub checkUserChannelLevel {
     }
 
     my $sQuery = "SELECT level FROM CHANNEL JOIN USER_CHANNEL ON USER_CHANNEL.id_channel = CHANNEL.id_channel WHERE CHANNEL.name = ? AND USER_CHANNEL.id_user = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = current_dbh($self) or return 0;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "checkUserChannelLevel() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
@@ -806,7 +809,8 @@ sub getIdUserChannelLevel {
     return (undef, undef) unless defined($sChannel)    && $sChannel    ne '';
 
     my $sQuery = "SELECT USER.id_user, USER_CHANNEL.level FROM CHANNEL JOIN USER_CHANNEL ON USER_CHANNEL.id_channel = CHANNEL.id_channel JOIN USER ON USER.id_user = USER_CHANNEL.id_user WHERE USER.nickname = ? AND CHANNEL.name = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = current_dbh($self) or return (undef, undef);
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "getIdUserChannelLevel() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
@@ -843,7 +847,8 @@ sub getUserChannelLevelByName {
     return 0 unless defined($sHandle)  && $sHandle  ne '';
 
     my $sQuery = "SELECT USER_CHANNEL.level FROM USER JOIN USER_CHANNEL ON USER_CHANNEL.id_user = USER.id_user JOIN CHANNEL ON CHANNEL.id_channel = USER_CHANNEL.id_channel WHERE CHANNEL.name = ? AND USER.nickname = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = current_dbh($self) or return 0;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "getUserChannelLevelByName() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
@@ -885,7 +890,8 @@ sub setChannelAntiFlood {
 	my $id_channel = $channel_obj->get_id;
 
 	my $sQuery = "SELECT duration, first, latest, nbmsg, nbmsg_max, notification, timetowait FROM CHANNEL_FLOOD WHERE id_channel = ?";
-	my $sth = $self->{dbh}->prepare($sQuery);
+	my $dbh = current_dbh($self) or return;
+	my $sth = $dbh->prepare($sQuery);
 
 	unless ($sth && $sth->execute($id_channel)) {
 		$self->{logger}->log(1, "SQL Error : $DBI::errstr | Query : $sQuery");
@@ -904,7 +910,7 @@ sub setChannelAntiFlood {
 	} else {
 		$sQuery = "INSERT INTO CHANNEL_FLOOD (id_channel) VALUES (?)";
 		$sth->finish if $sth;  # B26h/fix2: close 1st sth before reuse
-		$sth = $self->{dbh}->prepare($sQuery);
+		$sth = $dbh->prepare($sQuery);
 
 		unless ($sth && $sth->execute($id_channel)) {
 			$self->{logger}->log(1, "SQL Error : $DBI::errstr | Query : $sQuery");
@@ -916,7 +922,7 @@ sub setChannelAntiFlood {
 		$self->{logger}->log(4, "setChannelAntiFlood() AntiFlood record created, id_channel_flood : $id_channel_flood");
 
 		$sQuery = "SELECT duration, first, latest, nbmsg, nbmsg_max, notification, timetowait FROM CHANNEL_FLOOD WHERE id_channel = ?";
-		my $sth2 = $self->{dbh}->prepare($sQuery);
+		my $sth2 = $dbh->prepare($sQuery);
 
 		unless ($sth2 && $sth2->execute($id_channel)) {
 			$self->{logger}->log(1, "SQL Error : $DBI::errstr | Query : $sQuery");
@@ -1112,7 +1118,8 @@ INSERT INTO CHANNEL_LOG (id_channel, event_type, nick, userhost, publictext)
 VALUES (?, ?, ?, ?, ?)
 SQL
 
-    my $sth_insert = $self->{dbh}->prepare($insert_query);
+    my $dbh = current_dbh($self) or return;
+    my $sth_insert = $dbh->prepare($insert_query);
 
     unless ($sth_insert) {
         $self->{logger}->log(1, "logBotAction() SQL insert prepare error: $DBI::errstr Query: $insert_query")
@@ -1471,7 +1478,8 @@ sub getIdChannelSet {
         WHERE name = ? AND id_chanset_list = ?
     };
 
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = current_dbh($self) or return undef;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, " SQL prepare error in getIdChannelSet(): " . $DBI::errstr . " | Query: $sQuery")
@@ -1523,7 +1531,8 @@ sub getIdChansetList {
         if $self->{logger};
 
     my $sQuery = "SELECT id_chanset_list FROM CHANSET_LIST WHERE chanset=?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = current_dbh($self) or return undef;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "getIdChansetList() SQL prepare error: " . $DBI::errstr . " | Query: $sQuery")
@@ -1770,7 +1779,8 @@ ORDER BY hits DESC
 LIMIT 10
 SQL
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = current_dbh($self) or return;
+    my $sth = $dbh->prepare($sql);
     unless ($sth) {
         $self->{logger}->log(1, "mbDbCheckNickHostname_ctx(): failed to prepare SQL");
         return;
@@ -1878,7 +1888,7 @@ sub updateUserSeen {
     $new_nick = substr($new_nick, 0,  64)
         if defined $new_nick && length($new_nick) > 64;
 
-    my $dbh = $self->{dbh} or return;
+    my $dbh = current_dbh($self) or return;
 
     my $sth = $dbh->prepare(q{
         INSERT INTO USER_SEEN
@@ -2039,7 +2049,8 @@ ORDER BY hits DESC
 LIMIT 20
 SQL
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = current_dbh($self) or return;
+    my $sth = $dbh->prepare($sql);
     unless ($sth) {
         $self->{logger}->log(1, "mbDbCheckHostnameNick_ctx(): failed to prepare SQL");
         return;
@@ -2163,7 +2174,9 @@ sub whoTalk_ctx {
         LIMIT 20
     };
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Database unavailable.'); return; }
+    my $sth = $dbh->prepare($sql);
     unless ($sth && $sth->execute($target_lc)) {
         $self->{logger}->log(1, "whoTalk_ctx() SQL Error: $DBI::errstr Query: $sql");
         botNotice($self, $nick, "Internal error (SQL).");
@@ -2476,6 +2489,8 @@ sub mp3_ctx {
         return;
     }
 
+    my $dbh = current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Database unavailable.'); return; }
     my $sub = lc $args[0];
 
     # =========================
@@ -2483,7 +2498,7 @@ sub mp3_ctx {
     # =========================
     if ($sub eq 'count') {
         my $sql = "SELECT COUNT(*) AS nbMp3 FROM MP3";
-        my $sth = $self->{dbh}->prepare($sql);
+        my $sth = $dbh->prepare($sql);
 
         unless ($sth && $sth->execute()) {
             $self->{logger}->log(1, "SQL Error: $DBI::errstr Query: $sql");
@@ -2515,7 +2530,7 @@ sub mp3_ctx {
         my $sql = "SELECT id_mp3, id_youtube, artist, title, folder, filename FROM MP3 WHERE id_mp3 = ?";
         $self->{logger}->log(4, "mp3_ctx(): $sql (id=$id)");
 
-        my $sth = $self->{dbh}->prepare($sql);
+        my $sth = $dbh->prepare($sql);
         unless ($sth && $sth->execute($id)) {
             $self->{logger}->log(1, "SQL Error: $DBI::errstr Query: $sql");
             $sth->finish if $sth;
@@ -2587,7 +2602,7 @@ sub mp3_ctx {
     # 1) Count matching MP3s
     my $sql_count = "SELECT COUNT(*) AS nbMp3 FROM MP3 WHERE CONCAT(artist, ' ', title) LIKE ? ESCAPE '!'";
     $self->{logger}->log(4, "mp3_ctx(): $sql_count (pattern=$pattern)");
-    my $sth = $self->{dbh}->prepare($sql_count);
+    my $sth = $dbh->prepare($sql_count);
 
     my $nbMp3 = 0;
     unless ($sth && $sth->execute($pattern)) {
@@ -2610,7 +2625,7 @@ sub mp3_ctx {
     my $sql_first = "SELECT id_mp3, id_youtube, artist, title, folder, filename FROM MP3 ".
                     "WHERE CONCAT(artist, ' ', title) LIKE ? ESCAPE '!' LIMIT 1";
     $self->{logger}->log(4, "mp3_ctx(): $sql_first (pattern=$pattern)");
-    $sth = $self->{dbh}->prepare($sql_first);
+    $sth = $dbh->prepare($sql_first);
 
     unless ($sth && $sth->execute($pattern)) {
         $self->{logger}->log(1, "SQL Error: $DBI::errstr Query: $sql_first");
@@ -2649,7 +2664,7 @@ sub mp3_ctx {
             my $sql_list = "SELECT id_mp3, id_youtube, artist, title, folder, filename ".
                            "FROM MP3 WHERE CONCAT(artist, ' ', title) LIKE ? ESCAPE '!' LIMIT 10";
             $self->{logger}->log(4, "mp3_ctx(): $sql_list (pattern=$pattern)");
-            my $sth2 = $self->{dbh}->prepare($sql_list);
+            my $sth2 = $dbh->prepare($sql_list);
 
             unless ($sth2 && $sth2->execute($pattern)) {
                 $self->{logger}->log(1, "SQL Error: $DBI::errstr Query: $sql_list");
@@ -2691,8 +2706,12 @@ sub isIgnored {
     return 0 unless $message;
 
     require Mediabot::Auth;
+    my $dbh;
+    unless ($self->{auth}) {
+        $dbh = current_dbh($self) or return 0;
+    }
     $self->{auth} ||= Mediabot::Auth->new(
-        dbh     => $self->{dbh},
+        dbh     => $dbh,
         logger  => $self->{logger},
         bot     => $self,            # mb372-B1: allow logout to invalidate bot caches
         metrics => $self->{metrics}, # mb362-B1: preserve Auth gauge on lazy init
@@ -2712,7 +2731,9 @@ sub isIgnored {
         }
 
         my @masks;
-        my $sth = $self->{dbh}->prepare($sql);
+        $dbh //= current_dbh($self);
+        return () unless $dbh;
+        my $sth = $dbh->prepare($sql);
         unless ($sth && $sth->execute(@bind)) {
             $self->{logger}->log(1, "isIgnored() SQL Error : " . $DBI::errstr . " Query : " . $sql);
             $sth->finish if $sth;
@@ -2721,6 +2742,10 @@ sub isIgnored {
 
         while (my $ref = $sth->fetchrow_hashref()) {
             push @masks, ($ref->{hostmask} // '');
+        }
+        if ($sth->can('err') && $sth->err) {
+            $sth->finish;
+            return ();
         }
         $sth->finish if $sth;
 
@@ -3178,7 +3203,8 @@ sub _tz_exists {
     return undef unless defined($tz) && $tz ne '';
 
     my $sql = "SELECT tz FROM TIMEZONE WHERE tz = ?";
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = current_dbh($self) or return undef;
+    my $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->{logger}->log(1, "_tz_exists() SQL prepare error: $DBI::errstr Query: $sql")
@@ -3236,7 +3262,8 @@ sub getLevel {
     return undef unless defined($sLevel) && $sLevel ne '';
 
     my $sQuery = "SELECT level FROM USER_LEVEL WHERE description = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = current_dbh($self) or return undef;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "getLevel() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
@@ -3542,8 +3569,9 @@ sub getNickInfoWhois {
     my $sMatchingUserInfo2     = undef;
 
     require Mediabot::Auth;
+    my $dbh = current_dbh($self) or return (undef, undef, undef, undef, undef, undef, undef, undef);
     $self->{auth} ||= Mediabot::Auth->new(
-        dbh     => $self->{dbh},
+        dbh     => $dbh,
         logger  => $self->{logger},
         bot     => $self,            # mb372-B1: allow logout to invalidate bot caches
         metrics => $self->{metrics}, # mb362-B1: preserve Auth gauge on lazy init
@@ -3570,7 +3598,7 @@ sub getNickInfoWhois {
         ORDER BY u.id_user
     };
 
-    my $sth = $self->{dbh}->prepare($sCheckQuery);
+    my $sth = $dbh->prepare($sCheckQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "getNickInfoWhois() SQL prepare error : " . $DBI::errstr . " Query : " . $sCheckQuery)
@@ -3614,7 +3642,7 @@ sub getNickInfoWhois {
 
             my $iMatchingUserLevelId = $best_ref->{id_user_level};
             my $sGetLevelQuery = "SELECT level, description FROM USER_LEVEL WHERE id_user_level = ?";
-            my $sth2 = $self->{dbh}->prepare($sGetLevelQuery);
+            my $sth2 = $dbh->prepare($sGetLevelQuery);
 
             unless ($sth2) {
                 $self->{logger}->log(1, "getNickInfoWhois() level SQL prepare error : " . $DBI::errstr . " Query : " . $sGetLevelQuery)

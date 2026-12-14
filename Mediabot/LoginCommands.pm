@@ -518,7 +518,12 @@ sub mbRegister_ctx {
         return;
     }
 
-    if (userCount($self) > 0) {
+    my $count = userCount($self);
+    unless (defined $count) {
+        $self->botNotice($nick, "Registration unavailable. Try again later.");
+        return;
+    }
+    if ($count > 0) {
         $self->{logger}->log(1, "Register attempt ignored (users already exist): " . ($ctx->message->prefix // ''));
         return;
     }
