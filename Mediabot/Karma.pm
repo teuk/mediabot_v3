@@ -111,7 +111,9 @@ sub mbKarma_ctx {
         my $vote_chan_obj = $self->{channels}{lc $channel};
         $vote_id_channel = $vote_chan_obj->get_id if $vote_chan_obj;
         unless ($vote_id_channel) {
-            my $sth_vote_chan = $self->{dbh}->prepare('SELECT id_channel FROM CHANNEL WHERE name = ?');
+            my $dbh = Mediabot::Helpers::current_dbh($self);
+            unless ($dbh) { botNotice($self, $nick, 'Karma: database unavailable.'); return 1; }
+            my $sth_vote_chan = $dbh->prepare('SELECT id_channel FROM CHANNEL WHERE name = ?');
             if ($sth_vote_chan && $sth_vote_chan->execute($channel)) {
                 my $vote_chan_row = $sth_vote_chan->fetchrow_hashref;
                 $vote_id_channel = $vote_chan_row->{id_channel} if $vote_chan_row;
@@ -140,11 +142,13 @@ sub mbKarma_ctx {
     my $target  = $args[0] ? lc($args[0]) : lc($nick);
 
     # mb410-R1: id du canal depuis le cache interne (mb407), SELECT en repli.
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Karma: database unavailable.'); return 1; }
     my $id_channel;
     my $kchan_obj = $self->{channels}{lc $channel};
     $id_channel = $kchan_obj->get_id if $kchan_obj;
     unless ($id_channel) {
-        my $sth_chan = $self->{dbh}->prepare('SELECT id_channel FROM CHANNEL WHERE name = ?');
+        my $sth_chan = $dbh->prepare('SELECT id_channel FROM CHANNEL WHERE name = ?');
         if ($sth_chan && $sth_chan->execute($channel)) {
             my $r = $sth_chan->fetchrow_hashref;
             $sth_chan->finish;
@@ -160,7 +164,7 @@ sub mbKarma_ctx {
         return 1;
     }
 
-    my $sth = $self->{dbh}->prepare(q{
+    my $sth = $dbh->prepare(q{
         SELECT score FROM KARMA WHERE id_channel = ? AND nick = ?
     });
     unless ($sth && $sth->execute($id_channel, $target)) {
@@ -174,7 +178,7 @@ sub mbKarma_ctx {
     # Z1: show rank alongside score
     my $rank_z1 = '';
     eval {
-        my $sth_r = $self->{dbh}->prepare(
+        my $sth_r = $dbh->prepare(
             'SELECT COUNT(*)+1 AS r FROM KARMA WHERE id_channel=? AND score>?');
         if ($sth_r && $sth_r->execute($id_channel, $score)) {
             my $rr = $sth_r->fetchrow_hashref; $sth_r->finish;
@@ -287,7 +291,15 @@ sub processKarma {
         $self->{_karma_cooldown}{$channel_key}{$cd_key} = time();
     $self->{metrics}->inc('mediabot_karma_votes_total') if $self->{metrics};  # AA6
         my $delta = ($op eq '++') ? 1 : -1;
-        my $sth = $self->{dbh}->prepare(q{
+        # Keep MB919 attempt accounting even when the owner cannot reconnect.
+        # Pin the write, score, rank and history to one session for this vote.
+        my $dbh = Mediabot::Helpers::current_dbh($self);
+        unless ($dbh) {
+            botNotice($self, $nick, 'Karma: database unavailable.')
+                if $options && $options->{decorated_aliases};
+            return;
+        }
+        my $sth = $dbh->prepare(q{
             INSERT INTO KARMA (id_channel, nick, score) VALUES (?, ?, ?)
             ON DUPLICATE KEY UPDATE score = score + ?
         });
@@ -311,7 +323,7 @@ sub processKarma {
     }
 
         # Fetch updated score
-        my $sth2 = $self->{dbh}->prepare('SELECT score FROM KARMA WHERE id_channel = ? AND nick = ?');
+        my $sth2 = $dbh->prepare('SELECT score FROM KARMA WHERE id_channel = ? AND nick = ?');
         if ($sth2 && $sth2->execute($id_channel, $target)) {
             my $row = $sth2->fetchrow_hashref; $sth2->finish;
             my $score = $row ? $row->{score} : $delta;
@@ -320,7 +332,7 @@ sub processKarma {
             # T4: compute rank on channel
             my $rank_str = '';
             eval {
-                my $sth_rank = $self->{dbh}->prepare(
+                my $sth_rank = $dbh->prepare(
                     'SELECT COUNT(*)+1 AS rank FROM KARMA WHERE id_channel=? AND score>?'
                 );
                 if ($sth_rank && $sth_rank->execute($id_channel, $score)) {
@@ -381,7 +393,7 @@ sub processKarma {
         splice @$klog, 0, @$klog - 500 if @$klog > 500;  # IMP3: 500 entries (was 20)
         # I8: persist to KARMA_LOG if table exists (graceful — skip on error)
         eval {
-            my $sth_log = $self->{dbh}->prepare(q{
+            my $sth_log = $dbh->prepare(q{
                 INSERT IGNORE INTO KARMA_LOG
                     (id_channel, nick, delta, from_nick, score, ts)
                 VALUES (?, ?, ?, ?, ?, NOW())
@@ -420,7 +432,8 @@ sub mbKarmaHist_ctx {
         if (defined $cid_kl) {
             my @bind = ($cid_kl);
             push @bind, $filter if $filter;
-            $sth_hl = $self->{dbh}->prepare(q{
+            my $dbh = Mediabot::Helpers::current_dbh($self) or die "database unavailable\n";
+            $sth_hl = $dbh->prepare(q{
                 SELECT nick, delta, from_nick, score,
                        UNIX_TIMESTAMP(ts) AS ts
                 FROM KARMA_LOG WHERE id_channel = ?
@@ -818,12 +831,14 @@ sub mbKarmaReset_ctx {
     # mb411-R1: id canal via le helper central (cache d'abord).
     my $cid_kr = Mediabot::Helpers::channel_id_cached($self, $channel);
     return unless defined $cid_kr;
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Karma: database unavailable.'); return 1; }
     my $rc = { id_channel => $cid_kr };
 
     # W3: read current score before reset for informative message
     my $old_score = 0;
     {
-        my $sth_sc = $self->{dbh}->prepare(
+        my $sth_sc = $dbh->prepare(
             'SELECT score FROM KARMA WHERE id_channel = ? AND nick = ?');
         if ($sth_sc && $sth_sc->execute($rc->{id_channel}, $target)) {
             my $r = $sth_sc->fetchrow_hashref;
@@ -831,7 +846,7 @@ sub mbKarmaReset_ctx {
             $sth_sc->finish;
         }
     }
-    my $sth = $self->{dbh}->prepare(q{
+    my $sth = $dbh->prepare(q{
         UPDATE KARMA SET score = 0
         WHERE id_channel = ? AND nick = ?
     });
@@ -982,8 +997,10 @@ sub mbKarmaTop_ctx {
     my $id_channel = Mediabot::Helpers::channel_id_cached($self, $channel);
     return unless $id_channel;
 
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Karma: database unavailable.'); return 1; }
     my $order = $bottom_mode ? 'ASC' : 'DESC';
-    my $sth = $self->{dbh}->prepare(
+    my $sth = $dbh->prepare(
         "SELECT nick, score FROM KARMA WHERE id_channel = ? ORDER BY score $order LIMIT ?"
     );
     unless ($sth && $sth->execute($id_channel, $n)) {
