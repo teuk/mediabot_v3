@@ -9,40 +9,40 @@ use String::IRC;
 
 our @EXPORT_OK = qw(getFortniteId fortniteStats_ctx);
 
-# Return the Fortnite account id stored for a Mediabot user nickname.
-# This is used by fortniteStats_ctx() before calling fortnite-api.com.
-
-sub getFortniteId {
+# An empty list means the lookup failed. A successful lookup returns
+# (1, undef) for an unknown nickname or (1, row) even for a NULL account ID.
+sub _fortnite_account {
     my ($self, $sUser) = @_;
-
-    return undef unless defined($sUser) && $sUser ne '';
-    return undef unless $self->{dbh};
-
-    my $sQuery = "SELECT fortniteid FROM USER WHERE nickname = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "getFortniteId() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
-            if $self->{logger};
-        return undef;
+    require Mediabot::Helpers;
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
+    my ($sth, $row);
+    my $stage = 'prepare';
+    my $ok = eval {
+        $sth = $dbh->prepare("SELECT fortniteid FROM USER WHERE nickname = ?") or die 'prepare';
+        $stage = 'execute';
+        $sth->execute($sUser) or die 'execute';
+        $stage = 'fetch';
+        $row = $sth->fetchrow_hashref;
+        die 'fetch' if $sth->err;
+        die 'invalid row' if defined($row) && (ref($row) ne 'HASH'
+            || !exists $row->{fortniteid} || ref($row->{fortniteid}));
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($ok) {
+        $self->{logger}->log(1, "getFortniteId() SQL $stage error") if $self->{logger};
+        return;
     }
-
-    unless ($sth->execute($sUser)) {
-        $self->{logger}->log(1, "getFortniteId() SQL execute error : " . $DBI::errstr . " Query : " . $sQuery)
-            if $self->{logger};
-        $sth->finish;
-        return undef;
-    }
-
-    my $fortniteid;
-    if (my $ref = $sth->fetchrow_hashref()) {
-        $fortniteid = $ref->{fortniteid};
-    }
-
-    $sth->finish;
-    return $fortniteid;
+    return (1, $row);
 }
 
+# Keep the exported scalar API for legacy callers.
+sub getFortniteId {
+    my ($self, $sUser) = @_;
+    return undef unless defined($sUser) && $sUser ne '';
+    my ($ok, $row) = _fortnite_account($self, $sUser);
+    return $ok && $row ? $row->{fortniteid} : undef;
+}
 
 # Fortnite stats:
 #   f <username>
@@ -104,14 +104,17 @@ sub fortniteStats_ctx {
 
     my $target_name = $args[0];
 
-    # Resolve internal user + fortniteid (keep legacy helpers)
-    my $id_user = Mediabot::External::getIdUser($self, $target_name);
-    unless (defined $id_user) {
+    my ($checked, $row) = _fortnite_account($self, $target_name);
+    unless ($checked) {
+        Mediabot::Helpers::botNotice($self, $nick, "Fortnite: database unavailable. Try again later.");
+        return;
+    }
+    unless ($row) {
         Mediabot::Helpers::botNotice($self, $nick, "Undefined user $target_name");
         return;
     }
 
-    my $account_id = getFortniteId($self, $target_name);
+    my $account_id = $row->{fortniteid};
     unless (defined $account_id && $account_id ne '') {
         Mediabot::Helpers::botNotice($self, $nick, "Undefined fortniteid for user $target_name");
         return;

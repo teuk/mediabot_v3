@@ -140,26 +140,27 @@ sub mbObservatory_ctx {
         return 1;
     }
 
-    my $dbh = $self->{dbh};
-
-    my ($msgs_1h, $nicks_1h) = (0, 0);
-    eval {
-        my $sth = $dbh->prepare(q{
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    my ($sth, $msgs_1h, $nicks_1h);
+    my $activity_ok = $dbh && eval {
+        $sth = $dbh->prepare(q{
             SELECT COUNT(*) AS msgs, COUNT(DISTINCT cl.nick) AS nicks
             FROM CHANNEL_LOG cl
             JOIN CHANNEL c ON c.id_channel = cl.id_channel
             WHERE c.name = ?
               AND cl.event_type IN ('public','action')
               AND cl.ts >= NOW() - INTERVAL 60 MINUTE
-        });
-        if ($sth && $sth->execute($channel)) {
-            my $r = $sth->fetchrow_hashref || {};
-            $msgs_1h = $r->{msgs}  || 0;
-            $nicks_1h = $r->{nicks} || 0;
-            $sth->finish;
+        }) or die 'prepare';
+        $sth->execute($channel) or die 'execute';
+        my $r = $sth->fetchrow_hashref;
+        die 'fetch' if $sth->err || ref($r) ne 'HASH';
+        ($msgs_1h, $nicks_1h) = @$r{qw(msgs nicks)};
+        for my $count ($msgs_1h, $nicks_1h) {
+            die 'invalid count' unless defined($count) && !ref($count) && $count =~ /\A[0-9]+\z/;
         }
         1;
     };
+    eval { $sth->finish } if $sth;
 
     my $ach_defs = 0;
     eval {
@@ -168,15 +169,18 @@ sub mbObservatory_ctx {
         1;
     };
 
-    my $games        = _mbFeatures_chanset_state($self, $channel, 'Games', default => 1);
-    my $announce     = _mbFeatures_chanset_state($self, $channel, 'AchievementAnnounce', default => 0);
-    my $urltitle     = _mbFeatures_chanset_state($self, $channel, 'UrlTitle', default => 0);
-    my $claude       = _mbFeatures_chanset_state($self, $channel, 'Claude', default => 0);
-    my $gemini       = _mbFeatures_chanset_state($self, $channel, 'Gemini', default => 0);
-    my $antiflood    = _mbFeatures_chanset_state($self, $channel, 'AntiFlood', default => 0);
+    my $games        = $dbh ? _mbFeatures_chanset_state($self, $channel, 'Games', default => 1) : 'unavailable';
+    my $announce     = $dbh ? _mbFeatures_chanset_state($self, $channel, 'AchievementAnnounce', default => 0) : 'unavailable';
+    my $urltitle     = $dbh ? _mbFeatures_chanset_state($self, $channel, 'UrlTitle', default => 0) : 'unavailable';
+    my $claude       = $dbh ? _mbFeatures_chanset_state($self, $channel, 'Claude', default => 0) : 'unavailable';
+    my $gemini       = $dbh ? _mbFeatures_chanset_state($self, $channel, 'Gemini', default => 0) : 'unavailable';
+    my $antiflood    = $dbh ? _mbFeatures_chanset_state($self, $channel, 'AntiFlood', default => 0) : 'unavailable';
 
     my $metrics = $self->{metrics} ? 'on' : 'off';
-    my $energy  = _mbObservatory_energy_label($msgs_1h);
+    my $activity = $activity_ok
+        ? _fmt_n($msgs_1h) . " msg(s) / " . _fmt_n($nicks_1h) . " nick(s)"
+          . "  | energy " . _mbObservatory_energy_label($msgs_1h)
+        : 'unavailable';
     my $uptime  = _mbObservatory_uptime();
 
     botPrivmsg($self, $channel,
@@ -188,8 +192,7 @@ sub mbObservatory_ctx {
     );
 
     botPrivmsg($self, $channel,
-        "\x{1FAC0} last hour: " . _fmt_n($msgs_1h) . " msg(s) / " . _fmt_n($nicks_1h) . " nick(s)"
-      . "  | energy $energy"
+        "\x{1FAC0} last hour: $activity"
       . "  | UrlTitle $urltitle"
       . "  | Claude $claude"
       . "  | Gemini $gemini"

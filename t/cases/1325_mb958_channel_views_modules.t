@@ -90,7 +90,25 @@ return sub {
             die 'metric scope changed' unless $metrics[0][0] eq 'mediabot_observatory_total'
                 && $metrics[0][1]{channel} eq '#two';
             $fail_prepare=1;@out=();$call->('mbObservatory_ctx','#empty');
-            die 'unavailable activity fallback changed' unless @out==2 && $out[1][2]=~/energy silent/;
+            die 'failed query fabricated activity' unless @out==2 && $out[1][2]=~/last hour: unavailable/
+                && $out[1][2]!~/energy|msg\(s\)/;
+            $fail_prepare=0;
+            {
+                local *MB958Cold::STH::err=sub {1};
+                @out=();$call->('mbObservatory_ctx','#partial');
+                die 'partial counts accepted' unless $out[1][2]=~/last hour: unavailable/;
+            }
+            {
+                local *MB958Cold::Owner::ensure_connected=sub {$_[0]{current}};
+                local $bot->{db}=bless {},'MB958Cold::Owner';
+                @out=();@sql=();$call->('mbObservatory_ctx','#offline');
+                die 'stale handle used' unless !@sql && $out[1][2]=~/last hour: unavailable/;
+                $bot->{db}{current}=$bot->{dbh};
+                local $bot->{dbh}=undef;
+                local *MB958Cold::STH::fetchrow_hashref=sub {{msgs=>0,nicks=>0}};
+                @out=();$call->('mbObservatory_ctx','#quiet');
+                die 'confirmed zero is not silent' unless $out[1][2]=~/n\(0\) msg\(s\).*energy silent/;
+            }
             $fail_prepare=0;@out=();$call->('mbRadar_ctx','#history','999d');
             # Thirty calendar dates start 29 days before CURDATE and end at
             # the current database time. Keep channel and day binds unchanged.

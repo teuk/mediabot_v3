@@ -1,6 +1,6 @@
 # t/cases/74_fortniteid_db_safety.t
 # =============================================================================
-# Static regression checks for External::getFortniteId DB safety.
+# Command and scalar API regression checks for External::getFortniteId DB safety.
 # =============================================================================
 
 use strict;
@@ -12,144 +12,66 @@ BEGIN {
     unshift @INC, "$Bin/../..";
 }
 
-use File::Spec;
-
-sub _slurp_fortniteid_safety {
-    my ($path) = @_;
-    open my $fh, '<:encoding(UTF-8)', $path or die "cannot read $path: $!";
-    local $/;
-    return <$fh>;
-}
-
-sub _extract_sub_fortniteid_safety {
-    my ($src, $name) = @_;
-
-    my $start = index($src, "sub $name");
-    die "sub $name not found" if $start < 0;
-
-    my $brace = index($src, "{", $start);
-    die "opening brace for $name not found" if $brace < 0;
-
-    my $depth      = 0;
-    my $in_single  = 0;
-    my $in_double  = 0;
-    my $in_comment = 0;
-    my $escape     = 0;
-
-    for (my $i = $brace; $i < length($src); $i++) {
-        my $c = substr($src, $i, 1);
-
-        if ($in_comment) {
-            $in_comment = 0 if $c eq "\n";
-            next;
-        }
-
-        if ($in_single) {
-            if ($c eq "\\" && !$escape) {
-                $escape = 1;
-                next;
-            }
-            if ($c eq "'" && !$escape) {
-                $in_single = 0;
-            }
-            $escape = 0;
-            next;
-        }
-
-        if ($in_double) {
-            if ($c eq "\\" && !$escape) {
-                $escape = 1;
-                next;
-            }
-            if ($c eq '"' && !$escape) {
-                $in_double = 0;
-            }
-            $escape = 0;
-            next;
-        }
-
-        if ($c eq "#") {
-            $in_comment = 1;
-            next;
-        }
-
-        if ($c eq "'") {
-            $in_single = 1;
-            next;
-        }
-
-        if ($c eq '"') {
-            $in_double = 1;
-            next;
-        }
-
-        if ($c eq "{") {
-            $depth++;
-        }
-        elsif ($c eq "}") {
-            $depth--;
-            if ($depth == 0) {
-                return substr($src, $start, $i - $start + 1);
-            }
-        }
+{
+    package MB1694::Owner;
+    sub ensure_connected { ++$_[0]{checks}; $_[0]{current} }
+    package MB1694::DB;
+    sub prepare {
+        my ($db,$sql)=@_;
+        push @{$db->{queries}},$sql;
+        return undef if $db->{fault} eq 'prepare';
+        die 'prepare failure' if $db->{fault} eq 'prepare_die';
+        return $db;
     }
-
-    die "end of sub $name not found";
+    sub execute {
+        my ($db,$nick)=@_;
+        $db->{bound}=$nick;
+        die 'execute failure' if $db->{fault} eq 'execute_die';
+        return $db->{fault} ne 'execute';
+    }
+    sub fetchrow_hashref {
+        my ($db)=@_;
+        die 'fetch failure' if $db->{fault} eq 'fetch_die';
+        return undef if $db->{fault} eq 'missing';
+        return {fortniteid=>($db->{fault} eq 'null' ? undef : 'fixture-account')};
+    }
+    sub err { $_[0]{fault} eq 'partial' }
+    sub finish { ++$_[0]{finished}; $_[0]{fault}=''; 1 }
 }
 
 return sub {
-    my ($assert) = @_;
-
-    my $src  = _slurp_fortniteid_safety(File::Spec->catfile('.', 'Mediabot', 'External', 'Fortnite.pm'));
-    my $func = _extract_sub_fortniteid_safety($src, 'getFortniteId');
-
-    $assert->ok(
-        $func =~ /return undef unless defined\(\$sUser\) && \$sUser ne ''/,
-        'getFortniteId rejects empty user input'
-    );
-
-    $assert->ok(
-        $func =~ /return undef unless \$self->\{dbh\}/,
-        'getFortniteId checks DB handle'
-    );
-
-    $assert->ok(
-        $func =~ /SELECT fortniteid FROM USER WHERE nickname = \?/,
-        'getFortniteId keeps exact nickname lookup'
-    );
-
-    $assert->ok(
-        $func =~ /unless \(\$sth\)/,
-        'getFortniteId handles prepare failure'
-    );
-
-    $assert->ok(
-        $func =~ /getFortniteId\(\) SQL prepare error/,
-        'getFortniteId logs prepare failure'
-    );
-
-    $assert->ok(
-        $func =~ /unless \(\$sth->execute\(\$sUser\)\)/,
-        'getFortniteId handles execute failure'
-    );
-
-    $assert->ok(
-        $func =~ /getFortniteId\(\) SQL execute error/,
-        'getFortniteId logs execute failure'
-    );
-
-    $assert->ok(
-        $func =~ /\$sth->finish;\s*return undef;/s,
-        'getFortniteId finishes statement on execute failure'
-    );
-
-    $assert->ok(
-        $func =~ /my \$fortniteid;/,
-        'getFortniteId stores result before returning'
-    );
-
-    $assert->ok(
-        $func =~ /\$sth->finish;\s*return \$fortniteid;/s,
-        'getFortniteId finishes statement before final return'
-    );
+    my ($assert)=@_;
+    require MB875FortniteFixture;
+    for my $mode (qw(offline prepare prepare_die execute execute_die fetch_die partial missing null ok)) {
+        my $db=bless {fault=>$mode,queries=>[]},'MB1694::DB';
+        my $owner=bless {current=>($mode eq 'offline' ? undef : $db)},'MB1694::Owner';
+        my $result=MB875FortniteFixture::run_fortnite(
+            MB875FortniteFixture::healthy_fortnite(),owner=>$owner);
+        $assert->ok($result->{ok} && !@{$result->{warnings}},"$mode is contained without warnings");
+        $assert->is($owner->{checks},1,"$mode checks the current connection once");
+        $assert->is(scalar @{$db->{queries}},$mode eq 'offline'?0:1,"$mode uses at most one lookup");
+        $assert->is(scalar @{$result->{calls}},$mode eq 'ok'?1:0,"$mode only confirmed accounts reach HTTP");
+        if ($mode !~ /^(?:offline|prepare|prepare_die)$/) {
+            $assert->is($db->{finished},1,"$mode finishes the statement");
+            $assert->is($db->{bound},'Target',"$mode binds the requested nickname");
+        }
+        next if $mode eq 'ok';
+        my $notice=$result->{bot}{notices};
+        my $expected=$mode eq 'missing' ? 'Undefined user Target'
+            : $mode eq 'null' ? 'Undefined fortniteid for user Target'
+            : 'Fortnite: database unavailable. Try again later.';
+        $assert->ok(@$notice==1 && $notice->[0][0] eq 'Reader' && $notice->[0][1] eq $expected
+            && !@{$result->{bot}{out}},"$mode reports the correct private outcome");
+        if ($mode =~ /^(prepare|execute|fetch|partial)/) {
+            my $stage=$mode eq 'partial' ? 'fetch' : $1;
+            $assert->is($result->{bot}{logger}{lines}[0],"getFortniteId() SQL $stage error","$mode logs the failed stage");
+        }
+    }
+    my $db=bless {fault=>'ok',queries=>[]},'MB1694::DB';
+    my $bot={dbh=>$db};
+    $assert->ok(!defined Mediabot::External::getFortniteId($bot,'') && !@{$db->{queries}},
+        'empty nickname does not touch the database');
+    $assert->is(scalar Mediabot::External::getFortniteId($bot,'a_b%'),'fixture-account','legacy scalar lookup still works');
+    $assert->is($db->{bound},'a_b%','nickname keeps literal wildcard characters');
+    $assert->like($db->{queries}[0],qr/WHERE nickname = \?/,'exact nickname comparison remains parameterized');
 };

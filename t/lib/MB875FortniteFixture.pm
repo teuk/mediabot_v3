@@ -43,6 +43,7 @@ sub run_fortnite {
     my $bot = {dbh => $dbh, conf => bless({}, 'MB875FortniteFixture::Conf'),
         logger => bless({lines => []}, 'MB875FortniteFixture::Log'),
         irc => bless({}, 'MB875FortniteFixture::IRC'), out => [], notices => [], audit => [], console => []};
+    $bot->{db} = $args{owner} if exists $args{owner};
     my $http = bless({calls => [], response => $args{response} // {
         success => 1, status => 200, content => JSON::PP::encode_json($body),
     }}, 'MB875FortniteFixture::HTTP');
