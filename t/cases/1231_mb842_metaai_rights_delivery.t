@@ -114,4 +114,57 @@ for my $op ('+','-') {
  is($b->{_meta_ai_policy_epoch}{'#pilot'}//0,0,'failed write does not invalidate an unchanged policy');
  is(channel_policy($b,settings($c),'#pilot')->{enabled},$op eq '-'?1:0,'failed write leaves actual activation unchanged');
 }
+# MB1696: command decisions bypass cached answers, including cached misses.
+for my $op ('+','-') {
+ my ($db,$c,$b)=fixture842();
+ $db->do('INSERT INTO CHANNEL_SET(id_channel,id_chanset_list) VALUES(1,1)') if $op eq '-';
+ $b->{_chanset_cache}{"#pilot\x001"}={ts=>time(),val=>($op eq '+' ? 99 : undef)};
+ $b->{_chansetlist_cache}{metaai}=2;
+ change842($b,user842('Owner',1),'#pilot',"${op}MetaAI");
+ is($db->selectrow_array('SELECT COUNT(*) FROM CHANNEL_SET WHERE id_channel=1 AND id_chanset_list=1'),
+    $op eq '+' ? 1 : 0,"$op uses live catalogue and membership");
+ is($b->{_chansetlist_cache}{metaai},1,'live catalogue replaces stale cached identifier');
+ like($notices[-1],qr/applied|removed from/,"$op confirms the real write");
+}
+for my $op ('+','-') {
+ my ($db,$c,$b)=fixture842();
+ $db->do('INSERT INTO CHANNEL_SET(id_channel,id_chanset_list) VALUES(1,1)') if $op eq '-';
+ my $action=$op eq '+' ? 'INSERT' : 'DELETE';
+ $db->do("CREATE TRIGGER skip_write BEFORE $action ON CHANNEL_SET BEGIN SELECT RAISE(IGNORE); END");
+ change842($b,user842('Owner',1),'#pilot',"${op}MetaAI");
+ like($notices[-1],qr/Could not confirm/,"$action with zero affected rows is unconfirmed");
+ is(scalar @logs,0,"$action with zero affected rows has no success log");
+ is($b->{_meta_ai_policy_epoch}{'#pilot'}//0,0,"$action with zero affected rows has no policy side effects");
+}
+{
+ my ($db,$c,$b)=fixture842();
+ $db->do('DROP TABLE CHANNEL_SET');
+ change842($b,user842('Owner',1),'#pilot','+MixCloud');
+ like($notices[-1],qr/Could not verify/,'failed membership read is not a missing option');
+ is($db->selectrow_array('SELECT COUNT(*) FROM CHANSET_LIST'),2,'failed read prevents automatic registration');
+ is(scalar @logs,0,'failed read has no success log');
+}
+{
+ package MB1696::Read;
+ sub prepare { ++$_[0]{prepares}; return $_[0] }
+ sub execute { 1 }
+ sub fetchrow_hashref {
+    my ($s)=@_;
+    return {id_chanset_list=>1,id_channel_set=>undef} if ++$s->{reads}==1;
+    die 'private fetch failure' if $s->{throws};
+    $s->{error}=1;
+    return undef;
+ }
+ sub err { $_[0]{error} }
+ sub finish { ++$_[0]{finished}; $_[0]{error}=0; 1 }
+}
+for my $throws (0,1) {
+ my ($db,$c,$b)=fixture842();
+ local *Mediabot::ChannelCommands::checkUserChannelLevel=sub {0};
+ my $read=$b->{dbh}=bless {throws=>$throws},'MB1696::Read';
+ change842($b,user842('Owner',1),'#pilot','+MetaAI');
+ is_deeply([@$read{qw(prepares finished)}],[1,1],'interrupted scan closes the statement without preparing a write');
+ like($notices[-1],qr/Could not verify/,'partial state cannot authorize a change');
+ is(scalar @logs,0,'partial state has no successful action log');
+}
 done_testing;

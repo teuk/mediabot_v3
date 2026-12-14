@@ -499,6 +499,53 @@ sub _invalidate_chanset_cache {
     }
 }
 
+# Command decisions need a fresh read, independent of the delivery caches.
+# undef means the read failed, {} means no catalogue entry, and a NULL
+# membership ID means a known option is off for this channel.
+sub _chanset_state {
+    my ($dbh, $channel_id, $name) = @_;
+    my ($sth, $row);
+    my $ok = eval {
+        $sth = $dbh->prepare(q{
+            SELECT cl.id_chanset_list, cs.id_channel_set
+            FROM CHANSET_LIST cl
+            LEFT JOIN CHANNEL_SET cs ON cs.id_chanset_list = cl.id_chanset_list
+                AND cs.id_channel = ?
+            WHERE cl.chanset = ?
+            LIMIT 2
+        }) or die 'prepare';
+        $sth->execute($channel_id, $name) or die 'execute';
+        $row = $sth->fetchrow_hashref;
+        die 'fetch' if $sth->err;
+        if (defined $row) {
+            die 'invalid state' unless ref($row) eq 'HASH'
+                && defined($row->{id_chanset_list}) && !ref($row->{id_chanset_list})
+                && $row->{id_chanset_list} =~ /\A[1-9][0-9]*\z/
+                && exists $row->{id_channel_set};
+            my $id = $row->{id_channel_set};
+            die 'invalid membership' if defined($id) && (ref($id) || $id !~ /\A[1-9][0-9]*\z/);
+            die 'ambiguous state' if defined($sth->fetchrow_hashref) || $sth->err;
+        }
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok ? ($row // {}) : undef;
+}
+
+sub _write_chanset {
+    my ($dbh, $sql, @bind) = @_;
+    my $sth;
+    my $ok = eval {
+        $sth = $dbh->prepare($sql) or die 'prepare';
+        $sth->execute(@bind) or die 'execute';
+        my $rows = $sth->rows;
+        die 'unconfirmed write' unless defined($rows) && $rows eq '1' && !$sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok;
+}
+
 sub channelSet_ctx {
     my ($ctx) = @_;
 
@@ -704,51 +751,64 @@ sub channelSet_ctx {
         $chanset = 'Wikipedia' if lc($chanset) eq 'wikipedia';
         $chanset = 'ddg' if lc($chanset) eq 'ddg';
 
-        my $id_chanset_list = getIdChansetList($self, $chanset);
-        if (!$id_chanset_list && $op eq '+' && $chanset =~ /\A(?:Wikipedia|ddg)\z/) {
-            require Mediabot::External::SearchCommand;
-            Mediabot::External::SearchCommand::register_chanset($self, $chanset);
-            $id_chanset_list = getIdChansetList($self, $chanset);
+        my $dbh = _channel_command_dbh($self, $nick) or return;
+        my $state = _chanset_state($dbh, $id_channel, $chanset);
+        unless ($state) {
+            botNotice($self, $nick, "Could not verify $chanset for $target_channel.");
+            return;
         }
-        if (!$id_chanset_list && $op eq '+' && $chanset =~ /\A(?:MixCloud|AppleMusicFallback|Reddit)\z/) {
-            unless (Mediabot::Helpers::register_preview_chanset($self, $chanset)) {
+        if (!$state->{id_chanset_list} && $op eq '+'
+                && $chanset =~ /\A(?:Wikipedia|ddg|MixCloud|AppleMusicFallback|Reddit)\z/) {
+            my $registered;
+            if ($chanset eq 'Wikipedia' || $chanset eq 'ddg') {
+                require Mediabot::External::SearchCommand;
+                $registered = Mediabot::External::SearchCommand::register_chanset($self, $chanset);
+            } else {
+                $registered = Mediabot::Helpers::register_preview_chanset($self, $chanset);
+            }
+            unless ($registered) {
                 botNotice($self, $nick, "Could not register $chanset. Channel settings unchanged.");
                 return;
             }
-            $id_chanset_list = getIdChansetList($self, $chanset);
-            unless ($id_chanset_list) {
+            # Registration can reconnect. Recheck on the handle used for the write.
+            $dbh = _channel_command_dbh($self, $nick) or return;
+            $state = _chanset_state($dbh, $id_channel, $chanset);
+            unless ($state && $state->{id_chanset_list}) {
                 botNotice($self, $nick, "Could not verify $chanset. Channel settings unchanged.");
                 return;
             }
         }
+        my $id_chanset_list = $state->{id_chanset_list};
         unless ($id_chanset_list) {
+            delete $self->{_chansetlist_cache}{lc $chanset};
             botNotice($self, $nick, "Undefined chanset $chanset");
             return;
         }
+        $self->{_chansetlist_cache}{lc $chanset} = $id_chanset_list;
+        my $id_channel_set = $state->{id_channel_set};
+        # Discard stale delivery decisions even on a no-op or a lost write reply.
+        _invalidate_chanset_cache($self, $target_channel, $id_chanset_list);
+        if ($op eq '+' && $id_channel_set) {
+            botNotice($self, $nick, "Chanset +$chanset is already set");
+            return;
+        }
+        if ($op eq '-' && !$id_channel_set) {
+            botNotice($self, $nick, "Chanset +$chanset is not set");
+            return;
+        }
 
-        my $id_channel_set = getIdChannelSet($self, $target_channel, $id_chanset_list);
+        my $stored = $op eq '+'
+            ? _write_chanset($dbh, 'INSERT INTO CHANNEL_SET (id_channel, id_chanset_list) VALUES (?, ?)',
+                $id_channel, $id_chanset_list)
+            : _write_chanset($dbh, 'DELETE FROM CHANNEL_SET WHERE id_channel_set=? AND id_channel=? AND id_chanset_list=?',
+                $id_channel_set, $id_channel, $id_chanset_list);
+        unless ($stored) {
+            $self->{logger}->log(1, 'channelSet_ctx write not confirmed') if $self->{logger};
+            botNotice($self, $nick, "Could not confirm $op$chanset on $target_channel. Check the current setting.");
+            return;
+        }
 
         if ($op eq '+') {
-            if ($id_channel_set) {
-                botNotice($self, $nick, "Chanset +$chanset is already set");
-                return;
-            }
-
-            my $dbh = _channel_command_dbh($self, $nick) or return;
-            my $stored = eval {
-                my $sth = $dbh->prepare("INSERT INTO CHANNEL_SET (id_channel, id_chanset_list) VALUES (?, ?)")
-                    or die 'prepare';
-                $sth->execute($id_channel, $id_chanset_list) or die 'execute';
-                $sth->finish; 1;
-            };
-            unless ($stored) {
-                $self->{logger}->log(1, 'channelSet_ctx INSERT failed');
-                botNotice($self, $nick, "Could not apply +$chanset to $target_channel.");
-                return;
-            }
-
-            _invalidate_chanset_cache($self, $target_channel, $id_chanset_list);
-
             botNotice($self, $nick, "Chanset +$chanset applied to $target_channel");
 
             # Keep legacy side effects
@@ -775,26 +835,6 @@ sub channelSet_ctx {
             }
         }
         else {
-            unless ($id_channel_set) {
-                botNotice($self, $nick, "Chanset +$chanset is not set");
-                return;
-            }
-
-            my $dbh = _channel_command_dbh($self, $nick) or return;
-            my $stored = eval {
-                my $sth = $dbh->prepare("DELETE FROM CHANNEL_SET WHERE id_channel_set=?")
-                    or die 'prepare';
-                $sth->execute($id_channel_set) or die 'execute';
-                $sth->finish; 1;
-            };
-            unless ($stored) {
-                $self->{logger}->log(1, 'channelSet_ctx DELETE failed');
-                botNotice($self, $nick, "Could not remove +$chanset from $target_channel.");
-                return;
-            }
-
-            _invalidate_chanset_cache($self, $target_channel, $id_chanset_list);
-
             botNotice($self, $nick, "Chanset -$chanset removed from $target_channel");
         }
     }
