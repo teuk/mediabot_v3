@@ -309,7 +309,7 @@ our @EXPORT = qw(
 sub dbLogoutUsers {
     my ($self) = @_;
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         $self->{logger}->log(1, "dbLogoutUsers() no database handle")
             if $self->{logger};
@@ -378,6 +378,7 @@ sub userOnJoin {
     # mb123-B1: notice retrouve, soit via Q1 (user connu), soit via Q2.
     # On utilise une variable unique pour eviter toute confusion sur la
     # provenance du texte de notice.
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
     my $channel_notice;
     my $channel_notice_fetched = 0;
 
@@ -406,7 +407,7 @@ sub userOnJoin {
         $self->{logger}->log(4, "userOnJoin() Q1 bind: name='$sChannel' id_user=" . $user->id)
             if $self->{logger};
 
-        my $sth = $self->{dbh}->prepare($sql);
+        my $sth = $dbh->prepare($sql);
 
         unless ($sth) {
             $self->{logger}->log(1,
@@ -459,7 +460,7 @@ sub userOnJoin {
         $self->{logger}->log(4, "userOnJoin() Q2 bind: name='$sChannel'")
             if $self->{logger};
 
-        my $sth = $self->{dbh}->prepare($sql_channel);
+        my $sth = $dbh->prepare($sql_channel);
 
         unless ($sth) {
             $self->{logger}->log(1,
@@ -514,7 +515,9 @@ sub userCstat_ctx {
         ORDER BY USER_LEVEL.level, USER.nickname
     };
 
-    my $sth = $self->{dbh}->prepare($query);
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Database unavailable.'); return; }
+    my $sth = $dbh->prepare($query);
     unless ($sth && $sth->execute) {
         $self->{logger}->log(1, "userCstat_ctx() SQL Error: $DBI::errstr");
         botNotice($self, $nick, 'Internal error (DB query failed).');
@@ -703,8 +706,8 @@ sub _adduser_notify_online_guard {
     }
 
     my $seen;
-    if ($self->{dbh}) {
-        my $sth = $self->{dbh}->prepare(q{
+    if (my $dbh = Mediabot::Helpers::current_dbh($self)) {
+        my $sth = $dbh->prepare(q{
             SELECT nick, channel, userhost, event_type, seen_at
             FROM USER_SEEN
             WHERE LOWER(nick) = LOWER(?)
@@ -774,7 +777,9 @@ sub addUserHost_ctx {
     }
 
     # Check duplicate in USER_HOSTMASK
-    my $chk = $self->{dbh}->prepare(
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Database unavailable.'); return; }
+    my $chk = $dbh->prepare(
         "SELECT id_user_hostmask FROM USER_HOSTMASK WHERE id_user=? AND hostmask=? LIMIT 1"
     );
     unless ($chk && $chk->execute($id_user, $new_hostmask)) {
@@ -792,7 +797,7 @@ sub addUserHost_ctx {
     }
     $chk->finish;
 
-    my $ins = $self->{dbh}->prepare(
+    my $ins = $dbh->prepare(
         "INSERT INTO USER_HOSTMASK (id_user, hostmask) VALUES (?, ?)"
     );
     unless ($ins && $ins->execute($id_user, $new_hostmask)) {
@@ -897,6 +902,8 @@ sub userModinfo_ctx {
     # Determine issuer handle (best effort)
     my $issuer_handle = eval { $user->handle } || eval { $user->nickname } || $nick;
 
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Database unavailable.'); return; }
     my $fetch_channel_level = sub {
         my ($handle) = @_;
 
@@ -909,7 +916,7 @@ sub userModinfo_ctx {
             LIMIT 1
         };
 
-        my $sth = $self->{dbh}->prepare($sql);
+        my $sth = $dbh->prepare($sql);
 
         unless ($sth) {
             $self->{logger}->log(1, "userModinfo_ctx(): issuer SQL prepare error: $DBI::errstr Query: $sql")
@@ -943,7 +950,7 @@ sub userModinfo_ctx {
             LIMIT 1
         };
 
-        my $sth = $self->{dbh}->prepare($sql);
+        my $sth = $dbh->prepare($sql);
 
         unless ($sth) {
             $self->{logger}->log(1, "userModinfo_ctx(): target SQL prepare error: $DBI::errstr Query: $sql")
@@ -968,7 +975,7 @@ sub userModinfo_ctx {
     my $run_update = sub {
         my ($sql, @bind) = @_;
 
-        my $sth = $self->{dbh}->prepare($sql);
+        my $sth = $dbh->prepare($sql);
 
         unless ($sth) {
             $self->{logger}->log(1, "userModinfo_ctx(): update SQL prepare error: $DBI::errstr Query: $sql")
@@ -1120,9 +1127,10 @@ sub userModinfo_ctx {
 sub _get_user_tz {
     my ($self, $nick) = @_;
 
-    my $sth = $self->{dbh}->prepare("SELECT tz FROM USER WHERE nickname = ?");
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
+    my $sth = $dbh->prepare("SELECT tz FROM USER WHERE nickname = ?");
     unless ($sth && $sth->execute($nick)) {
-        $sth->finish;
+        $sth->finish if $sth;
         return undef;
     }
 
@@ -1136,7 +1144,8 @@ sub _get_user_tz {
 sub _set_user_tz {
     my ($self, $nick, $tz) = @_;
 
-    my $sth = $self->{dbh}->prepare("UPDATE USER SET tz=? WHERE nickname = ?");
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
+    my $sth = $dbh->prepare("UPDATE USER SET tz=? WHERE nickname = ?");
     # C3/fix: guard prepare result before execute
     my $ok = ($sth && $sth->execute($tz, $nick)) ? 1 : 0;
     $sth->finish if $sth;
@@ -1148,7 +1157,8 @@ sub _set_user_tz {
 sub _del_user_tz {
     my ($self, $nick) = @_;
 
-    my $sth = $self->{dbh}->prepare("UPDATE USER SET tz=NULL WHERE nickname = ?");
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
+    my $sth = $dbh->prepare("UPDATE USER SET tz=NULL WHERE nickname = ?");
     # C3/fix: guard prepare result before execute
     my $ok = ($sth && $sth->execute($nick)) ? 1 : 0;
     $sth->finish if $sth;
@@ -1188,10 +1198,13 @@ sub mbModUser_ctx {
     my $level  = eval { $user->level };
 
     # Local DB helpers for this command only.
+    my $dbh;
     my $select_one = sub {
         my ($sql, @bind) = @_;
 
-        my $sth = $self->{dbh}->prepare($sql);
+        $dbh //= Mediabot::Helpers::current_dbh($self);
+        return (undef, "connection") unless $dbh;
+        my $sth = $dbh->prepare($sql);
 
         unless ($sth) {
             $self->{logger}->log(1, "mbModUser_ctx() SQL prepare error: $DBI::errstr Query: $sql")
@@ -1215,7 +1228,9 @@ sub mbModUser_ctx {
     my $run_update = sub {
         my ($sql, @bind) = @_;
 
-        my $sth = $self->{dbh}->prepare($sql);
+        $dbh //= Mediabot::Helpers::current_dbh($self);
+        return (0, "connection") unless $dbh;
+        my $sth = $dbh->prepare($sql);
 
         unless ($sth) {
             $self->{logger}->log(1, "mbModUser_ctx() update SQL prepare error: $DBI::errstr Query: $sql")
@@ -1438,7 +1453,8 @@ sub setUserLevel {
     my ($self, $sUser, $id_user_level) = @_;
 
     my $sQuery = "UPDATE USER SET id_user_level=? WHERE nickname = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth && $sth->execute($id_user_level, $sUser)) {
         $self->{logger}->log(1, "SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
@@ -1503,7 +1519,8 @@ sub delUser_ctx {
     delete $self->{$confirm_key};
 
     # B2/B3/A2: atomic transaction + cascade + eval safety
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Database unavailable.'); return; }
     # MB928: DBI normally returns failure with RaiseError disabled. Check
     # every step, and roll back only a transaction started by this command.
     my $transaction_started = 0;
@@ -1621,21 +1638,33 @@ sub mbAlias_ctx {
     return unless $ctx->require_level('Owner');
 
     # B6/fix: lazy-load alias cache from DB on first use
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { botNotice($self, $nick, 'Database unavailable.'); return; }
     unless ($self->{_alias_cache_loaded}) {
-        my $sth_l = $self->{dbh}->prepare('SELECT alias, command FROM BOT_ALIAS');
-        if ($sth_l && $sth_l->execute()) {
+        my ($sth_l, %aliases);
+        my $loaded = eval {
+            $sth_l = $dbh->prepare('SELECT alias, command FROM BOT_ALIAS')
+                or die "alias prepare failed\n";
+            $sth_l->execute() or die "alias execute failed\n";
             while (my $r = $sth_l->fetchrow_hashref) {
-                $self->{_alias_cache}{ $r->{alias} } = $r->{command};
+                $aliases{$r->{alias}} = $r->{command};
             }
-            $sth_l->finish;
+            die "alias fetch failed\n" if $sth_l->can('err') && $sth_l->err;
+            1;
+        };
+        eval { $sth_l->finish } if $sth_l;
+        unless ($loaded) {
+            botNotice($self, $nick, 'Database error.');
+            return;
         }
+        $self->{_alias_cache} = \%aliases;
         $self->{_alias_cache_loaded} = 1;
     }
 
     my $subcmd = lc(shift @args // '');
 
     if ($subcmd eq 'list') {
-        my $sth = $self->{dbh}->prepare('SELECT alias, command FROM BOT_ALIAS ORDER BY alias');
+        my $sth = $dbh->prepare('SELECT alias, command FROM BOT_ALIAS ORDER BY alias');
         unless ($sth && $sth->execute()) {
             botNotice($self, $nick, 'Database error.'); $sth->finish if $sth; return;
         }
@@ -1654,7 +1683,7 @@ sub mbAlias_ctx {
         unless ($alias =~ /^[a-z0-9_-]+$/) {
             botNotice($self, $nick, 'Syntax: alias del <alias>'); return;
         }
-        my $sth = $self->{dbh}->prepare('DELETE FROM BOT_ALIAS WHERE alias = ?');
+        my $sth = $dbh->prepare('DELETE FROM BOT_ALIAS WHERE alias = ?');
         if ($sth && $sth->execute($alias) && $sth->rows > 0) {
             $sth->finish;
             delete $self->{_alias_cache}{$alias};
@@ -1674,7 +1703,7 @@ sub mbAlias_ctx {
         return;
     }
 
-    my $sth = $self->{dbh}->prepare(q{
+    my $sth = $dbh->prepare(q{
         INSERT INTO BOT_ALIAS (alias, command, created_by)
         VALUES (?, ?, ?)
         ON DUPLICATE KEY UPDATE command = VALUES(command), created_by = VALUES(created_by)
