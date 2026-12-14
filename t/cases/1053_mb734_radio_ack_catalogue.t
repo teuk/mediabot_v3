@@ -5,8 +5,102 @@ use File::Basename qw(dirname);
 use Cwd qw(abs_path);
 use Mediabot::Liquidsoap;
 
+{
+    package MB1691::Context;
+    sub bot { $_[0]{bot} }
+    sub nick { 'Operator' }
+    sub message { undef }
+    sub args { $_[0]{args} }
+    sub require_level { $_[1] eq 'Master' && $_[0]{master} }
+
+    package MB1691::Owner;
+    sub ensure_connected { ++$_[0]{checks}; $_[0]{current} }
+
+    package MB1691::Handle;
+    sub prepare {
+        my ($db,$sql)=@_;
+        my $op = $sql =~ /^DELETE/ ? 'delete' : 'scan';
+        ++$db->{$op};
+        return undef if $db->{fault} eq "$op.prepare";
+        return bless {db=>$db,op=>$op,pos=>0}, 'MB1691::Statement';
+    }
+
+    package MB1691::Statement;
+    sub execute {
+        my ($s,$id)=@_;
+        my $db=$s->{db};
+        if ($s->{op} eq 'delete') {
+            push @{$db->{attempts}},$id;
+            return 0 if $id==2 && $db->{fault} eq 'delete.false';
+            die 'lost reply' if $id==2 && $db->{fault} eq 'delete.throw';
+        }
+        die 'execute' if $db->{fault} eq 'scan.throw';
+        return $db->{fault} ne 'scan.execute';
+    }
+    sub fetchrow_hashref {
+        my ($s)=@_;
+        my $fault=$s->{db}{fault};
+        die 'fetch' if $fault eq "throw.$s->{pos}";
+        if ($fault eq "fetch.$s->{pos}") { $s->{err}=1; return }
+        return if $fault eq 'empty' || $s->{pos}>=3;
+        return {id_mp3=>++$s->{pos},folder=>'',filename=>'missing.mp3'};
+    }
+    sub rows { $_[0]{db}{fault} eq 'unknown' ? -1 : 1 }
+    sub err { $_[0]{err} }
+    sub finish { delete $_[0]{err}; ++$_[0]{db}{finished}; 1 }
+}
+
+sub check_cache_admin_1691 {
+    my ($assert)=@_;
+    require Mediabot::AdminCommands;
+    no warnings qw(once redefine);
+    my (@notices,@logs);
+    local *Mediabot::AdminCommands::botNotice=sub {push @notices,[$_[1],$_[2]]};
+    local *Mediabot::AdminCommands::logBot=sub {push @logs,$_[4]};
+    my $run=sub {
+        my ($mode,$fault)=@_;
+        @notices=(); @logs=();
+        my $db=bless {fault=>$fault,attempts=>[]},'MB1691::Handle';
+        my $owner=bless {checks=>0,current=>$fault eq 'offline' ? undef : $db},'MB1691::Owner';
+        my $stale=bless {fault=>''},'MB1691::Handle';
+        my $ctx=bless {bot=>{db=>$owner,dbh=>$stale},master=>$fault ne 'denied',
+            args=>$mode eq 'confirm' ? ['confirm'] : []},'MB1691::Context';
+        if ($mode eq 'report') { Mediabot::AdminCommands::radioCache_ctx($ctx) }
+        else { Mediabot::AdminCommands::radioCachePrune_ctx($ctx) }
+        $assert->ok(!$stale->{scan} && $owner->{checks}==($fault eq 'denied'?0:1),
+            "mb1691: $mode $fault respects access and connection ownership");
+        return $db;
+    };
+    for my $mode (qw(report confirm)) {
+        $run->($mode,'denied');
+        for my $fault (qw(offline scan.prepare scan.execute scan.throw fetch.0 fetch.1 throw.0 throw.1)) {
+            my $db=$run->($mode,$fault);
+            $assert->ok(!$db->{delete} && !@logs && @notices==1 && $notices[0][0] eq 'Operator'
+                && $notices[0][1] =~ /database (?:query failed|handle unavailable)/,
+                "mb1691: $mode $fault rejects partial results privately");
+        }
+    }
+    my $db=$run->('confirm','empty');
+    $assert->ok(!$db->{delete} && $logs[0] eq 'none','mb1691: complete empty scan');
+    $db=$run->('dry','ok');
+    $assert->ok(!$db->{delete} && $logs[0] eq 'dry-run','mb1691: dry run cannot delete');
+    $db=$run->('report','ok');
+    $assert->like($notices[0][1],qr/DB rows=3, readable=0, missing=3/,'mb1691: complete report');
+    $db=$run->('confirm','ok');
+    $assert->ok(join(',',@{$db->{attempts}}) eq '1,2,3' && $logs[0] eq 'deleted'
+        && $notices[0][1] =~ /deleted 3 /,'mb1691: confirmed deletions counted once');
+    for my $fault (qw(delete.false delete.throw unknown)) {
+        $db=$run->('confirm',$fault);
+        my ($expected,$count)=$fault eq 'unknown' ? ('1',0) : ('1,2',1);
+        $assert->ok(join(',',@{$db->{attempts}}) eq $expected && $logs[0] eq 'incomplete'
+            && $notices[0][1] =~ /Confirmed deletions: $count\./,
+            "mb1691: $fault stops without replay and reports only confirmed rows");
+    }
+}
+
 return sub {
     my ($assert) = @_;
+    check_cache_admin_1691($assert);
     for my $case (
         ["37\nEND\nBye!\nEND\n", 1, '37', 'request frame separated from quit'],
         ["0\r\nEND\r\n", 1, '0', 'CRLF and zero request id'],

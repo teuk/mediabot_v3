@@ -2290,6 +2290,43 @@ sub radioDlStatus_ctx {
 }
 
 
+# Publish counts and deletion candidates only after a complete SELECT.
+# The report retains three examples, while pruning also needs every missing ID.
+sub _radio_cache_scan {
+    my ($dbh, $prune) = @_;
+    my ($sth, @ids, @examples);
+    my ($total, $readable) = (0, 0);
+    my $ok = eval {
+        my $sql = 'SELECT id_mp3, folder, filename, artist, title FROM MP3 ORDER BY id_mp3';
+        $sql .= ' DESC' unless $prune;
+        $sth = $dbh->prepare($sql) or die 'prepare';
+        $sth->execute or die 'execute';
+        while (my $row = $sth->fetchrow_hashref) {
+            my $id = $row->{id_mp3};
+            die 'invalid MP3 id' unless defined($id) && $id =~ /\A[1-9][0-9]*\z/;
+            $total++;
+            my $folder = $row->{folder} // '';
+            my $file = $row->{filename} // '';
+            if (length($folder) && length($file) && -r "$folder/$file") {
+                $readable++;
+                next;
+            }
+            push @ids, $id if $prune;
+            if (@examples < 3) {
+                my $artist = $row->{artist} // 'Unknown';
+                my $title = $row->{title} // $row->{filename} // '?';
+                push @examples, "#$id $artist - $title";
+            }
+        }
+        # finish can clear a fetch error, including one after the last row.
+        die 'fetch' if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return unless $ok;
+    return { total => $total, readable => $readable, ids => \@ids, examples => \@examples };
+}
+
 sub radioCachePrune_ctx {
     my ($ctx) = @_;
 
@@ -2301,73 +2338,55 @@ sub radioCachePrune_ctx {
 
     my $confirm = (@args && lc($args[0] // '') eq 'confirm') ? 1 : 0;
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         botNotice($self, $nick, "Radio cache prune: database handle unavailable.");
         return;
     }
 
-    my $sth = $dbh->prepare(q{
-        SELECT id_mp3, folder, filename, artist, title
-        FROM MP3
-        ORDER BY id_mp3
-    });
-
-    unless ($sth && $sth->execute()) {
+    my $scan = _radio_cache_scan($dbh, 1);
+    unless ($scan) {
         botNotice($self, $nick, "Radio cache prune: database query failed.");
-        $sth->finish if $sth;
         return;
     }
-
-    my @missing;
-    while (my $r = $sth->fetchrow_hashref) {
-        my $folder   = $r->{folder}   // '';
-        my $filename = $r->{filename} // '';
-        my $path = ($folder ne '' && $filename ne '') ? "$folder/$filename" : '';
-
-        next if $path ne '' && -r $path;
-
-        push @missing, {
-            id_mp3 => $r->{id_mp3},
-            label  => (($r->{artist} // 'Unknown') . " - " . ($r->{title} // $filename // '?')),
-            path   => $path || '(empty path)',
-        };
-    }
-
-    $sth->finish;
-
-    unless (@missing) {
+    my $missing = $scan->{ids};
+    unless (@$missing) {
         botNotice($self, $nick, "Radio cache prune: no missing MP3 cache rows found.");
         logBot($self, $ctx->message, undef, 'radiocacheprune', 'none');
         return 1;
     }
 
     unless ($confirm) {
-        my @examples = map { "#" . $_->{id_mp3} . " " . $_->{label} } @missing[0 .. (@missing < 3 ? $#missing : 2)];
-        botNotice($self, $nick, "Radio cache prune dry-run: " . scalar(@missing) . " missing row(s).");
-        botNotice($self, $nick, "Radio cache prune examples: " . join(' | ', @examples)) if @examples;
+        botNotice($self, $nick, "Radio cache prune dry-run: " . scalar(@$missing) . " missing row(s).");
+        botNotice($self, $nick, "Radio cache prune examples: " . join(' | ', @{$scan->{examples}}));
         botNotice($self, $nick, "Radio cache prune: dry-run only. To delete these DB rows: radiocacheprune confirm");
-        logBot($self, $ctx->message, undef, 'radiocacheprune', 'dry-run', scalar(@missing));
+        logBot($self, $ctx->message, undef, 'radiocacheprune', 'dry-run', scalar(@$missing));
         return 1;
     }
 
-    my $del = $dbh->prepare("DELETE FROM MP3 WHERE id_mp3 = ?");
+    my $del = eval { $dbh->prepare("DELETE FROM MP3 WHERE id_mp3 = ?") };
     unless ($del) {
         botNotice($self, $nick, "Radio cache prune: delete prepare failed.");
         return;
     }
 
     my $deleted = 0;
-    for my $row (@missing) {
-        unless ($del->execute($row->{id_mp3})) {
-            $self->{logger}->log(1, "radiocacheprune delete failed for id_mp3=$row->{id_mp3}: $DBI::errstr")
-                if $self->{logger};
-            next;
+    my $ok = eval {
+        for my $id (@$missing) {
+            $del->execute($id) or die 'delete';
+            my $rows = $del->rows;
+            die 'unconfirmed delete' if $del->err || !defined($rows) || $rows !~ /\A[01]\z/;
+            $deleted += $rows;
         }
-        $deleted += $del->rows || 0;
+        1;
+    };
+    eval { $del->finish };
+    unless ($ok) {
+        # Earlier deletes may already have committed. Never retry an uncertain write.
+        botNotice($self, $nick, "Radio cache prune: stopped on database error. Confirmed deletions: $deleted.");
+        logBot($self, $ctx->message, undef, 'radiocacheprune', 'incomplete', $deleted);
+        return;
     }
-
-    $del->finish;
 
     botNotice($self, $nick, "Radio cache prune: deleted $deleted missing MP3 row(s).");
     logBot($self, $ctx->message, undef, 'radiocacheprune', 'deleted', $deleted);
@@ -2384,46 +2403,21 @@ sub radioCache_ctx {
     return unless $ctx->require_level('Master');
 
     my $incoming = _liquidsoap_config_value($self, 'YOUTUBEDL_INCOMING', '');
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
 
     unless ($dbh) {
         botNotice($self, $nick, "Radio cache: database handle unavailable.");
         return;
     }
 
-    my ($db_total, $db_readable, $db_missing) = (0, 0, 0);
-    my @missing_examples;
-
-    my $sth = $dbh->prepare(q{
-        SELECT id_mp3, folder, filename, artist, title
-        FROM MP3
-        ORDER BY id_mp3 DESC
-    });
-
-    unless ($sth && $sth->execute()) {
+    my $scan = _radio_cache_scan($dbh, 0);
+    unless ($scan) {
         botNotice($self, $nick, "Radio cache: database query failed.");
-        $sth->finish if $sth;
         return;
     }
-
-    while (my $r = $sth->fetchrow_hashref) {
-        $db_total++;
-
-        my $folder   = $r->{folder}   // '';
-        my $filename = $r->{filename} // '';
-        my $path = ($folder ne '' && $filename ne '') ? "$folder/$filename" : '';
-
-        if ($path ne '' && -r $path) {
-            $db_readable++;
-        }
-        else {
-            $db_missing++;
-            push @missing_examples, "#" . ($r->{id_mp3} // '?') . " " . (($r->{artist} // 'Unknown') . " - " . ($r->{title} // $filename // '?'))
-                if @missing_examples < 3;
-        }
-    }
-
-    $sth->finish;
+    my ($db_total, $db_readable) = @$scan{qw(total readable)};
+    my $db_missing = $db_total - $db_readable;
+    my @missing_examples = @{$scan->{examples}};
 
     my $fs_mp3 = 0;
     my $fs_readable = 0;
