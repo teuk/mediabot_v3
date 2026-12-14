@@ -710,20 +710,16 @@ sub channelSet_ctx {
             Mediabot::External::SearchCommand::register_chanset($self, $chanset);
             $id_chanset_list = getIdChansetList($self, $chanset);
         }
-        if (!$id_chanset_list && $op eq '+' && $chanset eq 'MixCloud') {
-            require Mediabot::External::MixCloud;
-            Mediabot::External::MixCloud::register_chanset($self);
+        if (!$id_chanset_list && $op eq '+' && $chanset =~ /\A(?:MixCloud|AppleMusicFallback|Reddit)\z/) {
+            unless (Mediabot::Helpers::register_preview_chanset($self, $chanset)) {
+                botNotice($self, $nick, "Could not register $chanset. Channel settings unchanged.");
+                return;
+            }
             $id_chanset_list = getIdChansetList($self, $chanset);
-        }
-        if (!$id_chanset_list && $op eq '+' && $chanset eq 'AppleMusicFallback') {
-            require Mediabot::External::AppleMusicFallback;
-            Mediabot::External::AppleMusicFallback::register_chanset($self);
-            $id_chanset_list = getIdChansetList($self, $chanset);
-        }
-        if (!$id_chanset_list && $op eq '+' && $chanset eq 'Reddit') {
-            require Mediabot::External::Reddit;
-            Mediabot::External::Reddit::register_chanset($self);
-            $id_chanset_list = getIdChansetList($self, $chanset);
+            unless ($id_chanset_list) {
+                botNotice($self, $nick, "Could not verify $chanset. Channel settings unchanged.");
+                return;
+            }
         }
         unless ($id_chanset_list) {
             botNotice($self, $nick, "Undefined chanset $chanset");

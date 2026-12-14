@@ -14,35 +14,15 @@ use Mediabot::IRC::TextBudget qw(_irc_wire_bytes _irc_prefix_for_budget);
 
 # Opt-in, read-only at runtime. Missing catalogue rows and SQL errors mean off.
 sub enabled {
-    my ($bot,$channel)=@_;
-    return 0 unless defined($channel) && !ref($channel) && $channel =~ /\A#[^\x00-\x20\x7f,:]{1,254}\z/;
-    my $on=eval {
-        my $dbh=$bot->{db} ? $bot->{db}->ensure_connected : $bot->{dbh};
-        return 0 unless $dbh;
-        my $sth=$dbh->prepare(q{SELECT CS.id_channel_set FROM CHANNEL_SET CS
-            JOIN CHANNEL C ON C.id_channel=CS.id_channel
-            JOIN CHANSET_LIST CL ON CL.id_chanset_list=CS.id_chanset_list
-            WHERE C.name=? AND CL.chanset=?}) or return 0;
-        my $ok=$sth->execute($channel,'AppleMusicFallback');
-        my $row=$ok ? $sth->fetchrow_arrayref : undef;
-        my $error=$sth->err; $sth->finish;
-        return $ok && !$error && $row ? 1 : 0;
-    };
-    return $on ? 1 : 0;
+    my ($bot, $channel) = @_;
+    require Mediabot::Helpers;
+    return Mediabot::Helpers::preview_chanset_enabled($bot, $channel, 'AppleMusicFallback');
 }
 
-# Called only by an already-authorized explicit chanset +AppleMusicFallback.
-# This adds catalogue DATA in the existing tables; there is no schema change.
 sub register_chanset {
-    my ($bot)=@_;
-    my $dbh=$bot->{dbh} or return;
-    return eval {
-        my $sth=$dbh->prepare(q{INSERT INTO CHANSET_LIST(chanset)
-            SELECT ? WHERE NOT EXISTS(SELECT 1 FROM CHANSET_LIST WHERE chanset=?)}) or return;
-        my $ok=$sth->execute('AppleMusicFallback','AppleMusicFallback');
-        $sth->finish;
-        return $ok ? 1 : undef;
-    };
+    my ($bot) = @_;
+    require Mediabot::Helpers;
+    return Mediabot::Helpers::register_preview_chanset($bot, 'AppleMusicFallback');
 }
 
 sub epoch { return $_[0]{_applemusic_fallback_epoch}{lc($_[1])}//0 }

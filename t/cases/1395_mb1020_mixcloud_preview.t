@@ -96,6 +96,56 @@ sub controlled_1395 {
         'credentials, spoofed hosts, non-default ports, nested paths, controls and non-show pages cannot reach HTTP');
 }
 {
+    package MB1695::Owner;
+    sub ensure_connected { ++$_[0]{checks}; return $_[0]{current} }
+    package MB1695::Statement;
+    sub prepare { ++$_[0]{prepared}; return $_[0] }
+    sub execute { ++$_[0]{executed}; die 'lost reply' if $_[0]{throws}; return 1 }
+    sub fetchrow_arrayref { return [1] }
+    sub err { return $_[0]{failed} }
+    sub finish { ++$_[0]{finished}; $_[0]{failed}=0; 1 }
+}
+{
+    require Mediabot::External::AppleMusicFallback;
+    require Mediabot::External::Reddit;
+    for my $name (qw(AppleMusicFallback MixCloud Reddit)) {
+        my $module="Mediabot::External::$name";
+        my $register=$module->can('register_chanset');
+        my $enabled=$module->can('enabled');
+        my $bot=bot_1395();
+        my $owner=$bot->{db}=bless {checks=>0},'MB1695::Owner';
+        ok(!$enabled->($bot,'invalid') && !$owner->{checks},"$name invalid channel skips DB");
+        ok(!$register->($bot),"$name offline registration refused");
+        is($bot->{dbh}->selectrow_array('SELECT COUNT(*) FROM CHANSET_LIST'),0,
+            "$name registration never writes to the stale handle");
+        my $live=$owner->{current}=bot_1395()->{dbh};
+        ok(!$enabled->($bot,'#test'),"$name missing opt-in is off");
+        is($live->selectrow_array('SELECT COUNT(*) FROM CHANSET_LIST'),0,
+            "$name runtime check does not register");
+        ok($register->($bot) && $register->($bot),"$name registration is idempotent");
+        $live->do('INSERT INTO CHANNEL_SET(id_channel,id_chanset_list) SELECT 1,id_chanset_list FROM CHANSET_LIST WHERE chanset=?',undef,$name);
+        ok($enabled->($bot,'#test') && !$enabled->($bot,'#other'),"$name follows the current channel membership");
+        $owner->{current}=undef;
+        ok(!$enabled->($bot,'#test'),"$name lost connection discards previous opt-in");
+        my $fault=$owner->{current}=bless {failed=>1},'MB1695::Statement';
+        ok(!$enabled->($bot,'#test') && $fault->{finished}==1,"$name partial fetch is off before cleanup clears err");
+        for my $throws (0,1) {
+            my $write=$owner->{current}=bless {failed=>1,throws=>$throws},'MB1695::Statement';
+            ok(!$register->($bot) && $write->{executed}==1 && $write->{finished}==1,
+                "$name failed insert is cleaned up without retry (throws=$throws)");
+        }
+    }
+}
+{
+    my $b=bot_1395();
+    my $db=$b->{dbh};
+    $db->do(q{CREATE TRIGGER reject_preview BEFORE INSERT ON CHANSET_LIST
+        BEGIN SELECT RAISE(ABORT,'catalogue unavailable'); END});
+    command_1395($b,'+MixCloud');
+    is($db->selectrow_array('SELECT COUNT(*) FROM CHANNEL_SET'),0,'failed registration leaves membership unchanged');
+    is($p->can('epoch')->($b,'#test'),0,'failed registration does not advance the policy epoch');
+}
+{
     my $b=bot_1395(); my @sql; $b->{dbh}->sqlite_trace(sub {push @sql,$_[0]});
     command_1395($b,'+MixCloud',0,1); command_1395($b,'+MixCloud',1,0);
     my $unauthorized=$b->{dbh}->selectrow_array('SELECT COUNT(*) FROM CHANSET_LIST');

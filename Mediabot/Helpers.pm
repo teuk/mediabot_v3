@@ -1430,6 +1430,48 @@ sub channel_lang {
     return $global;
 }
 
+# Preview admission and delayed delivery both require a fresh opt-in.
+# Do not populate the catalogue or consult the command cache on this path.
+sub preview_chanset_enabled {
+    my ($bot, $channel, $name) = @_;
+    return 0 unless defined($channel) && !ref($channel)
+        && $channel =~ /\A#[^\x00-\x20\x7f,:]{1,254}\z/;
+    my ($sth, $row);
+    my $ok = eval {
+        my $dbh = current_dbh($bot) or die 'connection';
+        $sth = $dbh->prepare(q{SELECT CS.id_channel_set FROM CHANNEL_SET CS
+            JOIN CHANNEL C ON C.id_channel=CS.id_channel
+            JOIN CHANSET_LIST CL ON CL.id_chanset_list=CS.id_chanset_list
+            WHERE C.name=? AND CL.chanset=?}) or die 'prepare';
+        $sth->execute($channel, $name) or die 'execute';
+        $row = $sth->fetchrow_arrayref;
+        die 'fetch' if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok && ref($row) eq 'ARRAY' && defined($row->[0])
+        && !ref($row->[0]) && $row->[0] =~ /\A[1-9][0-9]*\z/ ? 1 : 0;
+}
+
+# Only the explicit, authorized +chanset path registers a preview name.
+# The INSERT may legitimately affect zero rows if another caller got there first.
+sub register_preview_chanset {
+    my ($bot, $name) = @_;
+    return unless defined($name) && !ref($name)
+        && $name =~ /\A(?:AppleMusicFallback|MixCloud|Reddit)\z/;
+    my $sth;
+    my $ok = eval {
+        my $dbh = current_dbh($bot) or die 'connection';
+        $sth = $dbh->prepare(q{INSERT INTO CHANSET_LIST(chanset)
+            SELECT ? WHERE NOT EXISTS(SELECT 1 FROM CHANSET_LIST WHERE chanset=?)}) or die 'prepare';
+        $sth->execute($name, $name) or die 'execute';
+        die 'insert' if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok ? 1 : undef;
+}
+
 sub chanset_enabled {
     my ($self, $channel, $chanset_name, %opts) = @_;
     return 0 unless defined $channel && $channel =~ /^#/ && defined $chanset_name;

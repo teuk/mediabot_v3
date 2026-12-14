@@ -2946,3 +2946,12 @@ The lunar plugin accepts --status full to check whether the cache or bundled
 calendar contains an upcoming full moon. Its exit code follows the requested
 phase, including when only a last quarter remains. The ordinary status command
 retains its any-phase check.
+
+## MB1695 — Preview catalogue and channel membership
+
+AppleMusicFallback, MixCloud and Reddit use the current database connection
+for both operations. An authorized explicit activation can register a missing
+catalogue entry. If registration fails, the command stops before changing
+channel membership. Preview admission and delivery only read membership,
+without caching it. An unavailable or incomplete result keeps the preview off.
+Child process cleanup and policy epochs remain unchanged.
