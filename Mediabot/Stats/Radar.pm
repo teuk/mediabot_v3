@@ -42,7 +42,11 @@ sub mbRadar_ctx {
         $hist_days = $1; $hist_days = 30 if $hist_days > 30; $hist_days = 1 if $hist_days < 1;
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) {
+        botNotice($self, $nick, 'Database error.');
+        return;
+    }
     my @lines;
 
     if (defined $hist_days) {

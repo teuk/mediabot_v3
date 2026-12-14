@@ -128,6 +128,22 @@ my @rows=(
 my $seven=wanted_1426('▃▁▁█▁▁▅',6,1,'2026-10-29',3,'2026-10-27',0);
 my $thirty=wanted_1426(('▁'x22).'█▂▁▁▄▁▁▃',13,0,'2026-10-25',7,'2026-10-03',0);
 my ($bot,$db)=fixture_1426('2026-11-01',\@rows);
+{
+    package MB1053::Owner;
+    sub ensure_connected { ++$_[0]{checks}; return $_[0]{current} }
+}
+{
+    local $bot->{db}=bless {checks=>0}, 'MB1053::Owner';
+    my $error=invoke_1426($bot,'7d');
+    is_deeply([$error,\@wire,$db->{private_mb1053}{prepared}//[]],
+        ['',[['notice','Operator','Database error.']],[]],
+        'radar skips stale history during a connection outage');
+    $bot->{db}{current}=$db;
+    local $bot->{dbh}=undef;
+    is_deeply(view_1426(invoke_1426($bot,'7d')),$seven,
+        'radar resumes on the handle returned by the database owner');
+    is($bot->{db}{checks},2,'radar checks the connection once per request');
+}
 for my $case (
     ['1d',wanted_1426('█',2,2,'2026-11-01',2,'2026-11-01',2)],
     ['2d',wanted_1426('▁█',2,1,'2026-11-01',2,'2026-10-31',0)],

@@ -48,7 +48,11 @@ sub mbCompat_ctx {
         return 1;
     }
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) {
+        botNotice($self, $nick, 'Database error.');
+        return;
+    }
     # === Dimension 1 : Recouvrement horaire (24 buckets) ====================
     # mb576-B1: GROUP BY par table, les buckets s'additionnent en Perl.
     my %hours = ($n1 => [(0)x24], $n2 => [(0)x24]);

@@ -219,7 +219,19 @@ return sub {
             local *MB956Cold::Achievements::check_compat=sub {shift;push @achievement,[@_]};
             $bot->{achievements}=bless({},'MB956Cold::Achievements');
             @public=();
-            $call->('mbCompat_ctx','#test',['bob'],undef);
+            {
+                no warnings 'once';
+                my $checks=0;
+                local *MB956Cold::Owner::ensure_connected=sub { ++$checks; return $_[0]{current} };
+                local $bot->{db}=bless {},'MB956Cold::Owner';
+                $call->('mbCompat_ctx','#test',['bob'],undef);
+                die 'affinity used stale history' unless !$gathers && !@public
+                    && $notice[-1][1] eq 'Database error.';
+                $bot->{db}{current}=$bot->{dbh};
+                local $bot->{dbh}=undef;
+                $call->('mbCompat_ctx','#test',['bob'],undef);
+                die 'affinity changed connection between reads' unless $checks==2;
+            }
             die 'affinity hooks changed' unless $gathers==3 && @public==3
                 && $progress[0][0] eq 'compat' && $progress[0][2] eq '#test'
                 && $achievement[0][0] eq 'alice' && $achievement[0][2]==23
