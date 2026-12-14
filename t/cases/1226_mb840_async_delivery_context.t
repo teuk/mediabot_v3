@@ -3,12 +3,37 @@ use warnings;
 use Test::More;
 use lib '.', 't/lib';
 use Mediabot::CommandAsync;
+use Mediabot::Helpers ();
+use Scalar::Util qw(refaddr);
 use MB840AsyncFixture qw(fixture pump record_output);
 
 no warnings qw(redefine once);
 local *Mediabot::Helpers::botPrivmsg=\&record_output;
 local *Mediabot::Helpers::botNotice=\&record_output;
 local *Mediabot::Helpers::botAction=\&record_output;
+
+# MB1670: an inherited owner would otherwise take precedence over the
+# isolated handle, even after the child has replaced the bot's dbh.
+{
+    my ($bot,$ctx,$loop)=fixture();
+    my ($parent_db,$parent_dbh)=@$bot{qw(db dbh)};
+    my $parent_pid=$;
+    $bot->{auth}=bless {dbh=>$parent_dbh}, 'Mediabot::Auth';
+    local *MB840AsyncFixture::DB::ensure_connected=sub { return $parent_dbh };
+    ok(Mediabot::CommandAsync::run_ctx_async($bot,$ctx,'stats',sub {
+        my $live=Mediabot::Helpers::current_dbh($bot);
+        my $isolated=$ != $parent_pid && $live && !defined($bot->{db})
+            && refaddr($live) != refaddr($parent_dbh)
+            && refaddr($live) == refaddr($bot->{dbh})
+            && refaddr($live) == refaddr($bot->{auth}{dbh});
+        Mediabot::Helpers::botNotice($bot,'Caller',$isolated ? 'isolated' : 'wrong handle');
+    }), 'MB1670: start a real fork with a live parent connection');
+    ok(pump($loop,sub {!keys %{$bot->{_cmd_async_jobs}}}), 'MB1670: worker completes');
+    is_deeply($bot->{out},[['Caller','isolated']], 'MB1670: child uses only the worker handle');
+    is(refaddr($bot->{db}),refaddr($parent_db),'MB1670: parent retains its owner');
+    is(refaddr($bot->{dbh}),refaddr($parent_dbh),'MB1670: parent retains its handle');
+    is(refaddr($bot->{auth}{dbh}),refaddr($parent_dbh),'MB1670: parent auth handle is unchanged');
+}
 
 for my $mode (qw(healthy replace disconnected quit left rejoined shutdown state_replaced)) {
     my ($bot,$ctx,$loop)=fixture();

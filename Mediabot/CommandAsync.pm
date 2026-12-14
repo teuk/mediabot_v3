@@ -462,7 +462,13 @@ sub run_ctx_async {
                 # Borne dure cote serveur : jamais plus de $DB_MAX_STMT_S par
                 # requete, meme si un index manque encore. Best-effort.
                 eval { $dbh->do("SET SESSION max_statement_time = $DB_MAX_STMT_S") };
-                $self->{dbh} = $dbh;   # $ctx->bot EST $self : les subs le voient
+                # MB1670: current_dbh prefers the connection owner over dbh.
+                # Only the forked child may detach it. The synchronous path
+                # must retain the parent's normal reconnect behavior.
+                $self->{db} = undef;
+                $self->{dbh} = $dbh;
+                # Auth falls back to its own handle when the bot has no owner.
+                $self->{auth}{dbh} = $dbh if $self->{auth} && eval { $self->{auth}->isa('Mediabot::Auth') };
                 my $wlog = Mediabot::CommandAsync::_WorkerLogger->new;
                 $self->{logger} = $wlog;   # process jetable : pas besoin de local
                 my ($intents, $truncated, $ok, $err) = _collect_intents_run($code);
