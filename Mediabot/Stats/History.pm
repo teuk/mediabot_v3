@@ -24,6 +24,14 @@ sub logBot     { goto &Mediabot::UserCommands::logBot }
 sub noticeConsoleChan { goto &Mediabot::UserCommands::noticeConsoleChan }
 sub truncate_utf8 { goto &Mediabot::UserCommands::truncate_utf8 }
 
+sub _history_dbh {
+    my ($self, $nick) = @_;
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    return $dbh if $dbh;
+    botNotice($self, $nick, 'Database error.');
+    return;
+}
+
 # ---------------------------------------------------------------------------
 # mbWordCount_ctx --- !wordcount [nick]
 # Count distinct words spoken by a nick on the channel.
@@ -116,7 +124,8 @@ sub mbWordCount_ctx {
         $words{lc $1}++
             while $characters =~ /([\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*)/g;
     };
-    my $wc_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, qq{
+    my $dbh = _history_dbh($self, $nick) or return;
+    my $wc_g = Mediabot::Helpers::channel_log_gather($self, $dbh, qq{
         SELECT $columns FROM __CLSRC__ cl
         JOIN CHANNEL c ON c.id_channel = cl.id_channel
         WHERE cl.nick = ? AND c.name = ? AND event_type IN ('public','action')
@@ -163,7 +172,7 @@ sub mbWordCount_ctx {
         # mb576-B1: comptes par nick fusionnes AVANT le seuil (meme patron
         # que le rank de stats) — un nick a cheval compte sa somme.
         my %wc_rank_counts;
-        my $wc_rank_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, q{
+        my $wc_rank_g = Mediabot::Helpers::channel_log_gather($self, $dbh, q{
             SELECT cl2.nick AS nick, COUNT(*) AS cnt
             FROM __CLSRC__ cl2
             JOIN CHANNEL c2 ON c2.id_channel = cl2.id_channel
@@ -227,8 +236,9 @@ sub mbStreak_ctx {
     # dedup + tri + tronque en Perl — jamais d'ORDER/LIMIT sur une derivee.
     # mb577-B1: event_type explicite (le streak mesure des jours de PAROLE,
     # pas des join/quit), scope content, succes via live_ok (vide = valide).
+    my $dbh = _history_dbh($self, $nick) or return;
     my %seen_days;
-    my $streak_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, q{
+    my $streak_g = Mediabot::Helpers::channel_log_gather($self, $dbh, q{
         SELECT DISTINCT DATE(CONVERT_TZ(cl.ts, @@session.time_zone, ?)) AS day
         FROM __CLSRC__ cl
         JOIN CHANNEL c ON c.id_channel = cl.id_channel
@@ -298,7 +308,7 @@ sub mbStreak_ctx {
         $rank_str = $cached->{rank_str};
     } else {
         eval {
-            my $sth_r2 = $self->{dbh}->prepare(q{
+            my $sth_r2 = $dbh->prepare(q{
                 SELECT COUNT(DISTINCT sub.nick) AS ahead
                 FROM (
                     SELECT cl.nick,
@@ -324,7 +334,8 @@ sub mbStreak_ctx {
                 }
             }
         };
-        $self->{_streak_rank_cache}{$cache_key} = { ts => time(), rank_str => $rank_str };
+        $self->{_streak_rank_cache}{$cache_key} = { ts => time(), rank_str => $rank_str }
+            if length $rank_str;
     }
 
     my $refresh_note = $force_refresh ? " [live]" : "";
@@ -367,8 +378,9 @@ sub mbLast_ctx {
     # lignes via SON index, la fusion triee garde les plus recentes.
     # mb577-B1: succes via live_ok — un nick inconnu (zero ligne) recoit la
     # reponse fonctionnelle, plus jamais « Database error ».
+    my $dbh = _history_dbh($self, $nick) or return;
     my @rows;
-    my $last_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, qq{
+    my $last_g = Mediabot::Helpers::channel_log_gather($self, $dbh, qq{
         SELECT cl.publictext, cl.ts, cl.id_channel_log,
                TIMESTAMPDIFF(MINUTE, cl.ts, NOW()) AS minutes_ago
         FROM __CLSRC__ cl
@@ -516,10 +528,11 @@ SQL
     $target_nick_like =~ s/%/!%/g;
     $target_nick_like =~ s/_/!_/g;
 
+    my $dbh = _history_dbh($self, $nick) or return;
     my $sth;
     my @rows;
     my $read_ok = eval {
-        $sth = $self->{dbh}->prepare($sql) or die "topsay_prepare\n";
+        $sth = $dbh->prepare($sql) or die "topsay_prepare\n";
         $sth->execute($chan, $target_nick_like) or die "topsay_execute\n";
         while (my $ref = $sth->fetchrow_hashref()) {
             push @rows, [@{$ref}{qw/publictext event_type hit/}];

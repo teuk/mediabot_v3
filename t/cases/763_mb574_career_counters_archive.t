@@ -96,6 +96,23 @@ return sub {
                 Mediabot::UserCommands::mbWhen_ctx($ctx);
                 die 'when must reuse one current handle for both reads'
                     unless $checks == 2 && join(',', @handles) eq 'fresh,fresh';
+                for my $name (qw(mbWordCount_ctx mbStreak_ctx mbLast_ctx)) {
+                    my $command = Mediabot::Stats::History->can($name);
+                    @handles = @notices = ();
+                    $checks = 0;
+                    $owner->{current} = undef;
+                    $command->($ctx);
+                    die "$name queried stale history during outage" unless $checks == 1
+                        && !@handles && @notices == 1 && $notices[0][2] eq 'Database error.';
+                    $owner->{current} = 'replacement';
+                    local *Mediabot::Helpers::channel_log_gather = sub {
+                        push @handles, $_[1];
+                        return { live_ok => 0 };
+                    };
+                    $command->($ctx);
+                    die "$name ignored the replacement connection" unless $checks == 2
+                        && @handles == 1 && $handles[0] eq 'replacement';
+                }
             }
             print 'loaded';
         };
