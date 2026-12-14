@@ -3360,9 +3360,8 @@ SQL
     return 1;
 }
 
-# checkhost <hostname|*@host|nick!ident@host>
-# Show nicknames seen for a given host (global, across all channels)
-# Requires: authenticated + Administrator+
+# access [#channel] <handle|=nick>
+# A private request needs an explicit channel. Only =nick requires WHOIS.
 sub userAccessChannel_ctx {
     my ($ctx) = @_;
 
@@ -3371,30 +3370,16 @@ sub userAccessChannel_ctx {
 
     my @args = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
 
-    # Resolve channel:
-    # - If first arg is a #channel, use it and shift it out
-    # - Else fallback to ctx->channel (if it looks like a channel)
-    my $chan = '';
-    if (@args && defined $args[0] && $args[0] =~ /^#/) {
-        $chan = shift @args;
-    } else {
-        my $ctx_chan = $ctx->channel // '';
-        $chan = ($ctx_chan =~ /^#/) ? $ctx_chan : '';
-    }
+    my $here = $ctx->channel // '';
+    my $chan = @args && ($args[0] // '') =~ /^#/ ? shift @args : $here;
+    my $target = $args[0] // '';
 
-    unless ($chan) {
-        botNotice($self, $nick, "Syntax: access #channel [=]<nick>");
+    unless ($chan =~ /^#./ && length($target) && $target ne '=') {
+        my $syntax = $here =~ /^#./ ? '[#channel]' : '#channel';
+        botNotice($self, $nick, "Syntax: access $syntax <handle|=nick>");
         return;
     }
 
-    unless (@args && defined $args[0] && $args[0] ne '') {
-        botNotice($self, $nick, "Syntax: access #channel [=]<nick>");
-        return;
-    }
-
-    my $target = $args[0];
-
-    # "=nick" => WHOIS path (kept identical to legacy behavior)
     if (substr($target, 0, 1) eq '=') {
         $target = substr($target, 1);
 
@@ -3411,40 +3396,17 @@ sub userAccessChannel_ctx {
         return;
     }
 
-    # Direct DB handle path
-    my $iAccess = getUserChannelLevelByName($self, $chan, $target);
-
-    if (!$iAccess || $iAccess == 0) {
-        botNotice($self, $nick, "No Match!");
-        logBot($self, $ctx->message, $chan, "access", ($chan, $target));
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    my $lines = Mediabot::Helpers::channel_access_notices($dbh, $chan, $target);
+    unless ($lines) {
+        $self->{logger}->log(1, 'Channel access lookup failed') if $self->{logger};
+        botNotice($self, $nick, 'access: database unavailable.');
         return;
     }
 
-    botNotice($self, $nick, "USER: $target ACCESS: $iAccess");
-
-    my $sQuery = "SELECT automode, greet"
-               . " FROM USER"
-               . " JOIN USER_CHANNEL ON USER_CHANNEL.id_user = USER.id_user"
-               . " JOIN CHANNEL ON CHANNEL.id_channel = USER_CHANNEL.id_channel"
-               . " WHERE USER.nickname = ? AND CHANNEL.name = ?";
-
-    my $sth = $self->{dbh}->prepare($sQuery);
-    unless ($sth && $sth->execute($target, $chan)) {
-        $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $sQuery");
-        $sth->finish if $sth;
-        return;
-    }
-
-    if (my $ref = $sth->fetchrow_hashref()) {
-        my $greet = defined($ref->{greet})    ? $ref->{greet}    : "None";
-        my $mode  = defined($ref->{automode}) ? $ref->{automode} : "None";
-
-        botNotice($self, $nick, "CHANNEL: $chan -- Automode: $mode");
-        botNotice($self, $nick, "GREET MESSAGE: $greet");
-        logBot($self, $ctx->message, $chan, "access", ($chan, $target));
-    }
-
-    $sth->finish;
+    botNotice($self, $nick, $_) for @$lines;
+    eval { logBot($self, $ctx->message, $chan, 'access', $chan, $target); 1 }
+        or $self->{logger}->log(1, 'Channel access audit failed');
     return;
 }
 

@@ -3378,27 +3378,40 @@ sub _whois_authenticate {
     return $ok;
 }
 
-# One read supplies all three notices. An empty result is a confirmed
-# miss, while undef tells the caller to withhold the entire response.
-sub _whois_channel_access {
-    my ($user, $channel) = @_;
+# Direct lookups bind a handle and channel. WHOIS must also match the ID
+# selected by the hostmask scan on this connection, even after a rename.
+# Return all notices together, or undef if the read could not be confirmed.
+sub channel_access_notices {
+    my ($dbh, $channel, $handle, @id) = @_;
+    return undef unless $dbh;
+    return undef if @id && (@id != 1 || !defined $id[0] || !length $id[0]);
+
+    my $sql = q{
+        SELECT uc.level, uc.automode, uc.greet
+        FROM USER_CHANNEL uc
+        JOIN USER u ON u.id_user = uc.id_user
+        JOIN CHANNEL c ON c.id_channel = uc.id_channel
+        WHERE } . (@id ? 'uc.id_user = ? AND ' : '') . 'u.nickname = ? AND c.name = ?';
+
     my ($sth, $row);
     my $ok = eval {
-        $sth = $user->{dbh}->prepare(q{
-            SELECT uc.level, uc.automode, uc.greet
-            FROM USER_CHANNEL uc
-            JOIN USER u ON u.id_user = uc.id_user
-            JOIN CHANNEL c ON c.id_channel = uc.id_channel
-            WHERE uc.id_user = ? AND u.nickname = ? AND c.name = ?
-        }) or die 'prepare';
-        $sth->execute($user->id, $user->nickname, $channel) or die 'execute';
+        $sth = $dbh->prepare($sql) or die 'prepare';
+        $sth->execute(@id, $handle, $channel) or die 'execute';
         $row = $sth->fetchrow_hashref;
         die 'fetch' if $sth->err;
+        die 'incomplete row' if $row && (!defined $row->{level}
+            || !exists $row->{automode} || !exists $row->{greet});
         1;
     };
     eval { $sth->finish } if $sth;
     return undef unless $ok;
-    return $row // {};
+    return ['No Match!'] unless $row && $row->{level};
+
+    return [
+        "USER: $handle ACCESS: $row->{level}",
+        "CHANNEL: $channel -- Automode: " . ($row->{automode} // 'None'),
+        'GREET MESSAGE: ' . ($row->{greet} // 'None'),
+    ];
 }
 
 sub handle_user_whois {
@@ -3422,21 +3435,15 @@ sub handle_user_whois {
         push @notices, $access ? 'No Match!' : "$target is not a known user with this hostmask : $mask";
     }
     elsif ($access) {
-        my $channel = $request->{channel};
-        my $row = _whois_channel_access($user, $channel);
-        unless ($row) {
+        my $lines = channel_access_notices(
+            $user->{dbh}, $request->{channel}, $user->nickname, $user->id
+        );
+        unless ($lines) {
             $self->{logger}->log(1, 'WHOIS access lookup failed');
             $self->botNotice($caller, 'access: database unavailable.');
             return;
         }
-        if ($row->{level}) {
-            push @notices, 'USER: ' . $user->nickname . " ACCESS: $row->{level}",
-                "CHANNEL: $channel -- Automode: " . ($row->{automode} // 'None'),
-                'GREET MESSAGE: ' . ($row->{greet} // 'None');
-        }
-        else {
-            push @notices, 'No Match!';
-        }
+        push @notices, @$lines;
     }
     else {
         my $account = $user->nickname . ' (' . ($user->{level_desc} // 'Unknown') . ')';

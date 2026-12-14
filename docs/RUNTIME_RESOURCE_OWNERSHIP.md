@@ -339,4 +339,15 @@ leaves the outcome uncertain. The handler evicts the target's cached entry
 and suggests verify instead of replaying the update. Access by nick reads
 level, automode and greeting together before sending the first notice.
 An unavailable database produces one failure notice without an audit write.
-Direct access by account handle uses a separate command path.
+
+## MB1658 — Channel access by account handle
+
+The direct form of `access` checks the current connection once and binds
+the account handle and channel in one lookup. The WHOIS form uses the
+connection from the hostmask scan and also binds the matched account ID.
+Both forms read the level, automode and greeting before sending any result.
+
+A completed lookup with no row or level zero returns `No Match!`. A failed
+connection check, statement error or incomplete row returns one
+`access: database unavailable.` notice and skips the audit write. A later
+command can use a restored connection. No failed read is replayed.

@@ -27,7 +27,7 @@ Source version line: `3.10dev`
 | --- | --- | --- | --- | --- | --- |
 | `8ball` | public | registry-public | `8ball <question>` | Ask the Magic 8-ball a yes/no question. |  |
 | `abbrev` | public | registry-public | `abbrev <text>` | Generate an acronym from the initials of each word. |  |
-| `access` | public | registry-public, registry-private | `access [#channel]` | Show your access level on a channel. |  |
+| `access` | public | registry-public, registry-private | `access [#channel] <handle\|=nick>` | Show channel level, automode and greeting for an account or IRC nick. Include #channel in private messages. |  |
 | `achievements` | public | registry-public | `achievements [nick\|list\|all\|top\|progress [nick]]` | Show achievements for yourself, a nick, the catalogue, the top unlocks, or how close you are to the next ones. |  |
 | `achievs` | public | registry-public | `achievs [nick\|list\|all\|top\|progress [nick]]` | Alias for achievements. |  |
 | `act` | operator+ | registry-public, registry-private | `act #channel <text>` | Send an IRC action to a channel through the bot. |  |

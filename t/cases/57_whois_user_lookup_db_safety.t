@@ -1,6 +1,6 @@
 # t/cases/57_whois_user_lookup_db_safety.t
 # =============================================================================
-# Regression checks for WHOIS user lookup DB safety.
+# Regression checks for WHOIS lookups and direct channel access.
 # =============================================================================
 
 use strict;
@@ -138,8 +138,12 @@ sub _extract_sub_whois_user_lookup_safety {
         my ($self) = @_;
         my $fault = $self->{fault};
         if ($self->{op} eq 'access') {
-            return undef if $fault eq 'empty';
-            $self->{err} = 1 if $fault eq 'access-error';
+            die 'private DBI details' if $fault eq 'access-throw';
+            $self->{err} = 1 if $fault eq 'access-error' || $fault eq 'empty-error';
+            return undef if $fault eq 'empty' || $fault eq 'empty-error';
+            return { level => 425 } if $fault eq 'incomplete';
+            return { level => 0, automode => 'o', greet => 'hello' } if $fault eq 'zero';
+            return { level => 425, automode => undef, greet => undef } if $fault eq 'nulls';
             return { level => 425, automode => 'o', greet => 'hello' };
         }
         if ($self->{fetched}++) {
@@ -157,25 +161,50 @@ sub _extract_sub_whois_user_lookup_safety {
     package T1655::Log;
     sub log { push @{$_[0]{lines}}, $_[2] }
 
+    package T1658::IRC;
+    sub send_message { push @{$_[0]{sent}}, "$_[1] $_[3]" }
+
     package T1655::Bot;
     sub get_user_from_whois { goto &Mediabot::Helpers::get_user_from_whois }
     sub botNotice { push @{$_[0]{out}}, "$_[1] $_[2]" }
-    sub logBot { push @{$_[0]{audit}}, join('|', @_[3..$#_]) }
+    sub logBot {
+        $_[0]{audit_channel} = $_[2];
+        push @{$_[0]{audit}}, join('|', @_[3..$#_]);
+    }
 }
 
-sub _run_whois_1655 {
-    my ($route, $fault) = @_;
+sub _lookup_bot_1655 {
+    my ($fault) = @_;
     my $live = bless { fault => $fault, queries => [] }, 'T1655::Handle';
-    my $bot = bless {
+    return bless {
         db     => bless({ fault => $fault, live => $live }, 'T1655::Owner'),
         dbh    => bless({ fault => '', queries => [] }, 'T1655::Handle'),
+        irc    => bless({ sent => [] }, 'T1658::IRC'),
         logger => bless({ lines => [] }, 'T1655::Log'),
         _user_cache => { 'Live!ident@host.test' => 1, 'Other!ident@host.test' => 1 },
         out => [], audit => [],
     }, 'T1655::Bot';
+}
+
+sub _run_whois_1655 {
+    my ($route, $fault) = @_;
+    my $bot = _lookup_bot_1655($fault);
     Mediabot::Helpers::handle_user_whois($bot,
         { sub => $route, caller => 'Op', channel => '#lab' }, 'Live', 'ident@host.test');
     delete $bot->{auth}; # Release the auth back-reference in this fixture.
+    return $bot;
+}
+
+sub _access_command_1658 {
+    my ($fault, $channel, @args) = @_;
+    require Mediabot::Context;
+    require Mediabot::ChannelCommands;
+    my $bot = _lookup_bot_1655($fault);
+    my $ctx = Mediabot::Context->new(bot => $bot, nick => 'Op', channel => $channel, args => \@args);
+    no warnings qw(once redefine);
+    local *Mediabot::ChannelCommands::botNotice = \&T1655::Bot::botNotice;
+    local *Mediabot::ChannelCommands::logBot = \&T1655::Bot::logBot;
+    Mediabot::ChannelCommands::userAccessChannel_ctx($ctx);
     return $bot;
 }
 
@@ -231,6 +260,49 @@ return sub {
         'Op USER: Known ACCESS: 425|Op CHANNEL: #lab -- Automode: o|Op GREET MESSAGE: hello',
         'complete access reply in the original order');
     $assert->is(join(',', @{$access->{audit}}), 'access|#lab|=Live', 'audit keeps the IRC nick form');
+
+    for my $fault (qw(down throw access-prepare access-execute access-throw access-error empty-error incomplete)) {
+        my $bot = _access_command_1658($fault, '#lab', 'Known');
+        my $live = $bot->{db}{live};
+        $assert->is(join('|', @{$bot->{out}}), 'Op access: database unavailable.',
+            "direct $fault emits one failure and no access details");
+        $assert->is($bot->{db}{calls}, 1, "direct $fault checks the owner once");
+        $assert->is(scalar @{$bot->{dbh}{queries}}, 0, "direct $fault ignores the stale handle");
+        $assert->is(join(',', @{$live->{queries}}), $fault =~ /^(down|throw)$/ ? '' : 'access',
+            "direct $fault never retries the read");
+        $assert->is(scalar @{$bot->{audit}}, 0, "direct $fault skips the audit");
+        $assert->unlike(join(' ', @{$bot->{logger}{lines}}), qr/private/, "direct $fault hides DBI details");
+        $assert->is($live->{finished}, 1, "direct $fault releases the statement")
+            unless $fault =~ /^(down|throw|access-prepare)$/;
+    }
+    for my $fault ('empty', 'zero') {
+        my $bot = _access_command_1658($fault, '#lab', 'Known');
+        $assert->is(join('|', @{$bot->{out}}), 'Op No Match!', "confirmed $fault preserves No Match");
+        $assert->is(join(',', @{$bot->{audit}}), 'access|#lab|Known', "confirmed $fault logs the handle");
+    }
+    for my $request (['#lab', 'Known'], [undef, '#lab', 'Known'], ['#else', '#lab', 'Known']) {
+        my $bot = _access_command_1658('', @$request);
+        my $live = $bot->{db}{live};
+        $assert->is(join(',', @{$live->{queries}}), 'access', 'one read for all access notices');
+        $assert->is($live->{bind}{access}, 'Known|#lab', 'binds the handle and resolved channel');
+        $assert->is(join('|', @{$bot->{out}}), join('|', @{$access->{out}}), 'same notices as WHOIS');
+        $assert->is(join(',', @{$bot->{audit}}), 'access|#lab|Known', 'one audit for the account');
+        $assert->is($bot->{audit_channel}, '#lab', 'the resolved channel owns the direct audit');
+    }
+    my $nulls = _access_command_1658('nulls', '#lab', 'Known');
+    $assert->is(join('|', @{$nulls->{out}}),
+        'Op USER: Known ACCESS: 425|Op CHANNEL: #lab -- Automode: None|Op GREET MESSAGE: None',
+        'SQL NULL values keep their display defaults');
+    my $pending = _access_command_1658('', '#lab', '=Live');
+    $assert->is(join(',', @{$pending->{irc}{sent}}), 'WHOIS Live', 'nick lookup still sends WHOIS');
+    $assert->is($pending->{WHOIS_VARS}{channel}, '#lab', 'queued WHOIS keeps the channel');
+    $assert->is($pending->{db}{calls} // 0, 0, 'nick lookup defers SQL until the reply');
+    for my $request ([undef, 'Known'], ['#lab'], ['#lab', '=']) {
+        my $bot = _access_command_1658('', @$request);
+        $assert->like($bot->{out}[0], qr/Syntax: access .*<handle\|=nick>/, 'syntax names both targets');
+        $assert->is(scalar @{$bot->{irc}{sent}}, 0, 'missing inputs cannot trigger WHOIS');
+        $assert->is($bot->{db}{calls} // 0, 0, 'missing inputs skip the database');
+    }
 
     $assert->ok(
         $nick =~ /unless \(\$sth\)/,

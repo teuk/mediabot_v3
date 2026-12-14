@@ -6,7 +6,7 @@ use utf8;
 
 sub catalogue_text {
     return <<'MEDIABOT_INTERNAL_HELP';
-access|access [#channel]|public|Show your access level on a channel.
+access|access [#channel] <handle|=nick>|public|Show channel level, automode and greeting for an account or IRC nick. Include #channel in private messages.
 act|act #channel <text>|operator+|Send an IRC action to a channel through the bot.
 add|add #channel <nick> <level>|channel admin|Add or update a user access level on a channel.
 addbadword|addbadword #channel <word>|channel admin|Add a badword filter entry for a channel.
