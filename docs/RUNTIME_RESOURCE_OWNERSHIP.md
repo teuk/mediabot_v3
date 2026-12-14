@@ -323,3 +323,20 @@ RSS parent operations and MetaAI policy reads also stop on a failed check.
 The existing worker connection lifecycle and session initialization remain
 unchanged. This rule covers explicit connection checks. It does not add a ping
 before every DBI call or replay an interrupted operation.
+
+## MB1655 — Database results for user WHOIS replies
+
+After Partyline forwarding and the XAuth check, a matching 311 consumes
+the pending auth, verify or access-by-nick request before any database work.
+An unrelated 311 leaves the pending request alone. The handler checks the
+connection once and keeps the selected account and command on that handle.
+A failed or incomplete mask scan cannot decide which account matches.
+Only a completed scan can report an unknown user.
+
+Auth binds both the account ID and handle. It confirms the change only
+when one previously unauthenticated row was updated. A lost acknowledgement
+leaves the outcome uncertain. The handler evicts the target's cached entry
+and suggests verify instead of replaying the update. Access by nick reads
+level, automode and greeting together before sending the first notice.
+An unavailable database produces one failure notice without an audit write.
+Direct access by account handle uses a separate command path.

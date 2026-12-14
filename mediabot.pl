@@ -5122,116 +5122,15 @@ sub on_message_RPL_WHOISUSER {
     # normal dispatch below. No Mediabot user-session or SQL auth mutation.
     return if $xauth_reply;
     if (defined($WHOIS_VARS{'nick'}) && ($WHOIS_VARS{'nick'} eq $target_name) && defined($WHOIS_VARS{'sub'}) && ($WHOIS_VARS{'sub'} ne "")) {
-        if ($WHOIS_VARS{'sub'} eq "userVerifyNick") {
-                $mediabot->{logger}->log(4,"WHOIS userVerifyNick");
-                my $_whois_user = $mediabot->get_user_from_whois("$ident\@$sHostname");
-                my $iMatchingUserId        = $_whois_user ? eval { $_whois_user->id }                              : undef;
-                my $iMatchingUserLevel     = $_whois_user ? $_whois_user->{level}                                  : undef;
-                my $iMatchingUserLevelDesc = $_whois_user ? $_whois_user->{level_desc}                             : undef;
-                my $iMatchingUserAuth      = $_whois_user ? (eval { $_whois_user->is_authenticated } ? 1 : ($_whois_user->{auth} // 0)) : undef;
-                my $sMatchingUserHandle    = $_whois_user ? eval { $_whois_user->nickname }                        : undef;
-                my $sMatchingUserPasswd    = $_whois_user ? $_whois_user->{password}                               : undef;
-                my $sMatchingUserInfo1     = $_whois_user ? $_whois_user->{info1}                                  : undef;
-                my $sMatchingUserInfo2     = $_whois_user ? $_whois_user->{info2}                                  : undef;
-                if (defined($WHOIS_VARS{'caller'}) && ($WHOIS_VARS{'caller'} ne "")) {
-                    if (defined($iMatchingUserId)) {
-                        if (defined($iMatchingUserAuth) && $iMatchingUserAuth) {
-                            $mediabot->botNotice($WHOIS_VARS{'caller'},"$target_name is authenticated as $sMatchingUserHandle ($iMatchingUserLevelDesc)");
-                        }
-                        else {
-                            $mediabot->botNotice($WHOIS_VARS{'caller'},"$target_name is not authenticated. User $sMatchingUserHandle ($iMatchingUserLevelDesc)");
-                        }
-                    }
-                    else {
-                        $mediabot->botNotice($WHOIS_VARS{'caller'},"$target_name is not a known user with this hostmask : $ident\@$sHostname");
-                    }
-                    $mediabot->logBot($WHOIS_VARS{'message'},undef,"verify",($target_name));
-                }
-            }
-        elsif ($WHOIS_VARS{'sub'} eq "userAuthNick") {
-                $mediabot->{logger}->log(4,"WHOIS userAuthNick");
-                my $_whois_user = $mediabot->get_user_from_whois("$ident\@$sHostname");
-                my $iMatchingUserId        = $_whois_user ? eval { $_whois_user->id }                              : undef;
-                my $iMatchingUserLevel     = $_whois_user ? $_whois_user->{level}                                  : undef;
-                my $iMatchingUserLevelDesc = $_whois_user ? $_whois_user->{level_desc}                             : undef;
-                my $iMatchingUserAuth      = $_whois_user ? (eval { $_whois_user->is_authenticated } ? 1 : ($_whois_user->{auth} // 0)) : undef;
-                my $sMatchingUserHandle    = $_whois_user ? eval { $_whois_user->nickname }                        : undef;
-                my $sMatchingUserPasswd    = $_whois_user ? $_whois_user->{password}                               : undef;
-                my $sMatchingUserInfo1     = $_whois_user ? $_whois_user->{info1}                                  : undef;
-                my $sMatchingUserInfo2     = $_whois_user ? $_whois_user->{info2}                                  : undef;
-                if (defined($WHOIS_VARS{'caller'}) && ($WHOIS_VARS{'caller'} ne "")) {
-                    if (defined($iMatchingUserId)) {
-                        if (defined($iMatchingUserAuth) && $iMatchingUserAuth) {
-                            $mediabot->botNotice($WHOIS_VARS{'caller'},"$target_name is already authenticated as $sMatchingUserHandle ($iMatchingUserLevelDesc)");
-                        }
-                        else {
-                            my $sQuery = "UPDATE USER SET auth=1 WHERE nickname=?";
-                            my $sth = $mediabot->{db}->ensure_connected()->prepare($sQuery);
-                            unless ($sth && $sth->execute($sMatchingUserHandle)) {
-                                $mediabot->{logger}->log(1,"SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-                            }
-                            else {
-                                $mediabot->botNotice($WHOIS_VARS{'caller'},"$target_name has been authenticated. User $sMatchingUserHandle ($iMatchingUserLevelDesc)");
-                            }
-                            $sth->finish;
-                       }
-                    }
-                    else {
-                        $mediabot->botNotice($WHOIS_VARS{'caller'},"$target_name is not a known user with this hostmask : $ident\@$sHostname");
-                    }
-                        $mediabot->logBot($WHOIS_VARS{'message'},undef,"auth",($target_name));
-                }
-            }
-        elsif ($WHOIS_VARS{'sub'} eq "userAccessChannel") {
-                $mediabot->{logger}->log(4,"WHOIS userAccessChannel");
-                my $_whois_user = $mediabot->get_user_from_whois("$ident\@$sHostname");
-                my $iMatchingUserId        = $_whois_user ? eval { $_whois_user->id }                              : undef;
-                my $iMatchingUserLevel     = $_whois_user ? $_whois_user->{level}                                  : undef;
-                my $iMatchingUserLevelDesc = $_whois_user ? $_whois_user->{level_desc}                             : undef;
-                my $iMatchingUserAuth      = $_whois_user ? (eval { $_whois_user->is_authenticated } ? 1 : ($_whois_user->{auth} // 0)) : undef;
-                my $sMatchingUserHandle    = $_whois_user ? eval { $_whois_user->nickname }                        : undef;
-                my $sMatchingUserPasswd    = $_whois_user ? $_whois_user->{password}                               : undef;
-                my $sMatchingUserInfo1     = $_whois_user ? $_whois_user->{info1}                                  : undef;
-                my $sMatchingUserInfo2     = $_whois_user ? $_whois_user->{info2}                                  : undef;
-                if (defined($WHOIS_VARS{'caller'}) && ($WHOIS_VARS{'caller'} ne "")) {
-                    unless (defined($sMatchingUserHandle)) {
-                        $mediabot->botNotice($WHOIS_VARS{'caller'},"No Match!");
-                        $mediabot->logBot($WHOIS_VARS{'message'},undef,"access",($WHOIS_VARS{'channel'},"=".$target_name));
-                    }
-                    else {
-                        my $iChannelUserLevelAccess = $mediabot->getUserChannelLevelByName($WHOIS_VARS{'channel'},$sMatchingUserHandle);
-                        if ( $iChannelUserLevelAccess == 0 ) {
-                            $mediabot->botNotice($WHOIS_VARS{'caller'},"No Match!");
-                            $mediabot->logBot($WHOIS_VARS{'message'},undef,"access",($WHOIS_VARS{'channel'},"=".$target_name));
-                        }
-                        else {
-                            $mediabot->botNotice($WHOIS_VARS{'caller'},"USER: $sMatchingUserHandle ACCESS: $iChannelUserLevelAccess");
-                            my $sQuery = "SELECT automode, greet FROM USER JOIN USER_CHANNEL ON USER_CHANNEL.id_user = USER.id_user JOIN CHANNEL ON CHANNEL.id_channel = USER_CHANNEL.id_channel WHERE USER.nickname = ? AND CHANNEL.name = ?";
-                            my $sth = $mediabot->{db}->ensure_connected()->prepare($sQuery);
-                            unless ($sth && $sth->execute($sMatchingUserHandle,$WHOIS_VARS{'channel'})) {
-                                $mediabot->{logger}->log(1,"SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-                            }
-                            else {
-                                my $sAuthUserStr;
-                                if (my $ref = $sth->fetchrow_hashref()) {
-                                    my $sGreetMsg = $ref->{'greet'};
-                                    my $sAutomode = $ref->{'automode'};
-                                    unless (defined($sGreetMsg)) {
-                                        $sGreetMsg = "None";
-                                    }
-                                    unless (defined($sAutomode)) {
-                                        $sAutomode = "None";
-                                    }
-                                    $mediabot->botNotice($WHOIS_VARS{'caller'},"CHANNEL: " . $WHOIS_VARS{'channel'} . " -- Automode: $sAutomode");
-                                    $mediabot->botNotice($WHOIS_VARS{'caller'},"GREET MESSAGE: $sGreetMsg");
-                                    $mediabot->logBot($WHOIS_VARS{'message'},undef,"access",($WHOIS_VARS{'channel'},"=".$target_name));
-                                }
-                           }
-                           $sth->finish;
-                       }
-                   }
-                }  
-            }
+        if ($WHOIS_VARS{'sub'} eq 'userVerifyNick'
+            || $WHOIS_VARS{'sub'} eq 'userAuthNick'
+            || $WHOIS_VARS{'sub'} eq 'userAccessChannel') {
+            # Claim just this matching 311 before SQL or output. A second
+            # numeric must not repeat a command whose outcome is uncertain.
+            %$whois_ref = ();
+            Mediabot::Helpers::handle_user_whois(
+                $mediabot, \%WHOIS_VARS, $target_name, "$ident\@$sHostname");
+        }
         elsif ($WHOIS_VARS{'sub'} eq "mbWhereis") {
                 $mediabot->{logger}->log(4,"WHOIS mbWhereis");
 

@@ -83,6 +83,19 @@ is(scalar @{$irc->{sent}},$sent,'late X notice does not reset nick or duplicate 
 like(extract('on_timer_tick'),qr/xauth->tick/,'existing five-second heartbeat drives the bounded controller');
 for my $hook (qw(on_message_ERROR on_message_KILL reconnect)) {like(extract($hook),qr/xauth->reset/,'transport lifecycle invalidates pending authentication')}
 
+# MB1655: an unrelated numeric leaves the waiting command intact. The
+# existing lookup double reports no completed read, as on a failed DB check.
+{
+ my @notices;
+ local *XH838Bot::botNotice=sub {push @notices, [@_[1,2]]};
+ $bot->{whois_vars}={nick=>'Live',sub=>'userAuthNick',caller=>'operator'};
+ feed(':server.undernet.org 311 Bot Other ident other.example * :Other');
+ is($bot->{whois_vars}{nick},'Live','unrelated 311 preserves the pending request');
+ feed(':server.undernet.org 311 Bot Live ident actual.example * :Live') for 1..2;
+ is($bot->{legacy_auth_lookup},1,'matching WHOIS is consumed once even on failure');
+ is_deeply(\@notices,[['operator','auth: database unavailable.']],'duplicate 311 cannot replay auth');
+}
+
 # Preserve the existing Libera path; Undernet credentials are not sent there.
 $conf->{'connection.CONN_NETWORK_TYPE'}=2;$conf->{'libera.LIBERA_NICKSERV_PASSWORD'}='YOUR_LIBERA_TEST_PASSWORD';
 $irc->{sent}=[];delete $bot->{joined};$bot->{console}=[];

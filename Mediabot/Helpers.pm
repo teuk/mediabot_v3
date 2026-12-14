@@ -3290,117 +3290,182 @@ sub getLevel {
 
 # Get user info by matching hostmask (for WHOIS response)
 # ---------------------------------------------------------------------------
-# get_user_from_whois($hostmask) — like get_user_from_message but for WHOIS
-# Returns a Mediabot::User object (or undef) from a bare "ident\@host" mask.
-# Used in on_message_311 WHOIS handlers (userVerifyNick, userAuthNick, etc.)
+# get_user_from_whois($hostmask, [\$complete]) returns a user or undef.
+# Only a completed scan can distinguish an unknown mask from a failed read.
+# Keep the selected account and subsequent command on the same connection.
 # ---------------------------------------------------------------------------
 sub get_user_from_whois {
-    my ($self, $whois_hostmask) = @_;
-
+    my ($self, $whois_hostmask, $complete) = @_;
+    $$complete = 0 if $complete;
     return undef unless defined $whois_hostmask && $whois_hostmask ne '';
+    my $dbh = current_dbh($self) or return undef;
 
     require Mediabot::User;
     require Mediabot::Auth;
-
     $self->{auth} ||= Mediabot::Auth->new(
-        dbh     => $self->{dbh},
+        dbh     => $dbh,
         logger  => $self->{logger},
-        bot     => $self,            # mb372-B1: allow logout to invalidate bot caches
-        metrics => $self->{metrics}, # mb362-B1: preserve Auth gauge on lazy init
+        bot     => $self,
+        metrics => $self->{metrics},
     );
 
-    my $sQuery = q{
-        SELECT
-            u.id_user,
-            u.nickname,
-            u.id_user_level,
-            u.auth,
-            u.info1,
-            u.info2,
+    my $sql = q{
+        SELECT u.id_user, u.nickname, u.id_user_level, u.auth, u.info1, u.info2,
+            ul.level, ul.description AS level_desc,
             GROUP_CONCAT(uh.hostmask ORDER BY uh.id_user_hostmask SEPARATOR ',') AS hostmasks
         FROM USER u
         LEFT JOIN USER_HOSTMASK uh ON uh.id_user = u.id_user
-        GROUP BY u.id_user, u.nickname, u.id_user_level, u.auth, u.info1, u.info2
+        LEFT JOIN USER_LEVEL ul ON ul.id_user_level = u.id_user_level
+        GROUP BY u.id_user, u.nickname, u.id_user_level, u.auth, u.info1, u.info2,
+                 ul.level, ul.description
         ORDER BY u.id_user
     };
 
-    my $sth = $self->{dbh}->prepare($sQuery);
-    unless ($sth) {
-        $self->{logger}->log(1, "get_user_from_whois() SQL prepare error: $DBI::errstr Query: $sQuery")
-            if $self->{logger};
-        return undef;
-    }
-
-    unless ($sth->execute) {
-        $self->{logger}->log(1, "get_user_from_whois() SQL execute error: $DBI::errstr Query: $sQuery")
-            if $self->{logger};
-        $sth->finish;
-        return undef;
-    }
-
-    my $best_ref   = undef;
-    my $best_mask  = undef;
+    my ($sth, $best);
     my $best_score = -1;
-
-    while (my $ref = $sth->fetchrow_hashref()) {
-        my ($ok, $matched_mask, undef, $score) = $self->{auth}->hostmask_matches($ref, $whois_hostmask);
-        next unless $ok;
-        if ($score > $best_score) {
-            $best_ref   = { %$ref };
-            $best_mask  = $matched_mask;
+    my $ok = eval {
+        $sth = $dbh->prepare($sql) or die 'prepare';
+        $sth->execute or die 'execute';
+        while (my $row = $sth->fetchrow_hashref) {
+            my ($matches, undef, undef, $score) =
+                $self->{auth}->hostmask_matches($row, $whois_hostmask);
+            next unless $matches && $score > $best_score;
+            $best = { %$row };
             $best_score = $score;
         }
+        # A later row may be a more specific match. Check before finish.
+        die 'fetch' if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($ok) {
+        $self->{logger}->log(1, 'get_user_from_whois() account lookup failed') if $self->{logger};
+        return undef;
     }
-    $sth->finish;
-
-    return undef unless $best_ref;
-
-    $self->{logger}->log(4, "get_user_from_whois() matched '$whois_hostmask' -> '$best_ref->{nickname}' (mask=$best_mask score=$best_score)");
-
-    # Resolve level + description
-    my $level     = undef;
-    my $level_desc = undef;
-    if (defined $best_ref->{id_user_level}) {
-        my $sth2 = $self->{dbh}->prepare(
-            "SELECT level, description FROM USER_LEVEL WHERE id_user_level = ?"
-        );
-
-        unless ($sth2) {
-            $self->{logger}->log(1, "get_user_from_whois() level SQL prepare error: $DBI::errstr")
-                if $self->{logger};
-        }
-        elsif ($sth2->execute($best_ref->{id_user_level})) {
-            if (my $r2 = $sth2->fetchrow_hashref) {
-                $level      = $r2->{level};
-                $level_desc = $r2->{description};
-            }
-            $sth2->finish;
-        }
-        else {
-            $self->{logger}->log(1, "get_user_from_whois() level SQL execute error: $DBI::errstr")
-                if $self->{logger};
-            $sth2->finish;
-        }
-    }
+    $$complete = 1 if $complete;
+    return undef unless $best;
 
     my $user = Mediabot::User->new({
-        id_user       => $best_ref->{id_user},
-        nickname      => $best_ref->{nickname},
-        username      => $best_ref->{nickname},
-        hostmasks     => $best_ref->{hostmasks},
-        info1         => $best_ref->{info1},
-        info2         => $best_ref->{info2},
-        id_user_level => $best_ref->{id_user_level},
-        auth          => $best_ref->{auth},
+        id_user       => $best->{id_user},
+        nickname      => $best->{nickname},
+        username      => $best->{nickname},
+        hostmasks     => $best->{hostmasks},
+        info1         => $best->{info1},
+        info2         => $best->{info2},
+        id_user_level => $best->{id_user_level},
+        auth          => $best->{auth},
+        dbh           => $dbh,
     });
-
-    $user->{level}      = $level;
-    $user->{level_desc} = $level_desc;
-    $user->{dbh}        = $self->{dbh};
-
+    $user->{level}      = $best->{level};
+    $user->{level_desc} = $best->{level_desc};
     return $user;
 }
 
+# Bind the matched identity. A successful zero-row execute ("0E0") does
+# not confirm this write. Never replay a write after losing its reply.
+sub _whois_authenticate {
+    my ($user) = @_;
+    my $sth;
+    my $ok = eval {
+        $sth = $user->{dbh}->prepare(q{
+            UPDATE USER SET auth=1 WHERE id_user=? AND nickname=? AND auth=0
+        }) or die 'prepare';
+        $sth->execute($user->id, $user->nickname) or die 'execute';
+        my $count = $sth->rows;
+        defined($count) && $count == 1 && !$sth->err;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok;
+}
+
+# One read supplies all three notices. An empty result is a confirmed
+# miss, while undef tells the caller to withhold the entire response.
+sub _whois_channel_access {
+    my ($user, $channel) = @_;
+    my ($sth, $row);
+    my $ok = eval {
+        $sth = $user->{dbh}->prepare(q{
+            SELECT uc.level, uc.automode, uc.greet
+            FROM USER_CHANNEL uc
+            JOIN USER u ON u.id_user = uc.id_user
+            JOIN CHANNEL c ON c.id_channel = uc.id_channel
+            WHERE uc.id_user = ? AND u.nickname = ? AND c.name = ?
+        }) or die 'prepare';
+        $sth->execute($user->id, $user->nickname, $channel) or die 'execute';
+        $row = $sth->fetchrow_hashref;
+        die 'fetch' if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return undef unless $ok;
+    return $row // {};
+}
+
+sub handle_user_whois {
+    my ($self, $request, $target, $mask) = @_;
+    my $caller = $request->{caller};
+    return unless defined($caller) && length($caller);
+    my $action = $request->{sub};
+    my $access = $action eq 'userAccessChannel';
+    my $auth = $action eq 'userAuthNick';
+    my $command = $access ? 'access' : $auth ? 'auth' : 'verify';
+
+    my $complete;
+    my $user = $self->get_user_from_whois($mask, \$complete);
+    unless ($complete) {
+        $self->botNotice($caller, "$command: database unavailable.");
+        return;
+    }
+
+    my @notices;
+    if (!$user) {
+        push @notices, $access ? 'No Match!' : "$target is not a known user with this hostmask : $mask";
+    }
+    elsif ($access) {
+        my $channel = $request->{channel};
+        my $row = _whois_channel_access($user, $channel);
+        unless ($row) {
+            $self->{logger}->log(1, 'WHOIS access lookup failed');
+            $self->botNotice($caller, 'access: database unavailable.');
+            return;
+        }
+        if ($row->{level}) {
+            push @notices, 'USER: ' . $user->nickname . " ACCESS: $row->{level}",
+                "CHANNEL: $channel -- Automode: " . ($row->{automode} // 'None'),
+                'GREET MESSAGE: ' . ($row->{greet} // 'None');
+        }
+        else {
+            push @notices, 'No Match!';
+        }
+    }
+    else {
+        my $account = $user->nickname . ' (' . ($user->{level_desc} // 'Unknown') . ')';
+        if ($user->is_authenticated) {
+            my $state = $auth ? 'already authenticated' : 'authenticated';
+            push @notices, "$target is $state as $account";
+        }
+        elsif (!$auth) {
+            push @notices, "$target is not authenticated. User $account";
+        }
+        else {
+            my $confirmed = _whois_authenticate($user);
+            # A lost acknowledgement can follow a committed update.
+            clear_user_cache($self, "$target!$mask");
+            unless ($confirmed) {
+                $self->{logger}->log(1, 'WHOIS authentication update not confirmed');
+                $self->botNotice($caller, "Authentication not confirmed. Use verify $target.");
+                return;
+            }
+            push @notices, "$target has been authenticated. User $account";
+        }
+    }
+
+    $self->botNotice($caller, $_) for @notices;
+    my @args = $access ? ($request->{channel}, "=$target") : ($target);
+    eval { $self->logBot($request->{message}, undef, $command, @args); 1 }
+        or $self->{logger}->log(1, "WHOIS $command audit failed");
+    return;
+}
 
 sub getNickInfoWhois {
     my ($self, $sWhoisHostmask) = @_;
