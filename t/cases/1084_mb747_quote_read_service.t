@@ -10,6 +10,11 @@ BEGIN {
 }
 
 {
+    package T1084::Connection;
+    sub ensure_connected { return $_[0]{current} }
+}
+
+{
     package T1084::DBH;
     sub new { bless { plans => [], sql => [], binds => [] }, shift }
     sub plan { push @{ $_[0]{plans} }, $_[1]; $_[0] }
@@ -124,4 +129,18 @@ return sub {
     $current = $replacement;
     $assert->is($provided->count(channel => '#test')->{count}, 4,
         'each operation resolves the current core database handle');
+    require Mediabot::PluginManager;
+    my $stale = T1084::DBH->new;
+    my $owner = bless {}, 'T1084::Connection';
+    my $manager = bless { bot => { db => $owner, dbh => $stale } },
+        'Mediabot::PluginManager';
+    my $cached = $manager->v3_quote_service;
+    eval { $cached->count(channel => '#test') };
+    $assert->like($@ // '', qr/data service unavailable/,
+        'an unavailable connection stops the manager-backed query');
+    $owner->{current} = T1084::DBH->new->plan({ rows => [ { count => 6 } ] });
+    $assert->is($cached->count(channel => '#test')->{count}, 6,
+        'the cached service recovers with the replacement connection');
+    $assert->is(scalar @{ $stale->{sql} }, 0,
+        'the stale database handle is never queried');
 };

@@ -507,6 +507,14 @@ sub _v3_channel_storage_commit {
     return $self->_v3_channel_repository($name, $policy)->commit(%args);
 }
 
+# Resolve at query time so cached services follow database reconnects.
+sub _v3_current_dbh {
+    my ($bot) = @_;
+    return unless $bot;
+    require Mediabot::Helpers;
+    return Mediabot::Helpers::current_dbh($bot);
+}
+
 # MB747: approved quote reads cross a domain facade owned by the core. The
 # invocation selects the channel; plugins cannot supply SQL, a database handle
 # or a different channel. Read-only calls are useful in observe mode.
@@ -515,7 +523,7 @@ sub v3_quote_service {
     return $self->{v3_quote_service} if $self->{v3_quote_service};
     require Mediabot::Plugin::QuoteServiceV3;
     $self->{v3_quote_service} = Mediabot::Plugin::QuoteServiceV3->new(
-        dbh_provider => sub { eval { $self->{bot}{dbh} } },
+        dbh_provider => sub { _v3_current_dbh($self->{bot}) },
     );
     return $self->{v3_quote_service};
 }
@@ -565,7 +573,7 @@ sub v3_factoid_service {
     return $self->{v3_factoid_service} if $self->{v3_factoid_service};
     require Mediabot::Plugin::FactoidServiceV3;
     $self->{v3_factoid_service} = Mediabot::Plugin::FactoidServiceV3->new(
-        dbh_provider => sub { eval { $self->{bot}{dbh} } },
+        dbh_provider => sub { _v3_current_dbh($self->{bot}) },
     );
     return $self->{v3_factoid_service};
 }
@@ -626,7 +634,7 @@ sub v3_channel_activity_service {
     my $bot = $self->{bot};
     $self->{v3_channel_activity_service} =
         Mediabot::Plugin::ChannelActivityServiceV3->new(
-            dbh_provider => sub { eval { $bot->{dbh} } },
+            dbh_provider => sub { _v3_current_dbh($bot) },
             bot_provider => sub { $bot },
         );
     return $self->{v3_channel_activity_service};
@@ -680,7 +688,7 @@ sub v3_factoid_write_service {
     my $bot = $self->{bot};
     $self->{v3_factoid_write_service} =
         Mediabot::Plugin::FactoidWriteServiceV3->new(
-            dbh_provider => sub { eval { $bot->{dbh} } },
+            dbh_provider => sub { _v3_current_dbh($bot) },
             on_stored => sub {
                 my (%stored) = @_;
                 return 1 unless $bot->{achievements};
@@ -773,7 +781,7 @@ sub v3_quote_write_service {
     my $bot = $self->{bot};
     $self->{v3_quote_write_service} =
         Mediabot::Plugin::QuoteWriteServiceV3->new(
-            dbh_provider => sub { eval { $bot->{dbh} } },
+            dbh_provider => sub { _v3_current_dbh($bot) },
             on_created => sub {
                 my (%created) = @_;
                 return 1 unless $bot->{achievements}
