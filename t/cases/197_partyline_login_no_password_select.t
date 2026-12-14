@@ -135,6 +135,22 @@ is_deeply(\@invalid,[map {['',0,3,4,"Access denied: Master level or above requir
     is_deeply(denial_state($p,$s,$error),['',0,3,4,1,0,0,"Authentication failed.\r\n"],
         'a genuine credential rejection still consumes exactly one attempt');
 }
+{
+    package LoginFixture::Connection;
+    sub ensure_connected { return $_[0]->{handle} }
+}
+{
+    my ($p,$s)=fixture_login(0);
+    $p->{bot}{db}=bless {},'LoginFixture::Connection';
+    my $error=login_attempt($p,$s);
+    is_deeply([denial_state($p,$s,$error),$db->{private_pl_queries}],
+        [['',0,2,3,0,0,0,"Internal error during authentication.\r\n"],[]],
+        'unavailable connection does not query the old handle or consume an attempt');
+    $p->{bot}{db}{handle}=delete $p->{bot}{dbh};
+    $error=login_attempt($p,$s);
+    is_deeply([$error,$p->{users}{7}{authenticated}],['',1],
+        'login uses the connection returned by the database owner on recovery');
+}
 my @faults;
 for my $mode(qw(prepare_false prepare_die execute_false execute_die fetch_false fetch_die row_error)) {
     my ($p,$s)=fixture_login(0,fault=>$mode);my $error=login_attempt($p,$s);

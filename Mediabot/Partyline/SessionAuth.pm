@@ -18,6 +18,7 @@ use Exporter 'import';
 use Scalar::Util qw(refaddr);
 use IO::Async::Stream;
 use IO::Async::Timer::Countdown;
+use Mediabot::Helpers ();
 use POSIX qw(WNOHANG);
 use Socket qw(inet_aton AF_INET);
 use Mediabot::Partyline::Telnet qw(decode_input);
@@ -46,12 +47,18 @@ our @EXPORT_OK = qw(
 sub refresh_account_authority {
     my ($self) = @_;
     my @retire;
+    my ($dbh, $checked);
     for my $id (keys %{ $self->{users} || {} }) {
         my $session = $self->{users}{$id};
         next unless $session && $session->{authenticated};
         my ($sth, $row);
         my $ok = eval {
-            $sth = $self->{bot}{dbh}->prepare(
+            unless ($checked) {
+                $checked = 1;
+                $dbh = Mediabot::Helpers::current_dbh($self->{bot});
+            }
+            die 'database unavailable' unless $dbh;
+            $sth = $dbh->prepare(
                 'SELECT u.id_user, ul.level FROM USER u JOIN USER_LEVEL ul '
                 . 'ON u.id_user_level=ul.id_user_level WHERE u.nickname=?');
             die 'prepare' unless $sth;
@@ -602,7 +609,6 @@ sub _do_login {
     my ($self, $stream, $id, $login, $password) = @_;
 
     my $bot = $self->{bot};
-    my $dbh = $bot->{dbh};
 
     # mb354-B1: policy is configurable, with safe defaults and hard bounds.
     # Missing/malformed values fall back; numeric outliers are clamped by Conf.
@@ -662,6 +668,7 @@ sub _do_login {
 
     my ($sth, $row);
     my $read_ok = eval {
+        my $dbh = Mediabot::Helpers::current_dbh($bot) or die 'database unavailable';
         $sth = $dbh->prepare(
             "SELECT u.id_user, u.nickname, ul.level, ul.description
              FROM USER u

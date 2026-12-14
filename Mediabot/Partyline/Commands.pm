@@ -970,7 +970,6 @@ sub _cmd_match {
     my ($self, $stream, $id, $pattern) = @_;
 
     my $bot = $self->{bot};
-    my $dbh = $bot->{dbh};
 
     unless (defined $pattern && $pattern ne '') {
         $stream->write("Usage: .match <handle>  (wildcards * and ? allowed)\r\n");
@@ -987,6 +986,11 @@ sub _cmd_match {
     $sql_pat =~ s/\*/%/g;
     $sql_pat =~ s/\?/_/g;
 
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
+    unless ($dbh) {
+        $stream->write("DB unavailable.\r\n");
+        return;
+    }
     my $sth = $dbh->prepare(q{
         SELECT
             u.id_user,
@@ -3288,7 +3292,6 @@ sub _cmd_stat {
 
     my $bot = $self->{bot};
     my $irc = $bot->{irc};
-    my $dbh = $bot->{dbh};
 
     unless ($irc && $irc->is_connected) {
         $stream->write("Bot is not connected to IRC.\r\n");
@@ -3316,31 +3319,45 @@ sub _cmd_stat {
     my %chansets;
 
     if (!$stat_cache || (time() - ($stat_cache->{at} // 0)) > 60) {
-        # Owners: one query for all channels
-        my $sth_o = $dbh->prepare(
-            "SELECT uc.id_channel, u.nickname FROM USER u
-              JOIN USER_CHANNEL uc ON uc.id_user = u.id_user
-              WHERE uc.level = 500"
-        );
-        if ($sth_o && $sth_o->execute()) {
-            while (my $r = $sth_o->fetchrow_hashref) {
+        my $dbh = Mediabot::Helpers::current_dbh($bot);
+        unless ($dbh) {
+            $stream->write("DB unavailable.\r\n");
+            return;
+        }
+        my $sth;
+        my $ok = eval {
+            # Owners: one query for all channels
+            $sth = $dbh->prepare(
+                "SELECT uc.id_channel, u.nickname FROM USER u
+                  JOIN USER_CHANNEL uc ON uc.id_user = u.id_user
+                  WHERE uc.level = 500"
+            );
+            die 'query failed' unless $sth && $sth->execute;
+            while (my $r = $sth->fetchrow_hashref) {
                 $owners{ $r->{id_channel} } //= $r->{nickname};
             }
-            $sth_o->finish;
-        }
+            die 'fetch failed' if $sth->can('err') && $sth->err;
+            $sth->finish;
 
-        # Chansets: one query for all channels
-        my $sth_c = $dbh->prepare(
-            "SELECT cs.id_channel, cl.chanset FROM CHANSET_LIST cl
-              JOIN CHANNEL_SET cs ON cs.id_chanset_list = cl.id_chanset_list
-              ORDER BY cs.id_channel, cl.chanset"
-        );
-        if ($sth_c && $sth_c->execute()) {
-            while (my $r = $sth_c->fetchrow_hashref) {
+            # Chansets: one query for all channels
+            $sth = $dbh->prepare(
+                "SELECT cs.id_channel, cl.chanset FROM CHANSET_LIST cl
+                  JOIN CHANNEL_SET cs ON cs.id_chanset_list = cl.id_chanset_list
+                  ORDER BY cs.id_channel, cl.chanset"
+            );
+            die 'query failed' unless $sth && $sth->execute;
+            while (my $r = $sth->fetchrow_hashref) {
                 $chansets{ $r->{id_channel} } //= '';
                 $chansets{ $r->{id_channel} } .= '+' . $r->{chanset} . ' ';
             }
-            $sth_c->finish;
+            die 'fetch failed' if $sth->can('err') && $sth->err;
+            $sth->finish;
+            1;
+        };
+        unless ($ok) {
+            eval { $sth->finish } if $sth;
+            $stream->write("Database error.\r\n");
+            return;
         }
 
         $self->{$stat_cache_key} = { at => time(), owners => \%owners, chansets => \%chansets };
@@ -3452,7 +3469,11 @@ sub _cmd_bans {
     }
 
     # Resolve id_channel
-    my $dbh = $bot->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($bot);
+    unless ($dbh) {
+        $stream->write("DB unavailable.\r\n");
+        return;
+    }
     # mb412-R1: id canal via le helper central (cache d'abord, mb411).
     my $id_channel = Mediabot::Helpers::channel_id_cached($bot, $chan);
     unless ($id_channel) {
@@ -3594,8 +3615,6 @@ sub _cmd_unban {
         return;
     }
 
-    my $dbh = $bot->{dbh};
-    # mb412-R1: id canal via le helper central (cache d'abord, mb411).
     my $id_channel = Mediabot::Helpers::channel_id_cached($bot, $chan);
     unless ($id_channel) {
         $stream->write("Channel $chan not found in DB.\r\n");
