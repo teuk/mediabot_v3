@@ -38,6 +38,12 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
     package MB1008::DBI::st; our @ISA=('DBI::st');
     sub execute {
         my ($sth,@bind)=@_;
+        if (($sth->{Statement} // '') =~ /DELETE FROM TRIVIA_SCORES/) {
+            my $db = $sth->{Database};
+            ++$db->{private_deletes};
+            return -1 if ($db->{private_reset_fault} // '') eq 'unknown';
+            return $sth->set_err(1,'private reset detail') if ($db->{private_reset_fault} // '') eq 'execute';
+        }
         if ($sth->{private_score_read} && ($sth->{Database}{private_read_fault} // '') eq 'execute') {
             return $sth->set_err(1, 'private score read execute detail');
         }
@@ -78,6 +84,8 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
         }
         return $sth->SUPER::finish;
     }
+    package MB1008::Owner;
+    sub ensure_connected { return $_[0]{current} }
     package MB1008::Channel; sub get_id {$_[0]{id}}
     package MB1008::Log;
     sub log {push @{$_[0]{entries}},[@_[1,2]];die "private logger detail\n" if $_[0]{fail};1}
@@ -201,6 +209,56 @@ for my $lang (qw(en fr)) {
     }
     is_deeply(\@actual,\@expected,'missing database/channel and a foreign transaction cannot become saved points or trigger an unowned commit/rollback');
 }
+# MB1684: a live-looking legacy handle must not override a failed owner check.
+{
+    my ($bot,$db)=setup_1383(1,'en');
+    $bot->{db}=bless {},'MB1008::Owner';
+    is_deeply(snapshot_1383($bot,$db,invoke_1383($bot)),expected_1383('en',0,0,0,0,0),
+        'an outage keeps the round point without writing through the stale handle');
+    ($bot,$db)=setup_1383(1,'en');
+    $bot->{db}=bless {current=>$db},'MB1008::Owner';
+    delete $bot->{dbh};
+    is_deeply(snapshot_1383($bot,$db,invoke_1383($bot)),expected_1383('en',1,1,1,1,1),
+        'the replacement connection receives exactly one increment');
+}
+{
+    local *Mediabot::Context::require_level = sub { 1 };
+    local *Mediabot::UserCommands::botPrivmsg = sub {
+        push @{$_[0]{wire}}, ['public', $_[1], $_[2]]; 1
+    };
+    for my $all (0,1) {
+        my ($bot,$db)=setup_1383(1,'en');
+        $db->do("INSERT INTO TRIVIA_SCORES VALUES(1,'bob',10,'2026-10-29')");
+        $bot->{db}=bless {},'MB1008::Owner';
+        my $reset=sub {
+            $bot->{wire}=[];
+            my $ctx=Mediabot::Context->new(bot=>$bot,nick=>'Operator',channel=>'#test',
+                command=>'trivia',args=>['en','reset',($all ? () : 'Alice')]);
+            Mediabot::Games::Trivia::mbTrivia_ctx($ctx);
+        };
+        for my $fault (qw(offline transaction unknown execute)) {
+            $bot->{db}{current}=$fault eq 'offline' ? undef : $db;
+            $db->{private_reset_fault}=$fault;
+            $db->{private_deletes}=0;
+            $db->begin_work if $fault eq 'transaction';
+            $reset->();
+            is_deeply([$bot->{wire},$db->{private_deletes},$db->{AutoCommit}?1:0],
+                [[['notice','Operator','DB error.']],$fault =~ /offline|transaction/ ? 0 : 1,
+                    $fault eq 'transaction' ? 0 : 1],
+                "reset all=$all $fault never announces success or retries");
+            $db->rollback if $fault eq 'transaction';
+        }
+        delete $bot->{dbh};
+        $db->{private_reset_fault}='';
+        $reset->();
+        my $remaining=$db->selectall_arrayref('SELECT id_channel,nick FROM TRIVIA_SCORES ORDER BY id_channel,nick');
+        is_deeply($remaining,$all ? [[2,'alice']] : [[1,'bob'],[2,'alice']],
+            "reset all=$all respects channel and nickname scope after recovery");
+        $reset->();
+        like($bot->{wire}[0][2],qr/0 row\(s\) deleted|No trivia score found/,
+            'a confirmed empty reset remains a normal result');
+    }
+}
 # MB1387: public leaderboard reads must reach a confirmed EOF before ranking.
 {
     local *Mediabot::UserCommands::botPrivmsg = sub {
@@ -214,6 +272,8 @@ for my $lang (qw(en fr)) {
             $db->do('CREATE TABLE CHANNEL(id_channel INTEGER PRIMARY KEY,name TEXT NOT NULL)');
             $db->do("INSERT INTO CHANNEL VALUES (1,'#test'),(2,'#other')");
             $db->do('PRAGMA query_only = ON');
+            $bot->{db}=bless {current=>$db},'MB1008::Owner';
+            delete $bot->{dbh};
             my $ctx = Mediabot::Context->new(bot=>$bot, nick=>'Reader', channel=>'#test',
                 command=>'triviatop', args=>[]);
             my $handler = $bot->command_registry->handler_for('triviatop', 'public');

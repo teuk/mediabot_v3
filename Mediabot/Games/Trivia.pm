@@ -390,10 +390,29 @@ sub _trivia_fetch_async {
     return 1;
 }
 
+# DELETE is never retried. DBI returns "0E0" for a confirmed empty reset
+# and -1 when the number of affected rows is unknown.
+sub _delete_trivia_scores {
+    my ($self, $sql, @bind) = @_;
+    my ($sth, $affected);
+    my $ok = eval {
+        my $dbh = Mediabot::Helpers::current_dbh($self);
+        die "score database unavailable\n" unless $dbh && $dbh->{AutoCommit};
+        $sth = $dbh->prepare($sql) or die "score reset prepare failed\n";
+        $affected = $sth->execute(@bind);
+        die "score reset unconfirmed\n" unless defined($affected) && !ref($affected)
+            && "$affected" =~ /\A(?:0E0|[1-9][0-9]*)\z/ && !$sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok ? 0 + $affected : undef;
+}
+
 # DBI returns undef on both EOF and a failed fetch. Check the error before
 # releasing the statement, then discard any partial rows on failure.
 sub _read_trivia_scores {
-    my ($dbh, $sql, @bind) = @_;
+    my ($self, $sql, @bind) = @_;
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
     my ($sth, @rows);
     my $ok = eval {
         $sth = $dbh->prepare($sql) or die 'trivia score read prepare failed';
@@ -444,12 +463,12 @@ sub mbTrivia_ctx {
         # mb413-R1: id canal via le helper central (cache d'abord, mb411).
         my $cid_tda = Mediabot::Helpers::channel_id_cached($self, $channel);
         unless (defined $cid_tda) { botNotice($self, $nick, _trivia_text($language, 'Channel not found.', 'Salon introuvable.')); return; }
-        my $rc = { id_channel => $cid_tda };
-        my $sth = $self->{dbh}->prepare('DELETE FROM TRIVIA_SCORES WHERE id_channel = ?');
-        unless ($sth && $sth->execute($rc->{id_channel})) {
-            botNotice($self, $nick, _trivia_text($language, 'DB error.', 'Erreur de base de données.')); $sth->finish if $sth; return;
+        my $rows = _delete_trivia_scores($self,
+            'DELETE FROM TRIVIA_SCORES WHERE id_channel = ?', $cid_tda);
+        unless (defined $rows) {
+            botNotice($self, $nick, _trivia_text($language, 'DB error.', 'Erreur de base de données.'));
+            return;
         }
-        my $rows = $sth->rows; $sth->finish;
         botPrivmsg($self, $channel, _trivia_text($language, "All trivia scores reset on $channel ($rows row(s) deleted).", "Tous les scores Trivia de $channel ont été remis à zéro ($rows lignes supprimées)."));
         return 1;
     }
@@ -457,7 +476,7 @@ sub mbTrivia_ctx {
 
     if (@args && lc($args[0]) eq 'myscore') {
         my $target = @args > 1 ? lc($args[1]) : lc($nick);
-        my $rows = _read_trivia_scores($self->{dbh}, q{
+        my $rows = _read_trivia_scores($self, q{
             SELECT ts.score, ts.last_correct,
                    (SELECT COUNT(*)+1 FROM TRIVIA_SCORES ts2
                     JOIN CHANNEL c2 ON c2.id_channel = ts2.id_channel
@@ -484,7 +503,7 @@ sub mbTrivia_ctx {
         my $limit = (defined $args[1] && $args[1] =~ /^\d+$/) ? int($args[1]) : 5;
         $limit = 1  if $limit < 1;
         $limit = 10 if $limit > 10;
-        my $rows = _read_trivia_scores($self->{dbh}, q{
+        my $rows = _read_trivia_scores($self, q{
             SELECT ts.nick, ts.score, ts.last_correct
             FROM TRIVIA_SCORES ts
             JOIN CHANNEL c ON c.id_channel = ts.id_channel
@@ -984,7 +1003,7 @@ sub checkTriviaAnswer {
         # mb413-R1: id canal via le helper central (cache d'abord, mb411).
         my $cid_tsi = Mediabot::Helpers::channel_id_cached($self, $channel);
         die "score channel unavailable\n" unless defined $cid_tsi;
-        my $dbh = $self->{dbh};
+        my $dbh = Mediabot::Helpers::current_dbh($self);
         # Do not write into, commit or roll back another caller's transaction.
         die "score database unavailable\n" unless $dbh && $dbh->{AutoCommit};
         $sth_u = $dbh->prepare(q{
@@ -1075,7 +1094,7 @@ sub mbTriviaTop_ctx {
     # mb411-R1: id canal via le helper central (cache d'abord).
     my $cid_tt = Mediabot::Helpers::channel_id_cached($self, $channel);
     unless (defined $cid_tt) { botPrivmsg($self, $channel, _trivia_text($language, 'Channel not found.', 'Salon introuvable.')); return; }
-    my $rows = _read_trivia_scores($self->{dbh}, q{
+    my $rows = _read_trivia_scores($self, q{
         SELECT nick, score, last_correct
         FROM TRIVIA_SCORES
         WHERE id_channel = ?
@@ -1119,14 +1138,12 @@ sub mbTriviaReset_ctx {
     # mb411-R1: id canal via le helper central (cache d'abord).
     my $cid_ts = Mediabot::Helpers::channel_id_cached($self, $channel);
     unless (defined $cid_ts) { botNotice($self, $nick, _trivia_text($language, 'Channel not found.', 'Salon introuvable.')); return; }
-    my $rc = { id_channel => $cid_ts };
-    my $sth = $self->{dbh}->prepare(
-        'DELETE FROM TRIVIA_SCORES WHERE id_channel = ? AND nick = ?'
-    );
-    unless ($sth && $sth->execute($rc->{id_channel}, $target)) {
-        botNotice($self, $nick, _trivia_text($language, 'DB error.', 'Erreur de base de données.')); $sth->finish if $sth; return;
+    my $rows = _delete_trivia_scores($self,
+        'DELETE FROM TRIVIA_SCORES WHERE id_channel = ? AND nick = ?', $cid_ts, $target);
+    unless (defined $rows) {
+        botNotice($self, $nick, _trivia_text($language, 'DB error.', 'Erreur de base de données.'));
+        return;
     }
-    my $rows = $sth->rows; $sth->finish;
     if ($rows > 0) {
         Mediabot::Helpers::botPrivmsg($self, $channel,
             _trivia_text($language, "$nick reset trivia score for $target.", "$nick a remis à zéro le score Trivia de $target."));
