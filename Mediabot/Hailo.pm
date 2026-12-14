@@ -787,7 +787,32 @@ sub _hailo_sql_cache_key {
     return length($nick) ? lc($nick) : undef;
 }
 
-# Clean up and exit the program (with proper Net::Async::IRC QUIT)
+# Distinguish an empty SELECT from a failed fetch before finish clears err.
+# A cleanup exception must not turn a confirmed write into a retry.
+sub _hailo_statement {
+    my ($self, $dbh, $operation, $sql, @bind) = @_;
+    my ($sth, $row);
+    my $stage = 'prepare';
+    my $ok = eval {
+        $sth = $dbh->prepare($sql) or die "prepare failed\n";
+        $stage = 'execute';
+        $sth->execute(@bind) or die "execute failed\n";
+        if ($operation eq 'select') {
+            $stage = 'fetch';
+            $row = $sth->fetchrow_hashref;
+            die "fetch failed\n" if $sth->can('err') && $sth->err;
+        }
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($ok) {
+        eval { $self->{logger}->log(1, "Hailo SQL $operation $stage failed") }
+            if $self->{logger};
+        return undef;
+    }
+    return $operation eq 'select' ? { row => $row } : 1;
+}
+
 # Check whether Hailo should ignore a nick. The live bot identity, BOT_NICKS
 # and HAILO_IGNORE_NICKS are authoritative even if the database is unavailable.
 sub is_hailo_excluded_nick {
@@ -812,24 +837,8 @@ sub is_hailo_excluded_nick {
 
     my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
     my $sQuery = "SELECT 1 FROM HAILO_EXCLUSION_NICK WHERE nick = ?";
-    my $sth = $dbh->prepare($sQuery);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "is_hailo_excluded_nick() SQL prepare error: $DBI::errstr Query: $sQuery")
-            if $self->{logger};
-        return 0;
-    }
-
-    unless ($sth && $sth->execute($nick)) {
-        $self->{logger}->log(1, "is_hailo_excluded_nick() SQL execute error: $DBI::errstr Query: $sQuery")
-            if $self->{logger};
-        $sth->finish;
-        return 0;
-    }
-
-    my $excluded = $sth->fetchrow_hashref() ? 1 : 0;
-    if ($sth->can('err') && $sth->err) { $sth->finish; return 0; }
-    $sth->finish;
+    my $result = _hailo_statement($self, $dbh, 'select', $sQuery, $nick) or return 0;
+    my $excluded = $result->{row} ? 1 : 0;
 
     $self->{_hailo_excl_cache}{$cache_key} = { val => $excluded, ts => $now };
 
@@ -889,55 +898,21 @@ sub hailo_ignore_ctx {
     my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) { botNotice($self, $caller, 'Database unavailable.'); return; }
     my $sql = "SELECT id_hailo_exclusion_nick FROM HAILO_EXCLUSION_NICK WHERE nick = ?";
-    my $sth = $dbh->prepare($sql);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "hailo_ignore_ctx() SQL prepare error (SELECT): $DBI::errstr | Query: $sql")
-            if $self->{logger};
-        botNotice($self, $caller, "Database error while checking Hailo ignore for $target_nick.");
+    my $result = _hailo_statement($self, $dbh, 'select', $sql, $target_nick);
+    unless ($result) {
+        botNotice($self, $caller, 'Database error while checking Hailo ignore.');
         return;
     }
-
-    unless ($sth && $sth->execute($target_nick)) {
-        $self->{logger}->log(1, "hailo_ignore_ctx() SQL execute error (SELECT): $DBI::errstr | Query: $sql")
-            if $self->{logger};
-        $sth->finish;
-        botNotice($self, $caller, "Database error while checking Hailo ignore for $target_nick.");
-        return;
-    }
-
-    if (my $ref = $sth->fetchrow_hashref) {
-        $sth->finish;
+    if (my $ref = $result->{row}) {
         botNotice($self, $caller, "Nick $target_nick is already ignored by Hailo (id $ref->{id_hailo_exclusion_nick}).");
         return;
     }
 
-    if ($sth->can('err') && $sth->err) {
-        $sth->finish;
-        botNotice($self, $caller, 'Database error while checking Hailo ignore.');
-        return;
-    }
-    $sth->finish;
-
     $sql = "INSERT INTO HAILO_EXCLUSION_NICK (nick) VALUES (?)";
-    $sth = $dbh->prepare($sql);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "hailo_ignore_ctx() SQL prepare error (INSERT): $DBI::errstr | Query: $sql")
-            if $self->{logger};
+    unless (_hailo_statement($self, $dbh, 'insert', $sql, $target_nick)) {
         botNotice($self, $caller, "Database error while adding Hailo ignore for $target_nick.");
         return;
     }
-
-    unless ($sth && $sth->execute($target_nick)) {
-        $self->{logger}->log(1, "hailo_ignore_ctx() SQL execute error (INSERT): $DBI::errstr | Query: $sql")
-            if $self->{logger};
-        $sth->finish;
-        botNotice($self, $caller, "Database error while adding Hailo ignore for $target_nick.");
-        return;
-    }
-
-    $sth->finish;
 
     # mb122-B1: invalidate cache after INSERT
     my $cache_key = _hailo_sql_cache_key($target_nick);
@@ -1003,30 +978,12 @@ sub hailo_unignore_ctx {
     my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) { botNotice($self, $caller, 'Database unavailable.'); return; }
     my $sql = "SELECT id_hailo_exclusion_nick FROM HAILO_EXCLUSION_NICK WHERE nick = ?";
-    my $sth = $dbh->prepare($sql);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "hailo_unignore_ctx() SQL prepare error (SELECT): $DBI::errstr | Query: $sql")
-            if $self->{logger};
-        botNotice($self, $caller, "Database error while checking Hailo ignore for $target_nick.");
-        return;
-    }
-
-    unless ($sth && $sth->execute($target_nick)) {
-        $self->{logger}->log(1, "hailo_unignore_ctx() SQL execute error (SELECT): $DBI::errstr | Query: $sql")
-            if $self->{logger};
-        $sth->finish;
-        botNotice($self, $caller, "Database error while checking Hailo ignore for $target_nick.");
-        return;
-    }
-
-    my $row = $sth->fetchrow_hashref;
-    if ($sth->can('err') && $sth->err) {
-        $sth->finish;
+    my $result = _hailo_statement($self, $dbh, 'select', $sql, $target_nick);
+    unless ($result) {
         botNotice($self, $caller, 'Database error while checking Hailo ignore.');
         return;
     }
-    $sth->finish;
+    my $row = $result->{row};
 
     unless ($row) {
         botNotice($self, $caller, "Nick $target_nick is not ignored by Hailo.");
@@ -1036,24 +993,10 @@ sub hailo_unignore_ctx {
     my $id_excl = $row->{id_hailo_exclusion_nick};
 
     $sql = "DELETE FROM HAILO_EXCLUSION_NICK WHERE id_hailo_exclusion_nick = ?";
-    $sth = $dbh->prepare($sql);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "hailo_unignore_ctx() SQL prepare error (DELETE): $DBI::errstr | Query: $sql")
-            if $self->{logger};
+    unless (_hailo_statement($self, $dbh, 'delete', $sql, $id_excl)) {
         botNotice($self, $caller, "Database error while removing Hailo ignore for $target_nick.");
         return;
     }
-
-    unless ($sth && $sth->execute($id_excl)) {
-        $self->{logger}->log(1, "hailo_unignore_ctx() SQL execute error (DELETE): $DBI::errstr | Query: $sql")
-            if $self->{logger};
-        $sth->finish;
-        botNotice($self, $caller, "Database error while removing Hailo ignore for $target_nick.");
-        return;
-    }
-
-    $sth->finish;
 
     # mb122-B1: invalidate cache after DELETE
     my $cache_key = _hailo_sql_cache_key($target_nick);
@@ -1154,28 +1097,9 @@ sub get_hailo_channel_ratio {
 
     my $dbh = Mediabot::Helpers::current_dbh($self) or return -1;
     my $sQuery = "SELECT HAILO_CHANNEL.ratio FROM HAILO_CHANNEL JOIN CHANNEL ON CHANNEL.id_channel = HAILO_CHANNEL.id_channel WHERE CHANNEL.name = ?";
-    my $sth = $dbh->prepare($sQuery);
+    my $result = _hailo_statement($self, $dbh, 'select', $sQuery, $sChannel) or return -1;
+    my $ratio = $result->{row} ? $result->{row}{ratio} : -1;
 
-    unless ($sth) {
-        $self->{logger}->log(1, "get_hailo_channel_ratio() SQL prepare error: $DBI::errstr Query: $sQuery")
-            if $self->{logger};
-        return -1;
-    }
-
-    unless ($sth && $sth->execute($sChannel)) {
-        $self->{logger}->log(1, "get_hailo_channel_ratio() SQL execute error: $DBI::errstr Query: $sQuery")
-            if $self->{logger};
-        $sth->finish;
-        return -1;
-    }
-
-    my $ratio = -1;
-    if (my $ref = $sth->fetchrow_hashref()) {
-        $ratio = $ref->{ratio};
-    }
-
-    if ($sth->can('err') && $sth->err) { $sth->finish; return -1; }
-    $sth->finish;
     # mb432-R1: mémoriser (y compris -1 = non configuré, pour éviter de
     # re-SELECT à chaque message sur un canal sans ratio).
     $self->{_hailo_ratio_cache}{$ckey} = { ts => $now, ratio => $ratio };
@@ -1216,43 +1140,12 @@ sub set_hailo_channel_ratio {
 
     my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
     my $sQuery = "SELECT ratio FROM HAILO_CHANNEL WHERE id_channel = ?";
-    my $sth = $dbh->prepare($sQuery);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "set_hailo_channel_ratio() SQL prepare error (SELECT): $DBI::errstr | Query: $sQuery")
-            if $self->{logger};
-        return undef;
-    }
-
-    unless ($sth && $sth->execute($id_channel)) {
-        $self->{logger}->log(1, "set_hailo_channel_ratio() SQL execute error (SELECT): $DBI::errstr | Query: $sQuery")
-            if $self->{logger};
-        $sth->finish;
-        return undef;
-    }
-
-    my $ref_check = $sth->fetchrow_hashref();
-    if ($sth->can('err') && $sth->err) { $sth->finish; return undef; }
-    $sth->finish;
+    my $result = _hailo_statement($self, $dbh, 'select', $sQuery, $id_channel) or return undef;
+    my $ref_check = $result->{row};
 
     if ($ref_check) {
         $sQuery = "UPDATE HAILO_CHANNEL SET ratio = ? WHERE id_channel = ?";
-        $sth = $dbh->prepare($sQuery);
-
-        unless ($sth) {
-            $self->{logger}->log(1, "set_hailo_channel_ratio() SQL prepare error (UPDATE): $DBI::errstr | Query: $sQuery")
-                if $self->{logger};
-            return undef;
-        }
-
-        unless ($sth && $sth->execute($ratio, $id_channel)) {
-            $self->{logger}->log(1, "set_hailo_channel_ratio() SQL execute error (UPDATE): $DBI::errstr | Query: $sQuery")
-                if $self->{logger};
-            $sth->finish;
-            return undef;
-        }
-
-        $sth->finish;
+        return undef unless _hailo_statement($self, $dbh, 'update', $sQuery, $ratio, $id_channel);
         # mb435-B2: mb432 invalidated the cache only after INSERT. The common
         # UPDATE path returned first, leaving the old ratio active for up to
         # 60 seconds. Invalidate here too so an existing channel changes now.
@@ -1263,22 +1156,7 @@ sub set_hailo_channel_ratio {
     }
 
     $sQuery = "INSERT INTO HAILO_CHANNEL (id_channel, ratio) VALUES (?, ?)";
-    $sth = $dbh->prepare($sQuery);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "set_hailo_channel_ratio() SQL prepare error (INSERT): $DBI::errstr | Query: $sQuery")
-            if $self->{logger};
-        return undef;
-    }
-
-    unless ($sth && $sth->execute($id_channel, $ratio)) {
-        $self->{logger}->log(1, "set_hailo_channel_ratio() SQL execute error (INSERT): $DBI::errstr | Query: $sQuery")
-            if $self->{logger};
-        $sth->finish;
-        return undef;
-    }
-
-    $sth->finish;
+    return undef unless _hailo_statement($self, $dbh, 'insert', $sQuery, $id_channel, $ratio);
     # mb432-R1: invalider le cache de ratio pour ce canal afin qu'un changement
     # prenne effet immédiatement (sinon le TTL pouvait retarder l'application).
     delete $self->{_hailo_ratio_cache}{lc $sChannel};

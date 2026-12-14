@@ -113,31 +113,20 @@ return sub {
     ) {
         my $func = _extract_sub_hailo_safety($src, $subname);
 
-        $assert->ok(
-            $func =~ /unless \(\$sth\)/,
-            "$subname handles prepare failure"
-        );
-
-        $assert->ok(
-            $func =~ /prepare error/,
-            "$subname logs prepare failure"
-        );
-
-        $assert->ok(
-            $func =~ /unless \(\$sth->execute/,
-            "$subname handles execute failure"
-        );
-
-        $assert->ok(
-            $func =~ /execute error/,
-            "$subname logs execute failure"
-        );
-
-        $assert->ok(
-            $func =~ /\$sth->finish;\s*return/s,
-            "$subname finishes statement before returning on execute failure"
-        );
+        $assert->like($func, qr/Mediabot::Helpers::current_dbh\(\$self\)/,
+            "$subname resolves the current database connection");
+        $assert->like($func, qr/_hailo_statement\(\$self, \$dbh, 'select'/,
+            "$subname uses checked reads");
+        $assert->unlike($func, qr/->(?:prepare|execute|fetchrow_hashref)\b/,
+            "$subname keeps driver calls inside the shared error boundary");
     }
+    my $sql = _extract_sub_hailo_safety($src, '_hailo_statement');
+    $assert->like($sql, qr/->prepare\(\$sql\) or die/, 'prepare failure aborts');
+    $assert->like($sql, qr/->execute\(\@bind\) or die/, 'execute failure aborts');
+    $assert->like($sql, qr/->fetchrow_hashref.*?->err\b.*?eval \{ \$sth->finish \}/s,
+        'fetch errors checked before guarded cleanup');
+    $assert->like($sql, qr/->log\(1, "Hailo SQL \$operation \$stage failed"/,
+        'failure log identifies the operation and stage');
 
     my $excluded = _extract_sub_hailo_safety($src, 'is_hailo_excluded_nick');
     $assert->ok(
@@ -153,7 +142,7 @@ return sub {
 
     my $set_ratio = _extract_sub_hailo_safety($src, 'set_hailo_channel_ratio');
     $assert->ok(
-        $set_ratio =~ /\$self->\{channels\}\{\$sChannel\} \|\| \$self->\{channels\}\{lc\(\$sChannel\)\}/,
+        $set_ratio =~ /\$self->\{channels\}\{lc(?:\s+|\()\$sChannel\)?\}/,
         'set_hailo_channel_ratio supports case-insensitive channel object lookup'
     );
 

@@ -79,6 +79,30 @@ use Mediabot::Hailo ();
     sub finish { 1 }
 }
 
+{
+    package MB720E::FaultDB;
+    sub prepare {
+        my ($self, $sql) = @_;
+        push @{$self->{sql}}, $sql;
+        die "driver failure\n" if $self->{fault} eq 'prepare';
+        return $self;
+    }
+    sub execute {
+        my ($self, @bind) = @_;
+        die "driver failure\n" if $self->{fault} eq 'execute';
+        $self->{bind} = \@bind;
+        return 1;
+    }
+    sub fetchrow_hashref {
+        die "driver failure\n" if $_[0]{fault} eq 'fetch';
+        return {ratio => 42};
+    }
+    sub err { $_[0]{fault} eq 'partial' }
+    sub finish { die "cleanup failure\n" if $_[0]{fault} eq 'finish'; 1 }
+    package MB720E::Channel;
+    sub get_id { 17 }
+}
+
 sub _slurp_1027 {
     my ($path) = @_;
     open my $fh, '<:encoding(UTF-8)', $path or die "cannot read $path: $!";
@@ -137,6 +161,30 @@ return sub {
     $assert->ok(Mediabot::Hailo::is_hailo_excluded_nick(
         $without_db, 'offlinebot'
     ), 'configured exclusions remain authoritative while DB is unavailable');
+
+    for my $fault (qw(prepare execute fetch partial)) {
+        my $db = bless { fault => $fault, sql => [] }, 'MB720E::FaultDB';
+        my $b = { dbh => $db, channels => { '#one' => bless({}, 'MB720E::Channel') } };
+        $assert->is(Mediabot::Hailo::get_hailo_channel_ratio($b, '#One'), -1,
+            "$fault: no ratio returned for a failed read");
+        $assert->ok(!exists $b->{_hailo_ratio_cache}{'#one'},
+            "$fault: failed read stays retryable");
+        my $rv = Mediabot::Hailo::set_hailo_channel_ratio($b, '#One', 21);
+        $assert->ok(!defined($rv) && !grep(/INSERT|UPDATE/, @{$db->{sql}}),
+            "$fault: failed lookup cannot trigger a ratio write");
+        $assert->ok(!Mediabot::Hailo::is_hailo_excluded_nick($b, 'ProbeNick')
+            && !exists($b->{_hailo_excl_cache}{probenick}),
+            "$fault: no exclusion cached on failed read");
+        $db->{fault} = 'finish';
+        $assert->ok(Mediabot::Hailo::is_hailo_excluded_nick($b, 'ProbeNick'),
+            "$fault: retry finds the exclusion");
+        $assert->is(Mediabot::Hailo::get_hailo_channel_ratio($b, '#One'), 42,
+            "$fault: next read recovers despite a cleanup exception");
+        $assert->is(Mediabot::Hailo::set_hailo_channel_ratio($b, '#One', 21), 0,
+            "$fault: confirmed update survives cleanup failure");
+        $assert->ok(!exists($b->{_hailo_ratio_cache}{'#one'}) && join(',', @{$db->{bind}}) eq '21,17',
+            "$fault: update targets the selected channel and invalidates its cache");
+    }
 
     my $main = _slurp_1027(File::Spec->catfile('.', 'mediabot.pl'));
     my $sample = _slurp_1027(File::Spec->catfile('.', 'mediabot.sample.conf'));
