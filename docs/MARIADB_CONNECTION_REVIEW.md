@@ -1,46 +1,52 @@
-# MariaDB connection review • MB1690
+# MariaDB connection review • MB1698
 
-On 2026-12-14 we compared the [MB1682 baseline](https://github.com/teuk/mediabot_v3/blob/81c15cb57ef80a51e7daafb39bd8730a466a1847/docs/MARIADB_CONNECTION_REVIEW.md) with [MB1689](https://github.com/teuk/mediabot_v3/commit/9bebefcd27d05fd5d24bcacf3cd4658f2e8a6588). Both counts use the same 61 files. This source review establishes possible failure paths. It does not establish that a production outage or data loss occurred.
+Reviewed on 2026-12-14 at [MB1697](https://github.com/teuk/mediabot_v3/commit/2d19bd4ad61cc5d7b7e33ad539a7f84806753ce9). This source review follows the [MB1690 assessment](https://github.com/teuk/mediabot_v3/blob/2d6b4215b2d7a09a8c6fad2282c8fafd340b78ae/docs/MARIADB_CONNECTION_REVIEW.md). The findings describe code paths. No live database, IRC operation or simulated outage was used in this review.
 
-## Next change • MB1691
+## First priority • MB1699
 
-Prioritize [radioCachePrune_ctx](../Mediabot/AdminCommands.pm#L2293) and [radioCache_ctx](../Mediabot/AdminCommands.pm#L2378). Both take the bot's stored handle and finish the scan without checking the statement error. A driver can stop returning rows after a partial read. The report can then give incomplete totals, and `radiocacheprune confirm` can proceed to DELETE using only the rows seen so far.
+Repair the Partyline `.unban` command for IDs and masks. The [dispatcher](../Mediabot/Partyline/Dispatcher.pm#L300) forwards both forms to [the same handler](../Mediabot/Partyline/Commands.pm#L3602). The bot installs [ChannelBan](../mediabot.pl#L2186), whose [mark_removed](../Mediabot/ChannelBan.pm#L550) requires both `id_channel` and `selector`.
 
-The [catalogue insertion guard](../Mediabot/Radio/Request.pm#L1044) already checks whether duplicate detection completed. The administrative scan needs its own guard.
-
-- Resolve the current handle once per command. Use it for the complete scan and any confirmed deletes.
-- Capture fetch errors before finish can clear them. If connection, prepare, execute or fetch fails, report the failure privately. Discard partial results and issue no DELETE or success log.
-- Cover a failure before the first row and after a missing file, with both false returns and exceptions. Include a successful empty scan, a dry run and a confirmed run. Keep Master access, the confirmation requirement and the database schema unchanged.
-- Distinguish a failed delete from a confirmed count. Never replay a delete with an uncertain outcome.
-
-## Follow-up order
-
-| Priority | Source | Decision to preserve |
+| Input | Current call | Result with a working connection |
 | --- | --- | --- |
-| 1 | [Radio administration](../Mediabot/AdminCommands.pm#L2293) | Complete the read before making a destructive decision. |
-| 2 | [Playback cache](../Mediabot/Radio/Request.pm#L187) | A database error and a cache miss both return undef. Only a confirmed miss should reach the [download decision](../Mediabot/Radio/Request.pm#L286). Keep YouTube ID precedence and title fallback. |
-| 3 | [MetaKnowledge](../Mediabot/AI/MetaKnowledge.pm#L89) and [DCC user lookup](../Mediabot/Mediabot.pm#L4222) | Check the current connection for each request and distinguish a failed fetch from a missing row. Preserve denial when the required information cannot be verified. |
-| 4 | [Observatory](../Mediabot/Diagnostics/Commands.pm#L143) and [Fortnite](../Mediabot/External/Fortnite.pm#L15) | Distinguish unavailable activity counts from zero and a failed account lookup from an absent ID. |
-| 5 | Startup and lifecycle | Review registration separately from live lookups in AppleMusicFallback, MixCloud and Reddit. Keep status probes passive and worker connections isolated. |
+| Numeric ID | Supplies `id_channel_ban` without `id_channel` or `selector` | Rejected for missing channel ID |
+| Mask | Supplies `id_channel` and `mask` without `selector` | Rejected for missing selector |
+
+Changing the argument names alone would leave the numeric path without a resolved mask for IRC. The handler also ignores exceptions from its send operation. Use the existing [IRC command](../Mediabot/ChannelCommands.pm#L2602) and [expiry handling](../Mediabot/Mediabot.pm#L4165) as references for a consistent result.
+
+### Acceptance criteria
+
+- Preserve authorization and channel scope. Resolve the active record in the specified channel, verify the caller's authority and use the stored mask for both input forms. Reject an incomplete lookup before changing anything.
+- On a failed IRC send, leave the record active. If the send succeeds locally but the database update is uncertain, report the discrepancy without replaying the operation. A local send does not prove server acceptance.
+- Use the resolved record ID as the selector and require one confirmed changed row for success. Report zero rows and unknown counts separately from success. Preserve unrelated records.
+- Exercise both forms with the real ChannelBan method and a recording transport. Include a record in another channel, insufficient rights, missing data, interrupted fetch, send failure and an unconfirmed update. Keep [expiry retry coverage](../t/cases/1423_mb1050_ban_expiry_retry.t).
+
+## Follow-up priorities
+
+| Order | Area | Finding and next action |
+| --- | --- | --- |
+| 2 | [Active list](../Mediabot/ChannelBan.pm#L496) and [expiry](../Mediabot/ChannelBan.pm#L613) | Both loops can return partial results when the driver reports an error at the end of a fetch. Follow the [existing strict read](../Mediabot/ChannelBan.pm#L382) and capture the error before cleanup. Prepare or execute failures can look like empty lists. Distinguish an unavailable list from an empty one in [IRC](../Mediabot/ChannelCommands.pm#L2531) and [Partyline](../Mediabot/Partyline/Commands.pm#L3484). Discard incomplete expiry batches before processing. Preserve the 11-row display probe. |
+| 3 | [Manual IRC removal](../Mediabot/ChannelCommands.pm#L2658) | Check the lookup result before statement cleanup. The success path checks the error message but ignores the affected count. Align it with the confirmed-row rule and reuse the Partyline work where possible. |
+| 4 | [Auth reads](../Mediabot/Auth.pm#L629) and [updates](../Mediabot/Auth.pm#L203) | Separate interrupted reads from confirmed missing records. Check the final fetch status before returning a list. Confirm the persisted outcome before reporting success. An unchanged value can produce zero affected rows, so establish the driver's semantics before choosing a rule. |
+| 5 | [User creation](../Mediabot/User.pm#L282) | A failed duplicate fetch can look like a free nickname. Later failure can leave an incomplete user if the caller uses autocommit. No direct production call was identified in the reviewed files. Establish caller and transaction ownership before changing this API. Check the generated ID and final read, and preserve caller-owned transactions. |
 
 ## Inventory
 
-The count fell from **142 lines in 42 files to 120 lines in 35 files**. Nine files account for the reduction of 22 lines. The IRC output policy still matches because its standalone fallback accepts a handle when there is no connection owner. RandomQuote's two remaining matches protect inherited handles in the child.
+The same 60 modules and `mediabot.pl` now contain **102 matching lines in 30 files**, down from 120 in 35 files at MB1689 and 142 in 42 at MB1682. All 61 paths were read again at MB1697. Count each non-comment line that matches `\{dbh\}|->dbh\b` once, skipping lines whose first non-whitespace character is `#`. Module names omit `Mediabot/` and `.pm`.
 
-Count each line once if it matches `\{dbh\}|->dbh\b` and its first non-whitespace character is not `#`. The table lists current counts for all 60 modules and the entry point. Module paths omit `Mediabot/` and `.pm`. This method misses other spellings and files outside the baseline. A match can be a constructor argument, an accessor or cleanup code. It does not count defects.
+The inventory measures references. Calls through local variables, alternate spellings and files outside the original list are outside this count. In particular, the Partyline finding came from tracing callers. Ranking files by reference count would have missed it.
 
-| Area | MB1682 | MB1689 | Files and current counts |
-| --- | ---: | ---: | --- |
-| Catalogue and radio administration | 5 | 3 | `AdminCommands` (2), `Radio/Request` (1) |
-| Games and user commands | 18 | 0 | `Games/Duel` (0), `Games/QuoteGame` (0), `Games/Trivia` (0), `Users/Birthdays` (0), `Users/Horoscope` (0), `Users/Levels` (0), `Users/Profiles` (0), `Users/Seen` (0) |
-| IRC output and scheduled quotes | 5 | 3 | `IRC/OutputPolicy` (1), `IRC/Sender` (0), `RandomQuote/Runtime` (2) |
-| Integrations | 32 | 32 | `AI/MetaActivation` (0), `AI/MetaKnowledge` (3), `Conversation/Profiles` (1), `Diagnostics/Channel` (1), `Diagnostics/Commands` (1), `External/AppleMusicFallback` (4), `External/Claude` (0), `External/Fortnite` (2), `External/ISS` (2), `External/MixCloud` (4), `External/OpenLibrary` (2), `External/OpenMeteo` (2), `External/Reddit` (4), `External/SearchCommand` (4), `External/TikTok` (2) |
-| RSS, plugins and social history | 23 | 23 | `Plugin/FactoidServiceV3` (1), `Plugin/FactoidWriteServiceV3` (1), `Plugin/QuoteServiceV3` (1), `Plugin/QuoteWriteServiceV3` (1), `RSS/Commands` (0), `RSS/Repository` (15), `RSS/Runtime` (2), `SocialHistory` (2) |
-| Connection ownership, users and process lifecycle | 59 | 59 | `Achievements` (2), `Auth` (2), `Channel` (3), `ChannelBan` (11), `ChannelCommands` (0), `CommandAsync` (4), `CommunityState` (0), `DB` (12), `DBCommands` (0), `Hailo` (0), `Helpers` (3), `Karma` (0), `LoginCommands` (0), `Mediabot` (13), `Partyline/Commands` (1), `Partyline/SessionAuth` (0), `PluginManager` (0), `Quotes` (0), `Stats/Activity` (0), `Stats/Affinity` (0), `Stats/History` (0), `Stats/Radar` (0), `User` (5), `UserCommands` (0), `mediabot.pl` (3) |
+| Area | MB1682 | MB1689 | MB1697 | Files and current counts |
+| --- | ---: | ---: | ---: | --- |
+| Catalogue and radio administration | 5 | 3 | 0 | `AdminCommands` (0), `Radio/Request` (0) |
+| Games and user commands | 18 | 0 | 0 | `Games/Duel` (0), `Games/QuoteGame` (0), `Games/Trivia` (0), `Users/Birthdays` (0), `Users/Horoscope` (0), `Users/Levels` (0), `Users/Profiles` (0), `Users/Seen` (0) |
+| IRC output and scheduled quotes | 5 | 3 | 3 | `IRC/OutputPolicy` (1), `IRC/Sender` (0), `RandomQuote/Runtime` (2) |
+| Integrations | 32 | 32 | 20 | `AI/MetaActivation` (0), `AI/MetaKnowledge` (0), `Conversation/Profiles` (1), `Diagnostics/Channel` (1), `Diagnostics/Commands` (0), `External/AppleMusicFallback` (2), `External/Claude` (0), `External/Fortnite` (0), `External/ISS` (2), `External/MixCloud` (2), `External/OpenLibrary` (2), `External/OpenMeteo` (2), `External/Reddit` (2), `External/SearchCommand` (4), `External/TikTok` (2) |
+| RSS, plugins and social history | 23 | 23 | 23 | `Plugin/FactoidServiceV3` (1), `Plugin/FactoidWriteServiceV3` (1), `Plugin/QuoteServiceV3` (1), `Plugin/QuoteWriteServiceV3` (1), `RSS/Commands` (0), `RSS/Repository` (15), `RSS/Runtime` (2), `SocialHistory` (2) |
+| Connection ownership, users and process lifecycle | 59 | 59 | 56 | `Achievements` (2), `Auth` (2), `Channel` (3), `ChannelBan` (11), `ChannelCommands` (0), `CommandAsync` (4), `CommunityState` (0), `DB` (12), `DBCommands` (0), `Hailo` (0), `Helpers` (3), `Karma` (0), `LoginCommands` (0), `Mediabot` (10), `Partyline/Commands` (1), `Partyline/SessionAuth` (0), `PluginManager` (0), `Quotes` (0), `Stats/Activity` (0), `Stats/Affinity` (0), `Stats/History` (0), `Stats/Radar` (0), `User` (5), `UserCommands` (0), `mediabot.pl` (3) |
 
-## Connection boundaries to preserve
+## Boundaries to preserve
 
-- 24 of the 120 lines set `InactiveDestroy` in 13 files. Keep these separate from SQL. In [RandomQuote](../Mediabot/RandomQuote/Runtime.pm#L106), the child opens its own connection and the scheduler resolves the current handle.
-- The four plugin service matches are constructor arguments. The 15 RSS repository matches include the handle accessor. Keep each transaction on one connection through commit or rollback.
-- [ChannelBan](../Mediabot/ChannelBan.pm#L68) refreshes its stored handle before operations. Review each caller before changing the 11 matching lines. Preserve the connection between an insert and its generated ID.
-- [DB.pm](../Mediabot/DB.pm) updates the bot and auth handles after reconnecting. [Helpers::current_dbh](../Mediabot/Helpers.pm#L1014) respects an unavailable owner and supports callers without one. Avoid reconnecting on fresh cache hits or passive Partyline status requests.
+- 24 lines in 13 files protect inherited handles with `InactiveDestroy`. Keep child cleanup separate from SQL and retain isolated worker connections.
+- The four plugin service matches are constructor arguments. The 15 RSS repository matches include its accessor. Keep each transaction on one connection through commit or rollback.
+- [ChannelBan](../Mediabot/ChannelBan.pm#L69) already refreshes its handle before operations. Keep each insert and generated ID on the same connection. [Auth](../Mediabot/Auth.pm#L52) already delegates to the current connection owner when present.
+- Preserve the fresh command lookup in [ChannelCommands](../Mediabot/ChannelCommands.pm) and the separate [read caches](../Mediabot/Helpers.pm). Keep Partyline status passive.
