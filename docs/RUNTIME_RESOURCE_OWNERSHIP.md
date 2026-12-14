@@ -351,3 +351,26 @@ A completed lookup with no row or level zero returns `No Match!`. A failed
 connection check, statement error or incomplete row returns one
 `access: database unavailable.` notice and skips the audit write. A later
 command can use a restored connection. No failed read is replayed.
+
+## MB1659 — Completing user WHOIS requests
+
+The auth, verify and access-by-nick commands have a 30-second monotonic
+deadline. A reply must come from the current connected transport and match
+both the bot nick and the requested nick using the network's case mapping.
+An XAuth self-probe retains priority for 311 and 318. Partyline still
+receives its matching WHOIS lines independently.
+
+The first matching result clears the request before a notice or database
+lookup. A 311 supplies the user details. A 401 reports that the nick is
+offline. A 318 without user details reports an incomplete WHOIS. Repeated
+or late replies cannot run the completed command again.
+
+The existing five-second heartbeat expires unanswered requests. The reply
+handler checks the deadline too, so a late 311 cannot start a lookup
+between ticks. A disconnected heartbeat or new login drops the old caller
+silently. A synchronous send exception clears the request immediately.
+None of these failure paths looks up an account or logs a successful action.
+
+The shared pending slot still holds one request. Another command can
+replace it, and unlabelled replies for overlapping requests to the same
+nick cannot be distinguished. Whereis and Partyline keep their own rules.

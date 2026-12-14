@@ -30,6 +30,7 @@ use POSIX qw(strftime WNOHANG);
 use Digest::SHA qw(sha1 sha1_hex);
 use List::Util qw(min);
 use Scalar::Util qw(refaddr);
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Fcntl qw(F_GETFL F_SETFL O_NONBLOCK);
 use IO::Async::Timer::Countdown;
 use IO::Async::Stream;
@@ -38,6 +39,7 @@ use Cwd qw(abs_path);
 use File::Basename qw(dirname);
 use File::Spec;
 use Mediabot::AsyncWorker;
+use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Mediabot::Version::Local ();
 use Mediabot::DynamicTemplate qw(render_template);
 
@@ -1921,24 +1923,9 @@ sub userAuthNick_ctx {
         return;
     }
 
-    my $targetNick = $args[0];
-
-    # WHOIS tracking context (must match mediabot.pl expectations)
-    $self->{WHOIS_VARS} = {
-        nick    => $targetNick,
-        sub     => 'userAuthNick',
-        caller  => $nick,
-        channel => undef,
-        message => $ctx->message,
-    };
-
-    $self->{logger}->log(4, "Triggering WHOIS on $targetNick for $nick via userAuthNick_ctx()");
-    $self->{irc}->send_message("WHOIS", undef, $targetNick);
-
+    start_user_whois($ctx, 'userAuthNick', $args[0]);
     return;
 }
-
-# verify <nick> — Triggers a WHOIS to verify a user's existence
 
 sub getWhoisVar {
 	my $self = shift;
@@ -3213,8 +3200,7 @@ sub _tz_exists {
 }
 
 
-# Get a user's timezone
-
+# verify <nick> checks a live IRC user by hostmask.
 sub userVerifyNick_ctx {
     my ($ctx) = @_;
 
@@ -3230,20 +3216,7 @@ sub userVerifyNick_ctx {
         return;
     }
 
-    my $targetNick = $args[0];
-
-    # WHOIS tracking context (must match mediabot.pl expectations)
-    $self->{WHOIS_VARS} = {
-        nick    => $targetNick,
-        sub     => 'userVerifyNick',
-        caller  => $nick,
-        channel => undef,
-        message => $ctx->message,
-    };
-
-    $self->{logger}->log(4, "Triggering WHOIS on $targetNick for $nick via userVerifyNick_ctx()");
-    $self->{irc}->send_message("WHOIS", undef, $targetNick);
-
+    start_user_whois($ctx, 'userVerifyNick', $args[0]);
     return;
 }
 
@@ -3414,6 +3387,88 @@ sub channel_access_notices {
     ];
 }
 
+# Only these commands own the user lookup. Other WHOIS consumers (including
+# Partyline and whereis) have different callers and completion rules.
+my %user_whois_commands = (
+    userAuthNick      => 'auth',
+    userVerifyNick    => 'verify',
+    userAccessChannel => 'access',
+);
+
+sub start_user_whois {
+    my ($ctx, $route, $target, $channel) = @_;
+    my $self = $ctx->bot;
+    my $command = $user_whois_commands{$route} or return;
+    my $request = $self->{WHOIS_VARS} = {
+        nick     => $target,
+        sub      => $route,
+        caller   => $ctx->nick,
+        channel  => $channel,
+        message  => $ctx->message,
+        deadline => clock_gettime(CLOCK_MONOTONIC) + 30,
+    };
+    $self->{logger}->log(4, "Triggering WHOIS on $target for $request->{caller} via $command");
+    unless (eval { $self->{irc}->send_message('WHOIS', undef, $target); 1 }) {
+        # A synchronous send exception must not leave an actionable request.
+        %$request = ();
+        $self->botNotice($ctx->nick, "$command: WHOIS unavailable.");
+    }
+    return;
+}
+
+sub _pending_user_whois {
+    my ($self) = @_;
+    my $request = $self->getWhoisVar;
+    return unless ref($request) eq 'HASH' && $user_whois_commands{$request->{sub} // ''};
+    return $request;
+}
+
+# The five-second heartbeat also handles servers that send no terminal
+# numeric. Drop old callers silently when a connection ends or is replaced.
+sub expire_user_whois {
+    my ($self, $connected) = @_;
+    my $request = _pending_user_whois($self) or return;
+    return if $connected && (!defined $request->{deadline}
+        || clock_gettime(CLOCK_MONOTONIC) < $request->{deadline});
+
+    my ($route, $caller, $target) = @$request{qw(sub caller nick)};
+    %$request = ();
+    if ($connected && defined($caller) && length($caller)) {
+        $self->botNotice($caller, "$user_whois_commands{$route}: WHOIS timed out for $target.");
+    }
+    return 1;
+}
+
+# Claim a matching reply before sending a notice or running SQL. Compare both
+# the addressee and the target with the server's advertised nick mapping.
+sub take_user_whois {
+    my ($self, $irc, $recipient, $target) = @_;
+    my $request = _pending_user_whois($self) or return;
+    return unless ref($irc) && ref($self->{irc}) && refaddr($irc) == refaddr($self->{irc});
+    return unless $irc->is_connected && length($recipient // '') && length($target // '');
+    # The runtime also handles removal of CASEMAPPING on the current link.
+    my $mapping = $self->{wit_runtime_state}
+        ? $self->{wit_runtime_state}->casemapping : lc($irc->isupport('CASEMAPPING') // 'ascii');
+    return unless fold_irc($recipient, $mapping) eq fold_irc($irc->nick, $mapping)
+        && fold_irc($target, $mapping) eq fold_irc($request->{nick}, $mapping);
+    # A reply may arrive after the deadline but before the next tick.
+    return if expire_user_whois($self, 1);
+    my %copy = %$request;
+    %$request = ();
+    return \%copy;
+}
+
+sub end_user_whois {
+    my ($self, $irc, $recipient, $target, $code) = @_;
+    my $request = take_user_whois($self, $irc, $recipient, $target) or return;
+    my $caller = $request->{caller};
+    return 1 unless defined($caller) && length($caller);
+    my $command = $user_whois_commands{$request->{sub}};
+    my $reason = $code == 401 ? "$target is not online." : "WHOIS returned no user information for $target.";
+    $self->botNotice($caller, "$command: $reason");
+    return 1;
+}
+
 sub handle_user_whois {
     my ($self, $request, $target, $mask) = @_;
     my $caller = $request->{caller};
@@ -3421,7 +3476,7 @@ sub handle_user_whois {
     my $action = $request->{sub};
     my $access = $action eq 'userAccessChannel';
     my $auth = $action eq 'userAuthNick';
-    my $command = $access ? 'access' : $auth ? 'auth' : 'verify';
+    my $command = $user_whois_commands{$action} or return;
 
     my $complete;
     my $user = $self->get_user_from_whois($mask, \$complete);

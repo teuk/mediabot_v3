@@ -3161,6 +3161,8 @@ sub on_timer_tick {
     my $grace = (time - ($mediabot->getConnectionTimestamp() // 0)) < 15;
     my $irc_connected = (defined($irc) && $irc->is_connected) ? 1 : 0;
 
+    eval { Mediabot::Helpers::expire_user_whois($mediabot, $irc_connected); };
+
     # mb701-B: transport truth wins immediately, even before the reconnect
     # grace/scheduler logic. mark_disconnected() is idempotent and invalidates
     # every currently joined Wit generation on the first observed loss.
@@ -3267,6 +3269,7 @@ sub on_login {
     my ( $self, $message, $hints ) = @_;
     return unless ref($self) && ref($mediabot->{irc})
         && Scalar::Util::refaddr($self) == Scalar::Util::refaddr($mediabot->{irc});
+    Mediabot::Helpers::expire_user_whois($mediabot, 0);
     eval { $mediabot->_network_stats_exporter->reset; };
 
     $mediabot->{logger}->log(0,"on_login() Connected to irc server " . $mediabot->getServerHostname());
@@ -5121,15 +5124,13 @@ sub on_message_RPL_WHOISUSER {
     # Partyline visibility above remains available; unrelated WHOIS retains its
     # normal dispatch below. No Mediabot user-session or SQL auth mutation.
     return if $xauth_reply;
-    if (defined($WHOIS_VARS{'nick'}) && ($WHOIS_VARS{'nick'} eq $target_name) && defined($WHOIS_VARS{'sub'}) && ($WHOIS_VARS{'sub'} ne "")) {
-        if ($WHOIS_VARS{'sub'} eq 'userVerifyNick'
-            || $WHOIS_VARS{'sub'} eq 'userAuthNick'
-            || $WHOIS_VARS{'sub'} eq 'userAccessChannel') {
-            # Claim just this matching 311 before SQL or output. A second
-            # numeric must not repeat a command whose outcome is uncertain.
-            %$whois_ref = ();
+    if (defined($WHOIS_VARS{'nick'}) && defined($WHOIS_VARS{'sub'})) {
+        if (my $request = Mediabot::Helpers::take_user_whois($mediabot, $self, $tArgs[0], $target_name)) {
             Mediabot::Helpers::handle_user_whois(
-                $mediabot, \%WHOIS_VARS, $target_name, "$ident\@$sHostname");
+                $mediabot, $request, $target_name, "$ident\@$sHostname");
+        }
+        elsif ($WHOIS_VARS{'nick'} ne $target_name) {
+            return; # Other consumers keep their exact target match.
         }
         elsif ($WHOIS_VARS{'sub'} eq "mbWhereis") {
                 $mediabot->{logger}->log(4,"WHOIS mbWhereis");
@@ -5514,12 +5515,14 @@ sub on_message_RPL_WHOISIDLE {
 
 sub on_message_RPL_ENDOFWHOIS {
     my ($self, $message, $hints) = @_;
-    eval { $mediabot->xauth->numeric($self,'318',$message->prefix,[_irc_message_args($message)]); };
     my @args = _irc_message_args($message);
+    my $xauth_reply = eval { $mediabot->xauth->numeric($self, '318', $message->prefix, \@args) };
     my $nick = $args[1] // '';
     $mediabot->{logger}->log(3, "WHOIS end for $nick");
     # B1/A1: send closing line and clear Partyline whois state
     _partyline_whois_write($nick, "[318] $nick :End of WHOIS", clear => 1);
+    return if $xauth_reply;
+    Mediabot::Helpers::end_user_whois($mediabot, $self, $args[0], $nick, 318);
 }
 
 
@@ -5537,15 +5540,15 @@ sub on_message_ERR_NOSUCHNICK {
 
     my $wanted = $mediabot->{_partyline_whois_nick};
 
-    # Only report loudly when the 401 belongs to an active Partyline .whois.
-    # Other ERR_NOSUCHNICK messages can happen during startup/service probing
-    # and should not look like operator-facing WHOIS failures.
-    if (defined($wanted) && lc($nick) eq lc($wanted)) {
+    # Partyline and a user command may be waiting for the same nick.
+    my $partyline = defined($wanted) && lc($nick) eq lc($wanted);
+    if ($partyline) {
         $mediabot->{logger}->log(3, "Partyline WHOIS no such nick: $nick ($reason)");
         _partyline_whois_write($nick, "[401] $nick :$reason", clear => 1);
-        return;
     }
 
+    return if Mediabot::Helpers::end_user_whois($mediabot, $self, $args[0], $nick, 401);
+    return if $partyline;
     $mediabot->{logger}->log(4, "Ignoring unrelated ERR_NOSUCHNICK for $nick ($reason)");
 }
 

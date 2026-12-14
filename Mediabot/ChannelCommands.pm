@@ -3381,18 +3381,7 @@ sub userAccessChannel_ctx {
     }
 
     if (substr($target, 0, 1) eq '=') {
-        $target = substr($target, 1);
-
-        $self->{WHOIS_VARS} = {
-            nick    => $target,
-            sub     => 'userAccessChannel',   # keep legacy sub name for WHOIS handler routing
-            caller  => $nick,
-            channel => $chan,
-            message => $ctx->message,
-        };
-
-        $self->{logger}->log(4, "Triggering WHOIS on $target for $nick via userAccessChannel_ctx() channel=$chan");
-        $self->{irc}->send_message("WHOIS", undef, $target);
+        Mediabot::Helpers::start_user_whois($ctx, 'userAccessChannel', substr($target, 1), $chan);
         return;
     }
 

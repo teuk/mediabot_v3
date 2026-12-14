@@ -6,6 +6,8 @@ use IO::Async::Loop;
 use Mediabot::IRC::Transport;
 use Protocol::IRC::Message;
 use Mediabot::Mediabot;
+use Mediabot::Context;
+use Mediabot::AI::ConversationRuntimeState;
 use Mediabot::Update;
 use Mediabot::XAuth;
 use Scalar::Util qw(refaddr);
@@ -23,7 +25,7 @@ sub extract {
 {package XH838IRC;use mro 'c3';our @ISA=('Mediabot::IRC::Transport');sub is_connected{1}sub send_message{push @{$_[0]{sent}},[@_[1..$#_]];1}}
 {package XH838Channel;sub get_description{$_[0]{description}}sub get_name{$_[0]{name}}sub get_key{''}sub get_auto_join{1}}
 {package XH838Bot;our @ISA=('Mediabot');sub getServerHostname{'server.undernet.org'}sub onStartTimers{1}sub setLastRandomQuote{1}
- sub joinChannels{$_[0]{joined}++}sub joinChannel{push @{$_[0]{console}},$_[1]}sub getWhoisVar{$_[0]{whois_vars}||{}}sub get_user_from_whois{$_[0]{legacy_auth_lookup}++;return undef}
+ sub joinChannels{$_[0]{joined}++}sub joinChannel{push @{$_[0]{console}},$_[1]}sub get_user_from_whois{$_[0]{legacy_auth_lookup}++;return undef}
  sub botPrivmsg{push @{$_[0]{legacy}},[@_[1..$#_]]}sub getLoop{$_[0]{loop}}
 }
 {
@@ -32,7 +34,7 @@ sub extract {
  sub log_debug_args{1}
  sub _partyline_whois_write{push @{$mediabot->{partyline_lines}},[@_];1}
 }
-my @hooks=qw(_irc_message_args _irc_target_is_channel on_login on_message_NOTICE on_message_RPL_WHOISUSER on_message_RPL_WHOISACCOUNT on_message_RPL_ENDOFWHOIS on_message_221);
+my @hooks=qw(_irc_message_args _irc_target_is_channel on_login on_message_NOTICE on_message_RPL_WHOISUSER on_message_RPL_WHOISACCOUNT on_message_RPL_ENDOFWHOIS on_message_ERR_NOSUCHNICK on_message_221);
 my $compiled=eval 'package XH838Hooks; use strict; use warnings; our ($mediabot,$loop); '.join("\n",map{extract($_)}@hooks).';1;';
 ok($compiled,'actual startup, notice and WHOIS/mode callbacks compile') or diag $@;
 die $@ unless $compiled;
@@ -40,7 +42,7 @@ no warnings qw(redefine once);
 local *Mediabot::Update::update_completion_on_login=sub{1};
 my $loop=IO::Async::Loop->new;
 my %bind;
-for my $name (qw(on_message_RPL_WHOISUSER on_message_RPL_WHOISACCOUNT on_message_RPL_ENDOFWHOIS on_message_221 on_message_NOTICE)) {
+for my $name (qw(on_message_RPL_WHOISUSER on_message_RPL_WHOISACCOUNT on_message_RPL_ENDOFWHOIS on_message_ERR_NOSUCHNICK on_message_221 on_message_NOTICE)) {
  like($source,qr/\Q$name\E\s*=>\s*\\&\Q$name\E/,"$name registered on the real IRC constructor");
  $bind{$name}=XH838Hooks->can($name);
 }
@@ -59,11 +61,12 @@ is($bot->{joined}//0,0,'real startup does not join other channels before proof')
 sub feed {my($line)=@_;$irc->incoming_message(Protocol::IRC::Message->new_from_line($line))}
 feed(':X!not-service@fake.example NOTICE Bot :AUTHENTICATION SUCCESSFUL as TestAccount');
 is($bot->{joined}//0,0,'spoofed/localized success NOTICE cannot authenticate or join');
-$bot->{whois_vars}={nick=>'Bot',sub=>'userAuthNick',caller=>'operator'};
+$bot->{WHOIS_VARS}={nick=>'Bot',sub=>'userAuthNick',caller=>'operator'};
 feed(':server.undernet.org 311 Bot Bot ident actual.example * :Bot');
 is($bot->{legacy_auth_lookup}//0,0,'owned self-probe cannot replay a stale bot-user authentication callback');
-$bot->{whois_vars}={};
 feed(':server.undernet.org 318 Bot Bot :End of WHOIS');
+is($bot->{WHOIS_VARS}{nick},'Bot','XAuth owns its 318 as well as its 311');
+$bot->{WHOIS_VARS}={};
 is($irc->{sent}[-1][0],'PRIVMSG','real WHOIS end starts LOGIN on a completed negative result');
 is($irc->{sent}[-1][2],'x@channels.undernet.org','credentials use the configured server-qualified service');
 $clock+=5;$bot->xauth->tick;
@@ -88,12 +91,120 @@ for my $hook (qw(on_message_ERROR on_message_KILL reconnect)) {like(extract($hoo
 {
  my @notices;
  local *XH838Bot::botNotice=sub {push @notices, [@_[1,2]]};
- $bot->{whois_vars}={nick=>'Live',sub=>'userAuthNick',caller=>'operator'};
+ $bot->{WHOIS_VARS}={nick=>'Live',sub=>'userAuthNick',caller=>'operator'};
  feed(':server.undernet.org 311 Bot Other ident other.example * :Other');
- is($bot->{whois_vars}{nick},'Live','unrelated 311 preserves the pending request');
+ is($bot->{WHOIS_VARS}{nick},'Live','unrelated 311 preserves the pending request');
  feed(':server.undernet.org 311 Bot Live ident actual.example * :Live') for 1..2;
  is($bot->{legacy_auth_lookup},1,'matching WHOIS is consumed once even on failure');
  is_deeply(\@notices,[['operator','auth: database unavailable.']],'duplicate 311 cannot replay auth');
+}
+
+# MB1659: a failed WHOIS must not leave the original command armed for
+# a later lookup of the same nickname. Use the actual numeric callbacks.
+{
+    my @notices;
+    local *XH838Bot::botNotice = sub { push @notices, [@_[1,2]] };
+    my $lookups = $bot->{legacy_auth_lookup};
+    my $late = ':server.undernet.org 311 Bot Live ident actual.example * :Live';
+    my $end  = ':server.undernet.org 318 Bot Live :End of WHOIS';
+    my $miss = ':server.undernet.org 401 Bot Live :No such nick/channel';
+    for my $pair ([userAuthNick => 'auth'], [userVerifyNick => 'verify'], [userAccessChannel => 'access']) {
+        my ($route, $command) = @$pair;
+        my $pending = { nick => 'Live', sub => $route, caller => 'operator', channel => '#lab' };
+        $bot->{WHOIS_VARS} = { %$pending };
+        @notices = ();
+        feed(':server.undernet.org 401 Bot Other :No such nick');
+        feed(':server.undernet.org 318 Else Live :End of WHOIS');
+        is_deeply($bot->{WHOIS_VARS}, $pending, "$command ignores unrelated nick and recipient");
+        feed($miss);
+        is_deeply($bot->{WHOIS_VARS}, {}, "$command consumes 401 immediately");
+        feed($end);
+        feed($miss);
+        feed($late);
+        is_deeply(\@notices, [['operator', "$command: Live is not online."]],
+            "$command reports one private failure even after a late 311");
+
+        $bot->{WHOIS_VARS} = { %$pending };
+        @notices = ();
+        feed($end);
+        feed($late);
+        feed($end);
+        is_deeply(\@notices, [['operator', "$command: WHOIS returned no user information for Live."]],
+            "$command handles an end without a 311 or 401");
+    }
+    my $ctx = Mediabot::Context->new(bot => $bot, nick => 'operator', args => ['Live']);
+    @notices = ();
+    Mediabot::Helpers::userVerifyNick_ctx($ctx);
+    is_deeply($irc->{sent}[-1], ['WHOIS', undef, 'Live'], 'verify sends a single nick');
+    ok($bot->{WHOIS_VARS}{deadline}, 'real verify request has a deadline');
+    Mediabot::Helpers::expire_user_whois($bot, 1);
+    is($bot->{WHOIS_VARS}{nick}, 'Live', 'a fresh request survives the heartbeat');
+    $bot->{WHOIS_VARS}{deadline} = 0;
+    Mediabot::Helpers::expire_user_whois($bot, 1) for 1..2;
+    feed($late);
+    is_deeply(\@notices, [['operator','verify: WHOIS timed out for Live.']], 'silent WHOIS expires once');
+    like(extract('on_timer_tick'), qr/expire_user_whois/, 'heartbeat expires unanswered WHOIS requests');
+
+    @notices = ();
+    Mediabot::Helpers::userVerifyNick_ctx($ctx);
+    $bot->{WHOIS_VARS}{deadline} = 0;
+    feed($late);
+    is_deeply(\@notices, [['operator','verify: WHOIS timed out for Live.']], 'deadline enforced between ticks');
+    @notices = ();
+    Mediabot::Helpers::userVerifyNick_ctx($ctx);
+    Mediabot::Helpers::expire_user_whois($bot, 0);
+    feed($late);
+    is_deeply(\@notices, [], 'disconnect discards a pending caller silently');
+
+    {
+        local *XH838IRC::send_message = sub { die 'synthetic write failure' };
+        Mediabot::Helpers::userVerifyNick_ctx($ctx);
+    }
+    feed($late);
+    is_deeply(\@notices, [['operator','verify: WHOIS unavailable.']], 'failed dispatch cannot leave a pending lookup');
+    is($bot->{legacy_auth_lookup}, $lookups, 'failed lookups never reach account selection');
+
+    @notices = ();
+    Mediabot::Helpers::userVerifyNick_ctx($ctx);
+    local $bot->{_partyline_whois_nick} = 'live';
+    feed(':server.undernet.org 401 bOt LIVE :No such nick');
+    is_deeply($bot->{partyline_lines}[-1], ['LIVE', '[401] LIVE :No such nick', clear => 1],
+        'Partyline still receives its own closing line');
+    is_deeply(\@notices, [['operator','verify: LIVE is not online.']], 'case differences match the IRC request');
+
+    @notices = ();
+    Mediabot::Helpers::userVerifyNick_ctx($ctx);
+    feed(':server.undernet.org 311 Bot LIVE ident actual.example * :Live');
+    feed($end);
+    is_deeply(\@notices, [['operator','verify: database unavailable.']], 'matching 311 takes precedence over 318');
+    is($bot->{legacy_auth_lookup}, $lookups + 1, 'positive and negative replies use the same nick comparison');
+
+    {
+        local $bot->{wit_runtime_state} = Mediabot::AI::ConversationRuntimeState->new;
+        my $special = Mediabot::Context->new(bot => $bot, nick => 'operator', args => ['A[B]']);
+        @notices = ();
+        Mediabot::Helpers::userVerifyNick_ctx($special);
+        feed(':server.undernet.org 401 Bot a{b} :No such nick');
+        is($bot->{WHOIS_VARS}{nick}, 'A[B]', 'ASCII mode keeps brackets distinct');
+        $bot->{wit_runtime_state}->update_isupport('CASEMAPPING=rfc1459');
+        my $old = XH838IRC->new(%bind);
+        $old->_set_nick('Bot');
+        my $line = ':server.undernet.org 401 Bot a{b} :No such nick';
+        $old->incoming_message(Protocol::IRC::Message->new_from_line($line));
+        is_deeply(\@notices, [], 'an old transport cannot cancel a current lookup');
+        feed($line);
+        is_deeply(\@notices, [['operator','verify: a{b} is not online.']], 'RFC1459 maps equivalent nicks');
+    }
+
+    for my $route (qw(mbWhereis statPartyline partylineBan)) {
+        my $pending = { nick => 'Live', sub => $route, caller => 'other', deadline => 0 };
+        $bot->{WHOIS_VARS} = { %$pending };
+        feed($miss);
+        feed($end);
+        Mediabot::Helpers::expire_user_whois($bot, 1);
+        is_deeply($bot->{WHOIS_VARS}, $pending, "$route retains its own state");
+    }
+    $bot->{WHOIS_VARS} = {};
 }
 
 # Preserve the existing Libera path; Undernet credentials are not sent there.
