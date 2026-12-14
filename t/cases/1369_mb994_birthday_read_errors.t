@@ -52,6 +52,8 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
         }
         return $sth->SUPER::finish;
     }
+    package MB994::Owner;
+    sub ensure_connected { return $_[0]{current} }
     package MB994::Log;
     sub log {
         push @{$_[0]{entries}}, [@_[1,2]];
@@ -88,6 +90,17 @@ sub invoke_1369 {
         command=>'birthday',args=>$args);
     my $ok = eval { $bot->command_registry->handler_for('birthday','public')->($ctx); 1 };
     return $ok ? '' : "$@";
+}
+for my $arg ('Alice','next') {
+    my ($bot,$db)=setup_1369(1);
+    $bot->{db}=bless {},'MB994::Owner';
+    my $error=invoke_1369($bot,[$arg],'#test');
+    is_deeply([$error,\@wire],['',[['notice','Caller','Database error.']]],
+        "$arg: unavailable owner blocks reads from the old handle");
+    $bot->{db}{current}=delete $bot->{dbh};
+    $error=invoke_1369($bot,[$arg],'#test');
+    is($error,'',"$arg: replacement handle is usable");
+    like($wire[0][2],qr/Alice's birthday|Upcoming birthdays/,"$arg: normal output resumes");
 }
 for my $raise (0,1) {
     for my $case (['Alice','prepare'], ['Alice','execute'], ['Alice','fetch_first'],

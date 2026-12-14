@@ -13,6 +13,8 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
     package MB1000::DBI::db; our @ISA = ('DBI::db');
     sub prepare {
         my ($db, $sql, @rest) = @_;
+        return $db->set_err(1,'private lookup detail')
+            if $sql =~ /^SELECT id_user, birthday/ && ($db->{private_fault}//'') eq 'lookup';
         my $write = $sql =~ /^UPDATE USER SET birthday = /;
         if ($write) {
             $db->{private_prepares}++;
@@ -30,6 +32,8 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
         my $fault = $db->{private_fault}//'';
         if ($sth->{private_write}) {
             $db->{private_executes}++;
+            return '0E0' if $fault eq 'unchanged';
+            return -1 if $fault eq 'unknown_count';
             return $sth->set_err(1,'private birthday execute detail') if $fault eq 'execute';
         }
         my $rv = $sth->SUPER::execute(@bind);
@@ -47,6 +51,8 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
         }
         return $sth->SUPER::finish;
     }
+    package MB1000::Owner;
+    sub ensure_connected { ++$_[0]{checks}; return $_[0]{current} }
     package MB1000::Log;
     sub log {
         push @{$_[0]{entries}}, [@_[1,2]];
@@ -87,6 +93,31 @@ sub invoke_1375 {
     $ctx->{user} = bless {auth=>$auth//1,admin=>$admin//1}, 'MB1000::User';
     my $ok = eval { $bot->command_registry->handler_for('birthday','public')->($ctx); 1 };
     return $ok ? '' : "$@";
+}
+for my $mode (qw(add del)) {
+    my ($bot,$db)=setup_1375(1);
+    my $before=rows_1375($db);
+    my @args=($mode,'user','Alice');
+    push @args,'27/10/1990' if $mode eq 'add';
+    $bot->{db}=bless {checks=>0}, 'MB1000::Owner';
+    for my $fault (qw(offline transaction lookup unchanged unknown_count)) {
+        $bot->{db}{current}=$fault eq 'offline' ? undef : $db;
+        $db->{private_fault}=$fault;
+        $db->{private_executes}=0;
+        $db->begin_work if $fault eq 'transaction';
+        my $error=invoke_1375($bot,\@args);
+        my $writes=$fault =~ /unchanged|unknown_count/ ? 1 : 0;
+        is_deeply([$error,\@wire,\@audit,rows_1375($db),$db->{private_executes},$db->{AutoCommit}?1:0],
+            ['', [['notice','Caller','Database error.']], [], $before,$writes,$fault eq 'transaction'?0:1],
+            "$mode $fault: no false success, stale write or retry");
+        $db->rollback if $fault eq 'transaction';
+    }
+    $db->{private_fault}='';
+    delete $bot->{dbh};
+    my $error=invoke_1375($bot,\@args);
+    is_deeply([$error,$bot->{db}{checks},scalar @audit,rows_1375($db)->[0][2]],
+        ['',6,1,$mode eq 'add'?'1990-10-27':undef],
+        "$mode recovers with a single current handle for lookup and update");
 }
 for my $mode (qw(add del)) {
     for my $raise (0,1) {

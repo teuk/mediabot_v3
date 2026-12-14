@@ -6,6 +6,7 @@ use utf8;
 use Exporter 'import';
 use Time::Local qw(timegm timelocal);
 use Time::Piece;
+use Mediabot::Helpers ();
 
 our @EXPORT_OK = qw(
     userBirthday_ctx
@@ -17,11 +18,10 @@ our @EXPORT_OK = qw(
     _birthday_next_ctx
 );
 
-# Historical command transports and identity lookup remain replaceable at call time.
+# Historical command transports remain replaceable at call time.
 sub botPrivmsg { goto &Mediabot::UserCommands::botPrivmsg }
 sub botNotice  { goto &Mediabot::UserCommands::botNotice }
 sub logBot     { goto &Mediabot::UserCommands::logBot }
-sub getIdUser  { goto &Mediabot::UserCommands::getIdUser }
 
 # Public birthday lookup and authenticated add/delete dispatch.
 sub userBirthday_ctx {
@@ -52,7 +52,8 @@ sub userBirthday_ctx {
 
         my ($sth, $row);
         my $read_ok = eval {
-            $sth = $self->{dbh}->prepare("SELECT birthday FROM USER WHERE nickname = ?");
+            my $dbh = Mediabot::Helpers::current_dbh($self) or die "database unavailable\n";
+            $sth = $dbh->prepare("SELECT birthday FROM USER WHERE nickname = ?");
             die "prepare failed\n" unless $sth;
             die "execute failed\n" unless $sth->execute($target);
             $row = $sth->fetchrow_hashref;
@@ -130,6 +131,62 @@ sub userBirthday_ctx {
 }
 
 
+# An empty cursor means an unknown user only after a successful fetch.
+sub _birthday_target {
+    my ($dbh, $target) = @_;
+    my ($sth, $row);
+    my $ok = eval {
+        $sth = $dbh->prepare('SELECT id_user, birthday FROM USER WHERE nickname = ?')
+            or die "prepare failed\n";
+        $sth->execute($target) or die "execute failed\n";
+        $row = $sth->fetchrow_hashref;
+        die "fetch failed\n" if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    die "birthday lookup failed\n" unless $ok;
+    return $row;
+}
+
+sub _store_birthday {
+    my ($self, $nick, $target, $value, $mode) = @_;
+    my ($sth, $user);
+    my $ok = eval {
+        my $dbh = Mediabot::Helpers::current_dbh($self);
+        die "database unavailable\n" unless $dbh && $dbh->{AutoCommit};
+        $user = _birthday_target($dbh, $target);
+        if ($user) {
+            my $id = $user->{id_user} or die "invalid user\n";
+            $sth = $dbh->prepare('UPDATE USER SET birthday = ? WHERE id_user = ?')
+                or die "prepare failed\n";
+            my $affected = $sth->execute($value, $id);
+            die "write unconfirmed\n" unless defined($affected) && !$sth->err
+                && ($affected eq '1' || $affected eq '0E0');
+            # MariaDB may report zero changes when the value already matches.
+            # Confirm the target still exists without replaying the UPDATE.
+            if ($affected eq '0E0') {
+                my $saved = _birthday_target($dbh, $target);
+                die "birthday unconfirmed\n" unless $saved && $saved->{id_user} == $id
+                    && (defined($value) ? defined($saved->{birthday}) && $saved->{birthday} eq $value
+                                        : !defined($saved->{birthday}));
+            }
+        }
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($ok) {
+        eval { $self->{logger}->log(1, "_birthday_${mode}_ctx() database write failed.") }
+            if $self->{logger};
+        botNotice($self, $nick, "Database error.");
+        return;
+    }
+    unless ($user) {
+        botNotice($self, $nick, "Unknown user: $target");
+        return;
+    }
+    return 1;
+}
+
 # Validate and set a stored birthday, or clear it when no date is supplied.
 sub _birthday_add_ctx {
     my ($ctx, $target, $date) = @_;
@@ -170,29 +227,7 @@ sub _birthday_add_ctx {
         return;
     }
 
-    my $id_user = getIdUser($self, $target);
-    unless ($id_user) {
-        botNotice($self, $nick, "Unknown user: $target");
-        return;
-    }
-
-    my $sth;
-    my $write_ok = eval {
-        $sth = $self->{dbh}->prepare(
-            "UPDATE USER SET birthday = ? WHERE id_user = ?"
-        );
-        die "prepare failed\n" unless $sth;
-        die "execute failed\n" unless $sth->execute($normalized, $id_user);
-        1;
-    };
-    # Cleanup must not override the UPDATE outcome or trigger a second write.
-    eval { $sth->finish } if $sth;
-    unless ($write_ok) {
-        eval { $self->{logger}->log(1, "_birthday_add_ctx() database write failed.") }
-            if $self->{logger};
-        botNotice($self, $nick, "Database error.");
-        return;
-    }
+    return unless _store_birthday($self, $nick, $target, $normalized, 'add');
 
     my $msg = defined $normalized
         ? "Birthday set to $normalized for $target."
@@ -214,29 +249,7 @@ sub _birthday_del_ctx {
         return;
     }
 
-    my $id_user = getIdUser($self, $target);
-    unless ($id_user) {
-        botNotice($self, $nick, "Unknown user: $target");
-        return;
-    }
-
-    my $sth;
-    my $write_ok = eval {
-        $sth = $self->{dbh}->prepare(
-            "UPDATE USER SET birthday = NULL WHERE id_user = ?"
-        );
-        die "prepare failed\n" unless $sth;
-        die "execute failed\n" unless $sth->execute($id_user);
-        1;
-    };
-    # Cleanup must not override the UPDATE outcome or trigger a second write.
-    eval { $sth->finish } if $sth;
-    unless ($write_ok) {
-        eval { $self->{logger}->log(1, "_birthday_del_ctx() database write failed.") }
-            if $self->{logger};
-        botNotice($self, $nick, "Database error.");
-        return;
-    }
+    return unless _store_birthday($self, $nick, $target, undef, 'del');
 
     botNotice($self, $nick, "Birthday cleared for $target.");
     logBot($self, $ctx->message, undef, "birthday del", $target);
@@ -353,7 +366,8 @@ sub _birthday_next_ctx {
     my ($sth, @upcoming);
     my $now = time();
     my $read_ok = eval {
-        $sth = $self->{dbh}->prepare(q{
+        my $dbh = Mediabot::Helpers::current_dbh($self) or die "database unavailable\n";
+        $sth = $dbh->prepare(q{
             SELECT nickname, birthday
             FROM USER
             WHERE birthday IS NOT NULL AND birthday != ''

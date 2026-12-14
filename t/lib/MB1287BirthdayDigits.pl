@@ -8,10 +8,10 @@ return sub {
     my (@warnings,@notices,@writes);my $lookups=0;
     local $SIG{__WARN__}=sub {push @warnings,@_};
     no warnings qw(redefine once);
-    local *Mediabot::Users::Birthdays::getIdUser=sub {$lookups++;7};
+    local *Mediabot::Users::Birthdays::_birthday_target=sub {$lookups++;return {id_user=>7}};
     local *Mediabot::Users::Birthdays::botNotice=sub {push @notices,$_[2];1};
     local *Mediabot::Users::Birthdays::logBot=sub {1};
-    my $db=bless {writes=>\@writes},'MB1287DB';
+    my $db=bless {AutoCommit=>1,writes=>\@writes},'MB1287DB';
     my $ctx=bless {bot=>{dbh=>$db}},'MB1287Context';
     for my $date ("12/1\x{660}/2024", "1\x{662}/10/2024", "12/10/20\x{662}4",
                   "\x{661}\x{662}/10/2024", "12/1\x{ff10}/2024", "12/1\x{660}") {
@@ -54,6 +54,7 @@ package MB1287DB;
 sub prepare {bless {db=>$_[0]},'MB1287Statement'}
 package MB1287Statement;
 sub execute {my ($s,@args)=@_;push @{$s->{db}{writes}},\@args;1}
+sub err {0}
 sub finish {1}
 package MB1287Context;
 sub bot {$_[0]{bot}}
