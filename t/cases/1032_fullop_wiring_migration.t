@@ -299,6 +299,12 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
 # MB1263: actual lifecycle bodies, isolated recording collaborators (no IRC socket).
 {
     package MB1263::Recorder;
+    # MB1660: observe the login boundary without loading the SQL/IRC helpers.
+    sub record_whois_expiry {
+        my ($bot, $connected) = @_;
+        push @{$bot->{rec}{calls}}, ['expire_user_whois', $connected];
+        return;
+    }
     sub reset {push @{$_[0]{calls}},'reset'}
     sub log {push @{$_[0]{calls}},'log'}
     sub inc {push @{$_[0]{calls}},['inc',$_[1]]}
@@ -339,6 +345,7 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
     die $@ unless $make;
     no warnings qw(redefine once);
     local $INC{'Mediabot/Update.pm'}=1;
+    local *Mediabot::Helpers::expire_user_whois = \&MB1263::Recorder::record_whois_expiry;
     local *Mediabot::Update::update_completion_on_login=sub {$_[0]{completion}++};
     for my $event (@names) {
         for my $source (qw(old absent detached current)) {
@@ -357,6 +364,8 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
                     [[],'current-server',0,undef,undef,undef,undef,undef],
                     "$event/$source: no auth, metrics, runtime, startup or shutdown effect");
             } elsif ($event eq 'on_login') {
+                is_deeply([grep {ref && $_->[0] eq 'expire_user_whois'} @{$rec->{calls}}],
+                    [['expire_user_whois', 0]], 'current login drops pending WHOIS exactly once');
                 is_deeply([@{$b}{qw(server quit timers completion)}],['current-server',0,1,1],
                     'current login retains startup and update completion');
                 ok($b->{timestamp} && $b->{quote},'current login retains timestamps');
@@ -415,6 +424,7 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
     die $@ unless $make;
     no warnings qw(redefine once);
     local $INC{'Mediabot/Update.pm'}=1;
+    local *Mediabot::Helpers::expire_user_whois = \&MB1263::Recorder::record_whois_expiry;
     local *Mediabot::Update::update_completion_on_login=sub {};
     local *IO::Async::Timer::Countdown::new=sub {
         my($class,%args)=@_;bless \%args,'MB1264::Timer';
@@ -428,6 +438,8 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
             channels=>{'#beta'=>bless({key=>'key-b'},'MB1264::Channel'),
                        '#alpha'=>bless({key=>'key-a'},'MB1264::Channel')}},'MB1264::Bot';
         $make->($b,$loop)->($irc,undef,{});
+        is_deeply($rec->{calls}[0], ['expire_user_whois', 0],
+            'login clears pending WHOIS before resetting the exporter');
         return($b,$loop,$irc);
     };
     {
