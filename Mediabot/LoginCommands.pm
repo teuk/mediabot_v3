@@ -54,7 +54,7 @@ sub init_auth {
     my ($self) = @_;
 
     $self->{auth} = Mediabot::Auth->new(
-        dbh    => $self->{dbh},
+        dbh    => Mediabot::Helpers::current_dbh($self),
         logger => $self->{logger},
         bot     => $self,   # needed for noticeConsoleChan in cleanup_stale_sessions
         conf    => $self->{conf},  # B1: consistency with User::maybe_autologin
@@ -73,7 +73,8 @@ sub getUserAutologin {
     return 0 unless defined($sMatchingUserHandle) && $sMatchingUserHandle ne '';
 
     my $sQuery = "SELECT 1 FROM USER WHERE nickname = ? AND username = '#AUTOLOGIN#'";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "getUserAutologin() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
@@ -117,7 +118,8 @@ sub checkAuth {
     }
 
     # Fallback: legacy make_password_hash path (MD5/SHA)
-    my $sth = $self->{dbh}->prepare(
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
+    my $sth = $dbh->prepare(
         "SELECT id_user FROM USER WHERE id_user = ? AND nickname = ? AND password = ?"
     );
     unless ($sth && $sth->execute($iUserId, $sUserHandle, $sHashedPw)) {
@@ -131,7 +133,7 @@ sub checkAuth {
 
     unless ($found) { return 0; }
 
-    my $sth2 = $self->{dbh}->prepare(
+    my $sth2 = $dbh->prepare(
         "UPDATE USER SET auth=1, last_login=NOW() WHERE id_user=?"
     );
     unless ($sth2 && $sth2->execute($iUserId)) {
@@ -209,7 +211,7 @@ sub userLogin_ctx {
     my $typed_user = $tArgs[0];     # MUST match USER.nickname strictly (e.g., 'teuk')
     my $typed_pass = $tArgs[1];
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         botNotice($self, $sNick, "Internal error (DB unavailable).");
         return;
@@ -458,7 +460,7 @@ sub userLogout_ctx {
     my $uid      = eval { $user->id } // 0;
     my $username = eval { $user->nickname } // $nick;
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         $self->{logger}->log(1, "userLogout_ctx() no database handle")
             if $self->{logger};
@@ -564,7 +566,12 @@ sub userPass {
 
     my $uid = $user->id;
 
-    my $sth_current = $self->{dbh}->prepare(
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) {
+        botNotice($self, $sNick, "Internal error (DB unavailable).");
+        return 0;
+    }
+    my $sth_current = $dbh->prepare(
         "SELECT password FROM USER WHERE id_user = ? LIMIT 1"
     );
 
@@ -639,7 +646,7 @@ sub userPass {
     }
 
     my $sQuery = "UPDATE USER SET password=? WHERE id_user=?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth && $sth->execute($sHashedNewPw, $uid)) {
         $self->{logger}->log(1, "SQL Error: $DBI::errstr - Query: $sQuery")
@@ -693,7 +700,7 @@ sub checkAuthByUser {
     return (0, 0) unless defined($sUserHandle) && $sUserHandle ne '';
     return (0, 0) unless defined($sPassword)   && $sPassword   ne '';
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         $self->{logger}->log(1, "checkAuthByUser() no database handle")
             if $self->{logger};
@@ -836,7 +843,7 @@ sub userWhoAmI_ctx {
     # Base line
     botNotice($self, $nick, "User: $uname (Id: $uid - $lvl_desc)");
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         $self->{logger}->log(1, "userWhoAmI_ctx() no database handle")
             if $self->{logger};
@@ -1078,8 +1085,12 @@ sub _dbg_auth_snapshot {
 
     my $db_auth   = 'n/a';
     if ($uid) {
-        eval { ($db_auth) = $self->{dbh}->selectrow_array('SELECT auth FROM USER WHERE id_user=?', undef, $uid); 1; }
-          or do { $db_auth = 'err'; };
+        my $dbh = Mediabot::Helpers::current_dbh($self);
+        if (!$dbh) { $db_auth = 'err'; }
+        else {
+            eval { ($db_auth) = $dbh->selectrow_array('SELECT auth FROM USER WHERE id_user=?', undef, $uid); 1; }
+              or do { $db_auth = 'err'; };
+        }
     }
 
     my $auth_mod = 'n/a';
@@ -1115,7 +1126,8 @@ sub _ensure_logged_in_state {
     my $uid = eval { $user->can('id') ? $user->id : undef } // ($user->{id_user} // $user->{id} // undef);
     return unless $uid;
 
-    my ($auth_db) = $self->{dbh}->selectrow_array('SELECT auth FROM USER WHERE id_user=?', undef, $uid);
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
+    my ($auth_db) = $dbh->selectrow_array('SELECT auth FROM USER WHERE id_user=?', undef, $uid);
     return unless $auth_db;
 
     $user->{auth} = 1;

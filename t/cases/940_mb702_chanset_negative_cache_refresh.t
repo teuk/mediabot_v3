@@ -100,7 +100,8 @@ return sub {
     my ($assert) = @_;
 
     my $src = _slurp_940(File::Spec->catfile('.', 'Mediabot', 'Helpers.pm'));
-    my $sub = _extract_sub_940($src, 'getIdChansetList');
+    my $sub = join "\n", map { _extract_sub_940($src, $_) }
+        qw(current_dbh getIdChansetList);
 
     my $wrapped = "package MB702::ProductionGetIdChansetList; no warnings 'redefine'; $sub 1;";
     my $ok = eval $wrapped;

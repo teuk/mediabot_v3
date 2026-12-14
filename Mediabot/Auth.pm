@@ -47,6 +47,16 @@ sub new {
     return $self;
 }
 
+# A standalone Auth may have only its own DBI handle. With a connection
+# owner, never fall back to the handle captured during construction.
+sub _current_dbh {
+    my ($self) = @_;
+    my $bot = $self->{bot};
+    return $self->{dbh} unless $bot && defined $bot->{db};
+    require Mediabot::Helpers;
+    return Mediabot::Helpers::current_dbh($bot);
+}
+
 # ------------------------------------------------------------------------------
 # Public API
 # ------------------------------------------------------------------------------
@@ -57,7 +67,7 @@ sub new {
 # Returns: boolean
 sub verify_credentials {
     my ($self, $user_id_or_nick, $login_nick, $clear) = @_;
-    my $dbh = $self->{dbh};
+    my $dbh = $self->_current_dbh;
 
     unless ($dbh) {
         $self->_log(0, "verify_credentials: no database handle");
@@ -132,13 +142,13 @@ sub verify_credentials {
 # maybe_autologin($user_like, $fullmask) returns (boolean, reason_string)
 sub maybe_autologin {
     my ($self, $user_like, $fullmask) = @_;
-    my $dbh = $self->{dbh};
+    my $dbh = $self->_current_dbh;
 
     unless ($dbh) {
         return (0, "no_dbh");
     }
 
-    my ($user, $err) = $self->_resolve_user($user_like);
+    my ($user, $err) = $self->_resolve_user($user_like, $dbh);
     if (!$user) {
         return (0, "resolve_user_failed: $err");
     }
@@ -458,7 +468,7 @@ sub _has_session_for_uid {
 
 sub _set_db_auth {
     my ($self, $uid, $value) = @_;
-    my $dbh = $self->{dbh};
+    my $dbh = $self->_current_dbh;
     return undef unless $dbh;
     return 0 unless defined($uid) && "$uid" =~ /^\d+$/;
 
@@ -548,15 +558,14 @@ sub _update_auth_session_metric {
 # Internal helper: resolve various user-like inputs to a user row hashref
 # Internal helper: resolve various user-like inputs to a user row hashref
 sub _resolve_user {
-    my ($self, $user_like) = @_;
-    my $dbh = $self->{dbh};
-
-    return (undef, "no_dbh") unless $dbh;
-
-    # Already a hashref with required fields
+    my ($self, $user_like, $dbh) = @_;
+    # Already materialized candidates need no SQL or ping per mask.
     if (ref $user_like eq 'HASH' && exists $user_like->{id_user}) {
         return ($user_like, undef);
     }
+    $dbh //= $self->_current_dbh;
+
+    return (undef, "no_dbh") unless $dbh;
 
     # Mediabot::User object -> try known accessors or hash internals
     if (blessed($user_like)) {
@@ -567,7 +576,7 @@ sub _resolve_user {
             my ($row, $err) = $self->_fetch_user_row(
                 "SELECT id_user, nickname, username, auth FROM USER WHERE id_user = ?",
                 $uid,
-                "object_id:$uid",
+                "object_id:$uid", $dbh,
             );
 
             return (undef, $err) unless $row;
@@ -579,7 +588,7 @@ sub _resolve_user {
             my ($row, $err) = $self->_fetch_user_row(
                 "SELECT id_user, nickname, username, auth FROM USER WHERE nickname = ?",
                 $nick,
-                "object_nick:$nick",
+                "object_nick:$nick", $dbh,
             );
 
             return (undef, $err) unless $row;
@@ -605,7 +614,7 @@ sub _resolve_user {
             $label = "scalar_nick:$user_like";
         }
 
-        my ($row, $err) = $self->_fetch_user_row($sql_r, $val, $label);
+        my ($row, $err) = $self->_fetch_user_row($sql_r, $val, $label, $dbh);
         return (undef, $err) unless $row;
 
         $row->{hostmasks} = _fetch_hostmasks($dbh, $row->{id_user}, $self->{logger});
@@ -618,9 +627,9 @@ sub _resolve_user {
 
 
 sub _fetch_user_row {
-    my ($self, $sql, $value, $label) = @_;
+    my ($self, $sql, $value, $label, $dbh) = @_;
 
-    my $dbh = $self->{dbh};
+    $dbh //= $self->_current_dbh;
     return (undef, "no_dbh") unless $dbh;
 
     my $sth = $dbh->prepare($sql);
@@ -806,16 +815,16 @@ sub maybe_upgrade_hash {
 
     return 0 unless $HAVE_BCRYPT;
     return 0 unless defined $why && $why ne 'bcrypt';
-    return 0 unless defined $uid && $self->{dbh};
+    return 0 unless defined $uid;
     return 0 unless defined($verified_hex) && length($verified_hex);
 
+    my $dbh = $self->_current_dbh or return 0;
     my $upgraded = eval {
         require Mediabot::Helpers;
         my $new_hash = Mediabot::Helpers::make_password_hash($clear);
         if (defined $new_hash && $new_hash =~ /^\$2[aby]\$/) {
             # Compare bytes as read by the database, independent of the
             # password column's collation and client-side character decoding.
-            my $dbh = $self->{dbh};
             local $dbh->{PrintError} = 0;
             my $sth_up = $dbh->prepare(
                 'UPDATE USER SET password = ? WHERE id_user = ? AND HEX(password) = ?')
