@@ -153,6 +153,7 @@ use Mediabot::Radio::Request;
     our @ISA=('Mediabot::Radio::Request');
     sub _metadata_from_info_json { ('abcdefghijk','Artist','Track') }
     sub _logger {}
+    sub _start_download { push @{$_[0]{events}},'download'; 1 }
     sub _say { push @{$_[0]{messages}},$_[2]; }
     sub _insert_mp3 {
         my($s)=@_;push @{$s->{events}},'catalogue';
@@ -173,7 +174,8 @@ open my $audio,'>',$mp3 or die $!;print {$audio} 'fixture';close $audio;
     package CatalogueDB;
     sub prepare {
         my ($db,$sql)=@_;
-        my $kind=$sql =~ /SELECT/ ? ($sql =~ /id_youtube/ ? 'youtube' : 'path')
+        my $kind=$sql =~ /CONCAT/ ? 'title'
+            : $sql =~ /SELECT/ ? ($sql =~ /id_youtube/ ? 'youtube' : 'path')
             : $sql =~ /UPDATE/ ? 'update' : 'insert';
         push @{$db->{calls}},$kind;
         my $fault=$kind eq $db->{target} ? $db->{fault} : '';
@@ -189,6 +191,13 @@ open my $audio,'>',$mp3 or die $!;print {$audio} 'fixture';close $audio;
         return 0 if $s->{fault} eq 'execute';
         $s->{db}{updated}=$bind[-1] if $s->{kind} eq 'update';
         return 1;
+    }
+    sub fetchrow_hashref {
+        my ($s)=@_;
+        die "fetch exception\n" if $s->{fault} eq 'fetch_die';
+        return if $s->{fetched}++;
+        return unless $s->{fault} eq 'partial' || $s->{kind} eq $s->{db}{match};
+        return {folder=>$s->{db}{dir},filename=>'track.mp3',artist=>'Artist',title=>'Track'};
     }
     sub fetchrow_array {
         my ($s)=@_;
@@ -229,6 +238,39 @@ for my $case (['youtube','youtube,update',17],['path','youtube,path,update',17],
         && (!$match || $db->{updated}==$id) && join(',',@{$db->{calls}}) eq $calls
         && $s->{bot}{checks}==1;
     push @checks,$calls;
+}
+# Drive play itself with downloads enabled, replacing only the external effects.
+my @play_checks;
+my $play=sub {
+    my ($target,$fault,$match,$query,$enabled)=@_;
+    my $db=bless {calls=>[],target=>$target,fault=>$fault,match=>$match,dir=>$dir},'CatalogueDB';
+    my $bot={current=>($fault eq 'offline' ? undef : $db),
+        conf=>bless({'radio.RADIO_DOWNLOAD_ENABLED'=>$enabled},'ConfFixture')};
+    my $s=bless {bot=>$bot,events=>[],messages=>[]},'RadioFixture';
+    $s->play(ctx=>bless({},'ContextFixture'),query=>$query);
+    die 'play connection count' unless $bot->{checks}==1;
+    return (join(',',@{$db->{calls}}),join(',',@{$s->{events}}),$s->{messages}[0] // '');
+};
+for my $key (qw(youtube title)) {
+    for my $fault (qw(prepare prepare_die execute execute_die fetch fetch_die partial)) {
+        my ($calls,$events,$message)=$play->($key,$fault,'','abcdefghijk',1);
+        die "play $key $fault" unless $calls eq ($key eq 'youtube' ? 'youtube' : 'youtube,title')
+            && $events eq '' && $message =~ /cache unavailable/;
+        push @play_checks,"$key/$fault";
+    }
+}
+for my $case (
+    ['offline','','abcdefghijk',1,'','',qr/cache unavailable/],
+    ['','youtube','abcdefghijk',1,'youtube','client,push',qr/queued from local cache/],
+    ['','title','abcdefghijk',1,'youtube,title','client,push',qr/queued from local cache/],
+    ['','','abcdefghijk',1,'youtube,title','download',qr/^$/],
+    ['','','some title',0,'title','',qr/Downloads are disabled/],
+    ['','title','some title',1,'title','client,push',qr/queued from local cache/],
+) {
+    my ($fault,$match,$query,$enabled,$expected,$effects,$reply)=@$case;
+    my ($calls,$events,$message)=$play->('',$fault,$match,$query,$enabled);
+    die "play $query $match $fault" unless $calls eq $expected && $events eq $effects && $message =~ $reply;
+    push @play_checks,$expected;
 }
 my @result;
 for my $outcome(qw(failure exception success)) {
@@ -275,7 +317,7 @@ my $out="$dir/permissions.out";open $f,'>',$out or die $!;print {$f} "$mp3\n";cl
 my $err="$dir/permissions.err";open $f,'>',$err or die $!;close $f;
 $shared->_finish_download(ctx=>bless({},'ContextFixture'),query=>'fixture',id_user=>0,
                          stdout=>$out,stderr=>$err,exitcode=>0,timedout=>0);
-print encode_json({checks=>\@checks,catalogue=>\@result,permissions=>\@permissions,
+print encode_json({play=>\@play_checks,checks=>\@checks,catalogue=>\@result,permissions=>\@permissions,
     blocked_events=>$shared->{events},blocked_messages=>$shared->{messages}});
 PROBE
     open my $fh,'-|',$^X,'-I.','-e',$probe or die $!;
@@ -283,6 +325,7 @@ PROBE
     $assert->is($? >> 8,0,'mb734: isolated catalogue failure scenarios execute');
     my $decoded=eval { decode_json($raw) } || {};
     $assert->is(scalar @{$decoded->{checks} || []},17,'mb1683: both lookup keys reject faults and preserve update/insert priority');
+    $assert->is(scalar @{$decoded->{play} || []},20,'mb1692: only confirmed cache misses permit downloads');
     my $result=$decoded->{catalogue} || [];
     $assert->is(scalar(@$result),3,'mb734: failure, exception and success exercised');
     for my $i (0,1) {

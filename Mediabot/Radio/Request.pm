@@ -30,7 +30,7 @@ The order is deliberately conservative:
 
   1. Search the local MP3 table/cache.
   2. If a readable cached file exists, push it to Liquidsoap immediately.
-  3. Otherwise start yt-dlp in a child process and poll it without blocking IRC.
+  3. Only after a confirmed miss, start yt-dlp if downloads are enabled.
   4. On success, insert the MP3 row and push the file to Liquidsoap.
   5. On failure, report a clean error.
 
@@ -184,69 +184,55 @@ sub _row_with_readable_path {
     return $row;
 }
 
+# Return (1, row) for a readable hit, (1, undef) for a confirmed miss,
+# or an empty list if we cannot establish whether the cache has a match.
 sub _find_cached_mp3 {
     my ($self, $query) = @_;
 
-    my $bot = $self->{bot};
-    my $dbh = $bot->{dbh};
-    return undef unless $dbh;
-
-    # First try the strongest cache key when the request is a YouTube URL/id.
-    # This avoids fuzzy title matching when the caller already provides an id.
+    my $dbh = Mediabot::Helpers::current_dbh($self->{bot}) or return;
+    my @checks;
     if (my $ytid = _extract_youtube_id($query)) {
-        my $sql = q{
+        push @checks, ['id_youtube', q{
             SELECT id_mp3, id_youtube, artist, title, folder, filename
             FROM MP3
             WHERE id_youtube = ?
             ORDER BY id_mp3 DESC
             LIMIT 5
-        };
-
-        my $sth = $dbh->prepare($sql);
-        unless ($sth && $sth->execute($ytid)) {
-            $self->_logger(1, "cache lookup by id_youtube failed: $DBI::errstr");
-            $sth->finish if $sth;
-            return undef;
-        }
-
-        while (my $row = $sth->fetchrow_hashref) {
-            if (my $ready = _row_with_readable_path($row)) {
-                $sth->finish;
-                $self->_logger(4, "cache hit by id_youtube=$ytid path=$ready->{path}");
-                return $ready;
-            }
-        }
-
-        $sth->finish;
+        }, $ytid];
     }
-
-    my $pattern = _escape_like($query);
-
-    my $sql = q{
+    push @checks, ['title', q{
         SELECT id_mp3, id_youtube, artist, title, folder, filename
         FROM MP3
         WHERE CONCAT(artist, ' ', title) LIKE ? ESCAPE '!'
         ORDER BY id_mp3 DESC
         LIMIT 20
-    };
+    }, _escape_like($query)];
 
-    my $sth = $dbh->prepare($sql);
-    unless ($sth && $sth->execute($pattern)) {
-        $self->_logger(1, "cache lookup failed: $DBI::errstr");
-        $sth->finish if $sth;
-        return undef;
-    }
-
-    while (my $row = $sth->fetchrow_hashref) {
-        if (my $ready = _row_with_readable_path($row)) {
-            $sth->finish;
-            $self->_logger(4, "cache hit by title query='$query' path=$ready->{path}");
-            return $ready;
+    for my $check (@checks) {
+        my ($key, $sql, $bind) = @$check;
+        my ($sth, $ready);
+        my $ok = eval {
+            $sth = $dbh->prepare($sql) or die 'prepare';
+            $sth->execute($bind) or die 'execute';
+            while (my $row = $sth->fetchrow_hashref) {
+                $ready = _row_with_readable_path($row);
+                last if $ready;
+            }
+            # A fetch failure can look like EOF and finish may clear it.
+            die 'fetch' if $sth->err;
+            1;
+        };
+        eval { $sth->finish } if $sth;
+        unless ($ok) {
+            $self->_logger(1, "cache lookup by $key failed");
+            return;
+        }
+        if ($ready) {
+            $self->_logger(4, "cache hit by $key path=$ready->{path}");
+            return (1, $ready);
         }
     }
-
-    $sth->finish;
-    return undef;
+    return (1, undef);
 }
 
 sub _push_cached {
@@ -283,7 +269,12 @@ sub play {
         return;
     }
 
-    if (my $cached = $self->_find_cached_mp3($query)) {
+    my ($checked, $cached) = $self->_find_cached_mp3($query);
+    unless ($checked) {
+        $self->_say($ctx, "Radio: local MP3 cache unavailable. No download started.");
+        return;
+    }
+    if ($cached) {
         $self->_push_cached($ctx, $cached);
         logBot($ctx->bot, $ctx->message, $ctx->channel, 'play', 'cache', $query);
         return 1;
