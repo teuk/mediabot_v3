@@ -181,10 +181,10 @@ sub mbQuotegame_ctx {
     }
 
     # Read one eligible quote before changing the round or announcing it.
-    my $dbh = $self->{dbh};
     my ($sth, $row);
     my $read_ok = eval {
-        $sth = $dbh && $dbh->prepare(q{
+        my $dbh = Mediabot::Helpers::current_dbh($self) or die "quotegame_database_unavailable\n";
+        $sth = $dbh->prepare(q{
             SELECT q.id_quotes, q.quotetext, u.nickname AS author
             FROM QUOTES q
             JOIN CHANNEL c ON c.id_channel = q.id_channel

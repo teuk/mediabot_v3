@@ -331,7 +331,20 @@ for my $case ([-0.25, 1, 'just before'], [0, 0, 'at'], [0.125, 0, 'just after'])
     local $quote_wall_time = 1000.75;
     local *Time::HiRes::time = sub { $quote_wall_time };
     my $ctx = Mediabot::Context->new(bot => $bot, nick => 'Player', channel => '#test', args => []);
-    Mediabot::UserCommands::mbQuotegame_ctx($ctx);
+    if ($offset < 0) {
+        local *MB1685::QuoteOwner::ensure_connected = sub { return $_[0]{current} };
+        local *Mediabot::UserCommands::botNotice = sub { push @wire, [$_[1],$_[2]] };
+        local $bot->{db} = bless {}, 'MB1685::QuoteOwner';
+        Mediabot::UserCommands::mbQuotegame_ctx($ctx);
+        is_deeply([\@wire, $bot->{dbh}{calls}, timer_count($loop), $bot->{_quotegame}{'#test'}],
+            [[['Player','Database error.']], [], 0, undef],
+            'an unavailable quote connection leaves the stale handle, timer and round untouched');
+        @wire = ();
+        $bot->{db}{current} = delete $bot->{dbh};
+        Mediabot::UserCommands::mbQuotegame_ctx($ctx);
+    } else {
+        Mediabot::UserCommands::mbQuotegame_ctx($ctx);
+    }
     my $round = $bot->{_quotegame}{'#test'};
     is_deeply([@$round{qw(started deadline)}], [1000.75, 1060.75],
         "$label: round gets a full 60 seconds from one fractional start time");

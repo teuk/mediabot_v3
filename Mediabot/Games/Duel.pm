@@ -167,16 +167,16 @@ sub mbDuel_ctx {
     my $loser  = $r1 > $r2 ? $target   : lc($nick);
 
     # Apply karma changes via in-DB update (sans passer par mbKarma_ctx → pour éviter double event)
-    my $dbh = $self->{dbh};
-    # mb414-R1: id canal via le helper central (cache d'abord, mb411).
-    my $id_channel = Mediabot::Helpers::channel_id_cached($self, $channel) // 0;
-
     # MB985: one statement on the canonical InnoDB table changes both scores
     # or neither. Never publish a winner after an unconfirmed or partial write.
     # Do not commit/roll back a transaction owned by another caller.
-    my $sth_karma;
+    my ($sth_karma, $dbh, $id_channel);
     my $confirmed = eval {
-        die "duel_database_unavailable\n" unless $dbh && $id_channel && $dbh->{AutoCommit};
+        # Channel resolution can reconnect, so acquire the write handle afterwards.
+        $id_channel = Mediabot::Helpers::channel_id_cached($self, $channel)
+            or die "duel_channel_unavailable\n";
+        $dbh = Mediabot::Helpers::current_dbh($self);
+        die "duel_database_unavailable\n" unless $dbh && $dbh->{AutoCommit};
         $sth_karma = $dbh->prepare(q{
             INSERT INTO KARMA (id_channel, nick, score) VALUES (?, ?, 1), (?, ?, -1)
             ON DUPLICATE KEY UPDATE score = score + VALUES(score)

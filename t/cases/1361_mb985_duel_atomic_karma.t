@@ -76,6 +76,8 @@ use Mediabot::Context;
     package MB985::Bot; our @ISA=('Mediabot');
     sub gethChannelsNicksOnChan {@{$_[0]{fixture_nicks}}}
     package MB985::IRC; sub nick_folded {'mediabot'}
+    package MB985::Owner;
+    sub ensure_connected { ++$_[0]{checks}; return $_[0]{current} }
     package MB985::Channel; sub get_id {1}
     package MB985::Log; sub log {push @{$_[0]{lines}},$_[2];1}
     package MB985::Metrics; sub inc {$_[0]{$_[1]}++;1}
@@ -213,6 +215,22 @@ for my $fault ('write_finish','count_3','count_4','read_prepare','read_execute',
         "$fault: only a confirmed achievement score is used");
 }
 
+{
+    my ($bot,$peer,$st,$db)=setup_1361();
+    my $before=rows_1361($peer);
+    my $memory=state_1361($bot);
+    $bot->{db}=bless {checks=>0},'MB985::Owner';
+    is(invoke_1361('registry',$bot),'','owner outage is contained');
+    is_deeply(rows_1361($peer),$before,'a stale handle cannot change karma');
+    is_deeply(state_1361($bot),$memory,'no victory or cooldown on a failed connection check');
+    $bot->{db}{current}=$db;
+    delete $bot->{dbh};
+    is(invoke_1361('registry',$bot),'','a new duel can complete after recovery');
+    is_deeply(rows_1361($peer),[[1,'alice',11],[1,'bob',9],[2,'alice',100],[2,'bob',100]],
+        'the replacement handle applies both changes only in the requested channel');
+    is_deeply([$bot->{db}{checks},$st->{execute}{write}],[2,1],
+        'one handle check per duel and no replay of the failed attempt');
+}
 for my $missing ('handle','channel','transaction') {
     my ($bot,$peer,$st,$db)=setup_1361();my $before=rows_1361($peer);my $memory=state_1361($bot);
     $bot->{dbh}=undef if $missing eq 'handle';
