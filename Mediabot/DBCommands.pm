@@ -163,7 +163,8 @@ sub onStartTimers {
     my ($sth, $i);
     my $phase = 'prepare';
     my $loaded = eval {
-        $sth = $self->{dbh}->prepare($sQuery)
+        my $dbh = Mediabot::Helpers::current_dbh($self) or die "timer database unavailable\n";
+        $sth = $dbh->prepare($sQuery)
             or die "timer reload prepare failed\n";
         $phase = 'execute';
         $sth->execute() or die "timer reload execute failed\n";
@@ -409,7 +410,7 @@ sub mbAddTimer_ctx {
     # MB935: caller-owned transactions must not be committed by addtimer.
     # Stage the DB row and the native timer together, then publish ownership
     # only after commit. Failed setup must not reappear at the next reconnect.
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh && $dbh->{AutoCommit}) {
         $self->botNotice($nick, "DB error while adding timer");
         return;
@@ -541,7 +542,7 @@ sub mbRemTimer_ctx {
     # MB1037: do not stop a live timer for an uncommitted deletion owned by
     # another caller. Its rollback would restore the row after our success.
     # Match addtimer's ownership guard without committing or rolling back here.
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh && $dbh->{AutoCommit}) {
         $self->botNotice($nick, "DB error while removing timer");
         return;
@@ -602,7 +603,14 @@ sub mbRemTimer_ctx {
 }
 
 
-# List all registered timers currently stored in the database (Owner only, Context-based)
+# Resolve once per command so related statements use the same session.
+sub _command_dbh {
+    my ($self, $nick) = @_;
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    botNotice($self, $nick, 'Database unavailable.') unless $dbh;
+    return $dbh;
+}
+
 # List all registered timers currently stored in the database (Owner only, Context-based)
 sub mbTimers_ctx {
     my ($ctx) = @_;
@@ -613,7 +621,8 @@ sub mbTimers_ctx {
     return unless $ctx->require_level('Owner');
 
     my $sql = "SELECT name, duration, command FROM TIMERS ORDER BY name";
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->{logger}->log(1, "mbTimers_ctx() SQL prepare error: $DBI::errstr Query: $sql")
@@ -792,8 +801,9 @@ sub mbDbAddCommand_ctx {
     return unless defined $sCategory;
     return unless _dynamic_text_ok($self, $nick, join(' ', @args));
 
+    my $dbh = _command_dbh($self, $nick) or return;
     # Resolve category
-    my $id_cat = getCommandCategory($self, $sCategory);
+    my $id_cat = getCommandCategory($self, $sCategory, $dbh);
     unless (defined $id_cat) {
         botNotice($self, $nick, "Unknown category : $sCategory");
         return;
@@ -801,7 +811,7 @@ sub mbDbAddCommand_ctx {
 
     # Check duplicates
     my $query_check = "SELECT command FROM PUBLIC_COMMANDS WHERE command = ?";
-    my $sth = $self->{dbh}->prepare($query_check);
+    my $sth = $dbh->prepare($query_check);
     unless ($sth && $sth->execute($sCommand)) {
         $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $query_check");
         botNotice($self, $nick, "Database error; command was not changed.");
@@ -826,7 +836,7 @@ sub mbDbAddCommand_ctx {
         "INSERT INTO PUBLIC_COMMANDS (id_user, id_public_commands_category, command, description, action) "
       . "VALUES (?, ?, ?, ?, ?)";
 
-    $sth = $self->{dbh}->prepare($insert_query);
+    $sth = $dbh->prepare($insert_query);
     unless ($sth && $sth->execute($user->id, $id_cat, $sCommand, $sCommand, $sAction)) {
         $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $insert_query");
         botNotice($self, $nick, "Database error; command was not changed.");
@@ -844,10 +854,11 @@ sub mbDbAddCommand_ctx {
 # Get command category ID from description
 # Get command category ID from description
 sub getCommandCategory {
-    my ($self, $sCategory) = @_;
+    my ($self, $sCategory, $session) = @_;
+    my $dbh = $session // Mediabot::Helpers::current_dbh($self) or return;
 
     my $sQuery = "SELECT id_public_commands_category FROM PUBLIC_COMMANDS_CATEGORY WHERE description = ?";
-    my $sth = $self->{dbh}->prepare($sQuery);
+    my $sth = $dbh->prepare($sQuery);
 
     unless ($sth) {
         $self->{logger}->log(1, "SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery);
@@ -895,7 +906,8 @@ sub mbDbRemCommand_ctx {
     return unless defined $sCommand;
 
     my $query = "SELECT id_user, id_public_commands FROM PUBLIC_COMMANDS WHERE command = ?";
-    my $sth = $self->{dbh}->prepare($query);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($query);
     unless ($sth && $sth->execute($sCommand)) {
         $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $query");
         botNotice($self, $nick, "Database error; command was not changed.");
@@ -924,7 +936,7 @@ sub mbDbRemCommand_ctx {
     botNotice($self, $nick, "Removing command $sCommand");
 
     my $delete_query = "DELETE FROM PUBLIC_COMMANDS WHERE id_public_commands=?";
-    my $sth_del = $self->{dbh}->prepare($delete_query);
+    my $sth_del = $dbh->prepare($delete_query);
     unless ($sth_del && $sth_del->execute($id_public_commands)) {
         $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $delete_query");
         botNotice($self, $nick, "Database error; command was not changed.");
@@ -977,7 +989,8 @@ sub mbDbModCommand {
     return unless _dynamic_text_ok($self, $sNick, join(' ', @tArgs));
 
     my $query = "SELECT id_public_commands, id_user FROM PUBLIC_COMMANDS WHERE command = ?";
-    my $sth = $self->{dbh}->prepare($query);
+    my $dbh = _command_dbh($self, $sNick) or return;
+    my $sth = $dbh->prepare($query);
     unless ($sth && $sth->execute($sCommand)) {
         $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $query");
         $sth->finish if $sth;
@@ -989,7 +1002,7 @@ sub mbDbModCommand {
         my $id_command   = $ref->{id_public_commands};
 
         if (($id_owner // -1) == $user->id || $user->has_level("Master")) {
-            my $id_cat = getCommandCategory($self, $sCategory);
+            my $id_cat = getCommandCategory($self, $sCategory, $dbh);
             unless (defined $id_cat) {
                 botNotice($self, $sNick, "Unknown category : $sCategory");
 				$sth->finish;  # DM1/fix: finish before early return — prevent cursor leak
@@ -998,7 +1011,7 @@ sub mbDbModCommand {
 
             # KK7: show old action (was:) for safety, consistent with ctx modern version
             my $old_action = '';
-            my $sth_old = $self->{dbh}->prepare(
+            my $sth_old = $dbh->prepare(
                 "SELECT action FROM PUBLIC_COMMANDS WHERE id_public_commands = ?");
             if ($sth_old && $sth_old->execute($id_command)) {
                 my $r = $sth_old->fetchrow_hashref;
@@ -1012,7 +1025,7 @@ sub mbDbModCommand {
             $sAction .= join(" ", @tArgs);
 
             my $update_query = "UPDATE PUBLIC_COMMANDS SET id_public_commands_category=?, action=? WHERE id_public_commands=?";
-            my $sth_upd = $self->{dbh}->prepare($update_query);
+            my $sth_upd = $dbh->prepare($update_query);
             unless ($sth_upd && $sth_upd->execute($id_cat, $sAction, $id_command)) {
                 $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $update_query");
                 $sth_upd->finish if $sth_upd;
@@ -1070,7 +1083,8 @@ sub mbDbModCommand_ctx {
     return unless _dynamic_text_ok($self, $nick, join(' ', @args));
 
     my $query = "SELECT id_public_commands, id_user FROM PUBLIC_COMMANDS WHERE command = ?";
-    my $sth = $self->{dbh}->prepare($query);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($query);
     unless ($sth && $sth->execute($sCommand)) {
         $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $query");
         botNotice($self, $nick, "Database error; command was not changed.");
@@ -1095,7 +1109,7 @@ sub mbDbModCommand_ctx {
         return;
     }
 
-    my $id_cat = getCommandCategory($self, $sCategory);
+    my $id_cat = getCommandCategory($self, $sCategory, $dbh);
     unless (defined $id_cat) {
         botNotice($self, $nick, "Unknown category : $sCategory");
         return;
@@ -1104,7 +1118,7 @@ sub mbDbModCommand_ctx {
     # HH7: fetch current action before overwriting for informative log
     my $old_action = '';
     {
-        my $sth_old = $self->{dbh}->prepare(
+        my $sth_old = $dbh->prepare(
             "SELECT action FROM PUBLIC_COMMANDS WHERE command = ?");
         if ($sth_old && $sth_old->execute($sCommand)) {
             my $r = $sth_old->fetchrow_hashref;
@@ -1119,7 +1133,7 @@ sub mbDbModCommand_ctx {
     $sAction .= join(" ", @args);
 
     my $update_query = "UPDATE PUBLIC_COMMANDS SET id_public_commands_category=?, action=? WHERE id_public_commands=?";
-    my $sth_upd = $self->{dbh}->prepare($update_query);
+    my $sth_upd = $dbh->prepare($update_query);
     unless ($sth_upd && $sth_upd->execute($id_cat, $sAction, $id_command)) {
         $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $update_query");
         botNotice($self, $nick, "Database error; command was not changed.");
@@ -1168,7 +1182,8 @@ sub mbChownCommand_ctx {
         LIMIT 1
     };
 
-    my $sth = $self->{dbh}->prepare($cmd_query);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($cmd_query);
     unless ($sth && $sth->execute($sCommand)) {
         $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $cmd_query");
         botNotice($self, $nick, "Database error; command was not changed.");
@@ -1195,7 +1210,7 @@ sub mbChownCommand_ctx {
         LIMIT 1
     };
 
-    $sth = $self->{dbh}->prepare($user_query);
+    $sth = $dbh->prepare($user_query);
     unless ($sth && $sth->execute($sTargetUser)) {
         $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $user_query");
         botNotice($self, $nick, "Database error; command was not changed.");
@@ -1216,7 +1231,7 @@ sub mbChownCommand_ctx {
     # Step 3: Update owner
     my $update_query = "UPDATE PUBLIC_COMMANDS SET id_user=? WHERE id_public_commands=?";
 
-    $sth = $self->{dbh}->prepare($update_query);
+    $sth = $dbh->prepare($update_query);
     unless ($sth && $sth->execute($id_new_user, $id_cmd)) {
         $self->{logger}->log(1, "SQL Error : $DBI::errstr Query : $update_query");
         botNotice($self, $nick, "Database error; command was not changed.");
@@ -1235,11 +1250,11 @@ sub mbChownCommand_ctx {
 # Return a success flag separately from the row so a clean miss is not an error.
 sub _read_public_command_row {
     my ($self, $sql, $key) = @_;
-    return unless $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
 
     my ($sth, $row);
     my $ok = eval {
-        $sth = $self->{dbh}->prepare($sql);
+        $sth = $dbh->prepare($sql);
         $sth && $sth->execute($key) && do {
             $row = $sth->fetchrow_hashref();
             !$sth->err;
@@ -1364,7 +1379,8 @@ sub mbDbTestCommand_ctx {
     }
     my $command = _dynamic_name($self, $nick, shift @args);
     return unless defined $command;
-    my $sth = $self->{dbh}->prepare('SELECT action, active FROM PUBLIC_COMMANDS WHERE command = ?');
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare('SELECT action, active FROM PUBLIC_COMMANDS WHERE command = ?');
     unless ($sth && $sth->execute($command)) {
         $sth->finish if $sth;
         botNotice($self, $nick, 'Database error while checking command.');
@@ -1401,7 +1417,8 @@ sub mbDbCommand {
 	$self->{logger}->log(3,"mbDbCommand: !$sCommand on $sChannel by $sNick");
 
 	my $sQuery = "SELECT id_public_commands, action, description, hits FROM PUBLIC_COMMANDS WHERE command = ? AND active = 1";
-	my $sth_sel = $self->{dbh}->prepare($sQuery);
+	my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
+	my $sth_sel = $dbh->prepare($sQuery);
 	unless ($sth_sel && $sth_sel->execute($sCommand)) {
 		$self->{logger}->log(1,"mbDbCommand() SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
 		$sth_sel->finish if $sth_sel;
@@ -1428,7 +1445,7 @@ sub mbDbCommand {
 	$sQuery = "UPDATE PUBLIC_COMMANDS SET hits=hits+1 WHERE id_public_commands=?";
 	my $sth_upd;
 	my $hit_recorded = eval {
-		$sth_upd = $self->{dbh}->prepare($sQuery) or die "hit prepare failed";
+		$sth_upd = $dbh->prepare($sQuery) or die "hit prepare failed";
 		$sth_upd->execute($id_public_commands) or die "hit execute failed";
 		1;
 	};
@@ -1468,7 +1485,8 @@ sub mbDbMvCommand_ctx {
     return unless defined $old_cmd && defined $new_cmd;
 
     # 1) New name must not already exist
-    my $sth = $self->{dbh}->prepare("SELECT 1 FROM PUBLIC_COMMANDS WHERE command = ? LIMIT 1");
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare("SELECT 1 FROM PUBLIC_COMMANDS WHERE command = ? LIMIT 1");
     unless ($sth && $sth->execute($new_cmd)) {
         $self->{logger}->log(1, "SQL Error: $DBI::errstr Query: SELECT exists(new_cmd)");
         $sth->finish if $sth;
@@ -1482,7 +1500,7 @@ sub mbDbMvCommand_ctx {
     $sth->finish;
 
     # 2) Load old command
-    $sth = $self->{dbh}->prepare("SELECT id_public_commands, id_user FROM PUBLIC_COMMANDS WHERE command = ? LIMIT 1");
+    $sth = $dbh->prepare("SELECT id_public_commands, id_user FROM PUBLIC_COMMANDS WHERE command = ? LIMIT 1");
     unless ($sth && $sth->execute($old_cmd)) {
         $self->{logger}->log(1, "SQL Error: $DBI::errstr Query: SELECT for $old_cmd");
         $sth->finish if $sth;
@@ -1508,7 +1526,7 @@ sub mbDbMvCommand_ctx {
     }
 
     # 4) Rename
-    $sth = $self->{dbh}->prepare("UPDATE PUBLIC_COMMANDS SET command = ? WHERE id_public_commands = ?");
+    $sth = $dbh->prepare("UPDATE PUBLIC_COMMANDS SET command = ? WHERE id_public_commands = ?");
     unless ($sth && $sth->execute($new_cmd, $id_cmd)) {
         $self->{logger}->log(1, "SQL Error: $DBI::errstr Query: UPDATE to $new_cmd");
         botNotice($self, $nick, "Failed to rename $old_cmd to $new_cmd. Does $new_cmd already exist?");
@@ -1539,7 +1557,8 @@ sub mbCountCommand_ctx {
     $out_chan = $ctx_chan if defined($ctx_chan) && $ctx_chan =~ /^#/;
 
     my $sql_total = "SELECT COUNT(*) AS nbCommands FROM PUBLIC_COMMANDS";
-    my $sth = $self->{dbh}->prepare($sql_total);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql_total);
 
     unless ($sth && $sth->execute()) {
         $self->{logger}->log(1, "mbCountCommand_ctx() SQL Error: $DBI::errstr Query: $sql_total");
@@ -1563,7 +1582,7 @@ sub mbCountCommand_ctx {
         ORDER BY PCC.description
     };
 
-    $sth = $self->{dbh}->prepare($sql_cat);
+    $sth = $dbh->prepare($sql_cat);
     unless ($sth && $sth->execute()) {
         $self->{logger}->log(1, "mbCountCommand_ctx() SQL Error: $DBI::errstr Query: $sql_cat");
         botNotice($self, $nick, "Internal error (SQL).");
@@ -1647,17 +1666,18 @@ sub mbTopCommand_ctx {
     my $ctx_chan = $ctx->channel // '';
     $out_chan = $ctx_chan if defined($ctx_chan) && $ctx_chan =~ /^#/;
 
+    my $dbh = _command_dbh($self, $nick) or return;
     # IMP26: fetch total hits to compute percentages
     my $total_hits = 0;
     {
-        my $sth_tot = $self->{dbh}->prepare(q{SELECT SUM(hits) AS t FROM PUBLIC_COMMANDS});
+        my $sth_tot = $dbh->prepare(q{SELECT SUM(hits) AS t FROM PUBLIC_COMMANDS});
         if ($sth_tot && $sth_tot->execute) {
             my $r = $sth_tot->fetchrow_hashref; $total_hits = $r->{t} // 0;
             $sth_tot->finish;
         }
     }
     my $sql = "SELECT command, hits FROM PUBLIC_COMMANDS ORDER BY hits DESC LIMIT 20";
-    my $sth = $self->{dbh}->prepare($sql);
+    my $sth = $dbh->prepare($sql);
 
     unless ($sth && $sth->execute()) {
         $self->{logger}->log(1, "mbTopCommand_ctx() SQL Error: $DBI::errstr Query: $sql");
@@ -1750,7 +1770,8 @@ sub mbLastCommand_ctx {
         LIMIT 10
     };
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql);
     unless ($sth && $sth->execute()) {
         $self->{logger}->log(1, "mbLastCommand_ctx() SQL Error: $DBI::errstr Query: $sql");
         botNotice($self, $nick, "Internal error (SQL).");
@@ -1887,7 +1908,8 @@ sub mbDbSearchCommand_ctx {
         LIMIT ?
     };
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql);
     unless ($sth && $sth->execute($like, $like, $search_limit)) {  # B1/A1: use $search_limit
         $self->{logger}->log(1, "mbDbSearchCommand_ctx() SQL Error: $DBI::errstr Query: $sql");
         botNotice($self, $nick, "Internal error (SQL).");
@@ -1970,9 +1992,10 @@ sub mbDbOwnersCommand_ctx {
     my $ctx_chan = $ctx->channel // '';
     $out_chan = $ctx_chan if defined($ctx_chan) && $ctx_chan =~ /^#/;
 
+    my $dbh = _command_dbh($self, $nick) or return;
     # KK4: get total command count for % display
     my $total_cmds = 0;
-    { my $sth_t = $self->{dbh}->prepare('SELECT COUNT(*) FROM PUBLIC_COMMANDS');
+    { my $sth_t = $dbh->prepare('SELECT COUNT(*) FROM PUBLIC_COMMANDS');
       if ($sth_t && $sth_t->execute) { ($total_cmds) = $sth_t->fetchrow_array; $sth_t->finish; } }
     my $sql = q{
         SELECT U.nickname AS nickname, COUNT(PC.command) AS nbCommands
@@ -1983,7 +2006,7 @@ sub mbDbOwnersCommand_ctx {
         LIMIT 50
     };
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $sth = $dbh->prepare($sql);
     unless ($sth && $sth->execute()) {
         $self->{logger}->log(1, "mbDbOwnersCommand_ctx() SQL Error: $DBI::errstr Query: $sql");
         botNotice($self, $nick, "Internal error (SQL).");
@@ -2089,7 +2112,8 @@ sub mbDbHoldCommand_ctx {
     my $mode = lc($args[1] // 'on');
 
     # Lookup command
-    my $sth = $self->{dbh}->prepare("SELECT id_public_commands, active FROM PUBLIC_COMMANDS WHERE command = ?");
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare("SELECT id_public_commands, active FROM PUBLIC_COMMANDS WHERE command = ?");
     unless ($sth && $sth->execute($cmd)) {
         $self->{logger}->log(1, "mbDbHoldCommand_ctx() SQL Error: $DBI::errstr Query: SELECT for holdcmd");
         botNotice($self, $nick, "Database error while checking command.");
@@ -2114,7 +2138,7 @@ sub mbDbHoldCommand_ctx {
     my $id = $ref->{id_public_commands};
 
     # Put on hold
-    $sth = $self->{dbh}->prepare("UPDATE PUBLIC_COMMANDS SET active = ? WHERE id_public_commands = ?");
+    $sth = $dbh->prepare("UPDATE PUBLIC_COMMANDS SET active = ? WHERE id_public_commands = ?");
     unless ($sth && $sth->execute($active ? 1 : 0, $id)) {
         $self->{logger}->log(1, "mbDbHoldCommand_ctx() SQL Error: $DBI::errstr Query: UPDATE holdcmd");
         botNotice($self, $nick, "Failed to change status of command '$cmd'.");
@@ -2172,7 +2196,8 @@ sub mbDbAddCategoryCommand_ctx {
     }
 
     # Check exists
-    my $sth = $self->{dbh}->prepare(
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare(
         "SELECT id_public_commands_category FROM PUBLIC_COMMANDS_CATEGORY WHERE description = ?"
     );
     unless ($sth && $sth->execute($category)) {
@@ -2190,7 +2215,7 @@ sub mbDbAddCategoryCommand_ctx {
     $sth->finish;
 
     # Insert
-    $sth = $self->{dbh}->prepare("INSERT INTO PUBLIC_COMMANDS_CATEGORY (description) VALUES (?)");
+    $sth = $dbh->prepare("INSERT INTO PUBLIC_COMMANDS_CATEGORY (description) VALUES (?)");
     unless ($sth && $sth->execute($category)) {
         $self->{logger}->log(1, "mbDbAddCategoryCommand_ctx() SQL Error: $DBI::errstr Query: INSERT category");
         botNotice($self, $nick, "Failed to add category '$category'.");
@@ -2239,7 +2264,8 @@ sub mbPopCommand_ctx {
         LIMIT 20
     };
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->{logger}->log(1, "mbPopCommand_ctx() SQL prepare error: $DBI::errstr Query: $sql")
@@ -2321,7 +2347,8 @@ sub mbPopCommand_ctx {
 sub checkResponder {
 	my ($self,$message,$sNick,$sChannel,$sMsg,@tArgs) = @_;
 	my $sQuery = "SELECT RESPONDERS.answer, RESPONDERS.chance FROM RESPONDERS LEFT JOIN CHANNEL ON CHANNEL.id_channel = RESPONDERS.id_channel WHERE ((CHANNEL.name = ? AND CHANNEL.id_channel IS NOT NULL) OR RESPONDERS.id_channel = 0) AND RESPONDERS.responder = ?";
-	my $sth = $self->{dbh}->prepare($sQuery);
+	my $dbh = Mediabot::Helpers::current_dbh($self) or return 100;
+	my $sth = $dbh->prepare($sQuery);
 	unless ($sth && $sth->execute($sChannel,$sMsg)) {
 		$self->{logger}->log(1,"SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
 	}
@@ -2403,7 +2430,8 @@ sub scheduleResponder {
 sub doResponder {
 	my ($self,$message,$sNick,$sChannel,$sMsg,@tArgs) = @_;
 	my $sQuery = "SELECT RESPONDERS.id_responders, RESPONDERS.answer, RESPONDERS.hits FROM RESPONDERS LEFT JOIN CHANNEL ON CHANNEL.id_channel = RESPONDERS.id_channel WHERE ((CHANNEL.name = ? AND CHANNEL.id_channel IS NOT NULL) OR RESPONDERS.id_channel = 0) AND RESPONDERS.responder = ?";
-	my $sth_sel = $self->{dbh}->prepare($sQuery);
+	my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
+	my $sth_sel = $dbh->prepare($sQuery);
 	unless ($sth_sel && $sth_sel->execute($sChannel,$sMsg)) {
 		$self->{logger}->log(1,"SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
 		$sth_sel->finish if $sth_sel;
@@ -2422,7 +2450,7 @@ sub doResponder {
 	botPrivmsg($self,$sChannel,$actionDo);
 
 	$sQuery = "UPDATE RESPONDERS SET hits=? WHERE id_responders=?";
-	my $sth_upd = $self->{dbh}->prepare($sQuery);
+	my $sth_upd = $dbh->prepare($sQuery);
 	unless ($sth_upd && $sth_upd->execute($hits,$id_responders)) {
 		$self->{logger}->log(1,"SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
 	}
@@ -2507,7 +2535,8 @@ sub addResponder_ctx {
     # ---------------------------------------
     # Check if the responder already exists
     # ---------------------------------------
-    my $sth = $self->{dbh}->prepare(
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare(
         "SELECT answer, chance, hits FROM RESPONDERS WHERE id_channel = ? AND responder = ?"
     );
 
@@ -2533,7 +2562,7 @@ sub addResponder_ctx {
     # Chance storage logic kept identical:
     # Database stores (100 - $chance)
     # ---------------------------------------
-    $sth = $self->{dbh}->prepare(
+    $sth = $dbh->prepare(
         "INSERT INTO RESPONDERS (id_channel, chance, responder, answer)
          VALUES (?, ?, ?, ?)"
     );
@@ -2640,7 +2669,8 @@ sub delResponder_ctx {
     # ---------------------------------------
     # Check if responder exists in that scope
     # ---------------------------------------
-    my $sth = $self->{dbh}->prepare(
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare(
         "SELECT responder, answer, chance, hits
          FROM RESPONDERS
          WHERE id_channel = ? AND responder = ?"
@@ -2666,7 +2696,7 @@ sub delResponder_ctx {
     # Delete all matching responders in that scope
     # (Usually only one, but we clean all duplicates if any)
     # ---------------------------------------
-    $sth = $self->{dbh}->prepare(
+    $sth = $dbh->prepare(
         "DELETE FROM RESPONDERS
          WHERE id_channel = ? AND responder = ?"
     );
@@ -2770,7 +2800,8 @@ sub IgnoresList_ctx {
     }
 
     my $sql = "SELECT id_ignores, hostmask FROM IGNORES WHERE id_channel = ? ORDER BY id_ignores";
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql);
     unless ($sth && $sth->execute($id_channel)) {
         $self->{logger}->log(1, "IgnoresList_ctx() SQL Error: $DBI::errstr Query: $sql");
         $sth->finish if $sth;
@@ -2872,7 +2903,8 @@ sub addIgnore_ctx {
 
     # Check existing (exact match; avoids LIKE surprises)
     my $sql_chk = "SELECT id_ignores FROM IGNORES WHERE id_channel = ? AND hostmask = ? LIMIT 1";
-    my $sth = $self->{dbh}->prepare($sql_chk);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql_chk);
     unless ($sth && $sth->execute($id_channel, $hostmask)) {
         $self->{logger}->log(1, "addIgnore_ctx() SQL Error: $DBI::errstr Query: $sql_chk");
         $sth->finish if $sth;
@@ -2889,7 +2921,7 @@ sub addIgnore_ctx {
 
     # Insert
     my $sql_ins = "INSERT INTO IGNORES (id_channel, hostmask) VALUES (?, ?)";
-    $sth = $self->{dbh}->prepare($sql_ins);
+    $sth = $dbh->prepare($sql_ins);
     unless ($sth && $sth->execute($id_channel, $hostmask)) {
         $self->{logger}->log(1, "addIgnore_ctx() SQL Error: $DBI::errstr Query: $sql_ins");
         $sth->finish if $sth;
@@ -2972,7 +3004,8 @@ sub delIgnore_ctx {
 
     # Lookup exact match
     my $sql_chk = "SELECT id_ignores FROM IGNORES WHERE id_channel = ? AND hostmask = ? LIMIT 1";
-    my $sth = $self->{dbh}->prepare($sql_chk);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql_chk);
     unless ($sth && $sth->execute($id_channel, $hostmask)) {
         $self->{logger}->log(1, "delIgnore_ctx() SQL Error: $DBI::errstr Query: $sql_chk");
         $sth->finish if $sth;
@@ -2990,7 +3023,7 @@ sub delIgnore_ctx {
 
     # Delete exact match (safer than LIKE)
     my $sql_del = "DELETE FROM IGNORES WHERE id_channel = ? AND hostmask = ? LIMIT 1";
-    $sth = $self->{dbh}->prepare($sql_del);
+    $sth = $dbh->prepare($sql_del);
     unless ($sth && $sth->execute($id_channel, $hostmask)) {
         $self->{logger}->log(1, "delIgnore_ctx() SQL Error: $DBI::errstr Query: $sql_del");
         $sth->finish if $sth;
@@ -3076,7 +3109,8 @@ sub lastCom_ctx {
         LIMIT $nb_lines
     };
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = _command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql);
     unless ($sth && $sth->execute()) {
         $self->{logger}->log(1, "lastCom_ctx() SQL Error: $DBI::errstr | Query: $sql");
         botNotice($self, $nick, "Database error during lastcom query.");
@@ -3166,6 +3200,7 @@ sub Yomomma_ctx {
         $id = int($args[0]);
     }
 
+    my $dbh = _command_dbh($self, $nick) or return;
     my ($sql, @bind, $row);
 
     if (defined $id && $id > 0) {
@@ -3173,7 +3208,7 @@ sub Yomomma_ctx {
         $sql  = "SELECT id_yomomma, yomomma FROM YOMOMMA WHERE id_yomomma = ?";
         @bind = ($id);
 
-        my $sth = $self->{dbh}->prepare($sql);
+        my $sth = $dbh->prepare($sql);
         unless ($sth && $sth->execute(@bind)) {
             $self->{logger}->log(1, "Yomomma_ctx() SQL Error: $DBI::errstr | Query: $sql");
             botPrivmsg($self, $channel, "Not found");
@@ -3187,7 +3222,7 @@ sub Yomomma_ctx {
     else {
         # Random joke without random SQL sorting.
         my $count_sql = "SELECT COUNT(*) AS joke_count FROM YOMOMMA";
-        my $sth_count = $self->{dbh}->prepare($count_sql);
+        my $sth_count = $dbh->prepare($count_sql);
 
         unless ($sth_count && $sth_count->execute()) {
             $self->{logger}->log(1, "Yomomma_ctx() SQL Error: $DBI::errstr | Query: $count_sql");
@@ -3208,7 +3243,7 @@ sub Yomomma_ctx {
         my $offset = int(rand($joke_count));
 
         $sql = "SELECT id_yomomma, yomomma FROM YOMOMMA ORDER BY id_yomomma LIMIT 1 OFFSET ?";
-        my $sth = $self->{dbh}->prepare($sql);
+        my $sth = $dbh->prepare($sql);
 
         unless ($sth && $sth->execute($offset)) {
             $self->{logger}->log(1, "Yomomma_ctx() SQL Error: $DBI::errstr | Query: $sql");
