@@ -117,5 +117,37 @@ sub setup_1430 {
     $bot->_handle_dcc_chat_request(undef,'Caller',0,0,'opaque');
     is_deeply([$loop->{calls},$party->{passive}],[[],[]],'both modes retain the native account privilege restriction');
 }
+{
+    package MB1693::DccOwner;
+    sub ensure_connected { $_[0]{current} }
+    package MB1693::DccDB;
+    sub prepare { return $_[0] }
+    sub execute { die 'offline' if $_[0]{throw}; 1 }
+    sub fetchrow_hashref { return {level=>$_[0]{level},description=>'Owner'} }
+    sub err { $_[0]{failed} }
+    sub finish { $_[0]{failed}=0; 1 }
+    package MB1693::Party;
+    sub offer_dcc_chat { ++$_[0]{offers} }
+    sub accept_dcc_chat { ++$_[0]{accepts} }
+    sub accept_dcc_chat_passive { ++$_[0]{accepts} }
+}
+{
+    my $party=bless {offers=>0,accepts=>0},'MB1693::Party';
+    my $owner=bless {},'MB1693::DccOwner';
+    my $bot=bless {db=>$owner,dbh=>bless({level=>0},'MB1693::DccDB'),
+        logger=>bless({rows=>[]},'MB1057::Log'),partyline=>$party},'Mediabot';
+    for my $case (undef,{throw=>1},{failed=>1,level=>0},{level=>'invalid'},{level=>2}) {
+        for my $mode (qw(offer passive)) {
+            $owner->{current}=$case ? bless({%$case},'MB1693::DccDB') : undef;
+            if ($mode eq 'offer') { $bot->_handle_ctcp_chat_request(undef,'Caller') }
+            else { $bot->_handle_dcc_chat_request(undef,'Caller',0,0,'opaque') }
+        }
+    }
+    is_deeply([@$party{qw(offers accepts)}],[0,0],'neither DCC handler delegates after an unverified or insufficient level');
+    $owner->{current}=bless {level=>1},'MB1693::DccDB';
+    $bot->_handle_ctcp_chat_request(undef,'Caller');
+    $bot->_handle_dcc_chat_request(undef,'Caller',0,0,'opaque');
+    is_deeply([@$party{qw(offers accepts)}],[1,1],'both handlers resume with a confirmed current level');
+}
 is_deeply(\@warnings,[],'numeric parsing, request admission and native connection sinks remain warning-free');
 done_testing;

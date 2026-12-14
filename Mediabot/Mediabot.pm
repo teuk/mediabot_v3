@@ -4222,22 +4222,29 @@ sub process_expired_channel_bans {
 sub _fetch_user_for_dcc {
     my ($self, $nick) = @_;
 
-    my $sth = $self->{dbh}->prepare(q{
-        SELECT u.id_user, u.nickname, ul.level, ul.description
-        FROM USER u
-        JOIN USER_LEVEL ul ON ul.id_user_level = u.id_user_level
-        WHERE u.nickname = ?
-        LIMIT 1
-    });
-
-    unless ($sth && $sth->execute($nick)) {
- $self->{logger}->log(1, "DCC: DB error for nick '$nick' " . ($DBI::errstr // 'unknown'));
-        $sth->finish if $sth;
+    my ($sth, $row);
+    my $ok = eval {
+        my $dbh = Mediabot::Helpers::current_dbh($self) or die 'connection';
+        $sth = $dbh->prepare(q{
+            SELECT u.id_user, u.nickname, ul.level, ul.description
+            FROM USER u
+            JOIN USER_LEVEL ul ON ul.id_user_level = u.id_user_level
+            WHERE u.nickname = ?
+            LIMIT 1
+        }) or die 'prepare';
+        $sth->execute($nick) or die 'execute';
+        $row = $sth->fetchrow_hashref;
+        die 'fetch' if $sth->err;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($ok) {
+        $self->{logger}->log(1, 'DCC: account lookup failed') if $self->{logger};
         return undef;
     }
-
-    my $row = $sth->fetchrow_hashref;
-    $sth->finish;
+    # Keep invalid levels out of the numeric comparisons in both handlers.
+    return undef unless ref($row) eq 'HASH' && defined($row->{level})
+        && !ref($row->{level}) && $row->{level} =~ /\A[0-9]+\z/;
     return $row;
 }
 
@@ -4254,7 +4261,6 @@ sub _handle_ctcp_chat_request {
     my ($self, $message, $nick) = @_;
 
     my $logger = $self->{logger};
-    my $dbh    = $self->{dbh};
 
     unless ($self->{partyline} && $self->{partyline}->can('offer_dcc_chat')) {
         $logger->log(1, "CTCP CHAT from $nick: Partyline not available - ignored");
@@ -4311,7 +4317,6 @@ sub _handle_dcc_chat_request {
     my ($self, $message, $nick, $ip_int, $port, $token) = @_;
 
     my $logger = $self->{logger};
-    my $dbh    = $self->{dbh};
 
     # ── Detect passive DCC CHAT (ip=0 port=0 token=opaque-safe-id) ───────────────────────
     # mb142-B2: token alphanumerique accepte, pas seulement numerique

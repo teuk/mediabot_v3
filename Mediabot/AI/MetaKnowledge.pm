@@ -78,42 +78,53 @@ sub runtime_facts {
 }
 sub _row {
     my ($dbh,$sql,@values)=@_;
-    die 'database unavailable' unless $dbh;
-    my $sth=$dbh->prepare($sql) or die 'query unavailable';
-    my $row;
-    my $ok=eval {die 'query unavailable' unless $sth->execute(@values);$row=$sth->fetchrow_hashref;1};
-    $sth->finish;
+    my ($sth,$row);
+    my $ok=eval {
+        $sth=$dbh->prepare($sql) or die 'prepare';
+        $sth->execute(@values) or die 'execute';
+        $row=$sth->fetchrow_hashref;
+        die 'fetch' if $sth->err;
+        1;
+    };
+    eval {$sth->finish} if $sth;
     die 'query unavailable' unless $ok;
     return $row;
 }
-sub authorized {
+sub _authorized_dbh {
     my ($bot,$message,$target)=@_;
-    return 0 unless defined($target) && $target =~ /^#[^\s,:\x00-\x1f]{1,79}$/;
-    my $ok=eval {
+    return undef unless defined($target) && $target =~ /^#[^\s,:\x00-\x1f]{1,79}$/;
+    my $dbh=eval {
         # Reuse the normal observed-hostmask resolver, bypassing its short
         # caches. Then refresh role/auth and channel access with bound SQL.
         local $bot->{_user_cache}={};local $bot->{_user_cache_ts}={};
         my $user=$bot->get_user_from_message($message);
-        return 0 unless $user && $user->is_authenticated;
+        return undef unless $user && $user->is_authenticated;
         my $id=$user->id;
-        return 0 unless defined($id) && !ref($id) && $id =~ /^[1-9][0-9]*$/;
-        my $row=_row($bot->{dbh},q{
+        return undef unless defined($id) && !ref($id) && $id =~ /^[1-9][0-9]*$/;
+        require Mediabot::Helpers;
+        my $current=Mediabot::Helpers::current_dbh($bot) or return undef;
+        my $row=_row($current,q{
             SELECT U.auth, UL.description AS role
             FROM USER U JOIN USER_LEVEL UL USING (id_user_level)
             WHERE U.id_user = ?
         },$id);
-        return 0 unless ref($row) eq 'HASH' && defined($row->{auth}) && $row->{auth} eq '1';
+        return undef unless ref($row) eq 'HASH' && defined($row->{auth}) && $row->{auth} eq '1';
         my $role=lc($row->{role}//'');
-        return 1 if $role =~ /^(?:owner|master|administrator)$/;
-        return 0 unless $role eq 'user';
-        my $access=_row($bot->{dbh},q{
+        return $current if $role =~ /\A(?:owner|master|administrator)\z/;
+        return undef unless $role eq 'user';
+        my $access=_row($current,q{
             SELECT UC.level FROM USER_CHANNEL UC JOIN CHANNEL C USING (id_channel)
             WHERE UC.id_user = ? AND C.name = ?
         },$id,$target);
-        return ref($access) eq 'HASH' && defined($access->{level})
-            && !ref($access->{level}) && $access->{level} =~ /^\d{1,3}$/ && $access->{level}>=450 ? 1:0;
+        return undef unless ref($access) eq 'HASH' && defined($access->{level})
+            && !ref($access->{level}) && $access->{level} =~ /\A[0-9]{1,3}\z/ && $access->{level}>=450;
+        $current;
     };
-    return $ok ? 1:0;
+    return $dbh;
+}
+sub authorized {
+    # Delivery guards must check again, even if the original lookup succeeded.
+    return _authorized_dbh(@_) ? 1 : 0;
 }
 sub answer {
     my (%args)=@_;my ($bot,$plan,$channel,$lang,$cfg)=@args{qw(bot plan channel language settings)};
@@ -121,14 +132,15 @@ sub answer {
     my $text;
     if ($kind eq 'flag') {
         my $target=$plan->{target}//$channel;
-        unless (authorized($bot,$args{message},$target)) {
+        my $dbh=_authorized_dbh($bot,$args{message},$target);
+        unless ($dbh) {
             return {text=>$fr?'Lecture refusée : connexion au bot et droits Administrator+ ou niveau 450 sur ce channel requis.':'Read denied: bot login and Administrator+ or channel level 450 are required.',private=>1};
         }
         if ($plan->{manual}) {
             $text=$fr?'Je consulte seulement les réglages. Pour les modifier, utilise !chanset #channel +Nom ou -Nom ; les contrôles de droits habituels restent obligatoires.':'I only inspect settings. To change them, use !chanset #channel +Name or -Name; normal permission checks still apply.';
         }
         else {
-            my $row=eval {_row($bot->{dbh},q{
+            my $row=eval {_row($dbh,q{
                 SELECT CL.chanset, CS.id_channel_set
                 FROM CHANNEL C LEFT JOIN CHANSET_LIST CL ON CL.chanset = ?
                 LEFT JOIN CHANNEL_SET CS ON CS.id_channel = C.id_channel
