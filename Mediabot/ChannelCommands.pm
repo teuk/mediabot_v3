@@ -107,15 +107,22 @@ sub getIdChannel {
     return $self->{channels}{lc $sChannel} ? $self->{channels}{lc $sChannel}->get_id : undef;
 }
 
-# Get user nickname from user id
-# Get user nickname/handle from user id
+# Let interactive commands report a failed connection check privately.
+sub _channel_command_dbh {
+    my ($self, $nick) = @_;
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    botNotice($self, $nick, 'Database unavailable.') unless $dbh;
+    return $dbh;
+}
+
 sub get_channel_by_name {
     my ($self, $name) = @_;
 
     return undef unless defined($name) && $name ne '';
 
     my $sql = "SELECT id_channel, timezone FROM CHANNEL WHERE name = ?";
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
+    my $sth = $dbh->prepare($sql);
 
     unless ($sth) {
         $self->{logger}->log(1, "get_channel_by_name() SQL prepare error: $DBI::errstr Query: $sql")
@@ -137,7 +144,7 @@ sub get_channel_by_name {
         require Mediabot::Channel;
         return Mediabot::Channel->new({
             db     => $self->{db},
-            dbh    => $self->{dbh},
+            dbh    => $dbh,
             logger => $self->{logger},
             id     => $ref->{id_channel},
             name   => $name,
@@ -170,7 +177,7 @@ sub channelList_ctx {
     my $self = $ctx->bot;
     my $nick = $ctx->nick;
 
-    my $dbh = $self->{dbh};
+    my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) {
         $self->{logger}->log(1, "channelList_ctx() no database handle")
             if $self->{logger};
@@ -277,7 +284,8 @@ sub channelList_ctx {
 sub registerChannel {
 	my ($self,$message,$sNick,$id_channel,$id_user) = @_;
 	my $sQuery = "INSERT INTO USER_CHANNEL (id_user,id_channel,level) VALUES (?,?,500)";
-	my $sth = $self->{dbh}->prepare($sQuery);
+	my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
+	my $sth = $dbh->prepare($sQuery);
 	unless ($sth && $sth->execute($id_user,$id_channel)) {
 		$self->{logger}->log(1,"SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
 		$sth->finish if $sth;
@@ -408,10 +416,11 @@ sub addChannel_ctx {
     }
 
     # Build channel object
+    my $dbh = _channel_command_dbh($self, $nick) or return;
     my $channel = Mediabot::Channel->new({
         name   => $sChannel,
         db     => $self->{db},
-        dbh    => $self->{dbh},
+        dbh    => $dbh,
         irc    => $self->{irc},
         logger => $self->{logger},
     });
@@ -631,8 +640,9 @@ sub channelSet_ctx {
         }
 
         my $sql_timezone = $timezone eq 'UTC' ? '+00:00' : $timezone;
+        my $dbh = _channel_command_dbh($self, $nick) or return;
         my $probe = eval {
-            my $sth = $self->{dbh}->prepare(q{
+            my $sth = $dbh->prepare(q{
                 SELECT CONVERT_TZ('2026-01-15 12:00:00', '+00:00', ?)
                     AS converted
             });
@@ -728,8 +738,9 @@ sub channelSet_ctx {
                 return;
             }
 
+            my $dbh = _channel_command_dbh($self, $nick) or return;
             my $stored = eval {
-                my $sth = $self->{dbh}->prepare("INSERT INTO CHANNEL_SET (id_channel, id_chanset_list) VALUES (?, ?)")
+                my $sth = $dbh->prepare("INSERT INTO CHANNEL_SET (id_channel, id_chanset_list) VALUES (?, ?)")
                     or die 'prepare';
                 $sth->execute($id_channel, $id_chanset_list) or die 'execute';
                 $sth->finish; 1;
@@ -773,8 +784,9 @@ sub channelSet_ctx {
                 return;
             }
 
+            my $dbh = _channel_command_dbh($self, $nick) or return;
             my $stored = eval {
-                my $sth = $self->{dbh}->prepare("DELETE FROM CHANNEL_SET WHERE id_channel_set=?")
+                my $sth = $dbh->prepare("DELETE FROM CHANNEL_SET WHERE id_channel_set=?")
                     or die 'prepare';
                 $sth->execute($id_channel_set) or die 'execute';
                 $sth->finish; 1;
@@ -867,7 +879,9 @@ sub purgeChannel_ctx {
  $self->{logger}->log(1, " $nick issued a purge command on $sChannel (id=$id_channel)");
 
     # Retrieve channel info from DB
-    my $sth = $self->{dbh}->prepare("SELECT auto_join, chanmode, description, `key` FROM CHANNEL WHERE id_channel = ?");
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { Mediabot::botNotice($self, $nick, 'Database unavailable.'); return; }
+    my $sth = $dbh->prepare("SELECT auto_join, chanmode, description, `key` FROM CHANNEL WHERE id_channel = ?");
     unless ($sth && $sth->execute($id_channel)) {
  $self->{logger}->log(1, " SQL Error: $DBI::errstr while fetching channel info");
         Mediabot::botNotice($self, $nick, "SQL error while fetching channel info.");
@@ -890,7 +904,6 @@ sub purgeChannel_ctx {
     my $auto_join = defined $ref->{auto_join}   ? $ref->{auto_join}   : 0;
 
     # B1/A1: atomic transaction — cascade all related tables
-    my $dbh = $self->{dbh};
     my $transaction_started = 0;
     my $purge_ok = eval {
         # MB933: never commit or roll back a transaction owned by the caller.
@@ -1209,7 +1222,8 @@ sub channelJoin_ctx {
     my $key;
 
     if (defined $id_channel) {
-        my $sth = $self->{dbh}->prepare("SELECT `key` FROM CHANNEL WHERE id_channel = ?");
+        my $dbh = _channel_command_dbh($self, $nick) or return;
+        my $sth = $dbh->prepare("SELECT `key` FROM CHANNEL WHERE id_channel = ?");
         if ($sth && $sth->execute($id_channel)) {
             if (my $ref = $sth->fetchrow_hashref) {
                 $key = $ref->{key};
@@ -1320,8 +1334,9 @@ sub channelAddUser_ctx {
     my $caller_chan_level = 0;
     my $target_chan_level; # undef means no row; zero is a registered membership.
 
+    my $dbh = _channel_command_dbh($self, $nick) or return;
     eval {
-        my $sth = $self->{dbh}->prepare(q{
+        my $sth = $dbh->prepare(q{
             SELECT level
             FROM USER_CHANNEL
             WHERE id_channel = ? AND id_user = ?
@@ -1384,7 +1399,7 @@ sub channelAddUser_ctx {
     }
 
     # Insert
-    my $sth = $self->{dbh}->prepare("INSERT INTO USER_CHANNEL (id_user, id_channel, level) VALUES (?, ?, ?)");
+    my $sth = $dbh->prepare("INSERT INTO USER_CHANNEL (id_user, id_channel, level) VALUES (?, ?, ?)");
     unless ($sth && $sth->execute($id_target_user, $id_channel, $target_level)) {
         $self->{logger}->log(1, "channelAddUser_ctx(): SQL Error: $DBI::errstr while inserting USER_CHANNEL");
         botNotice($self, $nick, "Internal error (DB insert failed).");
@@ -1474,8 +1489,9 @@ sub channelDelUser_ctx {
     my $issuer_level = 0;
     my $target_level; # Preserve a stored zero separately from a missing row.
 
+    my $dbh = _channel_command_dbh($self, $nick) or return;
     eval {
-        my $sth = $self->{dbh}->prepare(q{
+        my $sth = $dbh->prepare(q{
             SELECT level
             FROM USER_CHANNEL
             WHERE id_channel = ? AND id_user = ?
@@ -1535,7 +1551,7 @@ sub channelDelUser_ctx {
     }
 
     # Delete from USER_CHANNEL
-    my $sth = $self->{dbh}->prepare("DELETE FROM USER_CHANNEL WHERE id_user=? AND id_channel=?");
+    my $sth = $dbh->prepare("DELETE FROM USER_CHANNEL WHERE id_user=? AND id_channel=?");
     unless ($sth && $sth->execute($id_target, $id_channel)) {
         $self->{logger}->log(1, "channelDelUser_ctx(): SQL Error: $DBI::errstr");
         botNotice($self, $nick, "Internal error (DB delete failed).");
@@ -2156,7 +2172,8 @@ sub _channelban_known_target_level {
     # Returns (row, error); a successful empty lookup retains implicit level 0.
     my ($sth, $row);
     my $ok = eval {
-        $sth = $self->{dbh}->prepare(q{
+        my $dbh = Mediabot::Helpers::current_dbh($self) or die "target level database unavailable\n";
+        $sth = $dbh->prepare(q{
         SELECT
             u.id_user,
             u.nickname,
@@ -2196,7 +2213,8 @@ sub _channelban_latest_hostmask_for_nick {
     return unless defined $nick && $nick ne '';
     return if $nick =~ /[!@*?]/;
 
-    my $sth = $self->{dbh}->prepare(q{
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
+    my $sth = $dbh->prepare(q{
         SELECT cl.userhost
         FROM CHANNEL_LOG cl
         JOIN CHANNEL c ON c.id_channel = cl.id_channel
@@ -2472,6 +2490,8 @@ sub channelBans_ctx {
     return unless $self;
 
     # A3: fetch up to 11 — detect overflow without loading all bans into memory
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { _channelban_reply($ctx, 'Database unavailable.'); return; }
     my @bans = $self->{channel_ban}->list_active_bans($id_channel, 11);
 
     unless (@bans) {
@@ -2483,7 +2503,7 @@ sub channelBans_ctx {
     @bans = @bans[0..9] if $has_more;
 
     # B3/A3: prepare once outside the loop — avoids N prepare() calls
-    my $sth_now = $self->{dbh}->prepare('SELECT TIMESTAMPDIFF(SECOND, NOW(), ?) AS secs');
+    my $sth_now = $dbh->prepare('SELECT TIMESTAMPDIFF(SECOND, NOW(), ?) AS secs');
 
     my $count = 0;
     for my $ban (@bans) {
@@ -2559,12 +2579,14 @@ sub channelUnban_ctx {
         return;
     }
 
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh) { _channelban_reply($ctx, 'Database unavailable.'); return; }
     my $sth;
     my $row;
 
     # B1/fix: test prepare + execute dans les deux branches
     if ($selector =~ /^\d+$/) {
-        $sth = $self->{dbh}->prepare(q{
+        $sth = $dbh->prepare(q{
             SELECT id_channel_ban, mask, ban_level
             FROM CHANNEL_BAN
             WHERE id_channel = ?
@@ -2580,7 +2602,7 @@ sub channelUnban_ctx {
         }
     }
     else {
-        $sth = $self->{dbh}->prepare(q{
+        $sth = $dbh->prepare(q{
             SELECT id_channel_ban, mask, ban_level
             FROM CHANNEL_BAN
             WHERE id_channel = ?
@@ -2669,8 +2691,9 @@ sub userTopicChannel {
     # ---------- tentative d'auto-login si auth=0 ----------
     if (!$auth) {
         my ($username, @masks) = ('');
+        my $dbh = _channel_command_dbh($self, $sNick) or return;
         eval {
-            my $sth = $self->{dbh}->prepare("SELECT username FROM USER WHERE id_user=?");
+            my $sth = $dbh->prepare("SELECT username FROM USER WHERE id_user=?");
             unless ($sth && $sth->execute($uid)) {
                 $self->{logger}->log(1, "userTopicChannel() username SQL Error: $DBI::errstr")
                     if $self->{logger};
@@ -2682,7 +2705,7 @@ sub userTopicChannel {
 
             # Fetch hostmasks row-by-row instead of GROUP_CONCATing everything
             # into one large string.
-            my $hm_sth = $self->{dbh}->prepare(
+            my $hm_sth = $dbh->prepare(
                 "SELECT hostmask FROM USER_HOSTMASK WHERE id_user=? ORDER BY id_user_hostmask"
             );
 
@@ -2919,8 +2942,9 @@ sub userChannelInfo_ctx {
     }
 
     # --- Main SQL query: channel info + owner (level 500) ---
+    my $dbh = _channel_command_dbh($self, $nick) or return;
     my $registration = Mediabot::Channel::Registration::read_for_info(
-        $self->{dbh}, $id_channel,
+        $dbh, $id_channel,
     );
     my $sql1 = $registration->{sql};
     my $sth1 = $registration->{statement};
@@ -2962,7 +2986,7 @@ sub userChannelInfo_ctx {
 
     # --- List CHANSET flags (by channel id) ---
     my $flag_result = Mediabot::Channel::Flags::read_for_info(
-        $self->{dbh}, $id_channel,
+        $dbh, $id_channel,
     );
     my $sql2 = $flag_result->{sql};
     my $sth2 = $flag_result->{statement};
@@ -2985,7 +3009,7 @@ sub userChannelInfo_ctx {
         # If AntiFlood flag is present, fetch flood parameters
         if ($hasAntiFlood) {
             my $result = Mediabot::Channel::FloodRules::read_for_channel_info(
-                $self->{dbh}, $id_channel,
+                $dbh, $id_channel,
             );
             my $sth3 = $result->{statement};
             my $sql3 = $result->{sql};
@@ -3059,7 +3083,8 @@ sub channelStatLines_ctx {
           AND CL.ts > (NOW() - INTERVAL 1 HOUR)
     };
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = _channel_command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql);
     unless ($sth && $sth->execute($target_channel)) {
         $self->{logger}->log(1, "SQL Error: $DBI::errstr Query: $sql");
         botNotice($self, $nick, "Internal error (SQL).");
@@ -3130,7 +3155,8 @@ sub mbDbChangeCategoryCommand_ctx {
     }
 
     # 1) Resolve category id
-    my $sth = $self->{dbh}->prepare(
+    my $dbh = _channel_command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare(
         "SELECT id_public_commands_category FROM PUBLIC_COMMANDS_CATEGORY WHERE description = ?"
     );
     unless ($sth && $sth->execute($category_name)) {
@@ -3151,7 +3177,7 @@ sub mbDbChangeCategoryCommand_ctx {
     my $category_id = $cat->{id_public_commands_category};
 
     # 2) Ensure command exists
-    $sth = $self->{dbh}->prepare("SELECT id_public_commands FROM PUBLIC_COMMANDS WHERE command = ?");
+    $sth = $dbh->prepare("SELECT id_public_commands FROM PUBLIC_COMMANDS WHERE command = ?");
     unless ($sth && $sth->execute($command_name)) {
         $self->{logger}->log(1, "mbDbChangeCategoryCommand_ctx() SQL Error: $DBI::errstr Query: SELECT command");
         botNotice($self, $nick, "Database error while checking command.");
@@ -3168,7 +3194,7 @@ sub mbDbChangeCategoryCommand_ctx {
     }
 
     # 3) Update category
-    $sth = $self->{dbh}->prepare(
+    $sth = $dbh->prepare(
         "UPDATE PUBLIC_COMMANDS SET id_public_commands_category = ? WHERE command = ?"
     );
     unless ($sth && $sth->execute($category_id, $command_name)) {
@@ -3285,7 +3311,8 @@ ORDER BY hits DESC
 LIMIT 10
 SQL
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = _channel_command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql);
     unless ($sth) {
         $self->{logger}->log(1, "mbDbCheckHostnameNickChan_ctx(): failed to prepare SQL");
         return;
@@ -3669,7 +3696,8 @@ sub channelAddBadword_ctx {
     my $canon_chan = eval { $channel_obj->get_name } || $chan;
 
     # Already exists?
-    my $result = Mediabot::Channel::Badwords::find_for_add($self->{dbh}, $id_channel, $badword);
+    my $dbh = _channel_command_dbh($self, $nick) or return;
+    my $result = Mediabot::Channel::Badwords::find_for_add($dbh, $id_channel, $badword);
     my $sth = $result->{statement};
     unless ($result->{ok}) {
         $self->{logger}->log(1, "channelAddBadword_ctx() SQL Error: $DBI::errstr");
@@ -3705,7 +3733,7 @@ sub channelAddBadword_ctx {
     $sth->finish;
 
     # Insert
-    $result = Mediabot::Channel::Badwords::insert($self->{dbh}, $id_channel, $badword);
+    $result = Mediabot::Channel::Badwords::insert($dbh, $id_channel, $badword);
     $sth = $result->{statement};
     unless ($result->{ok}) {
         $self->{logger}->log(1, "channelAddBadword_ctx() SQL Error: $DBI::errstr");
@@ -3796,7 +3824,8 @@ sub channelRemBadword_ctx {
     }
 
     # Find badword id
-    my $result = Mediabot::Channel::Badwords::find_for_remove($self->{dbh}, $id_channel, $badword);
+    my $dbh = _channel_command_dbh($self, $nick) or return;
+    my $result = Mediabot::Channel::Badwords::find_for_remove($dbh, $id_channel, $badword);
     my $sql_sel = $result->{sql};
     my $sth = $result->{statement};
     unless ($result->{ok}) {
@@ -3828,7 +3857,7 @@ sub channelRemBadword_ctx {
     my $id_badwords = $ref->{id_badwords};
 
     # Delete
-    $result = Mediabot::Channel::Badwords::delete_by_id($self->{dbh}, $id_badwords);
+    $result = Mediabot::Channel::Badwords::delete_by_id($dbh, $id_badwords);
     my $sql_del = $result->{sql};
     $sth = $result->{statement};
     unless ($result->{ok}) {
@@ -3911,8 +3940,9 @@ sub setChannelAntiFloodParams_ctx {
     if (@args == 0) {
         $self->{logger}->log(4, "Fetching antiflood settings for $target_channel");
 
+        my $dbh = _channel_command_dbh($self, $nick) or return;
         my $result = Mediabot::Channel::FloodRules::read_for_display(
-            $self->{dbh}, $target_channel
+            $dbh, $target_channel
         );
         my $sth = $result->{statement};
         if ($result->{status} eq 'error') {
@@ -3966,8 +3996,9 @@ sub setChannelAntiFloodParams_ctx {
     # ---------------------------------------------------------
     # Update CHANNEL_FLOOD values for this channel
     # ---------------------------------------------------------
+    my $dbh = _channel_command_dbh($self, $nick) or return;
     my $result = Mediabot::Channel::FloodRules::write(
-        $self->{dbh}, $id_channel, $max_msg, $period_sec, $wait_sec
+        $dbh, $id_channel, $max_msg, $period_sec, $wait_sec
     );
     if ($result->{status} eq 'prepare_error') {
         $self->{logger}->log(1, "SQL Error (prepare): $DBI::errstr");
@@ -4021,7 +4052,8 @@ sub getChannelOwner {
 	my $id_channel = $channel_obj->get_id;
 
 	my $sQuery = "SELECT USER.nickname FROM USER JOIN USER_CHANNEL ON USER_CHANNEL.id_user = USER.id_user WHERE USER_CHANNEL.id_channel = ? AND USER_CHANNEL.level = 500";
-	my $sth = $self->{dbh}->prepare($sQuery);
+	my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
+	my $sth = $dbh->prepare($sQuery);
 
 	unless ($sth && $sth->execute($id_channel)) {
 		$self->{logger}->log(1, "SQL Error : $DBI::errstr | Query : $sQuery");
@@ -4173,7 +4205,8 @@ sub mbChannelLog_ctx {
             . "ORDER BY cl.ts DESC\n"
             . "LIMIT $limit\n";
 
-    my $sth = $self->{dbh}->prepare($sql);
+    my $dbh = _channel_command_dbh($self, $nick) or return;
+    my $sth = $dbh->prepare($sql);
     unless ($sth && $sth->execute(@bind)) {
         $self->{logger}->log(1, "mbChannelLog_ctx() SQL Error: $DBI::errstr | Query: $sql");
         $sth->finish if $sth;
@@ -4284,7 +4317,8 @@ sub setTMDBLangChannel_ctx {
     }
 
     my $sQuery = "UPDATE CHANNEL SET tmdb_lang = ? WHERE id_channel = ?";
-    my $sth    = $self->{dbh}->prepare($sQuery);
+    my $dbh = _channel_command_dbh($self, $nick) or return;
+    my $sth    = $dbh->prepare($sQuery);
     unless ($sth && $sth->execute($lang, $id_channel)) {
         $self->{logger}->log(1, "SQL Error: " . $DBI::errstr . " Query: " . $sQuery);
         botNotice($self, $nick, "Database error while updating tmdb_lang.");
@@ -4300,7 +4334,8 @@ sub setTMDBLangChannel_ctx {
 sub getTMDBLangChannel {
 	my ($self, $sChannel) = @_;
 	my $sQuery = "SELECT tmdb_lang FROM CHANNEL WHERE name = ?";
-	my $sth = $self->{dbh}->prepare($sQuery);
+	my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
+	my $sth = $dbh->prepare($sQuery);
 	unless ($sth && $sth->execute($sChannel)) {
 		$self->{logger}->log(1,"SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
 		$sth->finish if $sth;
