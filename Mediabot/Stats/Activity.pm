@@ -31,6 +31,14 @@ sub _activity_elapsed {
     return $now - $epoch;
 }
 
+sub _activity_dbh {
+    my ($self, $nick) = @_;
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    return $dbh if $dbh;
+    botNotice($self, $nick, 'Database error.');
+    return;
+}
+
 # ---------------------------------------------------------------------------
 # mbStats_ctx — !stats [nick]
 # Show IRC activity stats for a nick: message count, last seen, join date.
@@ -358,6 +366,7 @@ sub mbTop_ctx {
         }
     }
 
+    my $dbh = _activity_dbh($self, $nick) or return;
     my @bind_base = ($channel, @bot_list);
 
     # A2: fetch total for percentage
@@ -365,7 +374,7 @@ sub mbTop_ctx {
     # mb576-B1: une requete par table, somme Perl.
     # mb578-B1: indispensable (les % de chaque ligne en dependent).
     my $total = 0;
-    my $top_tot_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh},
+    my $top_tot_g = Mediabot::Helpers::channel_log_gather($self, $dbh,
         "SELECT COUNT(*) AS total"
         . " FROM __CLSRC__ cl"
         . " JOIN CHANNEL c ON c.id_channel = cl.id_channel"
@@ -383,7 +392,7 @@ sub mbTop_ctx {
     # mb577-B1: event_type explicite, cle lc (casse d'affichage memorisee a
     # la premiere rencontre, vif d'abord), scope content, succes via live_ok.
     my (%top_counts, %top_display);
-    my $top_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh},
+    my $top_g = Mediabot::Helpers::channel_log_gather($self, $dbh,
         "SELECT cl.nick AS nick, COUNT(*) AS msg_count"
         . " FROM __CLSRC__ cl"
         . " JOIN CHANNEL c ON c.id_channel = cl.id_channel"
@@ -428,7 +437,7 @@ sub mbTop_ctx {
         # le classement principal deja affiche n'est pas invalide). Teste.
         my $caller_key = lc($nick);
         my $mine = 0;
-        my $top_mine_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh},
+        my $top_mine_g = Mediabot::Helpers::channel_log_gather($self, $dbh,
             "SELECT COUNT(*) AS mine FROM __CLSRC__ cl"
           . " JOIN CHANNEL c ON c.id_channel=cl.id_channel"
           . " WHERE c.name=? AND cl.event_type IN ('public','action')"
@@ -511,12 +520,13 @@ sub mbActive_ctx {
         ? "c.name = ? AND $date_filter"
         : "c.name = ? AND cl.ts >= DATE_SUB(NOW(), INTERVAL $interval)";
 
+    my $dbh = _activity_dbh($self, $nick) or return;
     my @online = $label eq 'last 60min'
         ? eval { $self->gethChannelsNicksOnChan($channel) } : ();
     my %silent = map { lc($_) => 1 } @online;
     my ($sth, @nicks);
     my $read_ok = eval {
-        $sth = $self->{dbh}->prepare(
+        $sth = $dbh->prepare(
             "SELECT cl.nick, COUNT(*) AS mc FROM CHANNEL_LOG cl"
             . " JOIN CHANNEL c ON c.id_channel = cl.id_channel"
             . " WHERE $where_clause AND cl.ts <= NOW()"
@@ -585,6 +595,7 @@ sub mbWhen_ctx {
     unless (@args && $args[0] ne '') {
         botNotice($self, $nick, 'Syntax: when <nick>'); return;
     }
+    my $dbh = _activity_dbh($self, $nick) or return;
     my $target = lc($args[0]);
 
     # HH10: also count total messages for richer output
@@ -598,7 +609,7 @@ sub mbWhen_ctx {
     #   1) premiere apparition : TOUT event_type, scope 'all' ;
     #   2) compteur de messages : public/action, scope 'content'.
     my $row = { first_seen => undef, total_msgs => 0 };
-    my $when_first_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, q{
+    my $when_first_g = Mediabot::Helpers::channel_log_gather($self, $dbh, q{
         SELECT MIN(cl.ts) AS first_seen,
                UNIX_TIMESTAMP(MIN(cl.ts)) AS first_seen_uts
         FROM __CLSRC__ cl
@@ -615,7 +626,7 @@ sub mbWhen_ctx {
     unless ($when_first_g->{live_ok}) {
         botNotice($self, $nick, 'Database error.'); return;
     }
-    my $when_msgs_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, q{
+    my $when_msgs_g = Mediabot::Helpers::channel_log_gather($self, $dbh, q{
         SELECT COUNT(*) AS total_msgs FROM __CLSRC__ cl
         JOIN CHANNEL c ON c.id_channel = cl.id_channel
         WHERE cl.nick = ? AND c.name = ?
@@ -693,11 +704,12 @@ sub mbCompare_ctx {
         }
     }
 
+    my $dbh = _activity_dbh($self, $nick) or return;
     # mb576-B1: une requete par table, comptes additionnes en Perl.
     # mb577-B1: event_type explicite, cle lc (t1/t2 sont deja lc — la
     # collation SQL peut rendre une autre casse), scope content, live_ok.
     my %counts;
-    my $cmp_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh}, qq{
+    my $cmp_g = Mediabot::Helpers::channel_log_gather($self, $dbh, qq{
         SELECT cl.nick AS nick, COUNT(*) AS cnt
         FROM __CLSRC__ cl
         JOIN CHANNEL c ON c.id_channel = cl.id_channel
@@ -735,11 +747,12 @@ sub mbHeatmap_ctx {
     my $channel = $ctx->channel;
     my @args    = (ref($ctx->args) eq 'ARRAY') ? @{ $ctx->args } : ();
     my $target  = @args ? lc($args[0]) : lc($nick);
+    my $dbh = _activity_dbh($self, $nick) or return;
     # mb576-B1: GROUP BY horaire par table, buckets additionnes en Perl.
     # mb577-B1: event_type explicite (activite = paroles), scope content,
     # succes via live_ok (heatmap vide = reponse fonctionnelle).
     my @hours = (0) x 24;
-    my $hm_g = Mediabot::Helpers::channel_log_gather($self, $self->{dbh},
+    my $hm_g = Mediabot::Helpers::channel_log_gather($self, $dbh,
         'SELECT HOUR(cl.ts) AS h, COUNT(*) AS cnt'
         . ' FROM __CLSRC__ cl'
         . ' JOIN CHANNEL c ON c.id_channel = cl.id_channel'
@@ -822,9 +835,10 @@ sub mbMonthStats_ctx {
         ($t1, $t2) = (lc($args[0]), lc($args[2]));
     }
 
+    my $dbh = _activity_dbh($self, $nick) or return;
     if (defined $t1 && defined $t2) {
         # Fetch public message and action counts for both nicks per month.
-        my $rows = _monthstats_rows($self->{dbh},
+        my $rows = _monthstats_rows($dbh,
             "SELECT DATE_FORMAT(cl.ts, '%Y-%m') AS ym, cl.nick, COUNT(*) AS cnt"
             . ' FROM CHANNEL_LOG cl'
             . ' JOIN CHANNEL c ON c.id_channel = cl.id_channel'
@@ -872,7 +886,7 @@ sub mbMonthStats_ctx {
 
     # Mode normal — un seul nick
     my $target  = @args ? lc($args[0]) : lc($nick);
-    my $rows = _monthstats_rows($self->{dbh},
+    my $rows = _monthstats_rows($dbh,
         "SELECT DATE_FORMAT(cl.ts, '%Y-%m') AS ym, COUNT(*) AS cnt"
         . ' FROM CHANNEL_LOG cl'
         . ' JOIN CHANNEL c ON c.id_channel = cl.id_channel'

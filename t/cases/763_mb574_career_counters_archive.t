@@ -77,6 +77,26 @@ return sub {
             die 'legacy notice hook lost' unless @notices == 2
                 && $notices[0][1] eq 'alice' && $notices[0][2] eq 'Syntax: when <nick>'
                 && $notices[1][1] eq 'alice' && $notices[1][2] =~ /^Syntax: last /;
+            {
+                no warnings qw(once redefine);
+                my ($checks, @handles);
+                my $owner = bless {}, 'T763::Owner';
+                local *T763::Owner::ensure_connected = sub { ++$checks; return $owner->{current} };
+                local *Mediabot::UserCommands::botNotice = sub { push @notices, [@_] };
+                local *Mediabot::Helpers::channel_log_gather = sub {
+                    push @handles, $_[1];
+                    return { live_ok => @handles == 1 };
+                };
+                my $ctx = Mediabot::Context->new(bot => { db => $owner, dbh => 'stale' },
+                    nick => 'alice', channel => '#test', args => ['bob']);
+                Mediabot::UserCommands::mbWhen_ctx($ctx);
+                die 'stale query during outage' unless $checks == 1 && !@handles
+                    && @notices == 3 && $notices[-1][2] eq 'Database error.';
+                $owner->{current} = 'fresh';
+                Mediabot::UserCommands::mbWhen_ctx($ctx);
+                die 'when must reuse one current handle for both reads'
+                    unless $checks == 2 && join(',', @handles) eq 'fresh,fresh';
+            }
             print 'loaded';
         };
         push @probe_codes, $code;
