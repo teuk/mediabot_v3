@@ -87,6 +87,15 @@ sub committed_db {
         {RaiseError=>1,PrintError=>0,AutoCommit=>1});
     my $out=dump_db($reader);$reader->disconnect;return $out;
 }
+{
+    package MB932AchievementFixture::Owner;
+    sub ensure_connected {
+        my ($self) = @_;
+        ++$self->{inside} unless $self->{handle}{AutoCommit};
+        return $self->{offline} ? undef : $self->{handle};
+    }
+}
+
 sub setup {
     my ($raise)=@_;
     my $dir=tempdir(CLEANUP=>1);
@@ -219,7 +228,14 @@ sub run_checks {
     $group->('import archives JSON only after committed merit, retaining oldest and maximum',sub {
         for my $new (0,1) {
             my ($a,$db)=setup(0);legacy($a,$new);
+            my $owner = bless {handle=>$db, inside=>0, offline=>1}, 'MB932AchievementFixture::Owner';
+            local $a->{bot}{db} = $owner;
+            check(!invoke($a,'import') && -f $a->{path}, 'outage must not import through a stale handle');
+            $owner->{offline}=0;
+            local $a->{bot}{dbh} = undef;
             check(invoke($a,'import')==1,'import success');
+            check(!$owner->{inside}, 'connection refreshed during import transaction');
+            check(!defined $a->{_scoped_dbh}, 'transaction handle escaped its scope');
             my $nick=$new?'New':'Drop';
             my $pid=$db->selectrow_array('SELECT id_achievement_profile FROM ACHIEVEMENT_PROFILE WHERE display_nick=?',undef,$nick);
             check($db->selectrow_array("SELECT unlocked_at FROM ACHIEVEMENT_UNLOCK WHERE id_achievement_profile=? AND achievement_id='first_msg'",undef,$pid)==50,'import timestamp');

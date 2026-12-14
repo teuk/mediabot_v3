@@ -470,6 +470,15 @@ sub _valid_channel_timezone {
     return -f "/usr/share/zoneinfo/$timezone" ? 1 : 0;
 }
 
+# Nested writes must stay on the connection that owns the transaction.
+sub _achievement_dbh {
+    my ($self) = @_;
+    return $self->{_scoped_dbh} if defined $self->{_scoped_dbh};
+    my $bot = $self->{bot} or return;
+    require Mediabot::Helpers;
+    return Mediabot::Helpers::current_dbh($bot);
+}
+
 sub _channel_timezone {
     my ($self, $channel) = @_;
 
@@ -483,7 +492,7 @@ sub _channel_timezone {
     }
 
     if (!_valid_channel_timezone($timezone)) {
-        my $dbh = eval { $self->{bot}{dbh} };
+        my $dbh = $self->_achievement_dbh;
         if ($dbh && eval { $dbh->can('prepare') }) {
             my $sth = eval {
                 $dbh->prepare('SELECT timezone FROM CHANNEL WHERE name = ? LIMIT 1')
@@ -542,10 +551,8 @@ sub reset_channel_hourbands {
     if (($self->{storage} // '') eq 'db') {
         return { unlocks => 0, progress => 0 }
             unless defined($id_channel) && "$id_channel" =~ /\A[1-9]\d*\z/;
-        my $dbh = eval { $self->{bot}{dbh} };
-        die 'achievement database is unavailable' unless $dbh;
-
         $self->_with_db_transaction(sub {
+            my ($dbh) = @_;
             my $sth_u = $dbh->prepare(q{
                 DELETE au
                 FROM ACHIEVEMENT_UNLOCK au
@@ -744,7 +751,7 @@ sub _db_schema_available {
     my ($self) = @_;
     my $bot = $self->{bot};
     return 0 unless $bot && (reftype($bot) || '') eq 'HASH';
-    my $dbh = $bot->{dbh};
+    my $dbh = $self->_achievement_dbh;
     return 0 unless $dbh && eval { $dbh->can('prepare') };
 
     my @required = qw(
@@ -893,7 +900,7 @@ sub _channel_id {
     return $self->{_channel_ids}{$norm}
         if exists $self->{_channel_ids}{$norm};
 
-    my $dbh = eval { $self->{bot}{dbh} } or return undef;
+    my $dbh = $self->_achievement_dbh or return undef;
     my $sth = $dbh->prepare('SELECT id_channel, name FROM CHANNEL WHERE name = ? LIMIT 1');
     return undef unless $sth && $sth->execute($channel);
     my $row = $sth->fetchrow_hashref;
@@ -919,7 +926,7 @@ sub _nick_channel_cache_key {
 
 sub _load_db {
     my ($self) = @_;
-    my $dbh = $self->{bot}{dbh};
+    my $dbh = $self->_achievement_dbh or die "achievement database is unavailable\n";
 
     $self->{_profiles}             = {};
     $self->{_identity_exact}       = {};
@@ -1039,7 +1046,7 @@ sub _message_user_id {
 
 sub _create_profile {
     my ($self, $channel_id, $nick, $userhost, $id_user) = @_;
-    my $dbh = $self->{bot}{dbh};
+    my $dbh = $self->_achievement_dbh or return undef;
     my $display = defined($nick) ? $nick : '';
 
     my $sth = $dbh->prepare(q{
@@ -1066,7 +1073,7 @@ sub _create_profile {
 sub _attach_identity {
     my ($self, $pid, $channel_id, $nick, $userhost) = @_;
     return 0 unless $pid && $channel_id && defined($nick) && length($nick);
-    my $dbh = $self->{bot}{dbh};
+    my $dbh = $self->_achievement_dbh or return 0;
     $userhost = '' unless defined $userhost;
 
     my $sth = $dbh->prepare(q{
@@ -1095,7 +1102,7 @@ sub _touch_seen_alias {
     my $last = $self->{_identity_touch_ts}{$key};
     return 1 if defined($last) && $now >= $last && ($now - $last) < 3600;
 
-    my $dbh = $self->{bot}{dbh};
+    my $dbh = $self->_achievement_dbh;
     return 0 unless $dbh;
     # Attempt both idempotent writes as before. Either one may persist while
     # the other fails; only their combined success can consume the cache's
@@ -1134,7 +1141,7 @@ sub _touch_seen_alias {
 sub _touch_profile {
     my ($self, $pid, $nick, $id_user) = @_;
     return 0 unless $pid && $self->{_profiles}{$pid};
-    my $dbh = $self->{bot}{dbh};
+    my $dbh = $self->_achievement_dbh or return 0;
 
     my $current_uid = $self->{_profiles}{$pid}{id_user};
     my $new_uid = defined($current_uid) ? $current_uid : $id_user;
@@ -1160,7 +1167,7 @@ sub _touch_profile {
 sub _profile_for_registered_user {
     my ($self, $channel_id, $id_user) = @_;
     return undef unless $channel_id && defined($id_user);
-    my $dbh = $self->{bot}{dbh};
+    my $dbh = $self->_achievement_dbh or return undef;
     my $sth = $dbh->prepare(q{
         SELECT id_achievement_profile
         FROM ACHIEVEMENT_PROFILE
@@ -1179,7 +1186,7 @@ sub _profile_for_registered_user {
 # before an outer eval gets a chance to roll back. Never end a caller's work.
 sub _with_db_transaction {
     my ($self, $work) = @_;
-    my $dbh = $self->{bot}{dbh};
+    my $dbh = $self->_achievement_dbh;
     die "achievement database is unavailable\n" unless $dbh;
     die "achievement operation requires its own transaction\n"
         unless $dbh->{AutoCommit};
@@ -1192,7 +1199,8 @@ sub _with_db_transaction {
             # Nested profile/identity helpers must also abort on SQL errors.
             # This attribute, unlike AutoCommit, is safe to restore on unwind.
             local $dbh->{RaiseError} = 1;
-            $work->();
+            local $self->{_scoped_dbh} = $dbh;
+            $work->($dbh);
         }
         $dbh->commit or die "could not commit achievement transaction\n";
         $started = 0;
@@ -1216,11 +1224,11 @@ sub _with_db_transaction {
 sub _merge_profiles {
     my ($self, $keep, $drop) = @_;
     return $keep unless $keep && $drop && $keep != $drop;
-    my $dbh = $self->{bot}{dbh};
 
     my $writes_started = 0;
     my $ok = eval {
         $self->_with_db_transaction(sub {
+            my ($dbh) = @_;
             $writes_started = 1;
 
             # Merit is merged losslessly: oldest unlock time, highest progress.
@@ -1326,6 +1334,8 @@ sub observe_identity {
                 $message, cached_only => 1
             );
             if (defined $cached_uid) {
+                my $dbh = $self->_achievement_dbh or return $pid;
+                local $self->{_scoped_dbh} = $dbh;
                 my $registered = $self->_profile_for_registered_user(
                     $cid, $cached_uid
                 );
@@ -1338,7 +1348,8 @@ sub observe_identity {
         return $pid;
     }
 
-    my $dbh = $self->{bot}{dbh};
+    my $dbh = $self->_achievement_dbh or return undef;
+    local $self->{_scoped_dbh} = $dbh;
     my $id_user = $self->_message_user_id($message);
 
     # Registered account is authoritative within one channel.
@@ -1411,7 +1422,8 @@ sub _profile_id_for {
     return $self->{_nick_channel_profile}{$nk}
         if exists $self->{_nick_channel_profile}{$nk};
 
-    my $dbh = $self->{bot}{dbh};
+    my $dbh = $self->_achievement_dbh or return undef;
+    local $self->{_scoped_dbh} = $dbh;
     my $sth = $dbh->prepare(q{
         SELECT i.id_achievement_profile
         FROM ACHIEVEMENT_IDENTITY i
@@ -1455,7 +1467,7 @@ sub _db_set_progress {
     return 0 unless $pid && defined($kind) && length($kind);
     return 0 unless defined($value) && "$value" =~ /\A\d+\z/;
 
-    my $dbh = $self->{bot}{dbh};
+    my $dbh = $self->_achievement_dbh or return 0;
     my $sth = $dbh->prepare(q{
         INSERT INTO ACHIEVEMENT_PROGRESS
             (id_achievement_profile, progress_kind, progress_value, updated_at)
@@ -1556,11 +1568,11 @@ sub _import_legacy_json_if_present {
         progress => \%legacy_progress,
     };
 
-    my $dbh = $self->{bot}{dbh};
     my ($profiles, $unlocks, $progress) = (0, 0, 0);
     my $writes_started = 0;
     my $ok = eval {
         $self->_with_db_transaction(sub {
+            my ($dbh) = @_;
             $writes_started = 1;
 
             my %pid_for;
@@ -1981,7 +1993,7 @@ sub get_for_nick_all {
     return {} unless defined $nick;
 
     if (($self->{storage} // '') eq 'db') {
-        my $dbh = $self->{bot}{dbh};
+        my $dbh = $self->_achievement_dbh or return {};
         my $sth = $dbh->prepare(q{
             SELECT DISTINCT p.id_achievement_profile, c.name AS channel_name
             FROM ACHIEVEMENT_PROFILE p
@@ -2069,7 +2081,7 @@ sub resolve_registered_user {
     return { %$base, status => 'legacy_json' }
         unless ($self->{storage} // '') eq 'db';
 
-    my $dbh = eval { $self->{bot}{dbh} };
+    my $dbh = $self->_achievement_dbh;
     return { %$base, status => 'db_unavailable' }
         unless $dbh && eval { $dbh->can('prepare') };
 
@@ -2180,7 +2192,7 @@ sub known_aliases {
         unless ref($resolved) eq 'HASH' && ($resolved->{status} // '') eq 'ok'
             && defined($resolved->{id_user}) && defined($resolved->{id_channel});
 
-    my $dbh = eval { $self->{bot}{dbh} };
+    my $dbh = $self->_achievement_dbh;
     return { %$resolved, status => 'db_unavailable', aliases => [] }
         unless $dbh && eval { $dbh->can('prepare') };
 
@@ -2262,7 +2274,7 @@ sub identity_profile_diagnostic {
         };
     }
 
-    my $dbh = eval { $self->{bot}{dbh} };
+    my $dbh = $self->_achievement_dbh;
     unless ($dbh && eval { $dbh->can('prepare') }) {
         return { %$result, status => 'db_unavailable', storage_label => 'MariaDB' };
     }
@@ -2519,7 +2531,7 @@ sub unlock {
         return 0 unless $pid;
         return 0 if exists $self->{_unlocks_by_profile}{$pid}{$id};
 
-        my $dbh = $self->{bot}{dbh};
+        my $dbh = $self->_achievement_dbh or return 0;
         my $sth = $dbh->prepare(q{
             INSERT IGNORE INTO ACHIEVEMENT_UNLOCK
                 (id_achievement_profile, achievement_id, unlocked_at)
@@ -2927,6 +2939,7 @@ sub _spawn_check_worker {
                 } keys %ACH;
 
                 my %worker = %$self;
+                delete $worker{_scoped_dbh};
                 $worker{bot} = { dbh => $dbh };
                 $worker{logger} = undef;
                 $worker{_worker_unlocks} = [];
@@ -3295,7 +3308,7 @@ sub _worker_identity_aliases {
 
     my @aliases = ({ nick => $nick, userhost => undef });
     my $pid = $self->{_worker_profile_id};
-    my $dbh = eval { $self->{bot}{dbh} };
+    my $dbh = $self->_achievement_dbh;
     return \@aliases unless ($self->{storage} // '') eq 'db'
         && $pid && $dbh && eval { $dbh->can('prepare') };
 
@@ -3363,6 +3376,8 @@ sub check_msg {
     my $now = time();
     my $last = $self->{_msg_check_ts}{$cache_key} // 0;
     return if ($now - $last) < 300;
+    my $dbh = $self->_achievement_dbh or return;
+    local $self->{_scoped_dbh} = $dbh;
     $self->{_msg_check_ts}{$cache_key} = $now;
 
     # Compte les messages du nick sur le canal
@@ -3372,7 +3387,6 @@ sub check_msg {
     # comptés comme des messages -> chatterbox/megaphone/night_owl/polyphony
     # gonflés (on débloquait "chatterbox" en rejoignant 1000×). On s'aligne sur
     # la convention "a parlé" = event_type IN ('public','action').
-    my $dbh = $bot->{dbh} or return;
     my ($identity_sql, @identity_bind) =
         $self->_worker_identity_sql('cl', $nick);
 
@@ -3619,7 +3633,7 @@ my $COMEBACK_PENDING_MAX = 200;
 sub note_comeback_candidate {
     my ($self, $nick, $current_userhost) = @_;
     return 0 unless defined($nick) && length($nick);
-    return 0 unless $self->{bot} && $self->{bot}{dbh};
+    return 0 unless $self->{bot};
 
     my $key = lc($nick);
     $self->{_comeback_pending} ||= {};
@@ -3634,7 +3648,7 @@ sub note_comeback_candidate {
         delete $self->{_comeback_pending}{$key};
     }
 
-    my $dbh = $self->{bot}{dbh};
+    my $dbh = $self->_achievement_dbh or return 0;
     my $sth = $dbh->prepare(q{
         SELECT userhost, event_type, seen_at,
                TIMESTAMPDIFF(SECOND, seen_at, NOW()) AS away_seconds
@@ -3789,7 +3803,7 @@ sub check_community_contributions {
     return 0 unless defined($nick) && length($nick)
                  && defined($channel) && $channel =~ /^#/;
 
-    my $dbh = eval { $self->{bot}{dbh} };
+    my $dbh = $self->_achievement_dbh;
     return 0 unless $dbh && eval { $dbh->can('prepare') };
 
     my $id_channel = $self->_channel_id($channel);
