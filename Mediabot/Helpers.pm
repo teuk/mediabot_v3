@@ -1485,6 +1485,35 @@ sub chanset_enabled {
     return $id_channel_set ? 1 : 0;
 }
 
+# Both cache owners need a confirmed miss, a unique ID, or a retryable failure.
+# Keep the error check before finish, which may clear DBI diagnostics.
+sub _read_chanset_id {
+    my ($self, $column, $sql, @bind) = @_;
+    my $dbh = current_dbh($self) or return;
+    my ($sth, $id);
+    my $stage = 'prepare';
+    my $ok = eval {
+        $sth = $dbh->prepare($sql) or die 'prepare';
+        $stage = 'execute';
+        $sth->execute(@bind) or die 'execute';
+        $stage = 'fetch';
+        my $row = $sth->fetchrow_hashref;
+        die 'fetch' if $sth->err;
+        if (defined $row) {
+            $id = $row->{$column};
+            die 'invalid ID' unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]*\z/;
+            die 'ambiguous result' if defined($sth->fetchrow_hashref) || $sth->err;
+        }
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($ok) {
+        $self->{logger}->log(1, "Chanset lookup $column SQL $stage error") if $self->{logger};
+        return;
+    }
+    return (1, $id);
+}
+
 sub getIdChannelSet {
     my ($self, $sChannel, $id_chanset_list) = @_;
 
@@ -1518,40 +1547,18 @@ sub getIdChannelSet {
         SELECT id_channel_set
         FROM CHANNEL_SET
         JOIN CHANNEL ON CHANNEL_SET.id_channel = CHANNEL.id_channel
-        WHERE name = ? AND id_chanset_list = ?
+        WHERE name = ? AND id_chanset_list = ? LIMIT 2
     };
 
-    my $dbh = current_dbh($self) or return undef;
-    my $sth = $dbh->prepare($sQuery);
+    my ($ok, $id_channel_set) = _read_chanset_id(
+        $self, 'id_channel_set', $sQuery, $sChannel, $id_chanset_list
+    );
+    return undef unless $ok;
 
-    unless ($sth) {
-        $self->{logger}->log(1, " SQL prepare error in getIdChannelSet(): " . $DBI::errstr . " | Query: $sQuery")
-            if $self->{logger};
-        return undef;
-    }
-
-    unless ($sth->execute($sChannel, $id_chanset_list)) {
-        $self->{logger}->log(1, " SQL execute error in getIdChannelSet(): " . $DBI::errstr . " | Query: $sQuery")
-            if $self->{logger};
-        $sth->finish;
-        return undef;
-    }
-
-    my $id_channel_set;
-    if (my $ref = $sth->fetchrow_hashref()) {
-        $id_channel_set = $ref->{id_channel_set};
-    }
-
-    $sth->finish;
-
-    # Stocker dans le cache (même si undef — canal sans ce chanset)
+    # Only a completed empty read can cache an inactive option.
     $self->{_chanset_cache}{$cache_key} = { ts => $now, val => $id_channel_set };
-
     return $id_channel_set;
 }
-
-
-# Purge a channel from the bot: delete it and archive its data (Context-based) and Administrator only
 
 sub getIdChansetList {
     my ($self, $sChansetValue) = @_;
@@ -1573,39 +1580,14 @@ sub getIdChansetList {
     $self->{logger}->log(4, "getIdChansetList() looking up chanset: '$sChansetValue'")
         if $self->{logger};
 
-    my $sQuery = "SELECT id_chanset_list FROM CHANSET_LIST WHERE chanset=?";
-    my $dbh = current_dbh($self) or return undef;
-    my $sth = $dbh->prepare($sQuery);
+    my $sQuery = "SELECT id_chanset_list FROM CHANSET_LIST WHERE chanset=? LIMIT 2";
+    my ($ok, $id_chanset_list) = _read_chanset_id(
+        $self, 'id_chanset_list', $sQuery, $sChansetValue
+    );
+    return undef unless $ok;
 
-    unless ($sth) {
-        $self->{logger}->log(1, "getIdChansetList() SQL prepare error: " . $DBI::errstr . " | Query: $sQuery")
-            if $self->{logger};
-        return undef;
-    }
-
-    unless ($sth->execute($sChansetValue)) {
-        $self->{logger}->log(1, "getIdChansetList() SQL execute error: " . $DBI::errstr . " | Query: $sQuery")
-            if $self->{logger};
-        $sth->finish;
-        return undef;
-    }
-
-    my $id_chanset_list;
-    if (my $ref = $sth->fetchrow_hashref()) {
-        $id_chanset_list = $ref->{id_chanset_list};
-        $self->{logger}->log(4, "getIdChansetList() found id_chanset_list=$id_chanset_list for chanset '$sChansetValue'")
-            if $self->{logger};
-    }
-    else {
-        $self->{logger}->log(4, "getIdChansetList() no result found for chanset '$sChansetValue'")
-            if $self->{logger};
-    }
-
-    # Positive results are stable enough to cache; misses must stay retryable.
     $self->{_chansetlist_cache}{$cache_key} = $id_chanset_list
         if defined $id_chanset_list;
-
-    $sth->finish;
     return $id_chanset_list;
 }
 

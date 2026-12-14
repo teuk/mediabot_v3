@@ -84,10 +84,13 @@ sub _extract_sub_940 {
 
     sub fetchrow_hashref {
         my ($self) = @_;
+        return undef if $self->{fetched}++;
         my $value = $self->{value};
         return undef unless exists $self->{dbh}{rows}{$value};
         return { id_chanset_list => $self->{dbh}{rows}{$value} };
     }
+
+    sub err { 0 }
 
     sub finish {
         my ($self) = @_;
@@ -101,7 +104,7 @@ return sub {
 
     my $src = _slurp_940(File::Spec->catfile('.', 'Mediabot', 'Helpers.pm'));
     my $sub = join "\n", map { _extract_sub_940($src, $_) }
-        qw(current_dbh getIdChansetList);
+        qw(current_dbh _read_chanset_id getIdChansetList);
 
     my $wrapped = "package MB702::ProductionGetIdChansetList; no warnings 'redefine'; $sub 1;";
     my $ok = eval $wrapped;

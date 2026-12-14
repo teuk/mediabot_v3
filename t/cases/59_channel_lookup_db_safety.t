@@ -116,7 +116,6 @@ return sub {
     for my $pair (
         [ $by_name, 'get_channel_by_name' ],
         [ $logbot,  'logBotAction' ],
-        [ $chset,   'getIdChannelSet' ],
     ) {
         my ($func, $name) = @$pair;
 
