@@ -138,7 +138,14 @@ return sub {
             $a->is(scalar @audit,$changed?1:0,"$label audit");
             my $stored=$db->selectrow_array("SELECT $type FROM USER_CHANNEL WHERE id_user_channel=2");
             my $prior=$type eq 'level'?$initial:$type eq 'automode'?'NONE':undef;
-            $a->is($stored,$changed?$value:$fault eq 'missing'?undef:$prior,"$label persisted value");
+            my $expected=$changed?$value:$fault eq 'missing'?undef:$prior;
+            if (defined $expected) {
+                $a->is($stored,$expected,"$label persisted value");
+            } else {
+                $a->ok(!defined($stored),"$label persisted value is undefined");
+                $a->is(scalar $db->selectrow_array('SELECT COUNT(*) FROM USER_CHANNEL WHERE id_user_channel=2'),
+                    $fault eq 'missing'?0:1,"$label distinguish absent membership from NULL greet");
+            }
             if ($changed && $type eq 'level') {
                 $a->is($notice_allowed,$value>=400?1:0,"$label refresh precedes notice");
                 $a->is($db->{private_reads},2,"$label one fresh authorization read");
