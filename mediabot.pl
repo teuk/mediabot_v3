@@ -4932,32 +4932,21 @@ sub on_message_JOIN {
         # Enforce active ChannelBans on JOIN: MODE +b + KICK if mask matches.
         # A banned joiner must never receive the automatic +Fullop op first.
         my $join_is_banned = 0;
-        if ($mediabot->{channel_ban} && $sIdent && $sHost) {
-            my $cb       = $mediabot->{channel_ban};
-            my $chan_obj = $mediabot->{channels}{lc $target_name}
-                        // $mediabot->{channels}{lc($target_name)};
+        if ($mediabot->{channel_ban} && length($sIdent // '') && length($sHost // '')) {
+            my $chan_obj = $mediabot->{channels}{lc $target_name};
             my $id_channel = eval { $chan_obj->get_id } // 0;
             if ($id_channel) {
-                my $norm_mask = $cb->mask_from_hostmask("$sNick!$sIdent\@$sHost");
-                if ($norm_mask) {
-                    # mb440-B1: matcher les bans stockés contre le hostmask RÉEL
-                    # du joineur (nick!ident@host), pas contre $norm_mask (qui a
-                    # le nick wildcardé). Sinon un ban basé sur le nick
-                    # (ex. "spammer!*@host.com") n'était JAMAIS appliqué : son
-                    # pattern ne peut pas matcher un sujet dont le nick est déjà
-                    # remplacé par '*'. $norm_mask reste le masque posé (+b).
-                    my $raw_hostmask = "$sNick!$sIdent\@$sHost";
-                    my $ban = $cb->active_ban_for_mask($id_channel, $raw_hostmask);
-                    if ($ban) {
-                        $join_is_banned = 1;
-                        $mediabot->{logger}->log(2,
-                            "ChannelBan: $sNick matches ban #$ban->{id_channel_ban} on $target_name - enforcing");
-                        eval {
-                            $mediabot->{irc}->send_message('MODE', undef, $target_name, '+b', $norm_mask);
-                            $mediabot->{irc}->send_message('KICK', undef, $target_name, $sNick,
-                                $ban->{reason} // 'Banned');
-                        };
-                    }
+                my $raw_hostmask = "$sNick!$sIdent\@$sHost";
+                my $ban = eval {
+                    $mediabot->{channel_ban}->active_ban_for_join($id_channel, $raw_hostmask);
+                };
+                if ($@) {
+                    # A failed lookup cannot authorize an automatic +o.
+                    $join_is_banned = 1;
+                    $mediabot->{logger}->log(1, "ChannelBan: JOIN lookup unavailable on $target_name, deferring Fullop");
+                } elsif ($ban) {
+                    $join_is_banned = 1;
+                    Mediabot::ChannelCommands::enforce_join_ban($mediabot, $target_name, $sNick, $ban);
                 }
             }
         }

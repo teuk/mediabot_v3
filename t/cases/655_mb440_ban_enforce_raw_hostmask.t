@@ -4,6 +4,8 @@ use utf8;
 use Test::More;
 use DBI;
 use Mediabot::ChannelBan;
+use Mediabot::ChannelCommands ();
+use Future ();
 
 my @warnings;
 local $SIG{__WARN__}=sub {push @warnings,@_};
@@ -72,15 +74,71 @@ my $positive=$hard->[0] ? undef : $bans->_mask_matches_irc($slow,'nick!ident@'.$
 is_deeply([$hard->[0],$hard->[1],$hard->[2],$positive],[0,'',0,1],
     'repeated-star late failure completes without interruption while its positive variant still matches');
 
-# Retain the original JOIN wiring guard, consolidating its four source pins.
-# Loading mediabot.pl would start the bot; this does not pretend to run JOIN.
+# MB1704: live JOIN lookup, transport completion and expiry share one mask.
+my $now = '2026-12-15 12:00:00';
+$db->sqlite_create_function('NOW',0,sub { $now });
+for my $row (
+    [71,'Alice!*@*.example','2026-12-15 12:01:00'],
+    [72,'*!*@edge.example',$now],
+    [73,'*!uid123@*','2026-12-15 12:01:00'],
+    [74,'*!*@pool.irccloud.com',undef],
+    [75,'*!*uid123@pool.irccloud.com',undef],
+    [76,'*!*@shared.example',undef],
+    [77,'*!~uid123@*',undef],
+) {
+    $db->do('INSERT INTO CHANNEL_BAN(id_channel_ban,id_channel,mask,expires_at,active) VALUES(?,3,?,?,1)',undef,@$row);
+}
+my $ordinary = $bans->active_ban_for_join(3,'Alice!~user@edge.example');
+is($ordinary->{id_channel_ban},71,'expired newest ban does not hide a live nickname match');
+my $cloud = $bans->active_ban_for_join(3,'Bob!uid123@pool.irccloud.com');
+is($cloud->{id_channel_ban},73,'old gateway rows cannot hide the exact UID');
+is($bans->active_ban_for_join(3,'Bob!uid123@shared.example')->{id_channel_ban},73,
+    'same UID on a different host ignores newer host bans');
+is($bans->active_ban_for_join(3,'Bob!~uid123@shared.example')->{id_channel_ban},77,
+    'tilde remains part of the stored ident');
+is($bans->active_ban_for_join(3,'Bob!uid1234@pool.irccloud.com'),undef,'neighboring UID is unaffected');
+is($bans->active_ban_for_join(3,'Bob!other@pool.irccloud.com'),undef,'no host fallback on a shared gateway');
+is($bans->active_ban_for_join(4,'Alice!user@edge.example'),undef,'JOIN is channel scoped');
+
+{
+    package MB1704::Transport;
+    sub is_connected { 1 }
+    sub send_message {
+        my ($self,@args) = @_;
+        push @{$self->{sent}}, \@args;
+        return $args[0] eq 'MODE' ? $self->{mode} : 1;
+    }
+    package MB1704::Logger;
+    sub log { 1 }
+}
+for my $case (qw(nick uid failure cancelled replacement)) {
+    my $irc = bless {sent=>[], mode=>Future->new}, 'MB1704::Transport';
+    my $bot = {irc=>$irc, logger=>bless({},'MB1704::Logger')};
+    my ($nick,$ban,$expected) = $case eq 'uid' ? ('Bob',$cloud,'*!uid123@*') : ('Alice',$ordinary,'Alice!*@*.example');
+    Mediabot::ChannelCommands::enforce_join_ban($bot,'#room',$nick,$ban);
+    my @wire = (['MODE',undef,'#room','+b',$expected]);
+    is_deeply($irc->{sent},\@wire,"$case sends exact stored mask and waits");
+    if ($case eq 'failure') { $irc->{mode}->fail('write failed') }
+    elsif ($case eq 'cancelled') { $irc->{mode}->cancel }
+    else {
+        $bot->{irc} = bless {sent=>[]},'MB1704::Transport' if $case eq 'replacement';
+        $irc->{mode}->done;
+        push @wire,['KICK',undef,'#room',$nick,'Banned'] unless $case eq 'replacement';
+    }
+    is_deeply($irc->{sent},\@wire,"$case KICK requires a completed write on the same connection");
+}
+$now = '2026-12-15 12:01:00';
+is($bans->active_ban_for_join(3,'Alice!user@edge.example'),undef,'expiry boundary blocks reapplication');
+my %expired = map { $_->{id_channel_ban} => $_->{mask} } $bans->expired_bans(1);
+is_deeply([@expired{71,73}],['Alice!*@*.example','*!uid123@*'],'expiry gets the exact two MODE masks');
+
 open my $fh,'<:encoding(UTF-8)','mediabot.pl' or die $!;
 my $source=do {local $/;<$fh>};close $fh;
-$source =~ s/^\s*#.*$//mg;
-ok($source =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/
-    && $source =~ /active_ban_for_mask\(\$id_channel, \$raw_hostmask\)/
-    && $source !~ /active_ban_for_mask\(\$id_channel, \$norm_mask\)/
-    && $source =~ /'\+b', \$norm_mask/ && !@warnings,
-    'JOIN wiring still checks the raw hostmask and sets its normalized ban; native checks emit no warnings');
+my ($join) = $source =~ /(^sub on_message_JOIN \{.*?^\})/ms;
+ok($join =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/
+    && $join =~ /active_ban_for_join\(\$id_channel, \$raw_hostmask\)/
+    && $join =~ /if \(\$@\).*?\$join_is_banned = 1;.*?enforce_join_ban\(.*?\$ban\).*?!\$join_is_banned/s
+    && $join !~ /mask_from_hostmask/, 'JOIN checks raw identity and suppresses automatic op on failure or match');
+is_deeply(\@warnings,[],'no warnings from JOIN lookup and transport cases');
 $db->disconnect;
 done_testing;

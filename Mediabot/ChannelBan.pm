@@ -338,8 +338,13 @@ sub _mask_matches_irc {
 # must distinguish a confirmed non-match from an incomplete lookup before writing.
 # Ordinary readers retain the same single row-or-undef result in every context.
 # ---------------------------------------------------------------------------
+sub active_ban_for_join {
+    my ($self, $id_channel, $raw_hostmask) = @_;
+    return $self->active_ban_for_mask($id_channel, $raw_hostmask, 1, 1);
+}
+
 sub active_ban_for_mask {
-    my ($self, $id_channel, $hostmask, $require_complete) = @_;
+    my ($self, $id_channel, $hostmask, $require_complete, $joining) = @_;
 
     my $dbh = $self->_current_dbh;
     die "active ban lookup has no database handle\n" if !$dbh && $require_complete;
@@ -347,7 +352,17 @@ sub active_ban_for_mask {
     return undef unless defined($id_channel) && $id_channel ne '';
     return undef unless defined($hostmask)   && $hostmask   ne '';
 
-    my $sql = q{
+    # Only JOIN needs the live time window. Duplicate detection must
+    # continue to see expired records until MODE -b has been processed.
+    my $window = $joining ? 'AND (expires_at IS NULL OR expires_at > NOW())' : '';
+    my $uid_mask;
+    if ($joining) {
+        return undef unless $hostmask =~ /\A[^!@\s]+!([^!@\s]+)\@([^!@\s]+)\z/;
+        my ($ident, $host) = ($1, $2);
+        $uid_mask = _uid_ban_mask($ident);
+        return undef if !defined($uid_mask) && _irccloud_gateway($host);
+    }
+    my $sql = qq{
         SELECT
             id_channel_ban,
             id_channel,
@@ -363,6 +378,7 @@ sub active_ban_for_mask {
         FROM CHANNEL_BAN
         WHERE id_channel = ?
           AND active = 1
+          $window
         ORDER BY id_channel_ban DESC
     };
 
@@ -384,6 +400,14 @@ sub active_ban_for_mask {
     my $best;
 
     while (my $row = $sth->fetchrow_hashref) {
+        if ($joining) {
+            my $mask = $row->{mask} // '';
+            next unless $mask =~ /\A[^\x00-\x20\x7f]{1,255}\z/;
+            # Never revive an old shared gateway ban or synthesize an
+            # untracked UID mask. A newer unsafe row cannot hide a safe one.
+            next if defined($uid_mask) && lc($mask) ne lc($uid_mask);
+            next if $self->validate_mask($mask);
+        }
         if ($self->_mask_matches_irc($row->{mask}, $hostmask)) {
             $best = $row;
             last;   # most recent matching ban wins
@@ -394,7 +418,8 @@ sub active_ban_for_mask {
     # strict mode, a partial scan cannot prove that no matching ban exists.
     my $fetch_error = $sth->can('err') && $sth->err
         ? ($sth->errstr // 'unknown fetch error') : undef;
-    $sth->finish;
+    my $finished = $sth->finish;
+    die "join ban lookup incomplete\n" if $joining && !$finished;
     if (defined $fetch_error) {
         $self->_log(1, "active_ban_for_mask() SQL fetch error: $fetch_error");
         die "active ban fetch failed\n" if $require_complete;

@@ -2530,6 +2530,28 @@ sub _channelban_after_write {
     return $complete->($write ? 1 : 0);
 }
 
+# The expiry worker and manual removal both use the persisted mask verbatim.
+sub enforce_join_ban {
+    my ($self, $channel, $nick, $ban) = @_;
+    my ($id, $mask, $reason) = @$ban{qw(id_channel_ban mask reason)};
+    my $irc = $self->{irc};
+    my $mode = eval { $irc->send_message('MODE', undef, $channel, '+b', $mask) };
+    _channelban_after_write($mode, sub {
+        my ($sent) = @_;
+        unless ($sent && $self->{irc} && $self->{irc} == $irc && eval { $irc->is_connected }) {
+            $self->{logger}->log(1, "ChannelBan: JOIN MODE +b unconfirmed for #$id on $channel");
+            return;
+        }
+        my $kick = eval { $irc->send_message('KICK', undef, $channel, $nick, $reason // 'Banned') };
+        _channelban_after_write($kick, sub {
+            my ($kicked) = @_;
+            $self->{logger}->log($kicked ? 2 : 1, "ChannelBan: JOIN ban #$id on $channel "
+                . ($kicked ? 'MODE and KICK sent' : 'KICK write failed'));
+        });
+    });
+    return;
+}
+
 sub channelBan_ctx {
     my ($ctx) = @_;
     return _channelban_apply(
