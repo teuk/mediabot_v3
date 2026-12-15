@@ -38,6 +38,13 @@ use Mediabot::User;
     }
     package MB933::DBI::st;
     our @ISA=('DBI::st');
+    sub fetchrow_hashref {
+        my ($sth,@rest)=@_;
+        return $sth->set_err(1713,'nickname lookup interrupted')
+            if $sth->{Database}{private_mb933_lookup_fail}
+                && $sth->{Statement} =~ /SELECT id_user FROM USER WHERE nickname = \?/;
+        return $sth->SUPER::fetchrow_hashref(@rest);
+    }
     package MB933::Logger;
     sub log {push @{$_[0]{rows}},[$_[1],$_[2]];1}
     package MB933::Channel;
@@ -197,6 +204,23 @@ sub run_checks {
             }
         });
         $group->('adduser and initial Owner registration report failure then permit a clean retry',sub {
+            for my $raise (0,1) {
+                my ($b,$db)=setup($raise);
+                my $before=db_state($db);
+                $db->{private_mb933_lookup_fail}=1;
+                my $r=invoke($b,'add',args=>['New','-n','*!n@example.test']);
+                check(!$r->{error} && @{$r->{wire}}==1 && $r->{wire}[0][0] eq 'Operator'
+                    && $r->{wire}[0][1] eq 'Unable to verify whether user New already exists',
+                    "unexpected lookup failure notice RaiseError=$raise");
+                check(!@{$r->{audit}} && !($db->{private_mb933_begin}//0) && db_state($db) eq $before,
+                    'interrupted lookup started creation');
+                delete $db->{private_mb933_lookup_fail};
+                $r=invoke($b,'add',args=>['Existing','*!n@example.test']);
+                check(!$r->{error} && $r->{wire}[0][1] eq 'User Existing already exists'
+                    && !($db->{private_mb933_begin}//0),'duplicate did not stop creation');
+                $r=invoke($b,'add');
+                check(!$r->{error} && $r->{wire}[0][1] =~ /^User New added/,'retry after lookup failure');
+            }
             for my $op ('add','register') {
                 my ($b,$db)=setup(0);$db->do('DELETE FROM USER') if $op eq 'register';
                 trigger($db,'USER_HOSTMASK','INSERT',"SELECT RAISE(ABORT,'mb933 mask rejected')");

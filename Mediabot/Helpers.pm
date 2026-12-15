@@ -286,33 +286,34 @@ sub getUserhandle {
 
 # Get user ID from nickname (userhandle)
 sub getIdUser {
-    my ($self, $sUserhandle) = @_;
-
+    my ($self, $sUserhandle, $complete) = @_;
+    $$complete = 0 if ref($complete) eq 'SCALAR';
     return undef unless defined($sUserhandle) && $sUserhandle ne '';
 
-    my $sQuery = "SELECT id_user FROM USER WHERE nickname = ?";
     my $dbh = current_dbh($self) or return undef;
-    my $sth = $dbh->prepare($sQuery);
-
-    unless ($sth) {
-        $self->{logger}->log(1, "getIdUser() SQL prepare error : " . $DBI::errstr . " Query : " . $sQuery)
-            if $self->{logger};
+    my ($sth, $id_user);
+    my $stage = 'prepare';
+    my $ok = eval {
+        $sth = $dbh->prepare('SELECT id_user FROM USER WHERE nickname = ?')
+            or die "prepare failed\n";
+        $stage = 'execute';
+        $sth->execute($sUserhandle) or die "execute failed\n";
+        $stage = 'fetch';
+        my $row = $sth->fetchrow_hashref;
+        die "fetch failed\n" if $sth->err;
+        if (defined $row) {
+            $id_user = $row->{id_user};
+            die "invalid user id\n" unless defined($id_user) && $id_user =~ /\A[1-9][0-9]*\z/;
+        }
+        1;
+    };
+    my $finished = $sth && eval { $sth->finish };
+    unless ($ok && $finished) {
+        $stage = 'finish' if $ok;
+        $self->{logger}->log(1, "getIdUser() SQL $stage error") if $self->{logger};
         return undef;
     }
-
-    unless ($sth->execute($sUserhandle)) {
-        $self->{logger}->log(1, "getIdUser() SQL execute error : " . $DBI::errstr . " Query : " . $sQuery)
-            if $self->{logger};
-        $sth->finish;
-        return undef;
-    }
-
-    my $id_user;
-    if (my $ref = $sth->fetchrow_hashref()) {
-        $id_user = $ref->{id_user};
-    }
-
-    $sth->finish;
+    $$complete = 1 if ref($complete) eq 'SCALAR';
     return $id_user;
 }
 

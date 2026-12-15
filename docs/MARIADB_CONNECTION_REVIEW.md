@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1712
+# MariaDB connection review • MB1713
 
 ## Current priorities • 2026-12-15
 
@@ -11,6 +11,8 @@ MB1711 checks Auth autologin and logout writes before reporting database success
 MB1712 covers both creation paths. IRC adduser calls Helpers::userAdd, which requires AutoCommit and owns its transaction. Both paths require exactly one row per insert. User::create also accepts a caller transaction and uses a private savepoint around the account and all masks. It reloads the account and role before returning. Only the caller can commit an outer transaction. The unique nickname key arbitrates concurrent inserts. Neither path retries writes after an uncertain commit.
 
 [Case 70](../t/cases/70_user_object_db_safety.t) and the [admin fixture](../t/lib/MB933AdminFixture.pm) exercise SQLite failures. MariaDB concurrency and savepoint behavior still need target-host validation.
+
+MB1713 closes the gap before IRC adduser starts a transaction. Helpers::getIdUser exposes an optional completion flag. Only a confirmed miss allows creation. An interrupted lookup or failed cleanup stops the command before any write, notification to the proposed user or success audit. [Case 58](../t/cases/58_getiduser_db_safety.t) covers the helper and the admin fixture covers command recovery.
 
 The inventory below is historical and has not been recounted.
 

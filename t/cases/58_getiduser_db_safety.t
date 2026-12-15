@@ -1,6 +1,6 @@
 # t/cases/58_getiduser_db_safety.t
 # =============================================================================
-# Static regression checks for Helpers::getIdUser DB safety.
+# Native regression checks for Helpers::getIdUser DB safety.
 # =============================================================================
 
 use strict;
@@ -12,145 +12,75 @@ BEGIN {
     unshift @INC, "$Bin/../..";
 }
 
-use File::Spec;
+use DBI;
+use Mediabot::Helpers ();
 
-sub _slurp_getiduser_safety {
-    my ($path) = @_;
-
-    open my $fh, '<:encoding(UTF-8)', $path or die "cannot read $path: $!";
-    local $/;
-    return <$fh>;
-}
-
-sub _extract_sub_getiduser_safety {
-    my ($src, $name) = @_;
-
-    my $start = index($src, "sub $name");
-    die "sub $name not found" if $start < 0;
-
-    my $brace = index($src, "{", $start);
-    die "opening brace for $name not found" if $brace < 0;
-
-    my $depth      = 0;
-    my $in_single  = 0;
-    my $in_double  = 0;
-    my $in_comment = 0;
-    my $escape     = 0;
-
-    for (my $i = $brace; $i < length($src); $i++) {
-        my $c = substr($src, $i, 1);
-
-        if ($in_comment) {
-            $in_comment = 0 if $c eq "\n";
-            next;
-        }
-
-        if ($in_single) {
-            if ($c eq "\\" && !$escape) {
-                $escape = 1;
-                next;
-            }
-
-            if ($c eq "'" && !$escape) {
-                $in_single = 0;
-            }
-
-            $escape = 0;
-            next;
-        }
-
-        if ($in_double) {
-            if ($c eq "\\" && !$escape) {
-                $escape = 1;
-                next;
-            }
-
-            if ($c eq '"' && !$escape) {
-                $in_double = 0;
-            }
-
-            $escape = 0;
-            next;
-        }
-
-        if ($c eq "#") {
-            $in_comment = 1;
-            next;
-        }
-
-        if ($c eq "'") {
-            $in_single = 1;
-            next;
-        }
-
-        if ($c eq '"') {
-            $in_double = 1;
-            next;
-        }
-
-        if ($c eq "{") {
-            $depth++;
-        }
-        elsif ($c eq "}") {
-            $depth--;
-
-            if ($depth == 0) {
-                return substr($src, $start, $i - $start + 1);
-            }
-        }
+{
+    package MB1713::DBI;
+    our @ISA = ('DBI');
+    package MB1713::DBI::db;
+    our @ISA = ('DBI::db');
+    sub prepare {
+        my ($db,@args)=@_;
+        return $db->set_err(1713,'prepare rejected') if $db->{private_fault} eq 'prepare';
+        return $db->SUPER::prepare(@args);
     }
-
-    die "end of sub $name not found";
+    package MB1713::DBI::st;
+    our @ISA = ('DBI::st');
+    sub execute {
+        my ($sth,@args)=@_;
+        return $sth->set_err(1713,'execute rejected') if $sth->{Database}{private_fault} eq 'execute';
+        return $sth->SUPER::execute(@args);
+    }
+    sub fetchrow_hashref {
+        my ($sth,@args)=@_;
+        my $row=$sth->SUPER::fetchrow_hashref(@args);
+        $sth->set_err(1713,'fetch interrupted') if $sth->{Database}{private_fault} eq 'fetch';
+        return $row;
+    }
+    sub finish {
+        my ($sth)=@_;
+        my $db=$sth->{Database};
+        $db->{private_finished}++;
+        $sth->set_err(undef,undef);
+        my $rv=$sth->SUPER::finish;
+        return $sth->set_err(1713,'finish rejected') if $db->{private_fault} eq 'finish';
+        return $rv;
+    }
 }
+$INC{'MB1713/DBI.pm'}=__FILE__;
 
 return sub {
-    my ($assert) = @_;
-
-    my $src  = _slurp_getiduser_safety(File::Spec->catfile('.', 'Mediabot', 'Helpers.pm'));
-    my $func = _extract_sub_getiduser_safety($src, 'getIdUser');
-
-    $assert->ok(
-        $func =~ /return undef unless defined\(\$sUserhandle\) && \$sUserhandle ne ''/,
-        'getIdUser rejects empty user handle input'
-    );
-
-    $assert->ok(
-        $func =~ /SELECT id_user FROM USER WHERE nickname = \?/,
-        'getIdUser uses exact nickname lookup'
-    );
-
-    $assert->ok(
-        $func =~ /unless \(\$sth\)/,
-        'getIdUser handles prepare failure'
-    );
-
-    $assert->ok(
-        $func =~ /getIdUser\(\) SQL prepare error/,
-        'getIdUser logs prepare failure'
-    );
-
-    $assert->ok(
-        $func =~ /unless \(\$sth->execute\(\$sUserhandle\)\)/,
-        'getIdUser handles execute failure'
-    );
-
-    $assert->ok(
-        $func =~ /getIdUser\(\) SQL execute error/,
-        'getIdUser logs execute failure'
-    );
-
-    $assert->ok(
-        $func =~ /\$sth->finish;\s*return undef;/s,
-        'getIdUser finishes statement on execute failure'
-    );
-
-    $assert->ok(
-        $func =~ /my \$id_user;/,
-        'getIdUser stores result before returning'
-    );
-
-    $assert->ok(
-        $func =~ /\$sth->finish;\s*return \$id_user;/s,
-        'getIdUser finishes statement before final return'
-    );
+    my ($assert)=@_;
+    for my $raise (0,1) {
+        my $db=DBI->connect('dbi:SQLite:dbname=:memory:','','',{
+            RootClass=>'MB1713::DBI',RaiseError=>$raise,PrintError=>0,AutoCommit=>1});
+        $db->{private_fault}='';
+        $db->do('CREATE TABLE USER(id_user INTEGER,nickname TEXT UNIQUE)');
+        $db->do("INSERT INTO USER VALUES (7,'Nova'),(0,'Invalid')");
+        my $bot={dbh=>$db};
+        my $complete=1;
+        for my $name ('','Invalid') {
+            my $id=Mediabot::Helpers::getIdUser($bot,$name,\$complete);
+            $assert->ok(!defined($id) && !$complete,"invalid lookup $name RaiseError=$raise");
+        }
+        for my $fault (qw(prepare execute fetch finish)) {
+            for my $name ('Nova','Missing') {
+                $db->{private_fault}=$fault;
+                $db->{private_finished}=0;
+                $complete=1;
+                my $id=Mediabot::Helpers::getIdUser($bot,$name,\$complete);
+                $assert->ok(!defined($id) && !$complete,"discard $fault $name RaiseError=$raise");
+                $assert->is($db->{private_finished},$fault eq 'prepare'?0:1,"cleanup $fault $name RaiseError=$raise");
+            }
+        }
+        $db->{private_fault}='';
+        my $miss=Mediabot::Helpers::getIdUser($bot,'Nov%',\$complete);
+        $assert->ok(!defined($miss) && $complete,'exact lookup confirms a miss');
+        $complete=0;
+        my $id=Mediabot::Helpers::getIdUser($bot,'Nova',\$complete);
+        $assert->ok($complete && $id==7,'lookup recovers after failure');
+        $assert->is(Mediabot::Helpers::getIdUser($bot,'Nova'),7,'two-argument lookup still returns the ID');
+        $db->disconnect;
+    }
 };

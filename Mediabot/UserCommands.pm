@@ -611,7 +611,13 @@ sub addUser_ctx {
         return;
     }
 
-    if (getIdUser($self, $name)) {
+    my $lookup_complete;
+    my $existing_id = getIdUser($self, $name, \$lookup_complete);
+    unless ($lookup_complete) {
+        botNotice($self, $nick, "Unable to verify whether user $name already exists");
+        return;
+    }
+    if (defined $existing_id) {
         botNotice($self, $nick, "User $name already exists");
         return;
     }
