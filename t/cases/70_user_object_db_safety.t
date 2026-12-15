@@ -1,6 +1,6 @@
 # t/cases/70_user_object_db_safety.t
 # =============================================================================
-# Native role-read regressions and existing create-path contracts.
+# Native role-read regressions and atomic account creation.
 # =============================================================================
 
 use strict;
@@ -12,7 +12,6 @@ BEGIN {
     unshift @INC, "$Bin/../..";
 }
 
-use File::Spec;
 use DBI;
 use JSON::PP ();
 use Mediabot::User;
@@ -52,105 +51,8 @@ use Mediabot::User;
 }
 $INC{'MB1077/DBI.pm'}=__FILE__;
 
-sub _slurp_user_object_safety {
-    my ($path) = @_;
-
-    open my $fh, '<:encoding(UTF-8)', $path or die "cannot read $path: $!";
-    local $/;
-    return <$fh>;
-}
-
-sub _extract_sub_user_object_safety {
-    my ($src, $name) = @_;
-
-    my $start = index($src, "sub $name");
-    die "sub $name not found" if $start < 0;
-
-    my $brace = index($src, "{", $start);
-    die "opening brace for $name not found" if $brace < 0;
-
-    my $depth      = 0;
-    my $in_single  = 0;
-    my $in_double  = 0;
-    my $in_comment = 0;
-    my $escape     = 0;
-
-    for (my $i = $brace; $i < length($src); $i++) {
-        my $c = substr($src, $i, 1);
-
-        if ($in_comment) {
-            $in_comment = 0 if $c eq "\n";
-            next;
-        }
-
-        if ($in_single) {
-            if ($c eq "\\" && !$escape) {
-                $escape = 1;
-                next;
-            }
-
-            if ($c eq "'" && !$escape) {
-                $in_single = 0;
-            }
-
-            $escape = 0;
-            next;
-        }
-
-        if ($in_double) {
-            if ($c eq "\\" && !$escape) {
-                $escape = 1;
-                next;
-            }
-
-            if ($c eq '"' && !$escape) {
-                $in_double = 0;
-            }
-
-            $escape = 0;
-            next;
-        }
-
-        if ($c eq "#") {
-            $in_comment = 1;
-            next;
-        }
-
-        if ($c eq "'") {
-            $in_single = 1;
-            next;
-        }
-
-        if ($c eq '"') {
-            $in_double = 1;
-            next;
-        }
-
-        if ($c eq "{") {
-            $depth++;
-        }
-        elsif ($c eq "}") {
-            $depth--;
-
-            if ($depth == 0) {
-                return substr($src, $start, $i - $start + 1);
-            }
-        }
-    }
-
-    die "end of sub $name not found";
-}
-
 return sub {
     my ($assert) = @_;
-
-    my $src    = _slurp_user_object_safety(File::Spec->catfile('.', 'Mediabot', 'User.pm'));
-    my $create = _extract_sub_user_object_safety($src, 'create');
-
-    $assert->ok(
-        $src =~ /sub _log/,
-        'User.pm has _log helper'
-    );
 
     # MB1077: exercise the real User role reader over SQLite, including DBI
     # false-return and RaiseError paths. No duplicate role-reading algorithm.
@@ -252,34 +154,54 @@ return sub {
             'cleanup runs before publishing authority; cleanup exceptions cannot revive a failed read or discard a confirmed one');
     }
 
-    $assert->ok(!grep({index($create, $_) < 0} ('level SQL prepare error', 'duplicate-check SQL prepare error', 'user insert SQL prepare error', 'hostmask SQL prepare error', 'refetch SQL prepare error')),
-        'create retains guards for all five prepare failures');
-
-    $assert->ok(!grep({index($create, $_) < 0} ('level SQL execute error', 'duplicate-check SQL execute error', 'Failed to insert user', 'Failed to insert hostmask', 'refetch SQL execute error')),
-        'create retains guards for all five execute failures');
-
-    $assert->ok(
-        $create =~ /\$dbh->last_insert_id/,
-        'create uses DB handle last_insert_id'
-    );
-
-    $assert->ok(
-        $create =~ /mysql_insertid/,
-        'create keeps mysql_insertid fallback'
-    );
-
-    $assert->ok(
-        $create !~ /\$sth_insert->\{ Database \}->last_insert_id/,
-        'create no longer uses statement Database handle for last_insert_id'
-    );
-
-    $assert->ok(
-        $create =~ /\$hm->finish;/,
-        'create finishes hostmask insert statement'
-    );
-
-    $assert->ok(
-        $create =~ /\$sth_get->finish;\s*return undef unless \$row;/s,
-        'create finishes refetch statement before row check'
-    );
+    for my $raise (0,1) {
+        my (undef,$db)=$setup->($raise);
+        $db->do('CREATE TABLE USER(id_user INTEGER PRIMARY KEY,nickname TEXT UNIQUE,password TEXT,
+            username TEXT,id_user_level INTEGER,auth INTEGER,info1 TEXT,info2 TEXT)');
+        $db->do('CREATE TABLE USER_HOSTMASK(id_user INTEGER,hostmask TEXT)');
+        $db->do('CREATE TABLE outer_work(marker INTEGER)');
+        my $create=sub {
+            return Mediabot::User->create($db,{nickname=>'Nova',hostmasks=>' a , , b ',@_});
+        };
+        my $state=sub {
+            return [map {0+$db->selectrow_array("SELECT COUNT(*) FROM $_")} qw(USER USER_HOSTMASK outer_work)];
+        };
+        my $label="RaiseError=$raise";
+        for my $fault (qw(prepare execute fetch_first fetch_with_row)) {
+            $db->{private_fault}=$fault;
+            my $result=$create->(level=>4);
+            delete $db->{private_fault};
+            $assert->ok(!defined($result) && $db->{AutoCommit},"duplicate read fails closed $fault $label");
+            $deep->($state->(),[0,0,0],"no insert after $fault $label");
+        }
+        for my $action ("SELECT RAISE(ABORT,'reject')",'SELECT RAISE(IGNORE)','DELETE FROM USER') {
+            $db->do("CREATE TRIGGER reject_mask BEFORE INSERT ON USER_HOSTMASK
+                WHEN NEW.hostmask='b' BEGIN $action; END") or die "trigger setup failed";
+            $assert->ok(!defined($create->()) && $db->{AutoCommit},"owned rollback $action $label");
+            $deep->($state->(),[0,0,0],"no partial account $action $label");
+            $db->begin_work;
+            $db->do('INSERT INTO outer_work VALUES(1)');
+            $assert->ok(!defined($create->()) && !$db->{AutoCommit},"nested failure $action $label");
+            $deep->($state->(),[0,0,1],"prior work survives $action $label");
+            $db->rollback;
+            $db->do('DROP TRIGGER reject_mask');
+        }
+        $assert->ok(!defined($create->(level=>99)),"missing role rejects creation $label");
+        $deep->($state->(),[0,0,0],"missing role rolls back both masks $label");
+        $db->begin_work;
+        $db->do('INSERT INTO outer_work VALUES(1)');
+        my $pending=$create->(level=>4);
+        $assert->ok($pending && !$db->{AutoCommit},"caller owns successful create $label");
+        $deep->($state->(),[1,2,1],"all pending rows visible $label");
+        $db->rollback;
+        $deep->($state->(),[0,0,0],"caller can roll back all writes $label");
+        my $new=$create->();
+        $assert->ok($new && $new->level_description eq 'User' && $db->{AutoCommit},"creation recovers $label");
+        $deep->($new->hostmasks,[qw(a b)],"normalized masks $label");
+        $deep->($db->selectcol_arrayref('SELECT hostmask FROM USER_HOSTMASK WHERE id_user=? ORDER BY hostmask',
+            undef,$new->id),[qw(a b)],"both masks attached to returned user $label");
+        $assert->ok(!defined($create->()),"duplicate rejected $label");
+        $deep->($state->(),[1,2,0],"duplicate leaves account intact $label");
+        $db->disconnect;
+    }
 };

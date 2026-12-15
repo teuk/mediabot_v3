@@ -677,22 +677,23 @@ sub userAdd {
 
         my $sth = $dbh->prepare($sql)
             or die "USER prepare failed: " . ($dbh->errstr || 'unknown DBI error');
-        $sth->execute(@bind)
-            or die "USER insert failed: " . ($dbh->errstr || 'unknown DBI error');
+        my $written = $sth->execute(@bind);
+        die "USER insert unconfirmed\n" unless defined($written) && "$written" eq '1' && !$sth->err;
 
         # Capture id ONCE immediately after INSERT USER, before any other write.
         $id = $dbh->last_insert_id(undef, undef, undef, undef);
         die "last_insert_id returned no valid user id\n"
             unless defined($id) && "$id" =~ /\A[1-9][0-9]*\z/;
-        $sth->finish;
+        $sth->finish or die "USER finish failed\n";
 
         if (defined $hostmask && $hostmask ne '') {
             my $hm_sth = $dbh->prepare(
                 "INSERT INTO USER_HOSTMASK (id_user, hostmask) VALUES (?, ?)"
             ) or die "USER_HOSTMASK prepare failed: " . ($dbh->errstr || 'unknown DBI error');
-            $hm_sth->execute($id, $hostmask)
-                or die "USER_HOSTMASK insert failed: " . ($dbh->errstr || 'unknown DBI error');
-            $hm_sth->finish;
+            $written = $hm_sth->execute($id, $hostmask);
+            die "USER_HOSTMASK insert unconfirmed\n"
+                unless defined($written) && "$written" eq '1' && !$hm_sth->err;
+            $hm_sth->finish or die "USER_HOSTMASK finish failed\n";
         }
 
         $dbh->commit or die "commit failed: " . ($dbh->errstr || 'unknown DBI error');

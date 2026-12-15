@@ -277,183 +277,127 @@ Params hash must contain:
 
 Returns: Mediabot::User object on success, undef on failure.
 
+With AutoCommit disabled, success is provisional until the caller commits.
+Creation uses a private savepoint inside the caller's transaction.
+
 =cut
+
+my $create_sequence = 0;
 
 sub create {
     my ($class, $dbh, $params, $logger) = @_;
-
     croak "create() requires DB handle" unless $dbh;
     croak "create() requires a hashref of params" unless ref($params) eq 'HASH';
 
-    my $nickname  = $params->{nickname}  // '';
-    my $hostmasks = $params->{hostmasks} // '';
-    my $level     = $params->{level}     // 'User';
-    my $password  = $params->{password};
-    my $info1     = $params->{info1};
-    my $info2     = $params->{info2};
-
-    unless ($nickname && $hostmasks) {
+    my $nickname = $params->{nickname} // '';
+    my $level = $params->{level} // 'User';
+    my @masks = split /,/, ($params->{hostmasks} // '');
+    s/^\s+|\s+$//g for @masks;
+    @masks = grep { length } @masks;
+    unless ($nickname && @masks) {
         carp "Nickname and hostmask are required";
         return undef;
     }
 
-    _log($logger, 1, " Creating user: nickname=$nickname, level=$level");
-
-    # Determine level ID.
-    my $level_id;
-    if ($level =~ /^\d+$/) {
-        $level_id = $level;
-    }
-    else {
-        my $sql_level = "SELECT id_user_level FROM USER_LEVEL WHERE description = ?";
-        my $sth = $dbh->prepare($sql_level);
-
-        unless ($sth) {
-            carp "create() level SQL prepare error: $DBI::errstr";
-            _log($logger, 1, " create() level SQL prepare error: $DBI::errstr Query: $sql_level");
-            return undef;
-        }
-
-        unless ($sth->execute($level)) {
-            carp "create() level SQL execute error: $DBI::errstr";
-            _log($logger, 1, " create() level SQL execute error: $DBI::errstr Query: $sql_level");
-            $sth->finish;
-            return undef;
-        }
-
-        if (my $ref = $sth->fetchrow_hashref) {
-            $level_id = $ref->{id_user_level};
-        }
-
-        $sth->finish;
-    }
-
-    unless ($level_id) {
-        carp "Invalid level: $level";
-        _log($logger, 1, " Invalid level: $level");
-        return undef;
-    }
-
-    # Check if user exists.
-    my $sql_check = "SELECT id_user FROM USER WHERE nickname = ?";
-    my $sth_check = $dbh->prepare($sql_check);
-
-    unless ($sth_check) {
-        carp "create() duplicate-check SQL prepare error: $DBI::errstr";
-        _log($logger, 1, " create() duplicate-check SQL prepare error: $DBI::errstr Query: $sql_check");
-        return undef;
-    }
-
-    unless ($sth_check->execute($nickname)) {
-        carp "create() duplicate-check SQL execute error: $DBI::errstr";
-        _log($logger, 1, " create() duplicate-check SQL execute error: $DBI::errstr Query: $sql_check");
-        $sth_check->finish;
-        return undef;
-    }
-
-    if (my $ref = $sth_check->fetchrow_hashref) {
-        carp "User $nickname already exists (id_user: $ref->{id_user})";
-        _log($logger, 1, " User $nickname already exists (id_user: $ref->{id_user})");
-        $sth_check->finish;
-        return undef;
-    }
-
-    $sth_check->finish;
-
-    # Insert new user. Hostmasks are stored in USER_HOSTMASK.
-    my $sql_insert = q{
-        INSERT INTO USER (nickname, password, username, id_user_level, info1, info2, auth)
-        VALUES (?, ?, NULL, ?, ?, ?, 0)
+    my ($sth, $user, $owned, $savepoint);
+    my $stage = 'begin';
+    my $finish = sub {
+        my $cursor = $sth;
+        undef $sth;
+        $cursor->finish or die "finish failed\n";
+    };
+    my $read_one = sub {
+        my ($sql, @bind) = @_;
+        $sth = $dbh->prepare($sql) or die "prepare failed\n";
+        $sth->execute(@bind) or die "execute failed\n";
+        my $row = $sth->fetchrow_hashref;
+        die "fetch failed\n" if $sth->err;
+        $finish->();
+        return $row;
+    };
+    my $insert = sub {
+        my $count = $sth->execute(@_);
+        die "insert unconfirmed\n" unless defined($count) && "$count" eq '1' && !$sth->err;
     };
 
-    my $sth_insert = $dbh->prepare($sql_insert);
+    my $ok = eval {
+        if ($dbh->{AutoCommit}) {
+            $dbh->begin_work or die "begin failed\n";
+            $owned = 1;
+        }
+        $stage = 'level lookup';
+        my $level_id = $level;
+        unless ($level =~ /\A[0-9]+\z/) {
+            my $row = $read_one->('SELECT id_user_level FROM USER_LEVEL WHERE description = ?', $level);
+            $level_id = $row && $row->{id_user_level};
+        }
+        die "invalid level\n" unless defined($level_id) && $level_id =~ /\A[1-9][0-9]*\z/;
 
-    unless ($sth_insert) {
-        carp "create() user insert SQL prepare error: $DBI::errstr";
-        _log($logger, 1, " create() user insert SQL prepare error: $DBI::errstr Query: $sql_insert");
-        return undef;
-    }
-
-    my $pass_db = defined $password ? $password : undef;
-
-    unless ($sth_insert->execute($nickname, $pass_db, $level_id, $info1, $info2)) {
-        carp "Failed to insert user $nickname";
-        _log($logger, 1, " Failed to insert user $nickname: $DBI::errstr");
-        $sth_insert->finish;
-        return undef;
-    }
-
-    $sth_insert->finish;
-
-    my $new_id = $dbh->last_insert_id(undef, undef, undef, undef);
-    $new_id //= $dbh->{mysql_insertid};
-
-    unless ($new_id) {
-        carp "Failed to retrieve id for newly created user $nickname";
-        _log($logger, 1, " Failed to retrieve id for newly created user $nickname");
-        return undef;
-    }
-
-    # Store hostmasks.
-    if ($hostmasks) {
-        my $sql_hostmask = "INSERT INTO USER_HOSTMASK (id_user, hostmask) VALUES (?, ?)";
-        my $hm = $dbh->prepare($sql_hostmask);
-
-        unless ($hm) {
-            carp "create() hostmask SQL prepare error: $DBI::errstr";
-            _log($logger, 1, " create() hostmask SQL prepare error: $DBI::errstr Query: $sql_hostmask");
-            return undef;
+        # The unique nickname key also handles a competing insert after this read.
+        $stage = 'duplicate check';
+        die "duplicate\n" if $read_one->('SELECT id_user FROM USER WHERE nickname = ?', $nickname);
+        unless ($owned) {
+            $stage = 'savepoint';
+            my $name = 'mb_user_create_' . $$ . '_' . ++$create_sequence;
+            $dbh->do("SAVEPOINT $name") or die "savepoint failed\n";
+            $savepoint = $name;
         }
 
-        for my $mask (grep { length } split /,/, $hostmasks) {
-            $mask =~ s/^\s+|\s+$//g;
-            next if $mask eq '';
+        $stage = 'account insert';
+        $sth = $dbh->prepare(q{
+            INSERT INTO USER (nickname, password, username, id_user_level, info1, info2, auth)
+            VALUES (?, ?, NULL, ?, ?, ?, 0)
+        }) or die "prepare failed\n";
+        $insert->($nickname, $params->{password}, $level_id, $params->{info1}, $params->{info2});
+        my $id = $dbh->last_insert_id(undef, undef, undef, undef);
+        $id //= $dbh->{mysql_insertid};
+        die "invalid id\n" unless defined($id) && $id =~ /\A[1-9][0-9]*\z/;
+        $finish->();
 
-            unless ($hm->execute($new_id, $mask)) {
-                carp "Failed to insert hostmask for user $nickname";
-                _log($logger, 1, " Failed to insert hostmask for user $nickname: $DBI::errstr");
-                $hm->finish;
-                return undef;
+        $stage = 'hostmask insert';
+        $sth = $dbh->prepare('INSERT INTO USER_HOSTMASK (id_user, hostmask) VALUES (?, ?)')
+            or die "prepare failed\n";
+        $insert->($id, $_) for @masks;
+        $finish->();
+
+        $stage = 'account reload';
+        my $row = $read_one->(q{
+            SELECT id_user, nickname, password, username, id_user_level, auth, info1, info2
+            FROM USER WHERE id_user = ? AND nickname = ?
+        }, $id, $nickname);
+        die "account mismatch\n" unless $row && $row->{id_user} eq $id
+            && $row->{id_user_level} eq $level_id;
+        $user = $class->new({ %$row, dbh => $dbh, hostmasks => \@masks });
+        $stage = 'role reload';
+        $user->load_level($dbh) or die "role missing\n";
+
+        if ($owned) {
+            $stage = 'commit';
+            $dbh->commit or die "commit failed\n";
+        } else {
+            $stage = 'release';
+            $dbh->do("RELEASE SAVEPOINT $savepoint") or die "release failed\n";
+        }
+        1;
+    };
+    unless ($ok) {
+        eval { $sth->finish } if $sth;
+        my $clean = eval {
+            if ($owned) {
+                $dbh->rollback or die "rollback failed\n";
+            } elsif ($savepoint) {
+                $dbh->do("ROLLBACK TO SAVEPOINT $savepoint") or die "rollback failed\n";
+                $dbh->do("RELEASE SAVEPOINT $savepoint") or die "release failed\n";
             }
-        }
-
-        $hm->finish;
-    }
-
-    # Fetch the newly created user.
-    my $sql_get = "SELECT id_user, nickname, password, username, id_user_level, auth, info1, info2 FROM USER WHERE nickname = ?";
-    my $sth_get = $dbh->prepare($sql_get);
-
-    unless ($sth_get) {
-        carp "create() refetch SQL prepare error: $DBI::errstr";
-        _log($logger, 1, " create() refetch SQL prepare error: $DBI::errstr Query: $sql_get");
+            1;
+        };
+        my $message = "create() failed at $stage";
+        $message .= ' (rollback unconfirmed)' unless $clean;
+        _log($logger, 1, $message);
+        carp $message unless $clean;
         return undef;
     }
-
-    unless ($sth_get->execute($nickname)) {
-        carp "create() refetch SQL execute error: $DBI::errstr";
-        _log($logger, 1, " create() refetch SQL execute error: $DBI::errstr Query: $sql_get");
-        $sth_get->finish;
-        return undef;
-    }
-
-    my $row = $sth_get->fetchrow_hashref;
-    $sth_get->finish;
-
-    return undef unless $row;
-
-    $row->{dbh} = $dbh;
-
-    my $user_obj = $class->new($row);
-    $user_obj->load_level($dbh);
-
-    _log(
-        $logger,
-        1,
-        " User created: $nickname (id_user=" . $user_obj->id . ", level=" . ($user_obj->level_description // '') . ")"
-    );
-
-    return $user_obj;
+    return $user;
 }
 
 

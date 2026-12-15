@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1711
+# MariaDB connection review • MB1712
 
 ## Current priorities • 2026-12-15
 
@@ -8,7 +8,11 @@ MB1710 addresses the read side of priority 4. [Auth](../Mediabot/Auth.pm) resolv
 
 MB1711 checks Auth autologin and logout writes before reporting database success. One affected row completes the write. A zero count triggers a single read on the same connection to confirm the flag and, for autologin, the presence of a login timestamp. Missing rows, uncertain counts and failed statement cleanup cannot start a local session. Local logout still removes the session even when the database reset is unconfirmed. [Case 64](../t/cases/64_auth_credentials_update_db_safety.t) covers these outcomes.
 
-Next, establish transaction ownership for user creation. The inventory below is historical and has not been recounted.
+MB1712 covers both creation paths. IRC adduser calls Helpers::userAdd, which requires AutoCommit and owns its transaction. Both paths require exactly one row per insert. User::create also accepts a caller transaction and uses a private savepoint around the account and all masks. It reloads the account and role before returning. Only the caller can commit an outer transaction. The unique nickname key arbitrates concurrent inserts. Neither path retries writes after an uncertain commit.
+
+[Case 70](../t/cases/70_user_object_db_safety.t) and the [admin fixture](../t/lib/MB933AdminFixture.pm) exercise SQLite failures. MariaDB concurrency and savepoint behavior still need target-host validation.
+
+The inventory below is historical and has not been recounted.
 
 ## Historical review • MB1698
 

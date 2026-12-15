@@ -162,9 +162,13 @@ sub run_checks {
         });
         $group->('SQL, missing-id and commit failures leave no orphan user or false success',sub {
             for my $raise (0,1) {
-                for my $fault ('USER','USER_HOSTMASK','prepare','id','commit') {
+                for my $fault ('USER','USER_HOSTMASK','prepare','id','commit','skip_USER','skip_USER_HOSTMASK') {
                     my ($b,$db,$dir)=setup($raise);my $before=db_state($db);
                     if ($fault eq 'prepare') {$db->{private_mb933_prepare_fail}='USER_HOSTMASK'}
+                    elsif ($fault =~ /^skip_(USER|USER_HOSTMASK)$/) {
+                        $db->do("CREATE TRIGGER skip_write BEFORE INSERT ON $1 BEGIN SELECT RAISE(IGNORE); END")
+                            or die "cannot install ignored insert";
+                    }
                     elsif ($fault eq 'id') {$db->{private_mb933_id_fail}=1}
                     elsif ($fault eq 'commit') {trigger($db,'USER_HOSTMASK','INSERT',"INSERT INTO GUARD VALUES(999,'commit rejected')")}
                     else {trigger($db,$fault,'INSERT',"SELECT RAISE(ABORT,'mb933 write rejected')")}
