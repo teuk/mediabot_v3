@@ -138,7 +138,7 @@ return sub {
     for my $setter (qw(set_topic set_tmdb_lang set_timezone set_key set_description set_chanmode set_auto_join)) {
         my $func = _extract_sub_channel_object_safety($src, $setter);
 
-        my $method = $setter =~ /^set_(key|chanmode|auto_join|description|tmdb_lang)$/
+        my $method = $setter =~ /^set_(key|chanmode|auto_join|description|tmdb_lang|timezone)$/
             ? '_execute_update_confirmed' : '_execute_update';
         $assert->ok(
             $func =~ /->\Q$method\E\(/,
@@ -219,6 +219,13 @@ use Mediabot::ChannelCommands;
   my $row=$sth->SUPER::fetchrow_arrayref(@_);
   $sth->set_err(1721,'read interrupted') if ($sth->{Database}{private_fault}//'') eq 'verify';
   return $row;
+ }
+ package MB1728::Achievements;
+ sub reset_channel_hourbands {
+  my ($self)=@_;
+  $self->{calls}++;
+  $self->{hook}->() if $self->{hook};
+  return {unlocks=>0,progress=>0};
  }
  package MB1721::Actor;
  sub id {1}
@@ -332,6 +339,52 @@ my %out;
    $db->disconnect;
   }
  }
+}
+# Model MariaDB's conversion probe, retaining real DBI reads and writes.
+for my $raise (0,1) {
+ my ($b,$dir)=fixture();
+ my $db=$b->{dbh};
+ $db->{RaiseError}=$raise;
+ $db->sqlite_create_function('CONVERT_TZ',3,sub {return $_[0]});
+ my $c=$b->{channels}{'#test'}=Mediabot::Channel->new({
+     id=>1,name=>'#test',db=>$b->{db},timezone=>'UTC',logger=>$b->{logger}});
+ my $ach=$b->{achievements}=bless {calls=>0},'MB1728::Achievements';
+ my $ctx=bless {bot=>$b,args=>['timezone','Europe/Paris']},'MB1721::Ctx';
+ local *Mediabot::ChannelCommands::logBot=sub {push @{$_[0]{audit}},[@_[3..$#_]]};
+ my $invoke=sub {
+  my ($notice,$cache,$stored,$calls,$audit)=@_;
+  $b->{notices}=[]; $b->{audit}=[];
+  Mediabot::ChannelCommands::channelSet_ctx($ctx);
+  my $where="timezone $notice RaiseError=$raise";
+  die "notice $where" unless @{$b->{notices}}==1 && $b->{notices}[0] =~ $notice;
+  die "cache $where" unless $c->get_timezone eq $cache;
+  my ($actual)=$db->selectrow_array('SELECT timezone FROM CHANNEL WHERE id_channel=1');
+  die "storage $where" unless ($actual//'missing') eq $stored;
+  die "reset $where" unless $ach->{calls}==$calls;
+  die "audit $where" unless @{$b->{audit}}==$audit;
+  $out{timezone}++;
+ };
+ $db->do("CREATE TRIGGER refused BEFORE UPDATE ON CHANNEL BEGIN SELECT RAISE(ABORT,'refused'); END");
+ $invoke->(qr/^Could not confirm/,'UTC','UTC',0,0);
+ $db->do('DROP TRIGGER refused');
+ $db->do("UPDATE CHANNEL SET timezone='Europe/London'");
+ $invoke->(qr/^Could not confirm/,'UTC','Europe/London',0,0);
+ $db->do("UPDATE CHANNEL SET timezone='Europe/Paris'");
+ $invoke->(qr/^No change needed/,'Europe/Paris','Europe/Paris',0,0);
+ $ctx->{args}=['timezone','UTC'];
+ $ach->{hook}=sub {die 'reset failed'};
+ $invoke->(qr/rolled back/,'Europe/Paris','Europe/Paris',1,0);
+ delete $ach->{hook};
+ $invoke->(qr/^Set #TeSt timezone UTC/,'UTC','UTC',2,1);
+ $ctx->{args}=['timezone','Europe/Paris'];
+ $ach->{hook}=sub {
+  $db->do("UPDATE CHANNEL SET timezone='Europe/London'");
+  die 'concurrent change';
+ };
+ $invoke->(qr/Could not confirm timezone rollback/,'Europe/Paris','Europe/London',3,0);
+ $db->do('DELETE FROM CHANNEL');
+ $invoke->(qr/no longer exists/,'Europe/Paris','missing',3,0);
+ $db->disconnect;
 }
 # An explicit destination uses its own connection owner after a disconnect.
 {
@@ -467,6 +520,7 @@ MB918_NATIVE
     close $native;
     $assert->is($? >> 8, 0, 'native channel reconnect probe completes');
     my $result = JSON::PP::decode_json($output);
+    $assert->is($result->{timezone},14,'MB1728: only confirmed timezone changes reset achievements and rollback preserves concurrent edits');
     $assert->is($result->{settings},60,'MB1721/MB1727: notices, cache, audit and key redaction follow confirmed settings');
     $assert->is($result->{atomic},20,'MB1719: account and channel grant commit before publication in both DBI error modes');
     my $json = JSON::PP->new->canonical;

@@ -106,7 +106,7 @@ return sub {
         qr/chanset \[#channel\] timezone <Area\/City>/,
         'mb738-1051: chanset help exposes channel timezone syntax');
     $assert->like($commands,
-        qr/_valid_iana_timezone\(\$timezone\).*?CONVERT_TZ.*?set_timezone\(\$timezone\).*?reset_channel_hourbands/s,
+        qr/_valid_iana_timezone\(\$timezone\).*?CONVERT_TZ.*?set_timezone\(\$timezone, \\\$status, \$previous\).*?reset_channel_hourbands/s,
         'mb738-1051: timezone changes validate, probe and reconcile in order');
     $assert->like($db, qr/SET time_zone = '\+00:00'/,
         'mb738-1051: application database sessions are pinned to UTC');

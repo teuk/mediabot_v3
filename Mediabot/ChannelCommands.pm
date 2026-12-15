@@ -787,8 +787,16 @@ sub channelSet_ctx {
         }
 
         my $previous = eval { $channel->get_timezone } || 'UTC';
-        unless ($channel->set_timezone($timezone)) {
-            botNotice($self, $nick, "Could not set $target_channel timezone.");
+        my $status;
+        my $saved = eval { $channel->set_timezone($timezone, \$status, $previous) };
+        unless ($saved && defined $status && ($status eq 'changed' || $status eq 'unchanged')) {
+            botNotice($self, $nick, ($status // '') eq 'missing'
+                ? "Channel $target_channel no longer exists in the database."
+                : "Could not confirm $target_channel timezone.");
+            return;
+        }
+        if ($status eq 'unchanged') {
+            botNotice($self, $nick, "No change needed for $target_channel timezone.");
             return;
         }
 
@@ -804,14 +812,14 @@ sub channelSet_ctx {
             unless ($ok && ref($reset) eq 'HASH') {
                 my $error = $@ || 'unknown reconciliation error';
                 $error =~ s/[\r\n\0]+/ /g;
-                my $rolled_back = eval { $channel->set_timezone($previous) } ? 1 : 0;
+                my $rolled_back = eval { $channel->set_timezone($previous, undef, $timezone) } ? 1 : 0;
                 $self->{logger}->log(1,
                     "channelSet_ctx timezone reconciliation failed for $target_channel: $error")
                     if $self->{logger};
                 botNotice($self, $nick,
                     $rolled_back
                         ? "Timezone change rolled back because achievement reconciliation failed; check the application log."
-                        : "Timezone set to $timezone, but reconciliation and rollback failed; stop the bot and check the application log.");
+                        : "Achievement reconciliation failed. Could not confirm timezone rollback for $target_channel. Stop the bot and check the application log.");
                 return $id_channel;
             }
         }

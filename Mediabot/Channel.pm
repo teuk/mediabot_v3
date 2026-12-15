@@ -48,11 +48,11 @@ sub _current_dbh {
 # Command-facing settings need a confirmed result before publishing a value.
 # Keep the boolean setter API and optionally report why no change was made.
 sub _execute_update_confirmed {
-    my ($self, $field, $value, $status) = @_;
+    my ($self, $field, $value, $status, $expected) = @_;
     $$status = 'unconfirmed' if ref($status) eq 'SCALAR';
     my %columns = (key => '`key`', chanmode => 'chanmode',
                    auto_join => 'auto_join', description => 'description',
-                   tmdb_lang => 'tmdb_lang');
+                   tmdb_lang => 'tmdb_lang', timezone => 'timezone');
     my $column = $columns{$field} or return 0;
     my $dbh = $self->_current_dbh;
     return 0 unless $dbh && $dbh->{AutoCommit} && defined $self->{id};
@@ -64,9 +64,16 @@ sub _execute_update_confirmed {
         $cursor->finish or die "cleanup failed\n";
     };
     my $ok = eval {
-        $sth = $dbh->prepare("UPDATE CHANNEL SET $column=? WHERE id_channel=?")
-            or die "prepare failed\n";
-        my $count = $sth->execute($value, $self->{id});
+        my $sql = "UPDATE CHANNEL SET $column=? WHERE id_channel=?";
+        my @bind = ($value, $self->{id});
+        # A timezone change can reset achievements. Guard both the initial
+        # change and compensation against another writer, even with FOUND_ROWS.
+        if ($field eq 'timezone' && defined $expected) {
+            $sql .= ' AND timezone = ? AND timezone <> ?';
+            push @bind, $expected, $value;
+        }
+        $sth = $dbh->prepare($sql) or die "prepare failed\n";
+        my $count = $sth->execute(@bind);
         die "write failed\n" unless defined($count) && !$sth->err;
         $finish->();
         if ("$count" eq '1') {
@@ -274,15 +281,10 @@ sub set_tmdb_lang {
 # Set the channel IANA timezone and update DB. Validation belongs to the
 # command boundary so this storage object stays usable by installers/tests.
 sub set_timezone {
-    my ($self, $new_timezone) = @_;
+    my ($self, $new_timezone, $status, $expected) = @_;
     return 0 unless defined($new_timezone) && $new_timezone ne '';
 
-    my $ok = $self->_execute_update(
-        "UPDATE CHANNEL SET timezone=? WHERE id_channel=?",
-        [ $new_timezone, $self->{id} ],
-        "set_timezone()",
-    );
-
+    my $ok = $self->_execute_update_confirmed('timezone', $new_timezone, $status, $expected);
     $self->{timezone} = $new_timezone if $ok;
     return $ok ? 1 : 0;
 }

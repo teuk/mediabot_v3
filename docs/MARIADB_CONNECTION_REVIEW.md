@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1727
+# MariaDB connection review • MB1728
 
 ## Implementation status • 2026-12-15
 
@@ -31,6 +31,12 @@ RSS add and del acknowledge and log a change only after one affected row and suc
 [tmdblangset](../Mediabot/ChannelCommands.pm) now calls the [channel setter](../Mediabot/Channel.pm) after the existing format and permission checks. When the update affects zero rows, the setter reads the language on the same connection. An exact match refreshes the cache without a change audit. A missing row, refused write or failed verification leaves the cache untouched.
 
 [Case 65](../t/cases/65_channel_object_db_safety.t) covers these outcomes and reconnection. On dev, compare the notice, audit and cached language with a second MariaDB connection after a change and a repeat request. Check the driver's affected-row behavior before interpreting a repeat as a change.
+
+### MB1728 • Channel timezone changes
+
+The timezone command now checks the cached previous timezone in the UPDATE. When the requested value is already stored, an exact readback refreshes the cache without resetting time-based achievements. A different concurrent value blocks the change. If reconciliation fails, rollback only targets the timezone just written. A failed rollback requires checking the live row and refreshing the cache before retrying.
+
+[Case 65](../t/cases/65_channel_object_db_safety.t) covers refusal, missing rows, stale cache, successful changes and competing writes during rollback. On dev, use a disposable channel to verify MariaDB conversion and the reset counts. The timezone write and achievement reset remain separate operations.
 
 ### Development acceptance for MB1719–MB1722
 
