@@ -51,7 +51,8 @@ sub _execute_update_confirmed {
     my ($self, $field, $value, $status) = @_;
     $$status = 'unconfirmed' if ref($status) eq 'SCALAR';
     my %columns = (key => '`key`', chanmode => 'chanmode',
-                   auto_join => 'auto_join', description => 'description');
+                   auto_join => 'auto_join', description => 'description',
+                   tmdb_lang => 'tmdb_lang');
     my $column = $columns{$field} or return 0;
     my $dbh = $self->_current_dbh;
     return 0 unless $dbh && $dbh->{AutoCommit} && defined $self->{id};
@@ -259,18 +260,12 @@ sub set_topic {
 }
 
 
-# Set TMDB language and update DB
-# Set TMDB language and update DB
+# Publish the language only after a confirmed write or exact readback.
 sub set_tmdb_lang {
-    my ($self, $new_lang) = @_;
+    my ($self, $new_lang, $status) = @_;
     return 0 unless defined $new_lang;
 
-    my $ok = $self->_execute_update(
-        "UPDATE CHANNEL SET tmdb_lang=? WHERE id_channel=?",
-        [ $new_lang, $self->{id} ],
-        "set_tmdb_lang()",
-    );
-
+    my $ok = $self->_execute_update_confirmed('tmdb_lang', $new_lang, $status);
     $self->{tmdb_lang} = $new_lang if $ok;
     return $ok ? 1 : 0;
 }

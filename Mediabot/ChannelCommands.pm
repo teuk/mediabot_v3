@@ -4387,28 +4387,24 @@ sub setTMDBLangChannel_ctx {
         }
     }
 
-    my $channel_obj_tmdb = $self->{channels}{lc $target_channel}
-                        || $self->{channels}{lc($target_channel)};
-    unless ($channel_obj_tmdb) {
-        botNotice($self, $nick, "Unknown channel: $target_channel");
-        return;
-    }
-    my $id_channel = eval { $channel_obj_tmdb->get_id };
-    unless (defined $id_channel) {
+    my $channel_obj_tmdb = $self->{channels}{lc $target_channel};
+    unless ($channel_obj_tmdb && defined eval { $channel_obj_tmdb->get_id }) {
         botNotice($self, $nick, "Unknown channel: $target_channel");
         return;
     }
 
-    my $sQuery = "UPDATE CHANNEL SET tmdb_lang = ? WHERE id_channel = ?";
-    my $dbh = _channel_command_dbh($self, $nick) or return;
-    my $sth    = $dbh->prepare($sQuery);
-    unless ($sth && $sth->execute($lang, $id_channel)) {
-        $self->{logger}->log(1, "SQL Error: " . $DBI::errstr . " Query: " . $sQuery);
-        botNotice($self, $nick, "Database error while updating tmdb_lang.");
-        $sth->finish if $sth;
+    my $status;
+    my $ok = eval { $channel_obj_tmdb->set_tmdb_lang($lang, \$status) };
+    unless ($ok && defined $status && ($status eq 'changed' || $status eq 'unchanged')) {
+        botNotice($self, $nick, ($status // '') eq 'missing'
+            ? "Channel $target_channel no longer exists in the database."
+            : "Could not confirm tmdb_lang for $target_channel.");
         return;
     }
-    $sth->finish if $sth;
+    if ($status eq 'unchanged') {
+        botNotice($self, $nick, "No change needed for $target_channel tmdb_lang.");
+        return;
+    }
 
     botNotice($self, $nick, "tmdb_lang set to '$lang' for $target_channel");
     logBot($self, $message, $target_channel, "tmdblangset", ($target_channel, $lang));

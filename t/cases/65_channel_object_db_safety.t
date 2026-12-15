@@ -138,7 +138,7 @@ return sub {
     for my $setter (qw(set_topic set_tmdb_lang set_timezone set_key set_description set_chanmode set_auto_join)) {
         my $func = _extract_sub_channel_object_safety($src, $setter);
 
-        my $method = $setter =~ /^set_(key|chanmode|auto_join|description)$/
+        my $method = $setter =~ /^set_(key|chanmode|auto_join|description|tmdb_lang)$/
             ? '_execute_update_confirmed' : '_execute_update';
         $assert->ok(
             $func =~ /->\Q$method\E\(/,
@@ -288,7 +288,8 @@ my %out;
  local *Mediabot::ChannelCommands::logBot=sub {push @{$_[0]{audit}},[@_[3..$#_]]};
  for my $raise (0,1) {
   for my $case (['key','fixture-key','fixture-key'],['chanmode','+stn-k','+stn-k'],
-                ['description','new topic','new topic'],['auto_join','off',0]) {
+                ['description','new topic','new topic'],['auto_join','off',0],
+                ['tmdb_lang','fr-FR','fr-FR']) {
    my ($field,$input,$value)=@$case;
    my ($b,$dir)=fixture();
    $b->{dbh}->disconnect;
@@ -296,11 +297,13 @@ my %out;
        {RootClass=>'MB1719::DBI',RaiseError=>$raise,PrintError=>0,AutoCommit=>1});
    my $c=$b->{channels}{'#test'}=Mediabot::Channel->new({
        id=>1,name=>'#test',db=>$b->{db},logger=>$b->{logger},$field=>'prior'});
-   my $ctx=bless {bot=>$b,args=>[$field,split / /,$input]},'MB1721::Ctx';
+   my $tmdb=$field eq 'tmdb_lang';
+   my $ctx=bless {bot=>$b,args=>$tmdb ? [$input] : [$field,split / /,$input]},'MB1721::Ctx';
    my $invoke=sub {
     my ($pattern,$audit,$cached)=@_;
     $b->{notices}=[]; $b->{audit}=[];
-    Mediabot::ChannelCommands::channelSet_ctx($ctx);
+    if ($tmdb) { Mediabot::ChannelCommands::setTMDBLangChannel_ctx($ctx) }
+    else { Mediabot::ChannelCommands::channelSet_ctx($ctx) }
     my $label="$field RaiseError=$raise";
     die "notice $label" unless @{$b->{notices}}==1 && $b->{notices}[0] =~ $pattern;
     die "audit $label" unless @{$b->{audit}}==$audit;
@@ -316,7 +319,7 @@ my %out;
        or die 'trigger setup';
    $invoke->(qr/^Could not confirm/,0,'prior');
    $db->do('DROP TRIGGER ignored');
-   $invoke->(qr/^Set #TeSt /,1,$value);
+   $invoke->($tmdb ? qr/^tmdb_lang set to 'fr-FR' for #TeSt$/ : qr/^Set #TeSt /,1,$value);
    $db->do('CREATE TRIGGER ignored BEFORE UPDATE ON CHANNEL BEGIN SELECT RAISE(IGNORE); END')
        or die 'trigger setup';
    $c->{$field}='stale';
@@ -329,6 +332,20 @@ my %out;
    $db->disconnect;
   }
  }
+}
+# An explicit destination uses its own connection owner after a disconnect.
+{
+ my ($b,$dir)=fixture();
+ my $c=channel($b,'populate');
+ my $ctx=bless {bot=>$b,args=>['#TEST','de-DE']},'MB1721::Ctx';
+ my @audit;
+ local *Mediabot::ChannelCommands::logBot=sub {push @audit,[@_[2..$#_]]};
+ $b->{dbh}->disconnect;
+ Mediabot::ChannelCommands::setTMDBLangChannel_ctx($ctx);
+ my $db=$b->{db}{dbh};
+ $out{tmdb}=[ $b->{db}{connects},$c->get_tmdb_lang,
+     scalar $db->selectrow_array('SELECT tmdb_lang FROM CHANNEL WHERE id_channel=1'),@audit ];
+ $db->disconnect;
 }
 # Exercise live publication, independently of the constructor's spelling.
 {
@@ -450,9 +467,12 @@ MB918_NATIVE
     close $native;
     $assert->is($? >> 8, 0, 'native channel reconnect probe completes');
     my $result = JSON::PP::decode_json($output);
-    $assert->is($result->{settings},48,'MB1721: notices, cache, audit and key redaction follow confirmed settings');
+    $assert->is($result->{settings},60,'MB1721/MB1727: notices, cache, audit and key redaction follow confirmed settings');
     $assert->is($result->{atomic},20,'MB1719: account and channel grant commit before publication in both DBI error modes');
     my $json = JSON::PP->new->canonical;
+    $assert->is($json->encode($result->{tmdb}),
+        $json->encode([2,'de-DE','de-DE',['#TEST','tmdblangset','#TEST','de-DE']]),
+        'MB1727: reconnect updates stored and cached language with one targeted audit');
     $assert->is($json->encode($result->{canonical}), $json->encode([['#new'],'#NeW',1]),
         'addchan publishes exactly one lowercase key and preserves channel name and ID');
     for my $factory (qw(populate lookup add)) {

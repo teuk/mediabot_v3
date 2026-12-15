@@ -1,8 +1,8 @@
-# MariaDB connection review • MB1726
+# MariaDB connection review • MB1727
 
-## Next priorities • 2026-12-15
+## Implementation status • 2026-12-15
 
-**Next up is TMDB language selection.** The remaining priorities follow the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md). Development-host acceptance remains pending.
+**Next up is development-host acceptance.** MB1724–MB1727 address the four priorities from the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md).
 
 ### MB1724 • Channel membership changes
 
@@ -26,11 +26,11 @@ RSS add and del acknowledge and log a change only after one affected row and suc
 
 [Case 1173](../t/cases/1173_mb809_rss_console_commands.t) covers stale channel IDs, ignored writes, duplicates and concurrent moves and renames with both DBI RaiseError settings. MariaDB acceptance on dev remains pending.
 
-### Remaining work in order
+### MB1727 • TMDB language selection
 
-| Priority | Observed behavior at MB1722 | Acceptance criteria |
-| --- | --- | --- |
-| MB1727 • TMDB language | [tmdblangset](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/ChannelCommands.pm#L4379-L4403) bypasses the [channel setter](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/Channel.pm#L264-L276), accepts a true zero-row return and leaves the cached language untouched. | Reuse the confirmed-setting path from MB1721. Preserve language validation and permissions. Confirm unchanged values on the same connection and update the object only after confirmation. Exercise missing channels, write refusal and reconnect in [case 65](../t/cases/65_channel_object_db_safety.t). |
+[tmdblangset](../Mediabot/ChannelCommands.pm) now calls the [channel setter](../Mediabot/Channel.pm) after the existing format and permission checks. When the update affects zero rows, the setter reads the language on the same connection. An exact match refreshes the cache without a change audit. A missing row, refused write or failed verification leaves the cache untouched.
+
+[Case 65](../t/cases/65_channel_object_db_safety.t) covers these outcomes and reconnection. On dev, compare the notice, audit and cached language with a second MariaDB connection after a change and a repeat request. Check the driver's affected-row behavior before interpreting a repeat as a change.
 
 ### Development acceptance for MB1719–MB1722
 

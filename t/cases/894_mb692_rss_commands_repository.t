@@ -100,7 +100,7 @@ return sub {
         'mb692-894: redirect handling is explicit and bounded');
 
     my $repo_src = _slurp_894('Mediabot/RSS/Repository.pm');
-    $assert->like($repo_src, qr/INSERT INTO RSS_FEED.*?VALUES \(\?, \?, \?, \?, \?, \?, \?, \?\)/s,
+    $assert->like($repo_src, qr/INSERT INTO RSS_FEED\s*\([^)]+\)\s*SELECT id_channel,(?:\s*\?,){6}\s*\?\s+FROM CHANNEL WHERE id_channel = \?/i,
         'mb692-894: feed insertion is parameterized');
     $assert->like($repo_src, qr/sha256_hex\(\$url\)/,
         'mb692-894: canonical URL has a stable SHA-256 uniqueness key');
