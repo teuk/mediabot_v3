@@ -957,21 +957,67 @@ sub _op_batch_fits {
     return _irc_wire_bytes($message->stream_to_line . "\r\n") <= 512;
 }
 
+sub _op_transport_current {
+    my ($self, $irc) = @_;
+    return 1 if $self->{send_cb};
+    return $irc && $self->{bot} && $self->{bot}{irc}
+        && $self->{bot}{irc} == $irc && eval { $irc->is_connected };
+}
+
+sub _write_op_batch {
+    my ($self, $channel, $state, $irc, @targets) = @_;
+    my $token = {};
+    my @keys = map { $self->_fold($_) } @targets;
+    $state->{pending_ops}{$_} = $token for @keys;
+    my $mapping = $self->{casemapping};
+    my $completed = 0;
+    $self->_checked_write(sub {
+        my ($sent) = @_;
+        for my $key (@keys) {
+            delete $state->{pending_ops}{$key}
+                if $state->{pending_ops}{$key} && $state->{pending_ops}{$key} == $token;
+        }
+        delete $state->{pending_ops} unless keys %{$state->{pending_ops}};
+        my $live = $self->{channel_state}{$self->_fold($channel)};
+        return unless $live && $live == $state && $mapping eq $self->{casemapping}
+            && $self->_op_transport_current($irc);
+        my $count = scalar @targets;
+        if ($sent) {
+            $completed = $count;
+        } else {
+            $self->_log(1, "Fullop: +o write failed on $channel for $count target(s)");
+        }
+        my $metrics = $self->{bot} && $self->{bot}{metrics};
+        if ($metrics && $metrics->can('add')) {
+            $metrics->add('mediabot_fullop_op_targets_total', $count,
+                {channel => $channel, result => $sent ? 'sent' : 'failed'});
+        }
+    }, 'MODE', undef, $channel, '+' . ('o' x @targets), @targets);
+    # Keep the numeric API: pending writes contribute only to the eventual
+    # metric. Actual op status is learned from the server, never inferred.
+    return $completed;
+}
+
 sub _send_op_batches {
     my ($self, $channel, @nicks) = @_;
+    my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
+    return 0 unless $self->_op_transport_current($irc);
+    my $state = $self->_state_for($channel);
     my %seen;
     @nicks = grep {
-        defined($_) && $_ =~ /^[^\s,]+$/ && !$seen{$self->_fold($_)}++
+        defined($_) && !ref($_) && $_ =~ /\A[^\s,\x00\x7f]+\z/
+            && !$seen{$self->_fold($_)}++
+            && !($state->{pending_ops} && $state->{pending_ops}{$self->_fold($_)})
     } @nicks;
     return 0 unless @nicks;
 
     my $batch = $self->{max_modes} || 4;
     $batch = 4 if $batch < 1 || $batch > 20;
     my $sent = 0;
+    my $mapping = $self->{casemapping};
 
-    # MODES limits the number of changes, not their serialized byte length.
-    # Keep complete nicknames and account for MODE, channel, +o, spaces and
-    # CRLF using the transport's serializer, including its trailing-arg syntax.
+    # MODES limits changes, not serialized bytes. Keep whole nicknames and
+    # include the transport's trailing-argument marker and CRLF in the budget.
     my @slice;
     for my $nick (@nicks) {
         unless (_op_batch_fits($channel, $nick)) {
@@ -979,16 +1025,15 @@ sub _send_op_batches {
             next;
         }
         if (@slice && (@slice >= $batch || !_op_batch_fits($channel, @slice, $nick))) {
-            $self->_send('MODE', undef, $channel, '+' . ('o' x @slice), @slice);
-            $sent += @slice;
+            $sent += $self->_write_op_batch($channel, $state, $irc, @slice);
             @slice = ();
+            my $live = $self->{channel_state}{$self->_fold($channel)};
+            return $sent unless $live && $live == $state && $mapping eq $self->{casemapping}
+                && $self->_op_transport_current($irc);
         }
         push @slice, $nick;
     }
-    if (@slice) {
-        $self->_send('MODE', undef, $channel, '+' . ('o' x @slice), @slice);
-        $sent += @slice;
-    }
+    $sent += $self->_write_op_batch($channel, $state, $irc, @slice) if @slice;
     return $sent;
 }
 
@@ -1010,7 +1055,10 @@ sub activate_channel {
     my ($self, $channel, %opts) = @_;
     return 0 unless $self->enabled($channel);
 
+    my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
+    return 0 unless $self->_op_transport_current($irc);
     my $swept = $self->sweep_channel($channel);
+    return $swept unless $self->_op_transport_current($irc);
     $self->_send('MODE', undef, $channel) if !exists($opts{query_mode}) || $opts{query_mode};
     $self->_send('NAMES', undef, $channel) if $opts{refresh_names};
     return $swept;

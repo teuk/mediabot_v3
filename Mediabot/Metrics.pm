@@ -91,6 +91,7 @@ sub new {
     $self->_declare('mediabot_channel_bans_active',        'gauge',   'Current active bans per channel', ['channel']);
     $self->_declare('mediabot_channel_bans_added_total',   'counter', 'Total bans added per channel',   ['channel']);
     $self->_declare('mediabot_channel_bans_expired_total', 'counter', 'Total bans expired',             []);
+    $self->_declare('mediabot_fullop_op_targets_total',   'counter', 'Fullop +o targets by local IRC write result', ['channel', 'result']);
     $self->_declare('mediabot_fullop_corrections_total',   'counter', 'Fullop mode corrections with all local IRC writes completed', ['channel', 'mode']);
     $self->_declare('mediabot_fullop_sanctions_total',     'counter', 'Ten-minute sanctions issued by +Fullop', ['channel']);
     $self->_declare('mediabot_fullop_delegated_bans_total','counter', 'Target-bound service bans accepted by +Fullop', ['channel']);

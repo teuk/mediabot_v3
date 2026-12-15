@@ -5,11 +5,13 @@ use Test::More;
 use Protocol::IRC ();
 use Protocol::IRC::Message ();
 use Mediabot::Fullop;
+use Future ();
 
 {
     package MB1055::IRC;
     our @ISA = ('Protocol::IRC');
     sub encoder { undef }
+    sub is_connected { !$_[0]{offline} }
     sub write { push @{$_[0]{wire}}, $_[1]; 1 }
     package MB1055::Logger;
     sub log { push @{$_[0]{rows}}, [@_[1,2]]; 1 }
@@ -105,6 +107,74 @@ for my $case (
     is_deeply([$h->handle_join('#open','Alice',banned=>1),$next],[0,[]],
         'the existing banned-join guard still prevents an op');
     is($h->sweep_channel('#open'),0,'an empty native nicklist emits nothing');
+}
+{
+    package MB1708::Metrics;
+    sub add {
+        my ($self,$name,$count,$labels)=@_;
+        push @$self, [$name,$count,{%$labels}];
+    }
+    package MB1708::IRC;
+    sub is_connected { !$_[0]{offline} }
+    sub send_message {
+        my ($self,@args)=@_;
+        push @{$self->{sent}}, \@args;
+        my $next = shift @{$self->{writes}};
+        die "write failed\n" if defined($next) && !ref($next) && $next eq 'throw';
+        return $next;
+    }
+}
+sub writes_1708 {
+    my ($g)=guard_1428(modes=>2);
+    my $metrics = $g->{bot}{metrics} = bless [],'MB1708::Metrics';
+    my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
+    return ($g,$irc,$metrics);
+}
+{
+    my ($first,$last)=(Future->new,Future->new);
+    my ($g,$irc,$metrics)=writes_1708($first,0,$last,1);
+    is($g->sweep_channel('#open',qw(Alice Bob Carol Dave Eve)),0,
+        'pending and rejected batches do not count as completed writes');
+    is($g->handle_join('#OPEN','alice'),0,'overlapping JOIN does not duplicate pending target');
+    is(scalar @{$irc->{sent}},3,'only three original batches issued');
+    is($g->handle_join('#open','Carol'),1,'a rejected batch releases its target for a later event');
+    $last->done;
+    $first->fail('write failed');
+    is_deeply([@$metrics], [map {
+        ['mediabot_fullop_op_targets_total',$_->[0],{channel=>'#open',result=>$_->[1]}]
+    } ([2,'failed'],[1,'sent'],[1,'sent'],[2,'failed'])],
+        'out-of-order completion counts each target once without nickname labels');
+    ok(!exists $g->{channel_state}{'#open'}{pending_ops},'pending target set drained');
+    is_deeply($g->{channel_state}{'#open'}{status},{},'a successful local write never invents server status');
+}
+{
+    my $write = Future->new;
+    my ($g,$irc,$metrics)=writes_1708($write,'throw',1,1);
+    is($g->handle_join('#open','Alice'),0,'JOIN write is still pending');
+    is($g->sweep_channel('#open',qw(ALICE Bob Carol Dave)),1,'one failed batch does not suppress later batches');
+    is_deeply($irc->{sent},[
+        ['MODE',undef,'#open','+o','Alice'], ['MODE',undef,'#open','+oo','Bob','Carol'],
+        ['MODE',undef,'#open','+o','Dave'],
+    ],'NAMES excludes the pending JOIN and preserves other targets');
+    $write->cancel;
+    is($g->handle_join('#open','Alice'),1,'cancelled JOIN can be retried on a fresh event');
+    is_deeply([map {$_->[2]{result}} @$metrics],[qw(failed sent failed sent)],'exceptions and cancellations are failures');
+}
+for my $case (qw(rejoin reconnect replacement disconnect)) {
+    my $old = Future->new;
+    my ($g,$irc,$metrics)=writes_1708($old);
+    $g->handle_join('#open','Alice');
+    $g->reset_channel('#open') if $case eq 'rejoin';
+    $g->reset_connection if $case eq 'reconnect';
+    $g->{bot}{irc} = bless {sent=>[],writes=>[]},'MB1708::IRC' if $case eq 'replacement';
+    $irc->{offline}=1 if $case eq 'disconnect';
+    $old->done;
+    is(scalar @$metrics,0,"$case ignores stale success");
+    is(scalar @{$irc->{sent}},1,"$case no automatic replay");
+    if ($case eq 'disconnect') {
+        is($g->handle_join('#open','Bob'),0,'offline transport rejected');
+        is(scalar @{$irc->{sent}},1,'no write attempted while offline');
+    }
 }
 is_deeply(\@warnings,[],'all packing and preserved policy paths remain warning-free');
 done_testing;
