@@ -1270,8 +1270,16 @@ sub mbModUser_ctx {
             return;
         }
 
-        my $target_level  = getLevel($self, $target_level_str);
-        my $current_level = getLevelUser($self, $target_nick);
+        my $dbh = Mediabot::Helpers::current_dbh($self);
+        my $roles = $dbh && $dbh->{AutoCommit}
+            ? _moduser_roles($dbh, $uid, $handle, $target_uid, $target_nick, $target_level_str)
+            : undef;
+        unless ($roles && defined($level) && "$level" eq "$roles->{actor_rank}") {
+            botNotice($self, $nick, "Internal error (DB lookup failed).");
+            return;
+        }
+        my $target_level  = $roles->{requested_rank};
+        my $current_level = $roles->{current_rank};
 
         # Safety: avoid accidental ownership transfer
         if ($target_level == 0 && $level == 0 && (!defined($args[1]) || $args[1] !~ /^force$/i)) {
@@ -1286,7 +1294,7 @@ sub mbModUser_ctx {
                 botNotice($self, $nick, "User $target_nick is already a global $target_level_str.");
             }
             else {
-                if (setUserLevel($self, $target_nick, getIdUserLevel($self, $target_level_str))) {
+                if (_moduser_change_level($self, $dbh, $roles, $uid, $handle, $target_uid, $target_nick)) {
                     botNotice($self, $nick, "User $target_nick is now a global $target_level_str.");
                     logBot($self, $message, $channel, "moduser", @original_args_for_log);
                 }
@@ -1296,7 +1304,7 @@ sub mbModUser_ctx {
             }
         }
         else {
-            my $target_desc = getUserLevelDesc($self, $current_level);
+            my $target_desc = $roles->{current_name};
             if ($target_level == $current_level) {
                 botNotice($self, $nick, "You can't set $target_nick to $target_level_str: they're already $target_desc.");
             }
@@ -1408,6 +1416,74 @@ sub _sendModUserSyntax {
     botNotice($self, $sNick, "moduser <user> fortniteid <id>");
 }
 
+# Read the actor, target and requested role together. USER_LEVEL.description
+# has no unique constraint, so a second match is not a usable decision.
+sub _moduser_roles {
+    my ($dbh, $uid, $handle, $target_uid, $target_nick, $requested) = @_;
+    my ($sth, $row);
+    my $ok = eval {
+        $sth = $dbh->prepare(q{
+            SELECT a.id_user_level AS actor_id, a.level AS actor_rank, a.description AS actor_name,
+                   c.id_user_level AS current_id, c.level AS current_rank, c.description AS current_name,
+                   r.id_user_level AS requested_id, r.level AS requested_rank, r.description AS requested_name
+            FROM USER op
+            JOIN USER_LEVEL a ON a.id_user_level = op.id_user_level
+            JOIN USER t ON t.id_user = ? AND t.nickname = ?
+            JOIN USER_LEVEL c ON c.id_user_level = t.id_user_level
+            JOIN USER_LEVEL r ON LOWER(r.description) = ?
+            WHERE op.id_user = ? AND op.nickname = ?
+            LIMIT 2
+        }) or die "prepare failed\n";
+        $sth->execute($target_uid, $target_nick, $requested, $uid, $handle) or die "execute failed\n";
+        $row = $sth->fetchrow_hashref;
+        die "missing role\n" if $sth->err || !$row;
+        die "ambiguous role\n" if $sth->fetchrow_hashref || $sth->err;
+        1;
+    };
+    my $finished = $sth && eval { $sth->finish };
+    return undef unless $ok && $finished;
+    my %rank = (owner => 0, master => 1, administrator => 2, user => 3);
+    for my $part (qw(actor current requested)) {
+        my $name = lc($row->{"${part}_name"} // '');
+        return undef unless exists $rank{$name}
+            && ($row->{"${part}_rank"} // '') eq $rank{$name}
+            && ($row->{"${part}_id"} // '') =~ /\A[1-9][0-9]*\z/;
+    }
+    return undef unless lc($row->{requested_name}) eq $requested;
+    return $row;
+}
+
+sub _moduser_change_level {
+    my ($self, $dbh, $roles, $uid, $handle, $target_uid, $target_nick) = @_;
+    my ($sth, $count);
+    my $ok = eval {
+        $sth = $dbh->prepare(q{
+            UPDATE USER SET id_user_level = ?
+            WHERE id_user = ? AND nickname = ? AND id_user_level = ?
+              AND EXISTS (SELECT 1 FROM USER op
+                          WHERE op.id_user = ? AND op.nickname = ? AND op.id_user_level = ?)
+        }) or die "prepare failed\n";
+        $count = $sth->execute($roles->{requested_id}, $target_uid, $target_nick,
+                               $roles->{current_id}, $uid, $handle, $roles->{actor_id});
+        defined($count) && "$count" eq '1' && !$sth->err;
+    };
+    my $finished = $sth && eval { $sth->finish };
+    # An applied change still invalidates cached roles if cleanup fails.
+    _refresh_global_roles($self) if $ok;
+    return $ok && $finished;
+}
+
+sub _refresh_global_roles {
+    my ($self) = @_;
+    # SQL handle matching may differ from Perl nickname comparisons. Expire all
+    # short-lived fullmask lookups so every alias reloads its confirmed role.
+    # An exception during statement cleanup must not preserve stale grants.
+    Mediabot::Helpers::clear_user_cache($self);
+    if ($self->{partyline} && $self->{partyline}->can('refresh_account_authority')) {
+        $self->{partyline}->refresh_account_authority;
+    }
+}
+
 # Set global user level (Owner/Master/Administrator/User)
 sub setUserLevel {
     my ($self, $sUser, $id_user_level) = @_;
@@ -1421,13 +1497,7 @@ sub setUserLevel {
         $sth->finish if $sth;
         return 0;
     }
-    # SQL handle matching may differ from Perl nickname comparisons. Expire all
-    # short-lived fullmask lookups so every alias reloads its confirmed role.
-    # Do this before finish: cleanup can throw after the UPDATE has succeeded.
-    Mediabot::Helpers::clear_user_cache($self);
-    if ($self->{partyline} && $self->{partyline}->can('refresh_account_authority')) {
-        $self->{partyline}->refresh_account_authority;
-    }
+    _refresh_global_roles($self);
     $sth->finish;
     return 1;
 }

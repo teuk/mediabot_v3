@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1716
+# MariaDB connection review • MB1717
 
 ## Current priorities • 2026-12-15
 
@@ -18,7 +18,9 @@ MB1714 applies the completion flag to IRC addhost. The command requires AutoComm
 
 MB1715 binds the 30-second IRC deluser confirmation to both account IDs. A failed or empty target lookup clears the pending request. If either account changes, a new warning is required. The final delete matches the target ID and nickname and must affect one row. Otherwise the command rolls back related deletions and leaves live account state intact. [Case 163](../t/cases/163_usercommands_add_del_ctx_args_defensive.t) includes the [account lifecycle scenarios](../t/lib/MB1274DeletedAccount.pl).
 
-MB1716 scopes moduser autologin and fortniteid reads and writes to the resolved account ID and nickname. Both require AutoCommit and complete status reads. A zero count triggers one reread on the same connection. A confirmed concurrent change returns the existing-value notice without a success audit. [Case 75](../t/cases/75_moduser_db_safety.t) covers these outcomes. Global level changes still use the separate levels API.
+MB1716 scopes moduser autologin and fortniteid reads and writes to the resolved account ID and nickname. Both require AutoCommit and complete status reads. A zero count triggers one reread on the same connection. A confirmed concurrent change returns the existing-value notice without a success audit. [Case 75](../t/cases/75_moduser_db_safety.t) covers these outcomes. Global level changes are covered below.
+
+MB1717 reads the operator, target and requested role together for moduser level. Missing, ambiguous or inconsistent roles stop the command. The update checks both account IDs, handles and prior role IDs. Only one affected row with successful cleanup allows a success notice and audit. The existing strict hierarchy and Partyline refresh remain in place. Case 75 simulates concurrent changes to either account. Target-host MariaDB acceptance remains pending.
 
 The inventory below is historical and has not been recounted.
 
