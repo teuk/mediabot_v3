@@ -683,7 +683,24 @@ sub channelSet_ctx {
         return 1;
     }
 
-    # --- command handling ---
+    # Only a confirmed change reaches the success audit below.
+    my $confirmed = sub {
+        my ($field, $value) = @_;
+        my $setter = "set_$field";
+        my $status;
+        my $ok = eval { $channel->$setter($value, \$status) };
+        unless ($ok) {
+            botNotice($self, $nick, ($status // '') eq 'missing'
+                ? "Channel $target_channel no longer exists in the database."
+                : "Could not confirm $field for $target_channel.");
+            return 0;
+        }
+        if (($status // '') eq 'unchanged') {
+            botNotice($self, $nick, "No change needed for $target_channel $field.");
+            return 0;
+        }
+        return 1;
+    };
     if ($args[0] eq 'key') {
         my $val = $args[1] // '';
         # B3/A2: validate key — no spaces, max 64 chars
@@ -691,8 +708,9 @@ sub channelSet_ctx {
             botNotice($self, $nick, "Invalid key: no spaces allowed, max 64 chars.");
             return;
         }
-        $channel->set_key($val);
-        botNotice($self, $nick, "Set $target_channel key $val");
+        return unless $confirmed->('key', $val);
+        @args = ('key', '[redacted]');
+        botNotice($self, $nick, "Set $target_channel key");
     }
     elsif ($args[0] eq 'chanmode') {
         my $val = $args[1] // '';
@@ -702,7 +720,7 @@ sub channelSet_ctx {
             botNotice($self, $nick, "Invalid chanmode '$val'. Use IRC mode format e.g. +nst or +stn-k");
             return;
         }
-        $channel->set_chanmode($val);
+        return unless $confirmed->('chanmode', $val);
         botNotice($self, $nick, "Set $target_channel chanmode $val");
     }
     elsif ($args[0] eq 'auto_join') {
@@ -712,17 +730,16 @@ sub channelSet_ctx {
             channelSetSyntax_ctx($ctx);
             return;
         }
-        $channel->set_auto_join($flag);
+        return unless $confirmed->('auto_join', $flag);
         botNotice($self, $nick, "Set $target_channel auto_join $v");
     }
     elsif ($args[0] eq 'description') {
-        shift @args; # remove "description"
-        my $desc = join(' ', @args);
+        my $desc = join(' ', @args[1 .. $#args]);
         if ($desc =~ /console/i) {
             botNotice($self, $nick, "You cannot set $target_channel description to $desc");
             return;
         }
-        $channel->set_description($desc);
+        return unless $confirmed->('description', $desc);
         botNotice($self, $nick, "Set $target_channel description $desc");
     }
     elsif ($args[0] eq 'timezone') {

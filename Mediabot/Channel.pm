@@ -45,6 +45,55 @@ sub _current_dbh {
     return $self->{dbh};
 }
 
+# Command-facing settings need a confirmed result before publishing a value.
+# Keep the boolean setter API and optionally report why no change was made.
+sub _execute_update_confirmed {
+    my ($self, $field, $value, $status) = @_;
+    $$status = 'unconfirmed' if ref($status) eq 'SCALAR';
+    my %columns = (key => '`key`', chanmode => 'chanmode',
+                   auto_join => 'auto_join', description => 'description');
+    my $column = $columns{$field} or return 0;
+    my $dbh = $self->_current_dbh;
+    return 0 unless $dbh && $dbh->{AutoCommit} && defined $self->{id};
+
+    my ($sth, $result);
+    my $finish = sub {
+        my $cursor = $sth;
+        undef $sth;
+        $cursor->finish or die "cleanup failed\n";
+    };
+    my $ok = eval {
+        $sth = $dbh->prepare("UPDATE CHANNEL SET $column=? WHERE id_channel=?")
+            or die "prepare failed\n";
+        my $count = $sth->execute($value, $self->{id});
+        die "write failed\n" unless defined($count) && !$sth->err;
+        $finish->();
+        if ("$count" eq '1') {
+            $result = 'changed';
+        } elsif ("$count" eq '0E0' || "$count" eq '0') {
+            # Same handle, exact comparison (including case), no write replay.
+            $sth = $dbh->prepare("SELECT $column FROM CHANNEL WHERE id_channel=?")
+                or die "read prepare failed\n";
+            $sth->execute($self->{id}) or die "read failed\n";
+            my $row = $sth->fetchrow_arrayref;
+            die "fetch failed\n" if $sth->err;
+            $result = !$row ? 'missing'
+                : defined($row->[0]) && $row->[0] eq $value ? 'unchanged' : 'unconfirmed';
+            $finish->();
+        } else {
+            die "unexpected row count\n";
+        }
+        1;
+    };
+    unless ($ok) {
+        eval { $sth->finish } if $sth;
+        $self->_log(1, "set_$field() database update unconfirmed");
+        return 0;
+    }
+    $$status = $result if ref($status) eq 'SCALAR';
+    return $result eq 'changed' || $result eq 'unchanged';
+}
+
 sub _execute_update {
     my ($self, $sql, $binds, $label) = @_;
 
@@ -247,7 +296,7 @@ sub set_timezone {
 # Set channel key (password) and update DB
 # Set channel key (password) and update DB
 sub set_key {
-    my ($self, $new_key) = @_;
+    my ($self, $new_key, $status) = @_;
     return 0 unless defined $new_key;
     # A4: validate key — no spaces, max 64 chars
     if ($new_key ne '' && ($new_key =~ /\s/ || length($new_key) > 64)) {
@@ -255,11 +304,7 @@ sub set_key {
         return 0;
     }
 
-    my $ok = $self->_execute_update(
-        "UPDATE CHANNEL SET `key`=? WHERE id_channel=?",
-        [ $new_key, $self->{id} ],
-        "set_key()",
-    );
+    my $ok = $self->_execute_update_confirmed('key', $new_key, $status);
 
     $self->{key} = $new_key if $ok;
     return $ok ? 1 : 0;
@@ -269,14 +314,10 @@ sub set_key {
 # Set channel description and update DB
 # Set channel description and update DB
 sub set_description {
-    my ($self, $new_description) = @_;
+    my ($self, $new_description, $status) = @_;
     return 0 unless defined $new_description;
 
-    my $ok = $self->_execute_update(
-        "UPDATE CHANNEL SET description=? WHERE id_channel=?",
-        [ $new_description, $self->{id} ],
-        "set_description()",
-    );
+    my $ok = $self->_execute_update_confirmed('description', $new_description, $status);
 
     $self->{description} = $new_description if $ok;
     return $ok ? 1 : 0;
@@ -286,7 +327,7 @@ sub set_description {
 # Set channel mode (chanmode) and update DB
 # Set channel mode (chanmode) and update DB
 sub set_chanmode {
-    my ($self, $new_chanmode) = @_;
+    my ($self, $new_chanmode, $status) = @_;
     return 0 unless defined $new_chanmode;
     # mb143-B2: validation chanmode IRC. Le regex precedent /^[+-]?[a-zA-Z]+$/
     # n'acceptait qu'UN seul prefix +/- suivi de lettres, rejetant les modes
@@ -298,11 +339,7 @@ sub set_chanmode {
         return 0;
     }
 
-    my $ok = $self->_execute_update(
-        "UPDATE CHANNEL SET chanmode=? WHERE id_channel=?",
-        [ $new_chanmode, $self->{id} ],
-        "set_chanmode()",
-    );
+    my $ok = $self->_execute_update_confirmed('chanmode', $new_chanmode, $status);
 
     $self->{chanmode} = $new_chanmode if $ok;
     return $ok ? 1 : 0;
@@ -312,14 +349,10 @@ sub set_chanmode {
 # Set auto_join flag and update DB
 # Set auto_join flag and update DB
 sub set_auto_join {
-    my ($self, $new_auto_join) = @_;
+    my ($self, $new_auto_join, $status) = @_;
     return 0 unless defined $new_auto_join;
 
-    my $ok = $self->_execute_update(
-        "UPDATE CHANNEL SET auto_join=? WHERE id_channel=?",
-        [ $new_auto_join, $self->{id} ],
-        "set_auto_join()",
-    );
+    my $ok = $self->_execute_update_confirmed('auto_join', $new_auto_join, $status);
 
     $self->{auto_join} = $new_auto_join if $ok;
     return $ok ? 1 : 0;

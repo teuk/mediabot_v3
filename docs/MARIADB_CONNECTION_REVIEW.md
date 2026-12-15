@@ -1,8 +1,8 @@
-# MariaDB connection review • MB1720
+# MariaDB connection review • MB1721
 
 ## Priorities for 2026-12-15
 
-**Next up is channel settings.** The remaining priorities below come from the [MB1718 source review](https://github.com/teuk/mediabot_v3/blob/e5af41bb645d54a154da348857eb38a263cd8420/docs/MARIADB_CONNECTION_REVIEW.md). The reference counts remain pinned to MB1717.
+**Next up is RSS settings.** The remaining priorities below come from the [MB1718 source review](https://github.com/teuk/mediabot_v3/blob/e5af41bb645d54a154da348857eb38a263cd8420/docs/MARIADB_CONNECTION_REVIEW.md). The reference counts remain pinned to MB1717.
 
 ### 1. Channel registration implemented in MB1719
 
@@ -24,11 +24,16 @@ Removal also matches the observed target level. Both commands require one affect
 
 [Case 550](../t/cases/550_mb328_uchan_level_cache_case.t) covers public and private dispatch, interrupted reads, stale administrator rights, ignored and rejected writes, commit refusal and caller-owned work. SQLite exercises command behavior. Concurrent changes and locking behavior still need MariaDB validation on development.
 
+### 3. Channel settings implemented in MB1721
+
+[Channel](../Mediabot/Channel.pm) requires AutoCommit for key, chanmode, auto_join and description. One affected row confirms the update. A zero count triggers one exact value check by channel ID on the same connection. A confirmed match refreshes the cached value without logging a change. Missing channels, mismatches, failed cleanup and interrupted reads leave the object alone. The handler never retries an uncertain write.
+
+[ChannelCommands](../Mediabot/ChannelCommands.pm) omits the key value from its reply and redacts it in the action arguments. Timezone compensation and feature switches keep their existing paths. [Case 65](../t/cases/65_channel_object_db_safety.t) covers all four settings with both DBI error modes. MariaDB affected-row behavior still needs development-host acceptance.
+
 ### Remaining work in order
 
 | Order | Observed behavior at MB1717 | Acceptance criteria |
 | --- | --- | --- |
-| 3. Channel settings | [chanset](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/ChannelCommands.pm#L635-L677) ignores the return from the key, chanmode, auto_join and description setters. [The shared update helper](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/Channel.pm#L48-L74) returns the raw row count. The handler can report and log success after a failed write. | On zero rows, verify the stored value by channel ID on the same connection. Separate unchanged, missing and unavailable results. Keep the object and notices consistent, avoid exposing key values in diagnostics and preserve timezone compensation and feature-toggle handling. |
 | 4. RSS settings | [update_feed_setting](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/RSS/Repository.pm#L222-L253) returns 1 after a truthy execute even when a feed disappeared. [rss set](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/RSS/Commands.pm#L348-L353) then logs and confirms the change. | Verify zero rows against the same feed ID and normalized value, including interval units. Preserve invalid-setting and missing-feed replies. Pair the command fixture in [case 1173](../t/cases/1173_mb809_rss_console_commands.t) with real repository writes and a concurrent delete. |
 
 For each change, exercise false DBI returns and exceptions, cleanup errors, successful recovery and absence of false success notices. Keep database transactions separate from IRC operations. Validate MariaDB-specific behavior on development before promotion.

@@ -25,7 +25,7 @@ sub _slurp_channel_object_safety {
 sub _extract_sub_channel_object_safety {
     my ($src, $name) = @_;
 
-    my $start = index($src, "sub $name");
+    my $start = index($src, "sub $name {");
     die "sub $name not found" if $start < 0;
 
     my $brace = index($src, "{", $start);
@@ -138,9 +138,11 @@ return sub {
     for my $setter (qw(set_topic set_tmdb_lang set_timezone set_key set_description set_chanmode set_auto_join)) {
         my $func = _extract_sub_channel_object_safety($src, $setter);
 
+        my $method = $setter =~ /^set_(key|chanmode|auto_join|description)$/
+            ? '_execute_update_confirmed' : '_execute_update';
         $assert->ok(
-            $func =~ /_execute_update/,
-            "$setter uses shared safe update helper"
+            $func =~ /->\Q$method\E\(/,
+            "$setter uses $method"
         );
 
         $assert->ok(
@@ -214,8 +216,19 @@ use Mediabot::ChannelCommands;
   my $sth=shift;
   return $sth->set_err(1719,'lookup interrupted')
       if ($sth->{Database}{private_fault}//'') eq 'read' && $sth->{Statement} =~ /FROM CHANNEL WHERE name/;
-  return $sth->SUPER::fetchrow_arrayref(@_);
+  my $row=$sth->SUPER::fetchrow_arrayref(@_);
+  $sth->set_err(1721,'read interrupted') if ($sth->{Database}{private_fault}//'') eq 'verify';
+  return $row;
  }
+ package MB1721::Actor;
+ sub id {1}
+ sub is_authenticated {1}
+ sub has_level {1}
+ package MB1721::Ctx;
+ our @ISA=('MB918::Ctx');
+ sub args {$_[0]{args}}
+ sub user {bless {},'MB1721::Actor'}
+ sub channel {'#TeSt'}
  package MB918::Log;
  sub log { push @{$_[0]{events}}, [$_[1],$_[2]]; 1 }
  package MB918::DB;
@@ -270,6 +283,53 @@ sub reconnect {
  die 'fixture reconnect failed' unless $b->{dbh};
 }
 my %out;
+{
+ local *Mediabot::ChannelCommands::checkUserChannelLevel=sub {0};
+ local *Mediabot::ChannelCommands::logBot=sub {push @{$_[0]{audit}},[@_[3..$#_]]};
+ for my $raise (0,1) {
+  for my $case (['key','fixture-key','fixture-key'],['chanmode','+stn-k','+stn-k'],
+                ['description','new topic','new topic'],['auto_join','off',0]) {
+   my ($field,$input,$value)=@$case;
+   my ($b,$dir)=fixture();
+   $b->{dbh}->disconnect;
+   my $db=$b->{dbh}=$b->{db}{dbh}=DBI->connect('dbi:SQLite:dbname='.$b->{db}{path},'','',
+       {RootClass=>'MB1719::DBI',RaiseError=>$raise,PrintError=>0,AutoCommit=>1});
+   my $c=$b->{channels}{'#test'}=Mediabot::Channel->new({
+       id=>1,name=>'#test',db=>$b->{db},logger=>$b->{logger},$field=>'prior'});
+   my $ctx=bless {bot=>$b,args=>[$field,split / /,$input]},'MB1721::Ctx';
+   my $invoke=sub {
+    my ($pattern,$audit,$cached)=@_;
+    $b->{notices}=[]; $b->{audit}=[];
+    Mediabot::ChannelCommands::channelSet_ctx($ctx);
+    my $label="$field RaiseError=$raise";
+    die "notice $label" unless @{$b->{notices}}==1 && $b->{notices}[0] =~ $pattern;
+    die "audit $label" unless @{$b->{audit}}==$audit;
+    die "cache $label" unless defined($c->{$field}) && $c->{$field} eq $cached;
+    die "key disclosed" if JSON::PP->new->encode([$b->{notices},$b->{audit},$b->{logger}{events}]) =~ /fixture-key/;
+    $out{settings}++;
+   };
+   $db->do("CREATE TRIGGER refused BEFORE UPDATE ON CHANNEL BEGIN SELECT RAISE(ABORT,'refused'); END")
+       or die 'trigger setup';
+   $invoke->(qr/^Could not confirm/,0,'prior');
+   $db->do('DROP TRIGGER refused');
+   $db->do('CREATE TRIGGER ignored BEFORE UPDATE ON CHANNEL BEGIN SELECT RAISE(IGNORE); END')
+       or die 'trigger setup';
+   $invoke->(qr/^Could not confirm/,0,'prior');
+   $db->do('DROP TRIGGER ignored');
+   $invoke->(qr/^Set #TeSt /,1,$value);
+   $db->do('CREATE TRIGGER ignored BEFORE UPDATE ON CHANNEL BEGIN SELECT RAISE(IGNORE); END')
+       or die 'trigger setup';
+   $c->{$field}='stale';
+   $db->{private_fault}='verify';
+   $invoke->(qr/^Could not confirm/,0,'stale');
+   delete $db->{private_fault};
+   $invoke->(qr/^No change needed/,0,$value);
+   $db->do('DELETE FROM CHANNEL WHERE id_channel=1');
+   $invoke->(qr/no longer exists/,0,$value);
+   $db->disconnect;
+  }
+ }
+}
 # Exercise live publication, independently of the constructor's spelling.
 {
  my ($b,$dir)=fixture();
@@ -390,6 +450,7 @@ MB918_NATIVE
     close $native;
     $assert->is($? >> 8, 0, 'native channel reconnect probe completes');
     my $result = JSON::PP::decode_json($output);
+    $assert->is($result->{settings},48,'MB1721: notices, cache, audit and key redaction follow confirmed settings');
     $assert->is($result->{atomic},20,'MB1719: account and channel grant commit before publication in both DBI error modes');
     my $json = JSON::PP->new->canonical;
     $assert->is($json->encode($result->{canonical}), $json->encode([['#new'],'#NeW',1]),
