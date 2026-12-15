@@ -127,7 +127,7 @@ return sub {
         );
 
         $assert->ok(
-            $func =~ /unless \(\$sth->execute/,
+            $func =~ /unless \((?:\$sth && )?\$sth->execute/,
             "$subname handles execute failure"
         );
 

@@ -317,6 +317,8 @@ sub _sent_commands {
 
 return sub {
     my ($assert) = @_;
+    no warnings qw(once redefine);
+    local *MockIRC::is_connected = sub { 1 };
 
     # -------------------------------------------------------------------------
     # 1. level 74 -> ban refused
@@ -524,8 +526,6 @@ return sub {
         );
 
         $cb->{dbh} = $dbh;
-        no warnings 'once';
-        local *MockIRC::is_connected = sub { 1 };
         channelUnban_ctx($ctx);
 
         my @m = @{ $irc->{sent_messages} };
@@ -553,6 +553,76 @@ return sub {
         }
         $assert->is(JSON::PP->new->canonical->encode(\@actual),JSON::PP->new->canonical->encode(\@wanted),
             'ban/kickban/kb reject overlarge durations with one notice and no storage, MODE or KICK');
+    }
+
+    # MB1702: storage, MODE and KICK have independent completion points.
+    {
+        require Future;
+        my $add = \&TestChannelBan::add_ban;
+        my $remove = \&TestChannelBan::mark_removed;
+        for my $case (qw(offline insert_die invalid_id mode_false mode_die mode_fail
+                         mode_cancel correction_error correction_zero kick_fail success)) {
+            my $fullop = TestFullopDelegation->new;
+            my $dbh = TestChannelBanDBH->new(actor_level=>100,
+                hostmasks=>{badnick=>'badnick!~evil@evil.example.org'});
+            my ($bot,$irc,undef,$cb) = _make_test_bot(dbh=>$dbh,fullop=>$fullop);
+            my $ctx = _ctx(bot=>$bot,command=>'kb',args=>['badnick','10m','75','fixture']);
+            my ($mode,$kick) = (Future->new,Future->new);
+            my (@wire,@audit);
+            local *MockIRC::is_connected = sub { $case ne 'offline' };
+            local *Mediabot::ChannelCommands::logBot = sub { push @audit, $_[3] };
+            local *TestChannelBan::add_ban = sub {
+                die "private insert diagnostic\n" if $case eq 'insert_die';
+                return ('0E0',undef) if $case eq 'invalid_id';
+                goto &$add;
+            };
+            local *TestChannelBan::mark_removed = sub {
+                die "private correction diagnostic\n" if $case eq 'correction_error';
+                return ('0E0',undef) if $case eq 'correction_zero';
+                goto &$remove;
+            };
+            local *MockIRC::send_message = sub {
+                my ($self,$cmd) = @_;
+                push @wire,$cmd;
+                return $kick if $cmd eq 'KICK';
+                die "private transport diagnostic\n" if $case eq 'mode_die';
+                return 0 if $case eq 'mode_false';
+                return $mode;
+            };
+
+            channelKickBan_ctx($ctx);
+            my $early = $case =~ /^(offline|insert_die|invalid_id)$/;
+            if (!$early && $case !~ /^(mode_false|mode_die)$/) {
+                $assert->is(join(',',@wire),'MODE',"$case waits for MODE before KICK");
+                $assert->is(scalar(@audit)+scalar(@{$fullop->{calls}})+scalar(@{$irc->{sent_notices}}),
+                    0,"$case pending MODE has no success side effects");
+                if ($case eq 'success' || $case eq 'kick_fail') {
+                    $mode->done;
+                    $assert->is(join(',',@audit),'ban',"$case KICK audit waits for completion");
+                    if ($case eq 'success') { $kick->done } else { $kick->fail('write failed') }
+                } elsif ($case eq 'mode_cancel') {
+                    $mode->cancel;
+                } else {
+                    $mode->fail('write failed');
+                }
+            }
+            my $sent = $case eq 'success' || $case eq 'kick_fail';
+            $assert->is(join(',',@wire),$early ? '' : $sent ? 'MODE,KICK' : 'MODE',"$case wire order");
+            $assert->is(scalar(@{$cb->{added}}),$early ? 0 : 1,"$case insert count");
+            $assert->is(scalar(@{$fullop->{calls}}),$sent ? 1 : 0,"$case delegation");
+            $assert->is(join(',',@audit),$case eq 'success' ? 'ban,kickban' : $sent ? 'ban' : '',
+                "$case audits completed writes only");
+            my $corrected = $case =~ /^mode_/;
+            $assert->is(scalar(@{$cb->{removed}}),$corrected ? 1 : 0,"$case correction count");
+            my $text = join(' ',_notice_texts($irc));
+            my $expected = $case eq 'offline' ? qr/IRC unavailable/
+                : $early ? qr/storage unconfirmed/
+                : $corrected ? qr/Ban #1 marked inactive/
+                : !$sent ? qr/correction unconfirmed/
+                : $case eq 'kick_fail' ? qr/KICK write failed.*remains active/
+                : qr/Ban #1 added/;
+            $assert->ok($text =~ $expected && $text !~ /private/,"$case private status without diagnostics");
+        }
     }
 
 };

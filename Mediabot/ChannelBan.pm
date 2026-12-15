@@ -481,10 +481,16 @@ sub add_ban {
         return (undef, "database execute error");
     }
 
-    $sth->finish;
+    my $rows = $sth->rows;
+    my $failed = $sth->err;
+    my $finished = $sth->finish;
+    return (undef, "Ban insert unconfirmed. Check active bans before retrying.")
+        if $failed || !$finished || !defined($rows) || "$rows" ne '1';
 
     my $id = $self->{dbh}->last_insert_id(undef, undef, undef, undef);
     $id //= $self->{dbh}->{mysql_insertid};
+    return (undef, "Ban ID unavailable. Check active bans before retrying.")
+        unless ($id // '') =~ /\A[1-9][0-9]*\z/;
 
     return ($id, undef);
 }

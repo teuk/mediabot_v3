@@ -2422,81 +2422,113 @@ sub _channelban_apply {
     my $uid        = eval { $user->id } || undef;
     my $reason     = $parsed->{reason};
 
-    my ($id_ban, $add_err) = $self->{channel_ban}->add_ban(
-        id_channel      => $id_channel,
-        mask            => $mask,
-        ban_level       => $ban_level,
-        reason          => $reason,
-        created_by      => $uid,
-        created_by_nick => $issuer,
-        expires_seconds => $duration_seconds,
-        source          => 'irc',
-    );
-
+    unless (eval { $self->{irc}->is_connected }) {
+        _channelban_reply($ctx, "IRC unavailable. Ban not stored.");
+        return;
+    }
+    my $bans = $self->{channel_ban};
+    my ($id_ban, $add_err) = eval {
+        $bans->add_ban(
+            id_channel      => $id_channel,
+            mask            => $mask,
+            ban_level       => $ban_level,
+            reason          => $reason,
+            created_by      => $uid,
+            created_by_nick => $issuer,
+            expires_seconds => $duration_seconds,
+            source          => 'irc',
+        );
+    };
+    if ($@ || (!$add_err && ($id_ban // '') !~ /\A[1-9][0-9]*\z/)) {
+        $self->{logger}->log(1, "channelban: unconfirmed insert on $target_chan");
+        _channelban_reply($ctx, "Ban storage unconfirmed. Check active bans before retrying.");
+        return;
+    }
     if ($add_err) {
         _channelban_reply($ctx, $add_err);
         return;
     }
 
-    eval {
-        $self->{irc}->send_message("MODE", undef, ($target_chan, "+b", $mask));
-        1;
-    } or do {
-        my $err = $@ || 'unknown error';
-        _channelban_reply($ctx, "Ban stored but MODE +b failed: $err");
-        $self->{logger}->log(1, "channelban: MODE +b failed on $target_chan $mask: $err");
+    my $mode = eval { $self->{irc}->send_message("MODE", undef, $target_chan, "+b", $mask) };
+    return _channelban_after_write($mode, sub {
+        my ($sent) = @_;
+        unless ($sent) {
+            # Never remove by mask or send a compensating MODE -b. Another
+            # operator may have set the same mask independently.
+            my ($rows, $error) = eval {
+                $bans->mark_removed(
+                    id_channel => $id_channel, selector => $id_ban,
+                    removed_by => $uid, removed_by_nick => $issuer,
+                    remove_reason => 'MODE +b write failed',
+                );
+            };
+            my $detail = !$@ && !$error && defined($rows) && "$rows" eq '1'
+                ? "Ban #$id_ban marked inactive."
+                : "Database correction unconfirmed. Check ban #$id_ban.";
+            $self->{logger}->log(1, "channelban: MODE +b write failed on $target_chan. $detail");
+            _channelban_reply($ctx, "MODE +b write failed on $target_chan. $detail");
+            return;
+        }
+
+        # A network service may mirror a public, already-authorized ban command.
+        # Arm only after both durable storage and Mediabot's own MODE succeeded.
+        # Fullop keeps this as a one-shot, short-lived delegation bound to the
+        # channel and target host; it never grants the service general privilege.
+        if ($self->{fullop}) {
+            my $ok = eval {
+                $self->{fullop}->authorize_delegated_ban(
+                    channel => $target_chan,
+                    mask    => $mask,
+                    ban_id  => $id_ban,
+                );
+                1;
+            };
+            if (!$ok) {
+                (my $err = $@ || 'unknown error') =~ s/\s+/ /g;
+                $self->{logger}->log(1,
+                    "channelban: Fullop delegation could not be armed on $target_chan: $err");
+            }
+        }
+
+        my $duration_txt = $duration_label || 'permanent';
+        my $msg = "Ban #$id_ban added on $target_chan: $mask level=$ban_level duration=$duration_txt";
+        $msg .= " reason=$reason" if defined $reason && $reason ne '';
+
+        _channelban_reply($ctx, $msg);
+        logBot($self, $ctx->message, $target_chan, "ban", $target_chan, $mask, $duration_txt, $ban_level);
+
+        if ($opts{kick}) {
+            my $kick_nick = $target;
+            if ($kick_nick =~ /[!@*?]/) {
+                _channelban_reply($ctx, "Kick skipped: target is a mask, not a nick.");
+                return $id_ban;
+            }
+
+            my $kick_reason = "(" . $issuer . ")" . (defined($reason) && $reason ne '' ? " $reason" : " banned");
+            my $kick = eval { $self->{irc}->send_message("KICK", undef, $target_chan, $kick_nick, $kick_reason) };
+            _channelban_after_write($kick, sub {
+                my ($kicked) = @_;
+                unless ($kicked) {
+                    $self->{logger}->log(1, "channelban: KICK write failed on $target_chan for ban #$id_ban");
+                    _channelban_reply($ctx, "KICK write failed. Ban #$id_ban remains active.");
+                    return;
+                }
+                logBot($self, $ctx->message, $target_chan, "kickban", $target_chan, $kick_nick, $mask, $duration_txt, $ban_level);
+            });
+        }
+        return $id_ban;
+    });
+}
+
+# A completed transport write does not prove that the server accepted the mode.
+sub _channelban_after_write {
+    my ($write, $complete) = @_;
+    if (ref($write) && eval { $write->isa('Future') }) {
+        $write->on_ready(sub { $complete->($_[0]->is_done) });
+        $write->retain unless $write->is_ready;
         return;
-    };
-
-    # A network service may mirror a public, already-authorized ban command.
-    # Arm only after both durable storage and Mediabot's own MODE succeeded.
-    # Fullop keeps this as a one-shot, short-lived delegation bound to the
-    # channel and target host; it never grants the service general privilege.
-    if ($self->{fullop}) {
-        my $ok = eval {
-            $self->{fullop}->authorize_delegated_ban(
-                channel => $target_chan,
-                mask    => $mask,
-                ban_id  => $id_ban,
-            );
-            1;
-        };
-        if (!$ok) {
-            (my $err = $@ || 'unknown error') =~ s/\s+/ /g;
-            $self->{logger}->log(1,
-                "channelban: Fullop delegation could not be armed on $target_chan: $err");
-        }
     }
-
-    my $duration_txt = $duration_label || 'permanent';
-    my $msg = "Ban #$id_ban added on $target_chan: $mask level=$ban_level duration=$duration_txt";
-    $msg .= " reason=$reason" if defined $reason && $reason ne '';
-
-    _channelban_reply($ctx, $msg);
-    logBot($self, $ctx->message, $target_chan, "ban", $target_chan, $mask, $duration_txt, $ban_level);
-
-    if ($opts{kick}) {
-        my $kick_nick = $target;
-        if ($kick_nick =~ /[!@*?]/) {
-            _channelban_reply($ctx, "Kick skipped: target is a mask, not a nick.");
-            return $id_ban;
-        }
-
-        my $kick_reason = "(" . $issuer . ")" . (defined($reason) && $reason ne '' ? " $reason" : " banned");
-        eval {
-            $self->{irc}->send_message("KICK", undef, ($target_chan, $kick_nick, $kick_reason));
-            1;
-        } or do {
-            my $err = $@ || 'unknown error';
-            _channelban_reply($ctx, "Ban added but KICK failed: $err");
-            $self->{logger}->log(1, "channelban: KICK failed on $target_chan $kick_nick: $err");
-            return $id_ban;
-        };
-
-        logBot($self, $ctx->message, $target_chan, "kickban", $target_chan, $kick_nick, $mask, $duration_txt, $ban_level);
-    }
-
-    return $id_ban;
+    return $complete->($write ? 1 : 0);
 }
 
 sub channelBan_ctx {
@@ -2678,12 +2710,7 @@ sub channelUnban_ctx {
 
     # A local write can finish later and does not imply server acceptance.
     my $write = eval { $self->{irc}->send_message('MODE', undef, $target_chan, '-b', $mask) };
-    if (ref($write) && eval { $write->isa('Future') }) {
-        $write->on_ready(sub { $complete->($_[0]->is_done) });
-        $write->retain unless $write->is_ready;
-        return;
-    }
-    return $complete->($write ? 1 : 0);
+    return _channelban_after_write($write, $complete);
 }
 
 
