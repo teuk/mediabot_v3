@@ -601,7 +601,9 @@ sub mark_removed {
     }
 
     my $rows = $sth->rows;
+    my $failed = $sth->err;
     $sth->finish;
+    return (0, "database update unconfirmed") if $failed;
 
     return ($rows, undef);
 }

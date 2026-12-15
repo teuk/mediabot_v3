@@ -3599,65 +3599,111 @@ sub _cmd_ban {
     delete $self->{_stat_cache};   # B5/A5: invalidate .stat cache on ban
 }
 
+# Resolve both selectors against the active record in the requested channel.
+# Recheck the Partyline principal in the same read. A missing ban leaves the
+# left-joined ID NULL, whereas a stale account returns no row.
+sub _partyline_unban_row {
+    my ($bot, $chan, $target, $session) = @_;
+    my ($sth, $row);
+    my $ok = eval {
+        my $dbh = Mediabot::Helpers::current_dbh($bot) or die 'connection';
+        my $key = $target =~ /\A[0-9]+\z/ ? 'b.id_channel_ban' : 'b.mask';
+        $sth = $dbh->prepare(qq{
+            SELECT c.id_channel, c.name, b.id_channel_ban, b.mask
+            FROM USER u JOIN USER_LEVEL ul ON ul.id_user_level=u.id_user_level
+            JOIN CHANNEL c ON c.name=?
+            LEFT JOIN CHANNEL_BAN b ON b.id_channel=c.id_channel
+                AND b.active=1 AND $key=?
+            WHERE u.id_user=? AND u.nickname=? AND ul.level=?
+            LIMIT 2
+        }) or die 'prepare';
+        $sth->execute($chan, $target, @$session{qw(id_user login level)}) or die 'execute';
+        $row = $sth->fetchrow_hashref;
+        die 'fetch' if $sth->err || !$row || !exists $row->{id_channel_ban};
+        die 'ambiguous' if defined($sth->fetchrow_hashref) || $sth->err;
+        die 'channel' unless defined($row->{name}) && lc($row->{name}) eq lc($chan)
+            && ($row->{id_channel} // '') =~ /\A[1-9][0-9]*\z/;
+        if (defined $row->{id_channel_ban}) {
+            die 'record' unless $row->{id_channel_ban} =~ /\A[1-9][0-9]*\z/
+                && ($row->{mask} // '') =~ /\A[^\x00-\x20\x7f]{1,255}\z/;
+        }
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    return $ok ? $row : undef;
+}
+
 sub _cmd_unban {
     my ($self, $stream, $id, $chan, $target) = @_;
-
-    my $bot  = $self->{bot};
-    my $nick = $self->{users}{$id}{login} // 'unknown';
-
-    unless ($bot->{channel_ban} && $bot->{channel_ban}->can('mark_removed')) {
-        $stream->write("ChannelBan module not available.\r\n");
+    my $bot = $self->{bot};
+    my $session = $self->{users}{$id};
+    unless ($session && $session->{authenticated}
+            && ($session->{level} // '') =~ /\A[01]\z/
+            && ($session->{id_user} // '') =~ /\A[1-9][0-9]*\z/ && length($session->{login} // '')) {
+        $stream->write("Access denied. Master level or above required.\r\n");
         return;
     }
-
-    unless (defined $chan && $chan =~ /^#/ && defined $target && $target ne '') {
+    unless (defined($chan) && $chan =~ /\A#[^\x00-\x20\x7f,:]+\z/
+            && defined($target) && $target =~ /\A[^\x00-\x20\x7f]{1,255}\z/) {
         $stream->write("Usage: .unban #channel <mask|ban_id>\r\n");
         return;
     }
-
-    my $id_channel = Mediabot::Helpers::channel_id_cached($bot, $chan);
-    unless ($id_channel) {
-        $stream->write("Channel $chan not found in DB.\r\n");
+    my $bans = $bot->{channel_ban};
+    unless ($bans && $bans->can('mark_removed') && eval { $bot->{irc}->is_connected }) {
+        $stream->write("Unban unavailable. Check IRC and ChannelBan.\r\n");
         return;
     }
-    my $level = $self->{users}{$id}{level};
-
-    # Resolve ban: by numeric id or by mask
-    my ($rows, $err, $mask_used);
-    if ($target =~ /^\d+$/) {
-        ($rows, $err) = $bot->{channel_ban}->mark_removed(
-            id_channel_ban => $target,
-            removed_by_nick => $nick,
-        );
-        $mask_used = "ban #$target";
-    } else {
-        ($rows, $err) = $bot->{channel_ban}->mark_removed(
-            id_channel => $id_channel,
-            mask       => $target,
-            removed_by_nick => $nick,
-        );
-        $mask_used = $target;
-    }
-
-    if ($err) {
-        $stream->write("Unban failed: $err\r\n");
+    my $row = _partyline_unban_row($bot, $chan, $target, $session);
+    unless ($row) {
+        $stream->write("Could not verify account, channel or active ban. No change made.\r\n");
         return;
     }
-
-    if (!$rows) {
+    my $ban_id = $row->{id_channel_ban};
+    unless (defined $ban_id) {
         $stream->write("No active ban found matching '$target' on $chan.\r\n");
         return;
     }
 
-    # Send MODE -b to IRC
-    eval {
-        $bot->{irc}->send_message('MODE', undef, $chan, '-b', $target)
-            if $target !~ /^\d+$/;
+    my ($uid, $nick) = @$session{qw(id_user login)};
+    my $complete = sub {
+        my ($sent) = @_;
+        my $report = sub {
+            my ($message, $severity) = @_;
+            $bot->{logger}->log($severity, "Partyline: $nick .unban #$ban_id on $chan: $message");
+            $stream->write("$message\r\n") if $self->{users}{$id}
+                && $self->{users}{$id} == $session && $session->{authenticated};
+        };
+        unless ($sent) {
+            $report->("IRC write failed. Ban record left active.", 1);
+            return;
+        }
+        my ($rows, $err) = eval {
+            $bans->mark_removed(
+                id_channel => $row->{id_channel}, selector => $ban_id,
+                removed_by => $uid, removed_by_nick => $nick,
+                remove_reason => 'manual unban',
+            );
+        };
+        my $failed = $@ || $err;
+        delete $self->{_stat_cache};
+        if ($failed || !defined($rows) || "$rows" !~ /\A(?:1|0|0E0)\z/) {
+            $report->("MODE -b sent. Database update unconfirmed. Check ban #$ban_id on $chan.", 1);
+        } elsif ($rows == 0) {
+            $report->("MODE -b sent. No active database row changed for ban #$ban_id on $chan.", 1);
+        } else {
+            $report->("MODE -b sent for $row->{mask} on $chan. Ban #$ban_id marked inactive.", 2);
+        }
     };
 
-    $bot->{logger}->log(2, "Partyline: $nick unbanned '$mask_used' on $chan");
-    $stream->write("Unbanned '$mask_used' on $chan.\r\n");
-    delete $self->{_stat_cache};   # invalidate .stat cache
+    # A completed local write does not imply server acceptance. Never replay it.
+    my $write = eval { $bot->{irc}->send_message('MODE', undef, $chan, '-b', $row->{mask}) };
+    if (ref($write) && eval { $write->isa('Future') }) {
+        $write->on_ready(sub { $complete->($_[0]->is_done) });
+        $write->retain unless $write->is_ready;
+    } else {
+        $complete->($write ? 1 : 0);
+    }
+    return;
 }
 
 sub _cmd_topic {

@@ -6,6 +6,8 @@ use DBI;
 use Mediabot::Mediabot;
 use Mediabot::ChannelBan;
 use Mediabot::Channel;
+use Mediabot::Partyline::Commands ();
+use Future ();
 
 {
     package MB1050::Log;
@@ -20,6 +22,7 @@ use Mediabot::Channel;
         die "transport unavailable\n" if $self->{send_error};
         $self->{before_send}->() if $self->{before_send};
         push @{$self->{sent}}, \@args;
+        return $self->{pending} if exists $self->{pending};
         return 1;
     }
     package MB1050::Bans;
@@ -132,6 +135,72 @@ for my $failure (qw(send_error write_error zero_rows)) {
     $b->{hChannelsNicks}{'#two'} = ['mediabot'];
     is($b->process_expired_channel_bans, 1, 'one unknown channel does not prevent other expirations');
     is_deeply(active_1423($b), [1,3,4], 'the unknown-channel ban remains pending');
+    release_1423($b);
+}
+{
+    package MB1699::Stream;
+    sub write { push @{$_[0]{lines}}, $_[1]; 1 }
+    package MB1699::Interrupted;
+    sub prepare { $_[0] }
+    sub execute { 1 }
+    sub fetchrow_hashref { return {id_channel=>10,name=>'#one',id_channel_ban=>1,mask=>'*!*one@host.example'} }
+    sub err { 1 }
+    sub finish { ++$_[0]{finished}; 1 }
+}
+sub party_1699 {
+    my $b=fixture_1423();
+    my $db=$b->{dbh};
+    $db->do('CREATE TABLE CHANNEL(id_channel INTEGER PRIMARY KEY,name TEXT COLLATE NOCASE)');
+    $db->do("INSERT INTO CHANNEL VALUES (10,'#one'),(20,'#two')");
+    $db->do('CREATE TABLE USER_LEVEL(id_user_level INTEGER PRIMARY KEY,level INTEGER)');
+    $db->do('INSERT INTO USER_LEVEL VALUES (1,1)');
+    $db->do('CREATE TABLE USER(id_user INTEGER PRIMARY KEY,nickname TEXT,id_user_level INTEGER)');
+    $db->do("INSERT INTO USER VALUES (7,'Operator',1)");
+    my $session={authenticated=>1,level=>1,login=>'Operator',id_user=>7};
+    my $party={bot=>$b,users=>{4=>$session},_stat_cache=>{old=>1}};
+    my $out=bless {lines=>[]},'MB1699::Stream';
+    my $run=sub { Mediabot::Partyline::Commands::_cmd_unban($party,$out,4,'#one',$_[0]) };
+    return ($b,$party,$out,$run);
+}
+for my $target ('1','*!*one@host.example') {
+    my ($b,$party,$out,$run)=party_1699();
+    $b->{irc}{pending}=Future->new;
+    $run->($target);
+    is_deeply($b->{irc}{sent},[['MODE',undef,'#one','-b','*!*one@host.example']],
+        "$target sends the stored mask once");
+    is_deeply(active_1423($b),[1,2,3,4],'pending local write leaves the record active');
+    $b->{irc}{pending}->done;
+    is_deeply(active_1423($b),[2,3,4],'confirmed write changes only the selected active record');
+    is_deeply($b->{dbh}->selectrow_arrayref('SELECT removed_by,removed_by_nick FROM CHANNEL_BAN WHERE id_channel_ban=1'),
+        [7,'Operator'],'real mark_removed records the Partyline actor');
+    like($out->{lines}[-1],qr/marked inactive/,'confirmed update is acknowledged');
+    ok(!exists $party->{_stat_cache},'successful removal invalidates statistics');
+    release_1423($b);
+}
+for my $case (qw(other_channel inactive wrong_role demoted disconnected interrupted send_error failed_future zero_rows write_error)) {
+    my ($b,$party,$out,$run)=party_1699();
+    my $target=$case eq 'other_channel' ? 2 : $case eq 'inactive' ? 5 : 1;
+    $party->{users}{4}{level}=2 if $case eq 'wrong_role';
+    $b->{dbh}->do('UPDATE USER_LEVEL SET level=2') if $case eq 'demoted';
+    $b->{irc}{connected}=0 if $case eq 'disconnected';
+    $b->{irc}{send_error}=1 if $case eq 'send_error';
+    $b->{irc}{pending}=Future->new if $case eq 'failed_future';
+    $b->{channel_ban}{$case}=1 if $case eq 'zero_rows' || $case eq 'write_error';
+    if ($case eq 'interrupted') {
+        local $b->{dbh}=bless {},'MB1699::Interrupted';
+        $run->($target);
+        is($b->{dbh}{finished},1,'failed fetch closes statement');
+    } else {
+        $run->($target);
+    }
+    $b->{irc}{pending}->fail('write failed') if $case eq 'failed_future';
+    my $sent=$case =~ /^(?:zero_rows|write_error|failed_future)$/ ? 1 : 0;
+    is(scalar @{$b->{irc}{sent}},$sent,"$case dispatch count");
+    is_deeply(active_1423($b),[1,2,3,4],"$case leaves records unchanged");
+    is(scalar @{$out->{lines}},1,"$case has one response");
+    unlike($out->{lines}[0],qr/marked inactive/,"$case has no success acknowledgement");
+    like($out->{lines}[0],qr/No active database row changed/,'zero affected rows reported') if $case eq 'zero_rows';
+    like($out->{lines}[0],qr/update unconfirmed/,'uncertain update reported') if $case eq 'write_error';
     release_1423($b);
 }
 is_deeply(\@warnings, [], 'normal, deferred and failed expiry paths are warning-free');
