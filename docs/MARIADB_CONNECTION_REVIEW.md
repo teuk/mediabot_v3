@@ -1,4 +1,14 @@
-# MariaDB connection review • MB1698
+# MariaDB connection review • MB1710
+
+## Current priorities • 2026-12-15
+
+The [MB1709 baseline](https://github.com/teuk/mediabot_v3/commit/7d41a061fa3d5d8a6447b1e926062f0f4813b659) includes the Partyline removal, complete ban list and expiry reads, and manual IRC removal changes listed below. Target-host acceptance of the latest changes is still pending.
+
+MB1710 addresses the read side of priority 4. [Auth](../Mediabot/Auth.pm) resolves the user and ordered hostmasks on one handle. A failed read or cleanup discards the result. A confirmed missing user and a user with no masks remain distinct. [Case 54](../t/cases/54_auth_resolve_user_db_safety.t) covers DBI failures and recovery, including a failure after the first mask. Already materialized candidates still bypass SQL.
+
+Next, review the persisted outcome of Auth updates, including unchanged values and missing rows. Then establish transaction ownership for user creation. The inventory below is historical and has not been recounted.
+
+## Historical review • MB1698
 
 Reviewed on 2026-12-14 at [MB1697](https://github.com/teuk/mediabot_v3/commit/2d19bd4ad61cc5d7b7e33ad539a7f84806753ce9). This source review follows the [MB1690 assessment](https://github.com/teuk/mediabot_v3/blob/2d6b4215b2d7a09a8c6fad2282c8fafd340b78ae/docs/MARIADB_CONNECTION_REVIEW.md). The findings describe code paths. No live database, IRC operation or simulated outage was used in this review.
 

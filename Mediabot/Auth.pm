@@ -555,137 +555,77 @@ sub _update_auth_session_metric {
 # Helpers
 # ------------------------------------------------------------------------------
 
-# Internal helper: resolve various user-like inputs to a user row hashref
-# Internal helper: resolve various user-like inputs to a user row hashref
+# Resolve both reads on the same connection. Never attach a partial mask list.
 sub _resolve_user {
     my ($self, $user_like, $dbh) = @_;
-    # Already materialized candidates need no SQL or ping per mask.
     if (ref $user_like eq 'HASH' && exists $user_like->{id_user}) {
         return ($user_like, undef);
     }
     $dbh //= $self->_current_dbh;
-
     return (undef, "no_dbh") unless $dbh;
 
-    # Mediabot::User object -> try known accessors or hash internals
+    my ($by_id, $value, $kind);
     if (blessed($user_like)) {
-        my $uid  = eval { $user_like->id }       // eval { $user_like->{id} }       // eval { $user_like->{id_user} };
+        my $uid = eval { $user_like->id } // eval { $user_like->{id} } // eval { $user_like->{id_user} };
         my $nick = eval { $user_like->nickname } // eval { $user_like->{nickname} };
-
-        if ($uid) {
-            my ($row, $err) = $self->_fetch_user_row(
-                "SELECT id_user, nickname, username, auth FROM USER WHERE id_user = ?",
-                $uid,
-                "object_id:$uid", $dbh,
-            );
-
-            return (undef, $err) unless $row;
-            $row->{hostmasks} = _fetch_hostmasks($dbh, $row->{id_user}, $self->{logger});
-            return ($row, undef);
-        }
-
-        if ($nick) {
-            my ($row, $err) = $self->_fetch_user_row(
-                "SELECT id_user, nickname, username, auth FROM USER WHERE nickname = ?",
-                $nick,
-                "object_nick:$nick", $dbh,
-            );
-
-            return (undef, $err) unless $row;
-            $row->{hostmasks} = _fetch_hostmasks($dbh, $row->{id_user}, $self->{logger});
-            return ($row, undef);
-        }
-
-        return (undef, "unknown_object_type");
+        return (undef, "unknown_object_type") unless $uid || $nick;
+        ($by_id, $value, $kind) = ($uid, $uid || $nick, 'object');
+    } elsif (defined $user_like && $user_like ne '') {
+        $by_id = $user_like =~ /^\d+$/;
+        ($value, $kind) = ($user_like, 'scalar');
+    } else {
+        return (undef, "undef_input");
     }
 
-    # Scalar -> assume id first, then nickname
-    if (defined $user_like && $user_like ne '') {
-        my ($sql_r, $val, $label);
-
-        if ($user_like =~ /^\d+$/) {
-            $sql_r = "SELECT id_user, nickname, username, auth FROM USER WHERE id_user = ?";
-            $val   = $user_like;
-            $label = "scalar_id:$user_like";
-        }
-        else {
-            $sql_r = "SELECT id_user, nickname, username, auth FROM USER WHERE nickname = ?";
-            $val   = $user_like;
-            $label = "scalar_nick:$user_like";
-        }
-
-        my ($row, $err) = $self->_fetch_user_row($sql_r, $val, $label, $dbh);
-        return (undef, $err) unless $row;
-
-        $row->{hostmasks} = _fetch_hostmasks($dbh, $row->{id_user}, $self->{logger});
-        return ($row, undef);
-    }
-
-    return (undef, "undef_input");
-}
-
-
-
-sub _fetch_user_row {
-    my ($self, $sql, $value, $label, $dbh) = @_;
-
-    $dbh //= $self->_current_dbh;
-    return (undef, "no_dbh") unless $dbh;
-
-    my $sth = $dbh->prepare($sql);
-    unless ($sth) {
-        $self->_log(0, "_resolve_user: prepare failed for $label: $DBI::errstr");
-        return (undef, "prepare_failed:$label");
-    }
-
-    unless ($sth->execute($value)) {
-        $self->_log(0, "_resolve_user: execute failed for $label: $DBI::errstr");
-        $sth->finish;
-        return (undef, "execute_failed:$label");
-    }
-
-    my $row = $sth->fetchrow_hashref;
-    $sth->finish;
-
+    my $label = $kind . ($by_id ? '_id:' : '_nick:') . $value;
+    my $sql = $by_id
+        ? "SELECT id_user, nickname, username, auth FROM USER WHERE id_user = ?"
+        : "SELECT id_user, nickname, username, auth FROM USER WHERE nickname = ?";
+    my ($row, $err) = $self->_read_user_data($dbh, $sql, $value, $label, 'user');
+    return (undef, $err) if defined $err;
     return (undef, "not_found:$label") unless $row;
+    return (undef, "invalid_user_row") unless ($row->{id_user} // '') =~ /\A[1-9][0-9]*\z/;
+
+    my ($masks, $mask_err) = $self->_read_user_data($dbh,
+        "SELECT hostmask FROM USER_HOSTMASK WHERE id_user = ? ORDER BY id_user_hostmask",
+        $row->{id_user}, 'hostmasks', 'masks');
+    return (undef, $mask_err) if defined $mask_err;
+    $row->{hostmasks} = $masks;
     return ($row, undef);
 }
 
-
-# Returns (ok:boolean, why:string)
-# Internal helper: fetch comma-separated hostmasks from USER_HOSTMASK
-# Returns (ok:boolean, why:string)
-# Internal helper: fetch comma-separated hostmasks from USER_HOSTMASK
-sub _fetch_hostmasks {
-    my ($dbh, $id_user, $logger) = @_;
-
-    return '' unless $dbh && $id_user;
-
-    my $sql = "SELECT hostmask FROM USER_HOSTMASK WHERE id_user = ? ORDER BY id_user_hostmask";
-    my $sth = $dbh->prepare($sql);
-
-    unless ($sth) {
-        $logger->log(1, "_fetch_hostmasks() SQL prepare error: $DBI::errstr Query: $sql")
-            if $logger;
-        return '';
+sub _read_user_data {
+    my ($self, $dbh, $sql, $value, $label, $kind) = @_;
+    my ($sth, $result);
+    my $stage = 'prepare';
+    my $ok = eval {
+        $sth = $dbh->prepare($sql) or die 'prepare';
+        $stage = 'execute';
+        $sth->execute($value) or die 'execute';
+        $stage = 'fetch';
+        if ($kind eq 'user') {
+            $result = $sth->fetchrow_hashref;
+            die 'invalid row' if defined($result) && ref($result) ne 'HASH';
+        } else {
+            my @masks;
+            while (defined(my $row = $sth->fetchrow_arrayref)) {
+                die 'invalid mask row' unless ref($row) eq 'ARRAY';
+                push @masks, $row->[0] if defined $row->[0] && $row->[0] ne '';
+            }
+            $result = join(',', @masks);
+        }
+        # Some DBI drivers clear the error indicator during finish.
+        die 'fetch' if $sth->err;
+        1;
+    };
+    my $finished = !$sth || eval { $sth->finish };
+    unless ($ok && $finished) {
+        $stage = 'finish' if $ok;
+        $self->_log(0, "_resolve_user: $kind $stage failed");
+        return (undef, $stage . "_failed:$label");
     }
-
-    unless ($sth->execute($id_user)) {
-        $logger->log(1, "_fetch_hostmasks() SQL execute error: $DBI::errstr Query: $sql")
-            if $logger;
-        $sth->finish;
-        return '';
-    }
-
-    my @masks;
-    while (my $row = $sth->fetchrow_arrayref) {
-        push @masks, $row->[0] if defined $row->[0] && $row->[0] ne '';
-    }
-
-    $sth->finish;
-    return join(',', @masks);
+    return ($result, undef);
 }
-
 
 sub _hostmask_candidates {
     my ($fullmask) = @_;
