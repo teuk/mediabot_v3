@@ -5,6 +5,7 @@ use Test::More;
 use DBI;
 use Mediabot::Mediabot;
 use Mediabot::ChannelBan;
+use Mediabot::ChannelCommands ();
 use Mediabot::Channel;
 use Mediabot::Partyline::Commands ();
 use Future ();
@@ -201,6 +202,79 @@ for my $case (qw(other_channel inactive wrong_role demoted disconnected interrup
     unlike($out->{lines}[0],qr/marked inactive/,"$case has no success acknowledgement");
     like($out->{lines}[0],qr/No active database row changed/,'zero affected rows reported') if $case eq 'zero_rows';
     like($out->{lines}[0],qr/update unconfirmed/,'uncertain update reported') if $case eq 'write_error';
+    release_1423($b);
+}
+{
+    package MB1700::DB;
+    sub prepare {
+        my ($db,$sql)=@_;
+        push @{$db->{queries}},$sql;
+        return undef if $db->{fault} eq 'prepare';
+        die 'private diagnostic' if $db->{fault} eq 'prepare_die';
+        return bless {db=>$db,seen=>0},'MB1700::Statement';
+    }
+    package MB1700::Statement;
+    sub execute {
+        my ($s)=@_;
+        die 'private diagnostic' if $s->{db}{fault} eq 'execute_die';
+        return $s->{db}{fault} ne 'execute';
+    }
+    sub fetchrow_hashref {
+        my ($s)=@_;
+        my $fault=$s->{db}{fault};
+        if ($fault eq 'fetch' || ($s->{seen} && $fault eq 'late')) {
+            $s->{err}=1;
+            return undef;
+        }
+        return {id_channel_ban=>1,id_channel=>10,mask=>'*!*one@host.example'} unless $s->{seen}++;
+        die 'private diagnostic' if $fault eq 'fetch_die';
+        return undef;
+    }
+    sub err { $_[0]{err} }
+    sub finish {
+        my ($s)=@_;
+        ++$s->{db}{finished};
+        $s->{err}=0;
+        die 'private diagnostic' if $s->{db}{fault} eq 'finish_die';
+        return 1;
+    }
+    package MB1700::Context;
+    sub bot { $_[0]{bot} }
+    sub nick { 'Operator' }
+}
+for my $fault (qw(prepare prepare_die execute execute_die fetch late fetch_die finish_die)) {
+    my $b=fixture_1423();
+    $b->{hChannelsNicks}{'#one'}=['mediabot'];
+    my $fake=bless {fault=>$fault,queries=>[],finished=>0},'MB1700::DB';
+    my $stream=bless {lines=>[]},'MB1699::Stream';
+    my @notices;
+    {
+        local $b->{channel_ban}{dbh}=$fake;
+        is($b->process_expired_channel_bans,0,"$fault aborts expiry");
+        is_deeply($b->{irc}{sent},[],"$fault sends no MODE from a partial batch");
+        is_deeply($b->{metrics}{events},[],"$fault never counts a removal");
+        Mediabot::Partyline::Commands::_cmd_bans({bot=>$b},$stream,4,'#one');
+        no warnings qw(redefine once);
+        local *Mediabot::ChannelCommands::_channelban_prepare=sub {($b,'Operator',undef,'#one',10,500,[])};
+        local *Mediabot::ChannelCommands::botNotice=sub {push @notices,$_[2]};
+        Mediabot::ChannelCommands::channelBans_ctx(bless({bot=>$b},'MB1700::Context'));
+        is_deeply([$b->{channel_ban}->list_active_bans(10,11)],[],"$fault legacy list discards partial rows");
+        is_deeply([$b->{channel_ban}->expired_bans],[],"$fault legacy expiry discards partial rows");
+    }
+    is_deeply($stream->{lines},["Active ban list unavailable for #one.\r\n"],"$fault Partyline reports unavailable");
+    is_deeply(\@notices,['Active ban list unavailable for #one.'],"$fault IRC reports unavailable privately");
+    is($fake->{finished},$fault =~ /^prepare/ ? 0 : 5,"$fault cleans each prepared statement once");
+    like($fake->{queries}[1],qr/LIMIT 11/,"$fault list keeps overflow probe");
+    is_deeply(active_1423($b),[1,2,3,4],"$fault changes no records");
+    is($b->process_expired_channel_bans,1,"$fault next tick recovers");
+    release_1423($b);
+}
+{
+    my $b=fixture_1423();
+    my $stream=bless {lines=>[]},'MB1699::Stream';
+    $b->{dbh}->do('UPDATE CHANNEL_BAN SET active=0');
+    Mediabot::Partyline::Commands::_cmd_bans({bot=>$b},$stream,4,'#one');
+    is_deeply($stream->{lines},["No active bans on #one.\r\n"],'confirmed empty list stays distinct from a failed read');
     release_1423($b);
 }
 is_deeply(\@warnings, [], 'normal, deferred and failed expiry paths are warning-free');

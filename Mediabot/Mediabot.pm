@@ -4113,7 +4113,7 @@ sub process_expired_channel_bans {
     # while the transport cannot deliver their IRC removal.
     return 0 unless eval { $self->{irc}->is_connected };
 
-    my @expired = eval { $self->{channel_ban}->expired_bans };
+    my @expired = eval { $self->{channel_ban}->expired_bans(1) };
     if ($@) {
         my $err = $@;
         $err =~ s/\s+/ /g;

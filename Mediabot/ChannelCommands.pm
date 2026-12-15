@@ -2528,7 +2528,11 @@ sub channelBans_ctx {
     # A3: fetch up to 11 — detect overflow without loading all bans into memory
     my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) { _channelban_reply($ctx, 'Database unavailable.'); return; }
-    my @bans = $self->{channel_ban}->list_active_bans($id_channel, 11);
+    my @bans = eval { $self->{channel_ban}->list_active_bans($id_channel, 11, 1) };
+    if ($@) {
+        _channelban_reply($ctx, "Active ban list unavailable for $target_chan.");
+        return;
+    }
 
     unless (@bans) {
         _channelban_reply($ctx, "No active bans on $target_chan.");
@@ -2539,7 +2543,7 @@ sub channelBans_ctx {
     @bans = @bans[0..9] if $has_more;
 
     # B3/A3: prepare once outside the loop — avoids N prepare() calls
-    my $sth_now = $dbh->prepare('SELECT TIMESTAMPDIFF(SECOND, NOW(), ?) AS secs');
+    my $sth_now = eval { $dbh->prepare('SELECT TIMESTAMPDIFF(SECOND, NOW(), ?) AS secs') };
 
     my $count = 0;
     for my $ban (@bans) {
@@ -2548,17 +2552,16 @@ sub channelBans_ctx {
 
         my $expires_txt;
         if ($ban->{expires_at}) {
-            # Calculate human-readable time remaining
-            # B3/A3: $sth_now must be prepared once before the loop, not here
-            # (prepared above; just execute and fetch)
-            # G1/fix: guard undef $sth_now (prepare may fail when DB is down)
-            my $secs = 0;
-            if ($sth_now && $sth_now->execute($ban->{expires_at})) {
-                my $row = $sth_now->fetchrow_hashref;
-                $secs = ($row && defined $row->{secs}) ? $row->{secs} : 0;
-            }
-
-            if ($secs <= 0) {
+            my $secs = eval {
+                $sth_now && $sth_now->execute($ban->{expires_at}) or die 'execute';
+                my $r = $sth_now->fetchrow_hashref;
+                die 'fetch' if $sth_now->err || !$r || ($r->{secs} // '') !~ /\A-?[0-9]+\z/;
+                $r->{secs};
+            };
+            eval { $sth_now->finish } if $sth_now;
+            if (!defined $secs) {
+                $expires_txt = 'unavailable';
+            } elsif ($secs <= 0) {
                 $expires_txt = 'expiring soon';
             } else {
                 # A4: show human-readable delta instead of absolute date
@@ -2591,7 +2594,6 @@ sub channelBans_ctx {
         );
     }
 
-    $sth_now->finish if $sth_now;  # B3: close handle after loop
     my $more_txt = $has_more ? " (more bans exist, showing first $count)" : '';
     _channelban_reply($ctx, "Showing $count active ban(s) on $target_chan.$more_txt");
     logBot($self, $ctx->message, $target_chan, "bans", $target_chan);

@@ -493,10 +493,40 @@ sub add_ban {
 # -----------------------------------------------------------------------------
 # list_active_bans($id_channel)
 # -----------------------------------------------------------------------------
-sub list_active_bans {
-    my ($self, $id_channel, $limit) = @_;
+# Publish rows only after a complete fetch. Commands and the expiry worker
+# request an exception on failure. Legacy list callers still get an empty list.
+sub _read_ban_rows {
+    my ($self, $require_complete, $sql, @bind) = @_;
+    my ($sth, @rows);
+    my $stage = 'connection';
+    my $ok = eval {
+        my $dbh = $self->_current_dbh or die 'connection';
+        $stage = 'prepare';
+        $sth = $dbh->prepare($sql) or die 'prepare';
+        $stage = 'execute';
+        $sth->execute(@bind) or die 'execute';
+        $stage = 'fetch';
+        while (defined(my $row = $sth->fetchrow_hashref)) {
+            die 'invalid ban row' unless ref($row) eq 'HASH';
+            push @rows, $row;
+        }
+        # Some drivers reset err during finish.
+        die 'fetch' if $sth->err;
+        1;
+    };
+    my $finished = !$sth || eval { $sth->finish };
+    unless ($ok && $finished) {
+        $stage = 'finish' if $ok;
+        $self->_log(1, "ChannelBan list SQL $stage error");
+        die "channel ban list unavailable\n" if $require_complete;
+        return ();
+    }
+    return @rows;
+}
 
-    return () unless $self->_current_dbh;
+sub list_active_bans {
+    my ($self, $id_channel, $limit, $require_complete) = @_;
+
     return () unless defined($id_channel) && $id_channel ne '';
 
     # A1: optional $limit — avoids loading all bans into memory
@@ -521,26 +551,7 @@ sub list_active_bans {
         ORDER BY id_channel_ban ASC$_limit_sql
     };
 
-    my $sth = $self->{dbh}->prepare($sql);
-
-    unless ($sth) {
-        $self->_log(1, "list_active_bans() SQL prepare error: $DBI::errstr Query: $sql");
-        return ();
-    }
-
-    unless ($sth && $sth->execute($id_channel)) {
-        $self->_log(1, "list_active_bans() SQL execute error: $DBI::errstr Query: $sql");
-        $sth->finish;
-        return ();
-    }
-
-    my @rows;
-    while (my $row = $sth->fetchrow_hashref) {
-        push @rows, $row;
-    }
-
-    $sth->finish;
-    return @rows;
+    return $self->_read_ban_rows($require_complete, $sql, $id_channel);
 }
 
 
@@ -613,9 +624,7 @@ sub mark_removed {
 # expired_bans()
 # -----------------------------------------------------------------------------
 sub expired_bans {
-    my ($self) = @_;
-
-    return () unless $self->_current_dbh;
+    my ($self, $require_complete) = @_;
 
     my $sql = q{
         SELECT
@@ -637,26 +646,7 @@ sub expired_bans {
         ORDER BY expires_at ASC
     };
 
-    my $sth = $self->{dbh}->prepare($sql);
-
-    unless ($sth) {
-        $self->_log(1, "expired_bans() SQL prepare error: $DBI::errstr Query: $sql");
-        return ();
-    }
-
-    unless ($sth && $sth->execute()) {
-        $self->_log(1, "expired_bans() SQL execute error: $DBI::errstr Query: $sql");
-        $sth->finish;
-        return ();
-    }
-
-    my @rows;
-    while (my $row = $sth->fetchrow_hashref) {
-        push @rows, $row;
-    }
-
-    $sth->finish;
-    return @rows;
+    return $self->_read_ban_rows($require_complete, $sql);
 }
 
 

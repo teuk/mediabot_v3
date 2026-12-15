@@ -113,7 +113,7 @@ return sub {
         'ChannelBan has _log helper'
     );
 
-    for my $subname (qw(active_ban_for_mask add_ban list_active_bans mark_removed expired_bans)) {
+    for my $subname (qw(active_ban_for_mask add_ban mark_removed)) {
         my $func = _extract_sub_channelban_safety($src, $subname);
 
         $assert->ok(
@@ -140,6 +140,13 @@ return sub {
             $func =~ /\$sth->finish;\s*return/s,
             "$subname finishes statement before returning on execute failure"
         );
+    }
+
+    # The shared reader is exercised with injected DBI failures in case 1423.
+    for my $name (qw(list_active_bans expired_bans)) {
+        my $body = _extract_sub_channelban_safety($src, $name);
+        $assert->like($body, qr/->_read_ban_rows\(\$require_complete, \$sql/,
+            "$name delegates to the complete batch reader");
     }
 
     my $add = _extract_sub_channelban_safety($src, 'add_ban');

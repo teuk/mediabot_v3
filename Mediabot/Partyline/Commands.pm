@@ -3481,7 +3481,11 @@ sub _cmd_bans {
         return;
     }
     # A2: fetch up to 11 to detect overflow without loading all bans
-    my @bans = $bot->{channel_ban}->list_active_bans($id_channel, 11);
+    my @bans = eval { $bot->{channel_ban}->list_active_bans($id_channel, 11, 1) };
+    if ($@) {
+        $stream->write("Active ban list unavailable for $chan.\r\n");
+        return;
+    }
 
     unless (@bans) {
         $stream->write("No active bans on $chan.\r\n");
@@ -3497,19 +3501,21 @@ sub _cmd_bans {
         "#", "Mask", "Level", "By", "Expires"));
     $stream->write("  " . ("-" x 76) . "\r\n");
 
-    my $now_sth = $dbh->prepare('SELECT TIMESTAMPDIFF(SECOND, NOW(), ?) AS secs');
+    my $now_sth = eval { $dbh->prepare('SELECT TIMESTAMPDIFF(SECOND, NOW(), ?) AS secs') };
 
     for my $ban (@bans) {
         my $expires_txt = 'permanent';
         if ($ban->{expires_at}) {
-            # G1/fix: guard undef $now_sth (prepare may fail when DB is down)
-            my $secs = 0;
-            if ($now_sth && $now_sth->execute($ban->{expires_at})) {
+            my $secs = eval {
+                $now_sth && $now_sth->execute($ban->{expires_at}) or die 'execute';
                 my $r = $now_sth->fetchrow_hashref;
-                $now_sth->finish;
-                $secs = ($r && defined $r->{secs} && $r->{secs} > 0) ? $r->{secs} : 0;
-            }
-            if ($secs > 0) {
+                die 'fetch' if $now_sth->err || !$r || ($r->{secs} // '') !~ /\A-?[0-9]+\z/;
+                $r->{secs};
+            };
+            eval { $now_sth->finish } if $now_sth;
+            if (!defined $secs) {
+                $expires_txt = 'unavailable';
+            } elsif ($secs > 0) {
                 my $d = int($secs / 86400);
                 my $h = int(($secs % 86400) / 3600);
                 my $m = int(($secs % 3600) / 60);
