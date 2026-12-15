@@ -347,6 +347,10 @@ sub _set {
         unless defined $label && $setting =~ /^(?:interval|max|enabled)$/;
     my $rv = eval { _repo($ctx)->update_feed_setting($channel, $label, $setting, $value) };
     return _db_error($ctx, 'updating feed', $@) if $@;
+    return _db_error($ctx, 'updating feed', 'Unconfirmed setting result')
+        unless defined($rv) && "$rv" =~ /\A(?:-1|0|1|2)\z/;
+    return $ctx->reply_private("RSS [$label] on $channel already has the requested $setting value.")
+        if $rv == 2;
     return botNotice($ctx->bot, $ctx->nick, "RSS feed '$label' not found on $channel.") if !$rv;
     return botNotice($ctx->bot, $ctx->nick, _invalid_setting_message($setting)) if $rv < 0;
     logBot($ctx->bot, $ctx->message, $channel, 'rss', 'set', $label, $setting, $value);

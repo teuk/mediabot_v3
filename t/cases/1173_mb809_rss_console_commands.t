@@ -3,11 +3,35 @@ use warnings;
 use File::Temp qw(tempdir);
 use Mediabot::Mediabot;
 use Mediabot::RSS::Commands;
+use Mediabot::RSS::Repository ();
+use DBI ();
 use Mediabot::RSS::Pacing;
 use Mediabot::Context;
 use MockBot;
 use MockUser;
 {
+    package MB1722::DBI;
+    our @ISA=('DBI');
+    package MB1722::DBI::db;
+    our @ISA=('DBI::db');
+    sub prepare {
+        my ($db,$sql,@args)=@_;
+        if ($sql =~ /UPDATE RSS_FEED SET/) {
+            $db->{private_writes}++;
+            my $hook=delete $db->{private_before_update};
+            $hook->() if $hook;
+        }
+        return $db->SUPER::prepare($sql,@args);
+    }
+    package MB1722::DBI::st;
+    our @ISA=('DBI::st');
+    sub fetchrow_hashref {
+        my $sth=shift;
+        my $row=$sth->SUPER::fetchrow_hashref(@_);
+        $sth->set_err(1722,'interrupted verification')
+            if $sth->{Database}{private_interrupt} && $sth->{Statement} =~ /AND rf.id_rss_feed = /;
+        return $row;
+    }
     package MB809::Owner;
     sub ensure_connected { return $_[0]{current} }
 
@@ -38,6 +62,7 @@ use MockUser;
         return 1;
     }
 }
+$INC{'MB1722/DBI.pm'}=__FILE__;
 return sub {
     my ($a)=@_;
     my $dir=tempdir(CLEANUP=>1);
@@ -124,6 +149,63 @@ return sub {
     $a->is($p->status('#35+ans')->{gap},180,'mb809: malformed or duplicate limits preserve current policy');
     $run->('#35+ans','add','#console','Hidden','https://example.org/hidden');
     $a->is(scalar @{$repo->{add}},$adds,'mb809: two destination channels are rejected');
+    # Exercise the real repository through the console dispatcher. A second
+    # connection can replace the feed after lookup and before execution.
+    for my $raise (0,1) {
+        my $dsn="dbi:SQLite:dbname=$dir/settings-$raise.sqlite";
+        my $db=DBI->connect($dsn,'','',{RootClass=>'MB1722::DBI',RaiseError=>$raise,PrintError=>0,AutoCommit=>1});
+        my $peer=DBI->connect($dsn,'','',{RaiseError=>1,PrintError=>0});
+        $db->do('CREATE TABLE CHANNEL(id_channel INTEGER PRIMARY KEY,name TEXT UNIQUE)');
+        $db->do("INSERT INTO CHANNEL VALUES (35,'#35+ans'),(1,'#console')");
+        $db->do('CREATE TABLE RSS_FEED(id_rss_feed INTEGER PRIMARY KEY,id_channel INTEGER,label TEXT,
+            poll_interval INTEGER,announce_limit INTEGER,enabled INTEGER,UNIQUE(id_channel,label))');
+        $db->do("INSERT INTO RSS_FEED VALUES(7,35,'Le Monde',300,1,1),(8,1,'Le Monde',300,1,1)");
+        my $real=Mediabot::RSS::Repository->new(dbh=>$db);
+        local *Mediabot::RSS::Commands::_repo=sub {$real};
+        my @audit;
+        local *Mediabot::RSS::Commands::logBot=sub {push @audit,[@_[2..$#_]]};
+        my $set=sub {
+            my ($key,$value,$pattern,$changed)=@_;
+            @notices=(); @audit=(); $bot->reset_replies;
+            $run->('#35+ans','set','Le','Monde',$key,$value);
+            my @lines=(@notices,map {$_->{text}} @{$bot->{replies}});
+            my $name="$key $value RaiseError=$raise";
+            $a->is(scalar @lines,1,"$name one response");
+            $a->like($lines[0] // '',$pattern,"$name outcome");
+            $a->is(scalar @audit,$changed,"$name change audit");
+        };
+        $set->('interval',4,qr/between 5 and 1440/,0);
+        $set->('interval',15,qr/every 15 min/,1);
+        $set->('interval',15,qr/already has/,0);
+        $set->('max',3,qr/3 articles/,1);
+        $set->('max',3,qr/already has/,0);
+        $set->('enabled','off',qr/enabled: off/,1);
+        $set->('enabled','no',qr/already has/,0);
+        my $state=sub {join('|',$peer->selectrow_array(
+            'SELECT poll_interval,announce_limit,enabled FROM RSS_FEED WHERE id_rss_feed=?',undef,$_[0]))};
+        $a->is($state->(7),'900|3|0','interval stored in seconds, max and disabled flag confirmed');
+        $a->is($state->(8),'300|1|1','same label on console channel untouched');
+        $db->{private_interrupt}=1;
+        $set->('enabled',0,qr/database error/,0);
+        delete $db->{private_interrupt};
+        for my $action ('IGNORE',"ABORT,'write refused'") {
+            $db->do("CREATE TRIGGER refused BEFORE UPDATE ON RSS_FEED BEGIN SELECT RAISE($action); END")
+                or die 'RSS trigger setup failed';
+            $set->('max',6,qr/database error/,0);
+            $db->do('DROP TRIGGER refused');
+        }
+        $set->('max',6,qr/6 articles/,1);
+        $db->{private_before_update}=sub {
+            $peer->do('DELETE FROM RSS_FEED WHERE id_rss_feed=7');
+            $peer->do("INSERT INTO RSS_FEED VALUES(9,35,'Le Monde',900,6,1)");
+        };
+        my $before=$db->{private_writes};
+        $set->('enabled','yes',qr/not found/,0);
+        $a->is($db->{private_writes}-$before,1,'no retry against replacement feed');
+        $a->is($state->(9),'900|6|1','replacement cannot confirm the original write');
+        $peer->disconnect;
+        $db->disconnect;
+    }
     $ctx->{channel}='#35+ans';$bot->reset_replies;
     $run->('show','Le','Monde');
     $a->is($bot->{replies}[-1]{type},'notice','mb809: manual show on protected salon is private');

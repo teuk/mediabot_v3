@@ -219,9 +219,42 @@ sub delete_feed {
     return $rows > 0 ? 1 : 0;
 }
 
+# Both reads use the original channel and label. Verification also pins the
+# numeric IDs so a replacement feed cannot confirm its predecessor's write.
+sub _setting_feed {
+    my ($dbh, $channel, $label, $original) = @_;
+    my $sql = q{
+        SELECT rf.id_rss_feed, rf.id_channel, rf.poll_interval, rf.announce_limit, rf.enabled
+          FROM RSS_FEED rf JOIN CHANNEL c ON c.id_channel = rf.id_channel
+         WHERE c.name = ? AND rf.label = ?
+    };
+    my @bind = ($channel, $label);
+    if ($original) {
+        $sql .= ' AND rf.id_rss_feed = ? AND rf.id_channel = ?';
+        push @bind, @{$original}{qw(id_rss_feed id_channel)};
+    }
+    my ($sth, $row);
+    my $ok = eval {
+        $sth = $dbh->prepare($sql) or die "prepare failed\n";
+        $sth->execute(@bind) or die "execute failed\n";
+        $row = $sth->fetchrow_hashref;
+        die "fetch failed\n" if $sth->err;
+        die "ambiguous feed\n" if $row && ($sth->fetchrow_hashref || $sth->err);
+        1;
+    };
+    my $finished = $sth && eval { $sth->finish };
+    die "RSS setting lookup failed\n" unless $ok && $finished;
+    return $row;
+}
+
+# -1 invalid, 0 missing, 1 changed, 2 already stored. Uncertain results throw.
 sub update_feed_setting {
     my ($self, $channel, $label, $setting, $value) = @_;
-    my $feed = $self->get_feed($channel, $label) or return 0;
+    $label = normalize_feed_label($label);
+    return 0 unless defined $label;
+    my $dbh = $self->dbh;
+    die "RSS setting requires AutoCommit\n" unless $dbh->{AutoCommit};
+    my $feed = _setting_feed($dbh, $channel, $label) or return 0;
     my ($column, $normalized);
 
     if ($setting eq 'interval') {
@@ -244,11 +277,25 @@ sub update_feed_setting {
 
     my %allowed = map { $_ => 1 } qw(poll_interval announce_limit enabled);
     die "unsafe RSS setting column" unless $allowed{$column};
-    my $sth = $self->dbh->prepare("UPDATE RSS_FEED SET $column = ? WHERE id_rss_feed = ?")
-        or die "RSS update prepare failed";
-    $sth->execute($normalized, $feed->{id_rss_feed}) or die "RSS update execute failed";
-    $sth->finish;
-    return 1;
+    my ($sth, $count);
+    my $ok = eval {
+        $sth = $dbh->prepare(qq{
+            UPDATE RSS_FEED SET $column = ?
+             WHERE id_rss_feed = ? AND id_channel = ? AND label = ? AND $column <> ?
+               AND EXISTS (SELECT 1 FROM CHANNEL WHERE id_channel = ? AND name = ?)
+        }) or die "prepare failed\n";
+        $count = $sth->execute($normalized, $feed->{id_rss_feed}, $feed->{id_channel},
+                              $label, $normalized, $feed->{id_channel}, $channel);
+        defined($count) && !$sth->err;
+    };
+    my $finished = $sth && eval { $sth->finish };
+    die "RSS setting update failed\n" unless $ok && $finished;
+    return 1 if "$count" eq '1';
+    die "RSS setting row count unavailable\n" unless "$count" eq '0E0' || "$count" eq '0';
+
+    my $stored = _setting_feed($dbh, $channel, $label, $feed) or return 0;
+    return 2 if defined($stored->{$column}) && $stored->{$column} eq $normalized;
+    die "RSS setting update unconfirmed\n";
 }
 
 
