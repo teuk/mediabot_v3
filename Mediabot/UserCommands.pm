@@ -926,228 +926,141 @@ sub userModinfo_ctx {
     my $type          = lc($args[0]);
     my $target_handle = $args[1];
 
-    # Admin check via User.pm hierarchy
-    my $is_admin = eval { $user->has_level('Administrator') ? 1 : 0 } || 0;
-
-    # Determine issuer handle (best effort)
-    my $issuer_handle = eval { $user->handle } || eval { $user->nickname } || $nick;
-
-    my $dbh = Mediabot::Helpers::current_dbh($self);
-    unless ($dbh) { botNotice($self, $nick, 'Database unavailable.'); return; }
-    my $fetch_channel_level = sub {
-        my ($handle) = @_;
-
-        my $sql = q{
-            SELECT uc.level
-            FROM USER_CHANNEL uc
-            JOIN USER u ON u.id_user = uc.id_user
-            WHERE uc.id_channel = ?
-              AND u.nickname = ?
-            LIMIT 1
-        };
-
-        my $sth = $dbh->prepare($sql);
-
-        unless ($sth) {
-            $self->{logger}->log(1, "userModinfo_ctx(): issuer SQL prepare error: $DBI::errstr Query: $sql")
-                if $self->{logger};
-            return (undef, "prepare");
-        }
-
-        unless ($sth->execute($id_channel, $handle)) {
-            $self->{logger}->log(1, "userModinfo_ctx(): issuer SQL execute error: $DBI::errstr Query: $sql")
-                if $self->{logger};
-            $sth->finish;
-            return (undef, "execute");
-        }
-
-        my ($level) = $sth->fetchrow_array;
-        $sth->finish;
-
-        $level ||= 0;
-        return ($level, undef);
-    };
-
-    my $fetch_target = sub {
-        my ($handle) = @_;
-
-        my $sql = q{
-            SELECT u.id_user, uc.level
-            FROM USER_CHANNEL uc
-            JOIN USER u ON u.id_user = uc.id_user
-            WHERE uc.id_channel = ?
-              AND u.nickname = ?
-            LIMIT 1
-        };
-
-        my $sth = $dbh->prepare($sql);
-
-        unless ($sth) {
-            $self->{logger}->log(1, "userModinfo_ctx(): target SQL prepare error: $DBI::errstr Query: $sql")
-                if $self->{logger};
-            return (undef, undef, "prepare");
-        }
-
-        unless ($sth->execute($id_channel, $handle)) {
-            $self->{logger}->log(1, "userModinfo_ctx(): target SQL execute error: $DBI::errstr Query: $sql")
-                if $self->{logger};
-            $sth->finish;
-            return (undef, undef, "execute");
-        }
-
-        my ($id_user, $level) = $sth->fetchrow_array;
-        $sth->finish;
-
-        $level ||= 0;
-        return ($id_user, $level, undef);
-    };
-
-    my $run_update = sub {
-        my ($sql, @bind) = @_;
-
-        my $sth = $dbh->prepare($sql);
-
-        unless ($sth) {
-            $self->{logger}->log(1, "userModinfo_ctx(): update SQL prepare error: $DBI::errstr Query: $sql")
-                if $self->{logger};
-            return 0;
-        }
-
-        unless ($sth->execute(@bind)) {
-            $self->{logger}->log(1, "userModinfo_ctx(): update SQL execute error: $DBI::errstr Query: $sql")
-                if $self->{logger};
-            $sth->finish;
-            return 0;
-        }
-
-        $sth->finish;
-        return 1;
-    };
-
-    my ($issuer_level, $lookup_err) = $fetch_channel_level->($issuer_handle);
-    if ($lookup_err) {
-        botNotice($self, $nick, "Internal error (DB lookup failed).");
-        return;
-    }
-
-    my ($id_user_target, $target_level, $target_err) = $fetch_target->($target_handle);
-    if ($target_err) {
-        botNotice($self, $nick, "Internal error (DB lookup failed).");
-        return;
-    }
-
-    unless (defined $id_user_target) {
-        botNotice($self, $nick, "User $target_handle does not exist on $channel");
-        return;
-    }
-
-    # Permission check:
-    # - level/automode => Admin OR channel-level >= 400
-    # - greet          => Admin OR channel-level >= 1
-    my $has_access = 0;
-    if ($is_admin) {
-        $has_access = 1;
-    }
-    elsif ($type eq 'greet') {
-        $has_access = ($issuer_level >= 1) ? 1 : 0;
-    }
-    else {
-        $has_access = ($issuer_level >= 400) ? 1 : 0;
-    }
-
-    unless ($has_access) {
-        my $lvl = eval { $user->level_description } || eval { $user->level } || '?';
-        my $notice = ($ctx->message && $ctx->message->can('prefix') ? $ctx->message->prefix : $nick)
-                   . " modinfo command denied for user " . ($user->nickname // '?')
-                   . " [level=$lvl] on $channel (chan_level=$issuer_level)";
-        noticeConsoleChan($self, $notice);
-        botNotice($self, $nick, "Your level does not allow you to use this command.");
-        return;
-    }
-
-    # Prevent modifying a user with equal/higher access than caller, unless admin.
-    # For greet: allow if issuer_level > 0, matching the previous behavior.
-    unless (
-        $is_admin
-        || ($issuer_level > $target_level)
-        || ($type eq 'greet' && $issuer_level > 0)
-    ) {
-        botNotice($self, $nick, "Cannot modify a user with equal or higher access than your own.");
-        return;
-    }
-
-    if ($type eq 'automode') {
-        my $mode = uc($args[2] // '');
-
-        unless ($mode =~ /^(OP|VOICE|NONE)$/i) {
-            userModinfoSyntax($self, $ctx->message, $nick, @args);
-            return;
-        }
-
-        my $query = "UPDATE USER_CHANNEL SET automode=? WHERE id_user=? AND id_channel=?";
-        unless ($run_update->($query, $mode, $id_user_target, $id_channel)) {
-            botNotice($self, $nick, "Internal error (DB update failed).");
-            return;
-        }
-
-        botNotice($self, $nick, "Set automode $mode on $channel for $target_handle");
-        logBot($self, $ctx->message, $channel, "modinfo", @args);
-        return $id_channel;
-    }
-    elsif ($type eq 'greet') {
-        # If caller < 400, they can only set THEIR OWN greet unless admin.
-        if (!$is_admin && $issuer_level < 400 && lc($target_handle) ne lc($issuer_handle)) {
-            botNotice($self, $nick, "Your level does not allow you to perform this command.");
-            return;
-        }
-
-        my @greet_parts = @args[ 2 .. $#args ];
-        my $greet_msg = (scalar(@greet_parts) == 1 && defined($greet_parts[0]) && $greet_parts[0] =~ /\Anone\z/i)
-            ? undef
-            : join(" ", @greet_parts);
-
-        my $query = "UPDATE USER_CHANNEL SET greet=? WHERE id_user=? AND id_channel=?";
-        unless ($run_update->($query, $greet_msg, $id_user_target, $id_channel)) {
-            botNotice($self, $nick, "Internal error (DB update failed).");
-            return;
-        }
-
-        botNotice($self, $nick, "Set greet (" . (defined $greet_msg ? $greet_msg : "none") . ") on $channel for $target_handle");
-        logBot($self, $ctx->message, $channel, "modinfo", ("greet", $target_handle, @greet_parts));
-        return $id_channel;
-    }
-    elsif ($type eq 'level') {
-        my $new_level = $args[2];
-
-        unless (defined($new_level) && $new_level =~ /^\d+$/ && $new_level <= 500) {
+    my ($value, $success);
+    if ($type eq 'level') {
+        unless ($args[2] =~ /\A[0-9]+\z/ && $args[2] <= 500) {
             botNotice($self, $nick, "Cannot set user access higher than 500.");
             return;
         }
-
-        # Match channelAddUser: authority bounds the requested grant as well
-        # as the target's current access. Only global administrators bypass it.
-        if (!$is_admin && $new_level >= $issuer_level) {
-            botNotice($self, $nick, "You can't assign a level equal or higher than yours.");
-            return;
-        }
-
-        my $query = "UPDATE USER_CHANNEL SET level=? WHERE id_user=? AND id_channel=?";
-        unless ($run_update->($query, $new_level, $id_user_target, $id_channel)) {
-            botNotice($self, $nick, "Internal error (DB update failed).");
-            return;
-        }
-
-        # Retire the confirmed channel grant before observable success callbacks.
-        # Match checkUserChannelLevel and channelAddUser/channelDelUser keys.
-        delete $self->{_uchan_level_cache}{"$id_user_target\x00" . lc($channel)};
-
-        botNotice($self, $nick, "Set level $new_level on $channel for $target_handle");
-        logBot($self, $ctx->message, $channel, "modinfo", @args);
-        return $id_channel;
+        $value = int($args[2]);
+        $success = "Set level $args[2] on $channel for $target_handle";
+    } elsif ($type eq 'automode' && $args[2] =~ /\A(?:OP|VOICE|NONE)\z/i) {
+        $value = uc($args[2]);
+        $success = "Set automode $value on $channel for $target_handle";
+    } elsif ($type eq 'greet') {
+        $value = @args == 3 && $args[2] =~ /\Anone\z/i ? undef : join(' ', @args[2..$#args]);
+        $success = "Set greet (" . ($value // 'none') . ") on $channel for $target_handle";
+    } else {
+        userModinfoSyntax($self, $ctx->message, $nick, @args);
+        return;
     }
 
-    userModinfoSyntax($self, $ctx->message, $nick, @args);
-    return;
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    unless ($dbh && $dbh->{AutoCommit}) {
+        botNotice($self, $nick, 'Database unavailable.');
+        return;
+    }
+
+    my $admin = eval { $user->has_level('Administrator') } || 0;
+    my $issuer_handle = eval { $user->handle } || eval { $user->nickname };
+    my ($owned, $committing, $sth, $refusal, $denied, $issuer, $target);
+    my $stage = 'lookup';
+    my $finish = sub {
+        my $cursor = $sth;
+        undef $sth;
+        $cursor->finish or die "cleanup failed\n";
+    };
+    my $ok = eval {
+        my $uid = $user->id;
+        $dbh->begin_work or die "begin failed\n";
+        $owned = 1;
+
+        # Lock identities, authority and the exact membership together. A
+        # missing grant is distinct from a grant whose stored level is zero.
+        my $sql = q{
+            SELECT r.description AS actor_role, a.level AS actor_level,
+                   t.id_user_channel AS membership_id, recipient.id_user AS target_id,
+                   t.level AS target_level, t.automode AS target_mode, t.greet AS target_greet
+              FROM CHANNEL c
+              JOIN USER actor ON actor.id_user = ? AND actor.nickname = ?
+              JOIN USER_LEVEL r ON r.id_user_level = actor.id_user_level
+              LEFT JOIN USER_CHANNEL a ON a.id_channel = c.id_channel AND a.id_user = actor.id_user
+              LEFT JOIN USER recipient ON recipient.nickname = ?
+              LEFT JOIN USER_CHANNEL t ON t.id_channel = c.id_channel AND t.id_user = recipient.id_user
+             WHERE c.id_channel = ? AND c.name = ?
+        };
+        $sql .= ' FOR UPDATE' unless $dbh->{Driver}{Name} eq 'SQLite';
+        $sth = $dbh->prepare($sql) or die "prepare failed\n";
+        $sth->execute($uid, $issuer_handle, $target_handle, $id_channel, $channel)
+            or die "execute failed\n";
+        my $row = $sth->fetchrow_hashref;
+        die "account lookup failed\n" if $sth->err || !$row;
+        die "ambiguous lookup\n" if $sth->fetchrow_hashref || $sth->err;
+        $finish->();
+
+        $target = $row->{target_id};
+        unless (defined $row->{membership_id}) {
+            delete $self->{_uchan_level_cache}{"$target\x00" . lc($channel)} if defined $target;
+            $refusal = "User $target_handle does not exist on $channel";
+            die "missing membership\n";
+        }
+        $issuer = $row->{actor_level} // 0;
+        my $current = $row->{target_level};
+        die "invalid membership\n" unless defined($target) && defined($current)
+            && $current =~ /\A[0-9]+\z/ && $issuer =~ /\A[0-9]+\z/;
+        $admin &&= ($row->{actor_role} // '') =~ /\A(?:Owner|Master|Administrator)\z/i;
+        unless ($admin) {
+            if ($issuer < ($type eq 'greet' ? 1 : 400)) {
+                $denied = 1;
+                $refusal = "Your level does not allow you to use this command.";
+            } elsif ($type eq 'greet') {
+                $refusal = "Your level does not allow you to perform this command."
+                    if $issuer < 400 && $uid ne $target;
+            } elsif ($issuer <= $current) {
+                $refusal = "Cannot modify a user with equal or higher access than your own.";
+            } elsif ($type eq 'level' && $value >= $issuer) {
+                $refusal = "You can't assign a level equal or higher than yours.";
+            }
+            die "permission denied\n" if defined $refusal;
+        }
+
+        my %previous = (level => $current, automode => $row->{target_mode}, greet => $row->{target_greet});
+        my $old = $previous{$type};
+        if (defined($old) ? defined($value) && $old eq $value : !defined($value)) {
+            $refusal = "No change needed for $target_handle on $channel ($type).";
+            die "unchanged\n";
+        }
+
+        $stage = 'update';
+        # The three literal keys above are the only SQL column names allowed.
+        die "invalid column\n" unless exists $previous{$type};
+        $sth = $dbh->prepare("UPDATE USER_CHANNEL SET $type=? "
+            . "WHERE id_user_channel=? AND id_user=? AND id_channel=? AND level=?")
+            or die "prepare failed\n";
+        my $count = $sth->execute($value, $row->{membership_id}, $target, $id_channel, $current);
+        die "write unconfirmed\n" unless defined($count) && "$count" eq '1' && !$sth->err;
+        $finish->();
+        $committing = 1;
+        $dbh->commit or die "commit failed\n";
+        1;
+    };
+    unless ($ok) {
+        eval { $sth->finish } if $sth;
+        my $clean = !$owned || eval { $dbh->{AutoCommit} || $dbh->rollback };
+        if ($committing || !$clean) {
+            delete $self->{_uchan_level_cache}{"$target\x00" . lc($channel)}
+                if defined($target) && $type eq 'level';
+            botNotice($self, $nick, "Change unconfirmed. Check $target_handle on $channel before retrying.");
+            return;
+        }
+        if ($denied) {
+            my $prefix = $ctx->message && $ctx->message->can('prefix') ? $ctx->message->prefix : $nick;
+            my $lvl = eval { $user->level_description } || eval { $user->level } || '?';
+            noticeConsoleChan($self, "$prefix modinfo command denied for user $issuer_handle"
+                . " [level=$lvl] on $channel (chan_level=$issuer)");
+        }
+        unless (defined $refusal) {
+            $self->{logger}->log(1, "userModinfo_ctx() $stage failed") if $self->{logger};
+            $refusal = "Internal error (DB $stage failed).";
+        }
+        botNotice($self, $nick, $refusal);
+        return;
+    }
+
+    delete $self->{_uchan_level_cache}{"$target\x00" . lc($channel)} if $type eq 'level';
+    botNotice($self, $nick, $success);
+    logBot($self, $ctx->message, $channel, "modinfo", @args);
+    return $id_channel;
 }
 
 

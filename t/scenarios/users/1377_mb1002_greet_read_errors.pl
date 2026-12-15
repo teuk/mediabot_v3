@@ -57,6 +57,7 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
     package MB1349::User;
     sub is_authenticated { 1 }
     sub has_level { 0 }
+    sub id { 5 }
     sub handle { 'Caller' }
 }
 $INC{'MB1002/DBI.pm'}=__FILE__;
@@ -180,6 +181,12 @@ for my $raise (0,1) {
     my ($bot,$db)=setup_1377(1);
     $db->do('PRAGMA query_only = OFF');
     $db->do('ALTER TABLE USER_CHANNEL ADD COLUMN level INTEGER DEFAULT 100');
+    $db->do('ALTER TABLE USER_CHANNEL ADD COLUMN id_user_channel INTEGER');
+    $db->do('UPDATE USER_CHANNEL SET id_user_channel=rowid');
+    $db->do("ALTER TABLE USER_CHANNEL ADD COLUMN automode TEXT DEFAULT 'NONE'");
+    $db->do('ALTER TABLE USER ADD COLUMN id_user_level INTEGER DEFAULT 4');
+    $db->do('CREATE TABLE USER_LEVEL(id_user_level INTEGER PRIMARY KEY,description TEXT)');
+    $db->do("INSERT INTO USER_LEVEL VALUES(4,'User')");
     $bot->{channels}={'#test'=>bless({id=>7},'MB1349::Channel'),
         '#else'=>bless({id=>8},'MB1349::Channel')};
     for my $case (

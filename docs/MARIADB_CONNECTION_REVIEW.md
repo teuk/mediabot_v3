@@ -1,19 +1,16 @@
-# MariaDB connection review • MB1723
+# MariaDB connection review • MB1724
 
 ## Next priorities • 2026-12-15
 
-**Start with `modinfo` on existing channel memberships.** The command changes the same access records as `add` and `del`, but it can still confirm a change after the membership disappears. This affects everyday channel administration. The first-Owner path comes next because it runs only during setup.
+**Next up is first-Owner registration and the console grant.** The remaining priorities follow the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md). Development-host acceptance remains pending.
 
-Source review of [MB1722](https://github.com/teuk/mediabot_v3/commit/aa489468dd7021dcbe3877690ed5756957d68182). The following items are proposed work. No live database, concurrent IRC activity or production incident was observed. The four previous changes still require development-host acceptance.
+### MB1724 • Channel membership changes
 
-### MB1724 • Confirm changes to channel memberships
+[modinfo](../Mediabot/UserCommands.pm) now checks the authenticated account, global role, channel and memberships together under a MariaDB locking read. The update matches the membership ID and previous level as well as both user and channel IDs. The command leaves caller-owned transactions alone. It distinguishes a missing membership from level zero, preserves the existing role thresholds and compares account IDs for self-greetings.
 
-[The issuer and target reads](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/UserCommands.pm#L934-L1003) consume a row and finish without checking the fetch error. [The update helper](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/UserCommands.pm#L1005-L1025) accepts a true DBI return, including zero affected rows. [The three writes](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/UserCommands.pm#L1087-L1146) match user and channel IDs alone. If a membership is removed between lookup and update, the handler can announce and audit a change that never occurred. If the level changes, a decision based on the earlier level can be stale.
+A matching value, including a cleared greeting, needs no write or change audit. Only a single affected row and confirmed commit permit success. Level changes invalidate the lowercase channel cache entry before notification. Uncertain commits trigger eviction and a verification notice without replay.
 
-- Follow the [MB1720 transaction pattern](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/ChannelCommands.pm#L1360-L1456). Confirm the issuer, target, channel and membership identities on one handle. Inspect fetch errors before cleanup. Recheck the relevant authority and current target level under lock before writing. Leave caller-owned transactions alone.
-- Preserve the administrator exception, the 400 threshold for level and automode, strict rank comparisons and the 500 ceiling. Keep the existing self-greeting rules, the distinction between level zero and no membership, and the SQL NULL used by `greet none`.
-- Distinguish unchanged values from missing rows and failed reads. Require a confirmed change and commit before success audit. Invalidate the affected lowercase channel-level cache entry after a level change or an uncertain commit. Never replay a write automatically.
-- Extend [case 72](../t/cases/72_usermodinfo_db_safety.t) and its [cache fixture](../t/lib/MB1271ModinfoCache.pl) across level, automode and greet. Include an interrupted read, target removal or replacement, a changed issuer level, identical values, a rejected update and an uncertain commit. Check notices, audits, cache entries and unrelated memberships.
+[Case 72](../t/cases/72_usermodinfo_db_safety.t) and its [DBI fixture](../t/lib/MB1271ModinfoCache.pl) cover both error modes, stale administrator rights, changed membership identity, interrupted reads, failed writes, rollback and cache behavior. [Greeting scenarios](../t/scenarios/users/1377_mb1002_greet_read_errors.pl) retain standalone none and literal greeting coverage. Verify locking with competing MariaDB connections on development.
 
 ### Remaining work in order
 
