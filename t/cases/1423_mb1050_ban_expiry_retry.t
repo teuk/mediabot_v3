@@ -5,6 +5,7 @@ use Test::More;
 use DBI;
 use Mediabot::Mediabot;
 use Mediabot::ChannelBan;
+use Mediabot::Fullop ();
 use Mediabot::ChannelCommands ();
 use Mediabot::Channel;
 use Mediabot::Partyline::Commands ();
@@ -415,6 +416,84 @@ for my $case (qw(uid stale wrong_link wrong_nick wrong_recipient replaced token 
     like($out->{lines}[-1],qr/correction unconfirmed/,'failed correction is explicit') if $case eq 'correction_error';
     is(scalar @{$out->{lines}},1,'no reply after stream replacement') if $case eq 'closed_stream';
     delete $b->{partyline};
+    release_1423($b);
+}
+{
+    package MB1706::IRC;
+    our @ISA = ('MB1050::IRC');
+    sub send_message {
+        my ($self, @args) = @_;
+        push @{$self->{sent}}, \@args;
+        my $command = $args[0];
+        die "write interrupted\n" if ($self->{throws} // '') eq $command;
+        return exists $self->{$command} ? $self->{$command} : 1;
+    }
+    package MB1706::Bans;
+    our @ISA = ('MB1705::Bans');
+    sub add_ban {
+        my ($self, %args) = @_;
+        return (undef, 'an active ban already exists') if $self->{duplicate};
+        return $self->SUPER::add_ban(%args);
+    }
+}
+for my $case (qw(success false exception failure cancelled zero db_error kick_error kick_fail
+                 reset rejoin replaced offline existing expired shared invalid_id)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb,
+        channel_id_cb=>sub {10}, announce_cb=>sub {1});
+    my $prefix = 'Visitor!uid987@pool.irccloud.com';
+    $irc->{connected} = 0 if $case eq 'offline';
+    $cb->{zero_rows} = 1 if $case eq 'zero';
+    $cb->{write_error} = 1 if $case eq 'db_error';
+    $cb->{invalid_id} = 1 if $case eq 'invalid_id';
+    if ($case =~ /^(existing|expired|shared)$/) {
+        $cb->{duplicate} = 1;
+        $b->{dbh}->do('UPDATE CHANNEL_BAN SET mask=? WHERE id_channel_ban=?', undef,
+            $case eq 'shared' ? '*!*@pool.irccloud.com' : '*!uid987@*', $case eq 'expired' ? 1 : 3);
+    }
+    my $pending = $case =~ /^(success|failure|cancelled|zero|db_error|reset|rejoin|replaced|existing)$/;
+    $irc->{MODE} = Future->new if $pending;
+    $irc->{MODE} = 0 if $case eq 'false';
+    $irc->{throws} = 'MODE' if $case eq 'exception';
+    $irc->{throws} = 'KICK' if $case eq 'kick_error';
+    $irc->{KICK} = Future->new if $case eq 'success' || $case eq 'kick_fail';
+    my $result = {sanctioned=>0};
+    $guard->_sanction('#one', $prefix, $result);
+    if ($pending) {
+        if ($case eq 'failure') {
+            $cb->{duplicate} = 1;
+            is($guard->_sanction('#one', $prefix),0,'overlap cannot reissue a pending ban');
+        }
+        is_deeply($irc->{sent},[['MODE',undef,'#one','+b','*!uid987@*']],"$case waits on exact UID ban");
+        is_deeply($b->{metrics}{events},[],"$case no premature sanction counter");
+        $guard->reset_connection if $case eq 'reset';
+        if ($case eq 'rejoin') {
+            $guard->reset_channel('#one');
+            $guard->_state_for('#one');
+        }
+        $b->{irc} = bless {connected=>1,sent=>[]},'MB1706::IRC' if $case eq 'replaced';
+        if ($case eq 'cancelled') { $irc->{MODE}->cancel }
+        elsif ($case =~ /^(failure|zero|db_error|existing)$/) { $irc->{MODE}->fail('write failed') }
+        else { $irc->{MODE}->done }
+    }
+    if (exists $irc->{KICK}) {
+        is($result->{sanctioned},0,"$case no success while KICK pending");
+        if ($case eq 'success') { $irc->{KICK}->done } else { $irc->{KICK}->fail('kick failed') }
+    }
+    my $fallback = $case =~ /^(shared|expired|invalid_id)$/;
+    my @commands = $case eq 'offline' ? () : $fallback ? ('KICK')
+        : $case =~ /^(success|kick_fail|kick_error)$/ ? ('MODE','KICK') : ('MODE');
+    is_deeply([map {$_->[0]} @{$irc->{sent}}],\@commands,"$case exact command order");
+    is_deeply($b->{irc}{sent},[],'replacement receives nothing') if $case eq 'replaced';
+    my $kept = $case =~ /^(success|kick_fail|kick_error|reset|rejoin|replaced|zero|db_error)$/;
+    is_deeply(active_1423($b),$kept ? [1,2,3,4,9] : [1,2,3,4],"$case preserves unrelated records");
+    is_deeply($b->{metrics}{events},$case eq 'success' ? ['mediabot_fullop_sanctions_total'] : [],
+        "$case counts only a complete kickban");
+    is_deeply($result,{sanctioned=>($case eq 'success' ? 1 : 0)},"$case settled result");
+    like(join(' ',@{$b->{logger}{rows}}),qr/correction unconfirmed/,"$case explicit correction failure")
+        if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
 is_deeply(\@warnings, [], 'normal, deferred and failed expiry paths are warning-free');

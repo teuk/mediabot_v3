@@ -104,6 +104,8 @@ sub ban_seconds {
             );
         } // DEFAULT_BAN_SECONDS;
     }
+    return DEFAULT_BAN_SECONDS unless defined($seconds) && !ref($seconds)
+        && $seconds =~ /\A[0-9]{1,4}\z/ && $seconds >= 60 && $seconds <= 3600;
     return int($seconds);
 }
 
@@ -465,8 +467,7 @@ sub _send {
     my ($self, @args) = @_;
     return $self->{send_cb}->(@args) if $self->{send_cb};
     return 0 unless $self->{bot} && $self->{bot}{irc};
-    $self->{bot}{irc}->send_message(@args);
-    return 1;
+    return $self->{bot}{irc}->send_message(@args);
 }
 
 sub _announce {
@@ -679,31 +680,37 @@ sub _actor_is_privileged {
     return $allowed ? 1 : 0;
 }
 
-sub _sanction {
-    my ($self, $channel, $prefix) = @_;
-    return 0 unless defined($prefix)
-        && $prefix =~ /^([^!]+)!([^@]+)\@(.+)$/;
-    my ($nick, $ident, $host) = ($1, $2, $3);
-    return 0 unless $nick ne '' && $ident ne '' && $host ne '';
-
-    my $mask;
-    if ($self->{channel_ban}) {
-        $mask = $self->{channel_ban}->mask_from_hostmask($prefix);
+# Net::Async::IRC may return a pending Future. A completed write confirms
+# local delivery only. Keep the Future alive until the callback has run.
+sub _sanction_write {
+    my ($self, $complete, @args) = @_;
+    my $write = eval { $self->_send(@args) };
+    if (ref($write) && eval { $write->isa('Future') }) {
+        $write->on_ready(sub { $complete->($_[0]->is_done) });
+        $write->retain unless $write->is_ready;
+    } else {
+        $complete->($write ? 1 : 0);
     }
-    # A rejected gateway identity must never fall back to a host ban.
-    unless (defined($mask) && length($mask)) {
-        $self->_log(1, "Fullop: no safe ban mask on $channel for $nick");
-        $self->_announce($channel, $nick);
-        $self->_send('KICK', undef, $channel, $nick, DEFAULT_REASON);
+    return;
+}
+
+sub _sanction {
+    my ($self, $channel, $prefix, $result) = @_;
+    return 0 unless defined($prefix) && $prefix =~ /\A([^!@\s]+)![^!@\s]+\@[^!@\s]+\z/;
+    my $nick = $1;
+    my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
+    unless ($self->{send_cb} || ($irc && eval { $irc->is_connected })) {
+        $self->_log(1, "Fullop: no connected transport for sanction on $channel");
         return 0;
     }
 
+    my $bans = $self->{channel_ban};
+    my $mask = $bans && eval { $bans->mask_from_hostmask($prefix) };
     my $id_channel = $self->_channel_id($channel);
-    my ($id, $error);
-    my $stored = 0;
-    if ($self->{channel_ban} && $id_channel) {
-        my $ok = eval {
-            ($id, $error) = $self->{channel_ban}->add_ban(
+    my ($id, $new);
+    if ($mask && ($id_channel // '') =~ /\A[1-9][0-9]*\z/) {
+        my ($inserted, $error) = eval {
+            $bans->add_ban(
                 id_channel      => $id_channel,
                 mask            => $mask,
                 ban_level       => 75,
@@ -713,57 +720,88 @@ sub _sanction {
                 expires_seconds => $self->ban_seconds,
                 source          => 'fullop',
             );
-            1;
         };
-        if (!$ok) {
-            ($error = $@ || 'unknown persistence exception') =~ s/\s+/ /g;
-        }
-        $stored = 1 if $id;
-        if (!$stored && $error && $error =~ /active ban already exists/i) {
-            my $existing = eval {
-                $self->{channel_ban}->active_ban_for_mask(
-                    $id_channel,
-                    $prefix,
-                );
-            };
-            if ($existing && defined($existing->{mask}) && $existing->{mask} ne '') {
-                # Reuse the exact stored mask. The matching row may be broader
-                # than this actor's normalized hostmask, and the expiry worker
-                # can only remove the mask that is actually present in its row.
-                $mask = $existing->{mask};
-                $stored = 1;
-            }
-            else {
-                $error = 'active ban reported but its durable mask could not be resolved';
+        if (!$@ && !$error && ($inserted // '') =~ /\A[1-9][0-9]*\z/) {
+            $id = $inserted;
+            $new = 1;
+        } elsif (!$@ && $error && $error =~ /active ban already exists/i) {
+            # Apply JOIN's live-window and exact IRCCloud UID rules. Never
+            # extend or retire a ban belonging to a previous operation.
+            my $row = eval { $bans->active_ban_for_join($id_channel, $prefix) };
+            if ($row && ($row->{id_channel_ban} // '') =~ /\A[1-9][0-9]*\z/
+                    && ($row->{mask} // '') =~ /\A[^\x00-\x20\x7f]{1,255}\z/) {
+                ($id, $mask) = @$row{qw(id_channel_ban mask)};
             }
         }
     }
-    else {
-        $error = 'persistent channel or ChannelBan helper unavailable';
-    }
 
-    unless ($stored) {
-        $error //= 'persistent ban returned neither an id nor an error';
-        $self->_log(1,
-            "Fullop: refusing unmanaged IRC ban on $channel for $prefix: $error");
-
-        # The protected MODE has already been reversed. A plain kick remains
-        # safe here, while setting +b without a durable expiry row could leave
-        # an unbounded ban behind after a database failure.
-        $self->_announce($channel, $nick);
-        $self->_send('KICK', undef, $channel, $nick, DEFAULT_REASON);
+    eval { $self->_announce($channel, $nick); 1 }
+        or $self->_log(1, "Fullop: warning unavailable on $channel");
+    unless ($id) {
+        # Preserve the kick-only fallback when no managed ban can be issued.
+        $self->_log(1, "Fullop: refusing unmanaged IRC ban on $channel, attempting KICK only");
+        $self->_sanction_write(sub {
+            $self->_log(1, "Fullop: fallback KICK write failed on $channel") unless $_[0];
+        }, 'KICK', undef, $channel, $nick, DEFAULT_REASON);
         return 0;
     }
 
-    $self->_announce($channel, $nick);
-    $self->_send('MODE', undef, $channel, '+b', $mask);
-    $self->_send('KICK', undef, $channel, $nick, DEFAULT_REASON);
-
-    if ($self->{bot} && $self->{bot}{metrics}) {
-        $self->{bot}{metrics}->inc('mediabot_fullop_sanctions_total',
-            { channel => $channel });
+    my $key = $self->_fold($channel);
+    my $state = $self->_state_for($channel);
+    # An overlapping event must not reissue the same MODE while the
+    # original write can still fail and retire this exact row.
+    if ($self->{pending_ban_writes}{$id_channel}{$id}) {
+        $self->_log(2, "Fullop: MODE +b already pending for ban #$id on $channel");
+        return 0;
     }
-    return 1;
+    $self->{pending_ban_writes}{$id_channel}{$id} = 1;
+    $result ||= {};
+    $result->{sanction_pending} = 1;
+    $self->_sanction_write(sub {
+        my ($sent) = @_;
+        delete $self->{pending_ban_writes}{$id_channel}{$id};
+        delete $self->{pending_ban_writes}{$id_channel}
+            unless keys %{$self->{pending_ban_writes}{$id_channel}};
+        unless ($sent) {
+            delete $result->{sanction_pending};
+            my $detail = 'existing ban preserved';
+            if ($new) {
+                my ($rows, $error) = eval {
+                    $bans->mark_removed(
+                        id_channel => $id_channel, selector => $id,
+                        removed_by_nick => 'Mediabot +Fullop',
+                        remove_reason => 'Fullop MODE +b write failed',
+                    );
+                };
+                $detail = !$@ && !$error && ($rows // '') eq '1'
+                    ? 'new row marked inactive' : 'database correction unconfirmed';
+            }
+            $self->_log(1, "Fullop: MODE +b write failed on $channel for ban #$id ($detail)");
+            return;
+        }
+        # A late completion after PART, reconnect or rejoin must not issue
+        # a KICK on the replacement membership. Keep the live expiry row.
+        unless ($self->{channel_state}{$key} && $self->{channel_state}{$key} == $state
+                && ($self->{send_cb} || ($self->{bot}{irc} && $self->{bot}{irc} == $irc
+                    && eval { $irc->is_connected }))) {
+            delete $result->{sanction_pending};
+            $self->_log(1, "Fullop: stale KICK skipped for ban #$id on $channel");
+            return;
+        }
+        $self->_sanction_write(sub {
+            delete $result->{sanction_pending};
+            unless ($_[0]) {
+                $self->_log(1, "Fullop: KICK write failed on $channel, preserving ban #$id");
+                return;
+            }
+            $result->{sanctioned} = 1;
+            $self->_log(1, "Fullop: MODE +b and KICK sent on $channel for ban #$id");
+            if ($self->{bot} && $self->{bot}{metrics}) {
+                $self->{bot}{metrics}->inc('mediabot_fullop_sanctions_total', { channel => $channel });
+            }
+        }, 'KICK', undef, $channel, $nick, DEFAULT_REASON);
+    }, 'MODE', undef, $channel, '+b', $mask);
+    return $result->{sanctioned} ? 1 : 0;
 }
 
 sub handle_mode {
@@ -837,27 +875,15 @@ sub handle_mode {
         }
     }
 
-    my $sanctioned = $self->_sanction($channel, $prefix);
-    if ($sanctioned) {
-        $self->_log(1,
-            "Fullop: reversed " . scalar(@protected)
-            . " protected mode change(s) on $channel and sanctioned $prefix for "
-            . $self->ban_seconds . 's');
-    }
-    else {
-        $self->_log(1,
-            "Fullop: reversed " . scalar(@protected)
-            . " protected mode change(s) on $channel; actor was kicked but "
-            . 'the persistent kickban was not issued');
-    }
-
-    return {
+    my $result = {
         enabled    => 1,
         corrected  => $corrected,
         protected  => scalar(@protected),
-        sanctioned => $sanctioned ? 1 : 0,
+        sanctioned => 0,
         delegated  => scalar(@delegated),
     };
+    $self->_sanction($channel, $prefix, $result);
+    return $result;
 }
 
 sub _op_batch_fits {
