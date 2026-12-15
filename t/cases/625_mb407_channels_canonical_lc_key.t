@@ -46,8 +46,7 @@ return sub {
     # --- 3. Écriture live (chanadd) et delete cohérents --------------------
     my $cc = _slurp_625(File::Spec->catfile('.', 'Mediabot', 'ChannelCommands.pm'));
     (my $cc_code = $cc) =~ s/^\s*#.*$//mg;
-    $assert->like($cc_code, qr/\{channels\}\{lc\(\$sChannel\)\} = \$channel;/,
-        'chanadd indexe en lc (inchangé)');
+    # Le cas 65 vérifie la clé publiée par addChannel_ctx avec un nom en casse mixte.
     my $ndel = () = $cc_code =~ /delete \$self->\{channels\}\{lc/g;
     $assert->is($ndel, 1, 'un seul delete lc (doublon nettoyé)');
 

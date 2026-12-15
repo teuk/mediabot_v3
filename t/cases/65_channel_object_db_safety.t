@@ -232,7 +232,7 @@ use Mediabot::ChannelCommands;
  sub prefix { 'Alice!user@fixture' }
  package MB918::Ctx;
  sub bot {$_[0]{bot}} sub nick {'Alice'} sub message {bless {},'MB918::Message'}
- sub args {['#new','Alice']} sub require_level {$_[0]{checks}++;1}
+ sub args {[$_[0]{name} // '#new','Alice']} sub require_level {$_[0]{checks}++;1}
 }
 $INC{'MB1719/DBI.pm'}=__FILE__;
 sub fixture {
@@ -270,6 +270,16 @@ sub reconnect {
  die 'fixture reconnect failed' unless $b->{dbh};
 }
 my %out;
+# Exercise live publication, independently of the constructor's spelling.
+{
+ my ($b,$dir)=fixture();
+ my $ctx=bless {bot=>$b,name=>'#NeW'},'MB918::Ctx';
+ my $id=Mediabot::ChannelCommands::addChannel_ctx($ctx);
+ my $channel=$b->{channels}{'#new'};
+ $out{canonical}=[ [sort keys %{$b->{channels}}], $channel && $channel->get_name,
+                  ($channel && defined($id) && $channel->get_id == $id) ? 1 : 0 ];
+ $b->{dbh}->disconnect;
+}
 for my $raise (0,1) {
  for my $mode (qw(success duplicate missing read id ignored rejected commit outer join_error)) {
   my ($b,$dir)=fixture();
@@ -382,6 +392,8 @@ MB918_NATIVE
     my $result = JSON::PP::decode_json($output);
     $assert->is($result->{atomic},20,'MB1719: account and channel grant commit before publication in both DBI error modes');
     my $json = JSON::PP->new->canonical;
+    $assert->is($json->encode($result->{canonical}), $json->encode([['#new'],'#NeW',1]),
+        'addchan publishes exactly one lowercase key and preserves channel name and ID');
     for my $factory (qw(populate lookup add)) {
         $assert->is($json->encode($result->{writes}{$factory}), $json->encode({
             ok => [(1) x 7], row => {
