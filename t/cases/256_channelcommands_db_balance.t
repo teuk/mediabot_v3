@@ -30,6 +30,17 @@ return sub {
 
     my $cu = _sub($src, 'channelUnban_ctx');
     $assert->ok(defined $cu, 'channelUnban_ctx sub found');
-    $assert->like($cu // '', qr/finish if \$sth/,
-        'channelUnban_ctx uses conditional finish (safe pattern)');
+    # MB1701 moved statement ownership to ChannelBan. Follow the actual
+    # lookup path so a missing cleanup still fails this regression check.
+    $assert->like($cu // '', qr/->active_unban_candidates\(\$id_channel,\s*\$selector\)/,
+        'channelUnban_ctx delegates the scoped lookup to ChannelBan');
+    my $bans = _slurp(File::Spec->catfile('.','Mediabot','ChannelBan.pm'));
+    my $lookup = _sub($bans, 'active_unban_candidates');
+    $assert->like($lookup // '', qr/->_read_ban_rows\(\s*1\s*,/,
+        'unban lookup requires a complete result from the shared reader');
+    my $reader = _sub($bans, '_read_ban_rows');
+    $assert->like($reader // '', qr/\$sth->err;.*?\$finished\s*=\s*!\$sth\s*\|\|\s*eval\s*\{\s*\$sth->finish\s*\}/s,
+        'shared reader checks fetch errors before finishing a prepared statement');
+    $assert->like($reader // '', qr/unless\s*\(\$ok\s*&&\s*\$finished\).*?die\b.*?if \$require_complete;/s,
+        'strict lookup rejects failed reads and unconfirmed cleanup');
 };
