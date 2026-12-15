@@ -1,8 +1,8 @@
-# MariaDB connection review • MB1725
+# MariaDB connection review • MB1726
 
 ## Next priorities • 2026-12-15
 
-**Next up is RSS feed creation and removal.** The remaining priorities follow the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md). Development-host acceptance remains pending.
+**Next up is TMDB language selection.** The remaining priorities follow the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md). Development-host acceptance remains pending.
 
 ### MB1724 • Channel membership changes
 
@@ -20,11 +20,16 @@ The console remains optional. After a confirmed Owner commit, [registerChannel](
 
 [Case 163](../t/cases/163_usercommands_add_del_ctx_args_defensive.t) uses the [admin fixture](../t/lib/MB933AdminFixture.pm) to interleave two registration requests on separate SQLite connections and exercise absent, stale, refused and confirmed console grants. Verify actual InnoDB lock contention on an isolated development database with the seeded Owner role.
 
+### MB1726 • RSS feed creation and removal
+
+RSS add and del acknowledge and log a change only after one affected row and successful statement cleanup in AutoCommit mode. Creation checks the destination name against the cached channel ID and preserves duplicate label and URL notices. Removal checks the original feed ID, label and channel in the DELETE. A zero count triggers one lookup on the same connection to distinguish a missing target from a refused deletion. Neither operation retries a write.
+
+[Case 1173](../t/cases/1173_mb809_rss_console_commands.t) covers stale channel IDs, ignored writes, duplicates and concurrent moves and renames with both DBI RaiseError settings. MariaDB acceptance on dev remains pending.
+
 ### Remaining work in order
 
 | Priority | Observed behavior at MB1722 | Acceptance criteria |
 | --- | --- | --- |
-| MB1726 • RSS feed creation and removal | [add_feed](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/RSS/Repository.pm#L178-L209) accepts a truthy insert count and [the command](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/RSS/Commands.pm#L294-L316) discards its return. [delete_feed](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/RSS/Repository.pm#L211-L220) checks the count but deletes by ID alone after resolving a channel and label. | Require one inserted row. Keep duplicate-label and duplicate-URL handling. Bind removal to the original feed and destination. Distinguish zero rows from unknown counts and failed cleanup. Extend [case 1173](../t/cases/1173_mb809_rss_console_commands.t) with an ignored insert and a renamed or moved feed. |
 | MB1727 • TMDB language | [tmdblangset](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/ChannelCommands.pm#L4379-L4403) bypasses the [channel setter](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/Channel.pm#L264-L276), accepts a true zero-row return and leaves the cached language untouched. | Reuse the confirmed-setting path from MB1721. Preserve language validation and permissions. Confirm unchanged values on the same connection and update the object only after confirmation. Exercise missing channels, write refusal and reconnect in [case 65](../t/cases/65_channel_object_db_safety.t). |
 
 ### Development acceptance for MB1719–MB1722

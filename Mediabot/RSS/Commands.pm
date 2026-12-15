@@ -293,6 +293,7 @@ sub _add {
     my $user = $ctx->user;
     my $ok = eval {
         _repo($ctx)->add_feed(
+            channel         => $channel,
             id_channel      => $id_channel,
             label           => $label,
             url             => $canon,
@@ -301,10 +302,9 @@ sub _add {
             created_by      => eval { $user->id },
             created_by_nick => eval { $user->nickname } // $ctx->nick,
         );
-        1;
     };
-    if (!$ok) {
-        my $e = $@ || '';
+    if (!defined($ok) || "$ok" ne '1') {
+        my $e = $@ || 'Unconfirmed feed insertion';
         if ($e =~ /Duplicate entry/i) {
             return botNotice($ctx->bot, $ctx->nick,
                 "RSS feed label or URL already exists on $channel.");
@@ -326,7 +326,8 @@ sub _del {
         unless defined $channel && defined $label;
     return unless _can_manage($ctx, $channel);
     my $ok = eval { _repo($ctx)->delete_feed($channel, $label) };
-    return _db_error($ctx, 'deleting feed', $@) if $@;
+    return _db_error($ctx, 'deleting feed', $@ || 'Unconfirmed feed deletion')
+        if $@ || !defined($ok) || "$ok" !~ /\A[01]\z/;
     return botNotice($ctx->bot, $ctx->nick, "RSS feed '$label' not found on $channel.") unless $ok;
     logBot($ctx->bot, $ctx->message, $channel, 'rss', 'del', $label);
     return $ctx->reply("RSS [$label] removed from $channel.");

@@ -21,6 +21,10 @@ use MockUser;
             my $hook=delete $db->{private_before_update};
             $hook->() if $hook;
         }
+        if ($sql =~ /DELETE FROM RSS_FEED/) {
+            my $hook=delete $db->{private_before_delete};
+            $hook->() if $hook;
+        }
         return $db->SUPER::prepare($sql,@args);
     }
     package MB1722::DBI::st;
@@ -203,6 +207,51 @@ return sub {
         $set->('enabled','yes',qr/not found/,0);
         $a->is($db->{private_writes}-$before,1,'no retry against replacement feed');
         $a->is($state->(9),'900|6|1','replacement cannot confirm the original write');
+
+        for my $column (qw(url url_hash created_by created_by_nick)) {
+            $db->do("ALTER TABLE RSS_FEED ADD COLUMN $column TEXT") or die 'RSS fixture column';
+        }
+        $db->do('CREATE UNIQUE INDEX rss_url ON RSS_FEED(id_channel,url_hash)') or die 'RSS fixture index';
+        my $change=sub {
+            my ($pattern,$changed,@args)=@_;
+            @notices=(); @audit=(); $bot->reset_replies;
+            $run->('#35+ans',@args);
+            my @lines=(@notices,map {$_->{text}} @{$bot->{replies}});
+            my $name="MB1726 @args RaiseError=$raise";
+            $a->is(scalar @lines,1,"$name one response");
+            $a->like($lines[0] // '',$pattern,"$name outcome");
+            $a->is(scalar @audit,$changed,"$name audit");
+        };
+        my $url='https://example.org/daily';
+        my @add=('add','Daily','News',$url);
+        my @del=('del','Daily','News');
+        $peer->do("UPDATE CHANNEL SET name='#other' WHERE id_channel=35");
+        $change->(qr/database error/,0,@add);
+        $peer->do("UPDATE CHANNEL SET name='#35+ans' WHERE id_channel=35");
+        $db->do('CREATE TRIGGER skip_add BEFORE INSERT ON RSS_FEED BEGIN SELECT RAISE(IGNORE); END')
+            or die 'RSS insert trigger';
+        $change->(qr/database error/,0,@add);
+        $db->do('DROP TRIGGER skip_add');
+        $change->(qr/added on/,1,@add);
+        $change->(qr/already exists/,0,'add','Daily','News','https://example.org/other');
+        $change->(qr/already exists/,0,'add','Other',$url);
+        $db->do('CREATE TRIGGER skip_del BEFORE DELETE ON RSS_FEED BEGIN SELECT RAISE(IGNORE); END')
+            or die 'RSS delete trigger';
+        $change->(qr/database error/,0,@del);
+        $db->do('DROP TRIGGER skip_del');
+        $db->{private_before_delete}=sub {
+            $peer->do('UPDATE RSS_FEED SET id_channel=1 WHERE url=?',undef,$url);
+        };
+        $change->(qr/not found/,0,@del);
+        $a->is(scalar $peer->selectrow_array('SELECT id_channel FROM RSS_FEED WHERE url=?',undef,$url),
+            1,'moved feed survives deletion on original channel');
+        $peer->do('UPDATE RSS_FEED SET id_channel=35 WHERE url=?',undef,$url);
+        $db->{private_before_delete}=sub {
+            $peer->do("UPDATE RSS_FEED SET label='Renamed' WHERE url=?",undef,$url);
+        };
+        $change->(qr/not found/,0,@del);
+        $change->(qr/removed from/,1,'del','Renamed');
+        $change->(qr/not found/,0,'del','Renamed');
         $peer->disconnect;
         $db->disconnect;
     }

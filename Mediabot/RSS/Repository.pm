@@ -175,6 +175,27 @@ sub get_feed {
     return $rows->[0];
 }
 
+# Capture the DBI error before finish clears it. Never propagate driver text
+# (which can include a feed URL) to the command log.
+sub _feed_write {
+    my ($dbh, $operation, $sql, @bind) = @_;
+    my ($sth, $count);
+    my $ok = eval {
+        $sth = $dbh->prepare($sql) or die "prepare failed\n";
+        $count = $sth->execute(@bind);
+        defined($count) && !$sth->err;
+    };
+    my $error = $@;
+    my $duplicate = !$ok && $operation eq 'add' && $sth &&
+        (($sth->err // 0) == 1062 || ($error || $sth->errstr || '') =~ /Duplicate entry|UNIQUE constraint failed/i);
+    my $finished = $sth && eval { $sth->finish };
+    die "RSS duplicate entry\n" if $duplicate && $finished;
+    die "RSS $operation failed\n" unless $ok && $finished;
+    return 1 if "$count" eq '1';
+    return 0 if "$count" eq '0E0' || "$count" eq '0';
+    die "RSS $operation row count unconfirmed\n";
+}
+
 sub add_feed {
     my ($self, %args) = @_;
     my $label = normalize_feed_label($args{label});
@@ -193,35 +214,46 @@ sub add_feed {
     my $nick = defined($args{created_by_nick}) ? substr($args{created_by_nick}, 0, 64) : undef;
     my $hash = sha256_hex($url);
 
-    my $sth = $self->dbh->prepare(q{
+    my $dbh = $self->dbh;
+    die "RSS add requires AutoCommit\n" unless $dbh->{AutoCommit};
+    my $sql = q{
         INSERT INTO RSS_FEED
             (id_channel, label, url, url_hash, poll_interval, announce_limit,
              created_by, created_by_nick)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    }) or die "RSS add prepare failed";
-    my $ok = $sth->execute(
-        $args{id_channel}, $label, $url, $hash, $poll, $max, $uid, $nick
-    );
-    my $err = $sth->errstr;
-    $sth->finish;
-    die "RSS add execute failed: " . ($err // 'unknown') unless $ok;
+        SELECT id_channel, ?, ?, ?, ?, ?, ?, ? FROM CHANNEL WHERE id_channel = ?
+    };
+    my @bind = ($label, $url, $hash, $poll, $max, $uid, $nick, $args{id_channel});
+    # Commands supply the name as well as the cached ID. Retain the ID-only
+    # repository interface for callers without an IRC channel name.
+    if (defined $args{channel}) {
+        $sql .= ' AND name = ?';
+        push @bind, $args{channel};
+    }
+    _feed_write($dbh, 'add', $sql, @bind) or die "RSS add unconfirmed\n";
     return 1;
 }
 
 sub delete_feed {
     my ($self, $channel, $label) = @_;
-    my $feed = $self->get_feed($channel, $label) or return 0;
-    my $sth = $self->dbh->prepare('DELETE FROM RSS_FEED WHERE id_rss_feed = ?')
-        or die "RSS delete prepare failed";
-    $sth->execute($feed->{id_rss_feed}) or die "RSS delete execute failed";
-    my $rows = $sth->rows;
-    $sth->finish;
-    return $rows > 0 ? 1 : 0;
+    $label = normalize_feed_label($label);
+    return 0 unless defined $label;
+    my $dbh = $self->dbh;
+    die "RSS delete requires AutoCommit\n" unless $dbh->{AutoCommit};
+    my $feed = _scoped_feed($dbh, $channel, $label) or return 0;
+    my $count = _feed_write($dbh, 'delete', q{
+        DELETE FROM RSS_FEED WHERE id_rss_feed = ? AND id_channel = ? AND label = ?
+          AND EXISTS (SELECT 1 FROM CHANNEL WHERE id_channel = ? AND name = ?)
+    }, $feed->{id_rss_feed}, $feed->{id_channel}, $label, $feed->{id_channel}, $channel);
+    return 1 if $count;
+    # A refused delete can leave the original feed present. Check once,
+    # never retry against a replacement that reused the same label.
+    die "RSS delete unconfirmed\n" if _scoped_feed($dbh, $channel, $label, $feed);
+    return 0;
 }
 
 # Both reads use the original channel and label. Verification also pins the
 # numeric IDs so a replacement feed cannot confirm its predecessor's write.
-sub _setting_feed {
+sub _scoped_feed {
     my ($dbh, $channel, $label, $original) = @_;
     my $sql = q{
         SELECT rf.id_rss_feed, rf.id_channel, rf.poll_interval, rf.announce_limit, rf.enabled
@@ -243,7 +275,7 @@ sub _setting_feed {
         1;
     };
     my $finished = $sth && eval { $sth->finish };
-    die "RSS setting lookup failed\n" unless $ok && $finished;
+    die "RSS feed lookup failed\n" unless $ok && $finished;
     return $row;
 }
 
@@ -254,7 +286,7 @@ sub update_feed_setting {
     return 0 unless defined $label;
     my $dbh = $self->dbh;
     die "RSS setting requires AutoCommit\n" unless $dbh->{AutoCommit};
-    my $feed = _setting_feed($dbh, $channel, $label) or return 0;
+    my $feed = _scoped_feed($dbh, $channel, $label) or return 0;
     my ($column, $normalized);
 
     if ($setting eq 'interval') {
@@ -293,7 +325,7 @@ sub update_feed_setting {
     return 1 if "$count" eq '1';
     die "RSS setting row count unavailable\n" unless "$count" eq '0E0' || "$count" eq '0';
 
-    my $stored = _setting_feed($dbh, $channel, $label, $feed) or return 0;
+    my $stored = _scoped_feed($dbh, $channel, $label, $feed) or return 0;
     return 2 if defined($stored->{$column}) && $stored->{$column} eq $normalized;
     die "RSS setting update unconfirmed\n";
 }
