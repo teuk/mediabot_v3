@@ -645,8 +645,49 @@ sub getMessageHostmask {
 	return ("*" . $sHostmask);
 }
 
+# The Owner role exists even on an empty installation. Serializing on that
+# row avoids relying on gap locks or on the initial, advisory userCount().
+sub _first_owner_available {
+    my ($dbh) = @_;
+    my $sqlite = $dbh->{Driver}{Name} eq 'SQLite';
+    my $lock = $sqlite ? '' : ' FOR UPDATE';
+    # Acquire SQLite's writer reservation before reading either table.
+    if ($sqlite) {
+        $dbh->do('UPDATE USER_LEVEL SET level=level WHERE 0') or die "writer unavailable\n";
+    }
+    my $read = sub {
+        my ($sql) = @_;
+        my ($sth, $row);
+        my $ok = eval {
+            $sth = $dbh->prepare($sql . $lock) or die "prepare failed\n";
+            $sth->execute or die "execute failed\n";
+            $row = $sth->fetchrow_arrayref;
+            die "fetch failed\n" if $sth->err;
+            1;
+        };
+        my $finished = $sth && eval { $sth->finish };
+        die "registration lookup failed\n" unless $ok && $finished;
+        return defined $row;
+    };
+    die "owner role unavailable\n" unless $read->(
+        q{SELECT id_user_level FROM USER_LEVEL WHERE id_user_level=1 AND level=0 AND description='Owner'});
+    return !$read->('SELECT id_user FROM USER LIMIT 1');
+}
+
 sub userAdd {
     my ($self, $hostmask, $nickname, $plain_password, $level_name, $username) = @_;
+    return _create_account($self, $hostmask, $nickname, $plain_password, $level_name, $username);
+}
+
+sub register_first_owner {
+    my ($self, $mask, $nickname, $password, $status) = @_;
+    $$status = 'failed';
+    return undef unless defined($mask) && length($mask) && defined($password) && length($password);
+    return _create_account($self, $mask, $nickname, $password, 'Owner', undef, $status);
+}
+
+sub _create_account {
+    my ($self, $hostmask, $nickname, $plain_password, $level_name, $username, $bootstrap) = @_;
     my $dbh    = current_dbh($self);
     my $logger = $self->{logger};
 
@@ -657,6 +698,7 @@ sub userAdd {
 
     # password: si undef => NULL (évite PASSWORD(NULL))
     my $hashed_pw  = defined $plain_password ? make_password_hash($plain_password) : undef;
+    return undef if $bootstrap && !length($hashed_pw // '');
     my $pass_sql   = defined $hashed_pw ? '?' : 'NULL';
 
     my $sql = qq{
@@ -670,11 +712,15 @@ sub userAdd {
 
     # MB933: account + initial hostmask are one operation. DBI can return
     # failure without throwing; do not leave an orphan or report a false success.
-    my ($id, $transaction_started);
+    my ($id, $transaction_started, $committing);
     my $ok = eval {
         die "existing transaction\n" unless $dbh->{AutoCommit};
         $dbh->begin_work or die "begin_work failed: " . ($dbh->errstr || 'unknown DBI error');
         $transaction_started = 1;
+        if ($bootstrap && !_first_owner_available($dbh)) {
+            $$bootstrap = 'occupied';
+            die "registration closed\n";
+        }
 
         my $sth = $dbh->prepare($sql)
             or die "USER prepare failed: " . ($dbh->errstr || 'unknown DBI error');
@@ -697,20 +743,23 @@ sub userAdd {
             $hm_sth->finish or die "USER_HOSTMASK finish failed\n";
         }
 
+        $committing = 1;
         $dbh->commit or die "commit failed: " . ($dbh->errstr || 'unknown DBI error');
         $transaction_started = 0;
         1;
     };
     unless ($ok) {
-        my $error = $@ || 'unknown user creation error';
-        if ($transaction_started) {
-            my $rolled_back = eval { $dbh->rollback or die 'rollback returned failure'; 1 };
-            $error .= "; rollback failed: " . ($@ || 'unknown DBI error') unless $rolled_back;
+        my $clean = !$transaction_started || eval { $dbh->{AutoCommit} || $dbh->rollback };
+        if ($bootstrap) {
+            $$bootstrap = 'uncertain' if $committing || !$clean;
+            return undef if $$bootstrap eq 'occupied';
         }
-        $logger->log(1, "userAdd() transaction failed: $error") if $logger;
+        my $reason = $committing || !$clean ? 'outcome unconfirmed' : 'transaction failed';
+        $logger->log(1, "userAdd() $reason") if $logger;
         return undef;
     }
 
+    $$bootstrap = 'created' if $bootstrap;
     $logger->log(1, "userAdd() created user '$nickname' (id_user=$id, level_id=$level_id)") if $logger;
     return $id;
 }

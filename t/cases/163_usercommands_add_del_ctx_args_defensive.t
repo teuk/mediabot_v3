@@ -362,7 +362,7 @@ MB928_NATIVE
         my $raw = do { local $/; <$probe> };
         my $closed = close $probe;
         my $results = eval { JSON::PP->new->utf8->decode($raw // '') };
-        $assert->ok($closed && ref($results) eq 'ARRAY' && @$results == 5,
+        $assert->ok($closed && ref($results) eq 'ARRAY' && @$results == 7,
             'MB933: native user creation probe completed');
         for my $result (@{ref($results) eq 'ARRAY' ? $results : []}) {
             $assert->ok($result->{ok}, 'MB933: ' . $result->{name}

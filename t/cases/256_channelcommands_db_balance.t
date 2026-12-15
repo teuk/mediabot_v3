@@ -23,10 +23,10 @@ return sub {
 
     my $rc = _sub($src, 'registerChannel');
     $assert->ok(defined $rc, 'registerChannel sub found');
-    $assert->like($rc // '', qr/unless \(\$sth && \$sth->execute\(\$id_user,\$id_channel\)\).*?\$sth->finish if \$sth;/s,
-        'registerChannel finishes statement on execute failure');
-    $assert->like($rc // '', qr/else \{.*?\$sth->finish;.*?return 1;/s,
-        'registerChannel finishes statement on success');
+    $assert->like($rc // '', qr/\$sth->execute\(.*?\$finished\s*=\s*\$sth\s*&&\s*eval\s*\{\s*\$sth->finish\s*\}/s,
+        'registerChannel attempts cleanup after both execution outcomes');
+    $assert->like($rc // '', qr/return 0 unless \$ok && \$finished;.*?logBot\(.*?return 1;/s,
+        'registerChannel checks write and cleanup before success audit');
 
     my $cu = _sub($src, 'channelUnban_ctx');
     $assert->ok(defined $cu, 'channelUnban_ctx sub found');

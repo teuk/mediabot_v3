@@ -531,23 +531,43 @@ sub mbRegister_ctx {
     }
 
     my $mask = getMessageHostmask($self, $ctx->message);
-    my $id = userAdd($self, $mask, $user, $pass, "Owner");
-
-    if (defined $id) {
-        # Auto-register the console channel at level 500 for the new Owner
-        my ($id_console_chan, $console_name) = getConsoleChan($self);
-        if (defined $id_console_chan && defined $console_name) {
-            registerChannel($self, $ctx->message, $nick, $id_console_chan, $id);
-            $self->{logger}->log(1, "Register: auto-registered $user (id=$id) on console channel $console_name at level 500");
-        } else {
-            $self->{logger}->log(1, "Register: could not find console channel to auto-register $user");
+    my $status;
+    my $id = Mediabot::Helpers::register_first_owner($self, $mask, $user, $pass, \$status);
+    unless (defined $id) {
+        return if $status eq 'occupied';
+        if ($status eq 'uncertain') {
+            botNotice($self, $nick, "Registration unconfirmed. Verify the account before retrying.");
+            logBot($self, $ctx->message, undef, 'register', 'Unconfirmed');
+            return;
         }
-        botNotice($self, $nick, "Registered $user as Owner (id_user: $id) with hostmask $mask");
-        logBot($self, $ctx->message, undef, 'register', 'Success');
-    } else {
         botNotice($self, $nick, "Register failed");
         logBot($self, $ctx->message, undef, 'register', 'Failed');
+        return;
     }
+
+    # The Owner and mask are committed. The console is optional and its
+    # outcome must never invite a second registration of the account.
+    my ($cid, $console) = eval { getConsoleChan($self) };
+    my $lookup_error = $@;
+    my $audit = 'Success';
+    my $warning;
+    if ($lookup_error || defined($cid) || defined($console)) {
+        my $granted = !$lookup_error && defined($cid) && defined($console) && eval {
+            registerChannel($self, $ctx->message, $nick, $cid, $id, $console, $user);
+        };
+        if ($granted) {
+            $self->{logger}->log(1, "Register: auto-registered $user (id=$id) on console channel $console at level 500");
+        } else {
+            $audit = 'Owner created, console grant unconfirmed';
+            $warning = "Owner created. Console level 500 unconfirmed. Check console access separately.";
+            $self->{logger}->log(1, "Register: console grant unconfirmed for id_user=$id");
+        }
+    } else {
+        $self->{logger}->log(1, "Register: no console channel configured for id_user=$id");
+    }
+    botNotice($self, $nick, "Registered $user as Owner (id_user: $id) with hostmask $mask");
+    botNotice($self, $nick, $warning) if defined $warning;
+    logBot($self, $ctx->message, undef, 'register', $audit);
 }
 
 # Context-based: Allows the bot Owner to send a raw IRC command manually

@@ -1,8 +1,8 @@
-# MariaDB connection review • MB1724
+# MariaDB connection review • MB1725
 
 ## Next priorities • 2026-12-15
 
-**Next up is first-Owner registration and the console grant.** The remaining priorities follow the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md). Development-host acceptance remains pending.
+**Next up is RSS feed creation and removal.** The remaining priorities follow the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md). Development-host acceptance remains pending.
 
 ### MB1724 • Channel membership changes
 
@@ -12,11 +12,18 @@ A matching value, including a cleared greeting, needs no write or change audit. 
 
 [Case 72](../t/cases/72_usermodinfo_db_safety.t) and its [DBI fixture](../t/lib/MB1271ModinfoCache.pl) cover both error modes, stale administrator rights, changed membership identity, interrupted reads, failed writes, rollback and cache behavior. [Greeting scenarios](../t/scenarios/users/1377_mb1002_greet_read_errors.pl) retain standalone none and literal greeting coverage. Verify locking with competing MariaDB connections on development.
 
+### MB1725 • First Owner and console grant
+
+[Registration](../Mediabot/LoginCommands.pm) keeps the initial user count as a fast rejection. [Account creation](../Mediabot/Helpers.pm) then locks the installed Owner role (ID 1, rank 0) on MariaDB and checks for existing users again with a locking read on that connection. The lock lasts through the account and mask transaction. A competing registration that finds a user stops. An uncertain commit requires checking the account before retrying.
+
+The console remains optional. After a confirmed Owner commit, [registerChannel](../Mediabot/ChannelCommands.pm) verifies the console ID, name and description and the new account ID, handle and Owner role in the insert. Only one inserted row and successful statement cleanup allow a level-500 success audit. An unconfirmed grant leaves the account intact and produces a separate warning. Check the existing membership before any manual correction.
+
+[Case 163](../t/cases/163_usercommands_add_del_ctx_args_defensive.t) uses the [admin fixture](../t/lib/MB933AdminFixture.pm) to interleave two registration requests on separate SQLite connections and exercise absent, stale, refused and confirmed console grants. Verify actual InnoDB lock contention on an isolated development database with the seeded Owner role.
+
 ### Remaining work in order
 
 | Priority | Observed behavior at MB1722 | Acceptance criteria |
 | --- | --- | --- |
-| MB1725 • First Owner and console grant | [Registration](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/LoginCommands.pm#L523-L549) counts users before [userAdd](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/Helpers.pm#L671-L701) starts its transaction. The Owner and mask commit before the optional console grant. The caller ignores [registerChannel](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/ChannelCommands.pm#L284-L299)'s return and can log level 500 even on failure. | Serialize first-Owner creation across connections and recheck eligibility inside the protected operation. Preserve setup without a console. When a console exists, verify the grant before logging it. Distinguish a committed account from an unconfirmed grant and avoid replaying registration. Exercise two concurrent requests and a refused grant in the [admin fixture](../t/lib/MB933AdminFixture.pm). |
 | MB1726 • RSS feed creation and removal | [add_feed](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/RSS/Repository.pm#L178-L209) accepts a truthy insert count and [the command](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/RSS/Commands.pm#L294-L316) discards its return. [delete_feed](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/RSS/Repository.pm#L211-L220) checks the count but deletes by ID alone after resolving a channel and label. | Require one inserted row. Keep duplicate-label and duplicate-URL handling. Bind removal to the original feed and destination. Distinguish zero rows from unknown counts and failed cleanup. Extend [case 1173](../t/cases/1173_mb809_rss_console_commands.t) with an ignored insert and a renamed or moved feed. |
 | MB1727 • TMDB language | [tmdblangset](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/ChannelCommands.pm#L4379-L4403) bypasses the [channel setter](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/Channel.pm#L264-L276), accepts a true zero-row return and leaves the cached language untouched. | Reuse the confirmed-setting path from MB1721. Preserve language validation and permissions. Confirm unchanged values on the same connection and update the object only after confirmation. Exercise missing channels, write refusal and reconnect in [case 65](../t/cases/65_channel_object_db_safety.t). |
 

@@ -282,20 +282,32 @@ sub channelList_ctx {
 
 # versionCheck() - sends version info in channel and alerts if update is available
 sub registerChannel {
-	my ($self,$message,$sNick,$id_channel,$id_user) = @_;
-	my $sQuery = "INSERT INTO USER_CHANNEL (id_user,id_channel,level) VALUES (?,?,500)";
-	my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
-	my $sth = $dbh->prepare($sQuery);
-	unless ($sth && $sth->execute($id_user,$id_channel)) {
-		$self->{logger}->log(1,"SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-		$sth->finish if $sth;
-		return 0;
-	}
-	else {
-		logBot($self,$message,undef,"registerChannel","$sNick registered user : $id_user level 500 on channel : $id_channel");
-		$sth->finish;
-		return 1;
-	}
+    my ($self, $message, $nick, $cid, $uid, $console, $owner) = @_;
+    my $dbh = Mediabot::Helpers::current_dbh($self);
+    return 0 unless $dbh && $dbh->{AutoCommit};
+    my ($sth, $count);
+    my $ok = eval {
+        my $sql = 'INSERT INTO USER_CHANNEL (id_user,id_channel,level) VALUES (?,?,500)';
+        my @bind = ($uid, $cid);
+        if (defined $console || defined $owner) {
+            # Never grant from a stale console cache or a replaced account.
+            $sql = q{
+                INSERT INTO USER_CHANNEL (id_user,id_channel,level)
+                SELECT u.id_user,c.id_channel,500 FROM USER u JOIN CHANNEL c ON c.id_channel=?
+                 WHERE c.name=? AND c.description='console'
+                   AND u.id_user=? AND u.nickname=? AND u.id_user_level=1
+            };
+            @bind = ($cid, $console, $uid, $owner);
+        }
+        $sth = $dbh->prepare($sql) or die "prepare failed\n";
+        $count = $sth->execute(@bind);
+        defined($count) && "$count" eq '1' && !$sth->err;
+    };
+    my $finished = $sth && eval { $sth->finish };
+    return 0 unless $ok && $finished;
+    delete $self->{_uchan_level_cache}{"$uid\x00" . lc($console)} if defined $console;
+    logBot($self, $message, undef, "registerChannel", "$nick registered user : $uid level 500 on channel : $cid");
+    return 1;
 }
 
 # Context-based register command: allows first user creation: register <nickname_in_db> <password>

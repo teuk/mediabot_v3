@@ -19,6 +19,8 @@ use Mediabot::User;
     our @ISA=('DBI::db');
     sub begin_work {
         my $s=shift;$s->{private_mb933_begin}++;
+        my $before=delete $s->{private_before_begin};
+        $before->() if $before;
         return $s->set_err(1,'mb933 begin rejected') if $s->{private_mb933_begin_fail};
         $s->SUPER::begin_work(@_);
     }
@@ -55,7 +57,10 @@ use Mediabot::User;
     sub log {push @{$_[0]{rows}},[$_[1],$_[2]];1}
     package MB933::Channel;
     sub get_id {$_[0]{id}}
-    sub get_description {''}
+    sub get_description {$_[0]{description}//''}
+    sub get_name {$_[0]{name}}
+    sub get_chanmode {''}
+    sub get_key {''}
     package MB933::Timer;
     sub stop {$_[0]{stopped}++;1}
     package MB933::IRC;
@@ -89,6 +94,8 @@ sub setup {
         {RaiseError=>$raise,PrintError=>0,AutoCommit=>1,sqlite_unicode=>1,RootClass=>'MB933::DBI'});
     $db->sqlite_create_function('NOW',0,sub {'2026-10-23 12:00:00'});
     $db->do('PRAGMA foreign_keys=ON');
+    $db->do('CREATE TABLE USER_LEVEL(id_user_level INTEGER PRIMARY KEY,level INTEGER,description TEXT)');
+    $db->do("INSERT INTO USER_LEVEL VALUES(1,0,'Owner')");
     $db->do('CREATE TABLE USER (id_user INTEGER PRIMARY KEY AUTOINCREMENT,creation_date TEXT,nickname TEXT UNIQUE,password TEXT,username TEXT,id_user_level INTEGER,auth INTEGER)');
     $db->do('CREATE TABLE USER_HOSTMASK (id_user_hostmask INTEGER PRIMARY KEY AUTOINCREMENT,id_user INTEGER,hostmask TEXT)');
     $db->do('CREATE TABLE CHANNEL (id_channel INTEGER PRIMARY KEY,name TEXT,auto_join INTEGER,chanmode TEXT,description TEXT,`key` TEXT)');
@@ -239,6 +246,54 @@ sub run_checks {
                 check(!$r->{error} && $r->{console}[0] =~ /already exists/,'duplicate notification');
                 check($db->selectrow_array('SELECT COUNT(*) FROM USER_HOSTMASK WHERE id_user=9 AND hostmask=?',undef,$mask)==1,
                     'mask must remain unchanged and unique for the target');
+            }
+        });
+        $group->('first Owner rechecks eligibility after another connection wins registration',sub {
+            my ($b,$db,$dir)=setup(1);
+            $db->do('DELETE FROM USER');
+            my $peer=DBI->connect("dbi:SQLite:dbname=$dir/admin.sqlite",'','',
+                {RaiseError=>1,PrintError=>0,AutoCommit=>1});
+            $peer->sqlite_create_function('NOW',0,sub {'2026-10-23 12:00:00'});
+            my $second=bless {%$b,dbh=>$peer},'Mediabot';
+            my $winner;
+            # Both requests see zero users. Let the peer commit just before
+            # the first command opens its transaction, without timing sleeps.
+            $db->{private_before_begin}=sub {
+                $winner=invoke($second,'register',args=>['Winner','fixture-password']);
+            };
+            my $late=invoke($b,'register',args=>['Late','fixture-password']);
+            check($winner && !$winner->{error} && $winner->{wire}[0][1] =~ /^Registered Winner/,'peer did not register');
+            check(!$late->{error} && !@{$late->{wire}} && !@{$late->{audit}},'late request reported success');
+            check($db->selectrow_array('SELECT COUNT(*) FROM USER')==1
+                && $db->selectrow_array('SELECT nickname FROM USER') eq 'Winner','more than one initial user');
+            check($peer->selectrow_array('SELECT COUNT(*) FROM USER_HOSTMASK')==1,'unexpected masks');
+            check($db->{AutoCommit} && $db->{private_mb933_rollback}==1,'late transaction left open');
+            $peer->disconnect;
+        });
+        $group->('console grant is reported independently of the committed account',sub {
+            for my $raise (0,1) {
+                for my $mode (qw(success refused stale)) {
+                    my ($b,$db,$dir)=setup($raise);
+                    $db->do('DELETE FROM USER');
+                    $db->do('DROP TABLE USER_CHANNEL');
+                    $db->do('CREATE TABLE USER_CHANNEL(id_user INTEGER,id_channel INTEGER,level INTEGER)');
+                    $db->do("UPDATE CHANNEL SET description='console' WHERE id_channel=7") unless $mode eq 'stale';
+                    $b->{channels}{'#mixed'}{description}='console';
+                    $b->{channels}{'#mixed'}{name}='#MiXeD';
+                    trigger($db,'USER_CHANNEL','INSERT',"SELECT RAISE(ABORT,'grant refused')") if $mode eq 'refused';
+                    my $r=invoke($b,'register',args=>['FirstOwner','fixture-password']);
+                    my $label="$mode RaiseError=$raise";
+                    check(!$r->{error} && $r->{wire}[0][1] =~ /^Registered FirstOwner as Owner/,"account $label");
+                    check($db->selectrow_array('SELECT COUNT(*) FROM USER JOIN USER_HOSTMASK USING(id_user) WHERE id_user_level=1')==1,"lost account $label");
+                    my $success=$mode eq 'success'?1:0;
+                    check($db->selectrow_array('SELECT COUNT(*) FROM USER_CHANNEL WHERE id_user=10 AND id_channel=7 AND level=500')==$success,"grant $label");
+                    check(scalar(grep {$_->[1] =~ /auto-registered/} @{$b->{logger}{rows}})==$success,"grant log $label");
+                    check(scalar(grep {$_->[1] eq 'registerChannel'} @{$r->{audit}})==$success,"grant audit $label");
+                    check(@{$r->{wire}}==($success?1:2) && ($success || $r->{wire}[1][1] =~ /unconfirmed/),"grant notice $label");
+                    check($r->{audit}[-1][2] eq ($success?'Success':'Owner created, console grant unconfirmed'),"outcome $label");
+                    my $again=invoke($b,'register',args=>['Again','fixture-password']);
+                    check(!$again->{error} && !@{$again->{wire}} && $db->selectrow_array('SELECT COUNT(*) FROM USER')==1,"replay $label");
+                }
             }
         });
         $group->('adduser and initial Owner registration report failure then permit a clean retry',sub {
