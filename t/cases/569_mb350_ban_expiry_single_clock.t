@@ -57,7 +57,7 @@ return sub {
     $assert->unlike($cc, qr/expires_at\s*=>\s*\$expires_at/,
                     'ChannelCommands: ne passe plus expires_at pré-calculé');
 
-    my $main = _slurp_569(File::Spec->catfile('.', 'mediabot.pl'));
+    my $main = _slurp_569(File::Spec->catfile('.', 'Mediabot', 'Partyline', 'Commands.pm'));
     $assert->like($main, qr/expires_seconds\s*=>\s*\(\s*\$duration\s*>\s*0/,
-                  'mediabot.pl (partyline ban): passe expires_seconds');
+                  'Partyline::Commands (.ban): passe expires_seconds');
 };

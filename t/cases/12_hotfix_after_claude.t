@@ -5,7 +5,7 @@
 #   - USER_SEEN lowercase/fault tolerance markers
 #   - nick flood lowercase/cleanup
 #   - Auth session metrics update helper
-#   - WHOIS_VARS Partyline .ban token guard
+#   - Dedicated Partyline .ban token guard
 #   - Log rotation stat throttle/write counter reset
 #   - DCC parser ctcp flag behavior
 # =============================================================================
@@ -99,16 +99,16 @@ return sub {
         'Partyline.pm: .ban stores pending WHOIS token on session');
 
     $assert->ok($partyline_pm =~ /token\s*=>\s*\$ban_token/,
-        'Partyline.pm: .ban stores token in WHOIS_VARS');
+        'Partyline.pm: .ban stores token in its dedicated request');
 
-    $assert->ok($mediabot_pl =~ /WHOIS token mismatch/,
-        'mediabot.pl: partylineBan callback detects WHOIS token mismatch');
+    $assert->ok($partyline_pm =~ /WHOIS token mismatch/,
+        'Partyline: partylineBan callback detects WHOIS token mismatch');
 
-    $assert->ok($mediabot_pl =~ /\$whois_token\s+eq\s+\$session_token/,
-        'mediabot.pl: partylineBan compares WHOIS token with session token');
+    $assert->ok($partyline_pm =~ /\$whois_token\s+eq\s+\$session_token/,
+        'Partyline: partylineBan compares WHOIS token with session token');
 
-    $assert->ok($mediabot_pl =~ /delete \$session->\{pending_whois_token\}/,
-        'mediabot.pl: partylineBan clears pending WHOIS token after match');
+    $assert->ok($partyline_pm =~ /delete \$session->\{pending_whois_token\}/,
+        'Partyline: partylineBan clears pending WHOIS token after match');
 
     # -------------------------------------------------------------------------
     # Log.pm: rotation checks should be throttled and reset after reopen/rotate.

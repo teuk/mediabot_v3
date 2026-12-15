@@ -17,6 +17,8 @@ use Exporter 'import';
 use Encode qw(encode);
 use Mediabot::IRC::Text qw(decode_irc_text);
 use Mediabot::Helpers ();
+use Mediabot::IRC::CaseMapping qw(fold_irc);
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Mediabot::Partyline::PluginAdmin qw(_plugin_info_text _plugin_config_display_value);
 use Mediabot::IRC::CommandThrottle ();
 use Mediabot::External ();
@@ -3543,9 +3545,15 @@ sub _cmd_ban {
     my ($self, $stream, $id, $chan, $nick_target, @rest) = @_;
 
     my $bot    = $self->{bot};
-    my $actor  = $self->{users}{$id}{login} // 'unknown';
+    my $session = $self->{users}{$id};
+    unless ($session && $session->{authenticated} && ($session->{level} // '') =~ /\A[01]\z/
+            && ($session->{id_user} // '') =~ /\A[1-9][0-9]*\z/ && length($session->{login} // '')
+            && $self->{streams}{$id} && $self->{streams}{$id} == $stream) {
+        $stream->write("Access denied. Master level or above required.\r\n");
+        return;
+    }
 
-    unless ($bot->{irc} && $bot->{irc}->is_connected) {
+    unless (eval { $bot->{irc}->is_connected }) {
         $stream->write("Bot is not connected to IRC.\r\n");
         return;
     }
@@ -3555,7 +3563,8 @@ sub _cmd_ban {
         return;
     }
 
-    unless (defined $chan && $chan =~ /^#/ && defined $nick_target && $nick_target ne '') {
+    unless (defined $chan && $chan =~ /\A#[^\x00-\x20\x7f,:]+\z/
+            && defined $nick_target && $nick_target =~ /\A[^\x00-\x20\x7f,:!@*?]+\z/) {
         $stream->write("Usage: .ban #channel <nick> [duration] [reason]\r\n");
         $stream->write("Durations: 10m 2h 3d 1w perm (default: permanent)\r\n");
         return;
@@ -3576,33 +3585,153 @@ sub _cmd_ban {
     }
     $reason = join(' ', @rest) // '';
 
-    # Store context for the async WHOIS callback
-    # Guard against concurrent .ban calls overwriting WHOIS_VARS.
-    # Store a unique token; the callback checks it matches before proceeding.
-    my $ban_token = "partylineBan:${id}:" . time() . ":" . int(rand(1_000_000));
+    expire_ban_whois($bot, 1);
+    my $irc = $bot->{irc};
+    my $mapping = _ban_case_mapping($bot, $irc);
+    my $key = fold_irc($nick_target, $mapping);
+    if ($bot->{_partyline_ban} || ($bot->{_ban_wait_end} && $bot->{_ban_wait_end}{$key})) {
+        $stream->write("Ban WHOIS still pending. Try again after it completes.\r\n");
+        return;
+    }
+    my $ban_token = ++$bot->{_ban_serial};
+    $session->{pending_whois_token} = $ban_token;
+    my $req = $bot->{_partyline_ban} = {
+        token => $ban_token, caller => $id, session => $session, stream => $stream,
+        uid => $session->{id_user}, actor => $session->{login}, level => $session->{level},
+        irc => $irc, key => $key, mapping => $mapping, channel => $chan,
+        duration => $duration_secs, label => $dur_label, reason => $reason,
+        deadline => clock_gettime(CLOCK_MONOTONIC) + 30,
+    };
+    my $write = eval { $irc->send_message('WHOIS', undef, $nick_target) };
+    Mediabot::ChannelCommands::_channelban_after_write($write, sub {
+        my ($sent) = @_;
+        return unless $bot->{_partyline_ban} && $bot->{_partyline_ban} == $req;
+        unless ($sent) {
+            _take_ban_request($bot);
+            _ban_notice($bot, $req, "WHOIS write failed. Ban cancelled.");
+            return;
+        }
+        _ban_notice($bot, $req, "WHOIS sent for $nick_target. Waiting for reply.");
+    });
+    return;
+}
 
-    # Keep the expected token on the Partyline session too.
-    # The async WHOIS callback must compare both sides before applying the ban.
-    $self->{users}{$id}{pending_whois_token} = $ban_token;
-    $self->{users}{$id}{pending_whois_sub}   = 'partylineBan';
+sub _ban_case_mapping {
+    my ($bot, $irc) = @_;
+    return $bot->{wit_runtime_state} ? $bot->{wit_runtime_state}->casemapping
+        : lc(eval { $irc->isupport('CASEMAPPING') } // 'ascii');
+}
 
-    %{ $bot->{WHOIS_VARS} } = (
-        nick      => $nick_target,
-        sub       => 'partylineBan',
-        token     => $ban_token,
-        caller    => $id,           # fd of the Partyline session
-        channel   => $chan,
-        duration  => $duration_secs,
-        dur_label => $dur_label,
-        reason    => $reason,
-        actor     => $actor,
-        ts        => time,
-    );
+sub _ban_session_current {
+    my ($bot, $req) = @_;
+    my $party = $bot->{partyline} or return;
+    my $id = $req->{caller};
+    my $session = $party->{users}{$id} or return;
+    return $session == $req->{session} && $session->{authenticated}
+        && ($session->{id_user} // '') eq $req->{uid}
+        && ($session->{login} // '') eq $req->{actor}
+        && ($session->{level} // '') eq $req->{level}
+        && $party->{streams}{$id} && $party->{streams}{$id} == $req->{stream};
+}
 
-    $bot->{irc}->send_message('WHOIS', undef, $nick_target);
-    $bot->{logger}->log(2, "Partyline: $actor requested ban on $nick_target in $chan");
-    $stream->write("WHOIS sent for $nick_target, ban will be applied on reply...\r\n");
-    delete $self->{_stat_cache};   # B5/A5: invalidate .stat cache on ban
+sub _ban_notice {
+    my ($bot, $req, $text) = @_;
+    return unless _ban_session_current($bot, $req);
+    eval { $req->{stream}->write("$text\r\n") };
+}
+
+sub _take_ban_request {
+    my ($bot) = @_;
+    my $req = delete $bot->{_partyline_ban} or return;
+    my $session = $req->{session};
+    my $whois_token = $req->{token};
+    my $session_token = $session->{pending_whois_token} // '';
+    unless ($whois_token eq $session_token) {
+        $bot->{logger}->log(1, 'partylineBan: WHOIS token mismatch');
+        return;
+    }
+    delete $session->{pending_whois_token};
+    return $req;
+}
+
+sub expire_ban_whois {
+    my ($bot, $connected) = @_;
+    delete $bot->{_ban_wait_end} unless $connected;
+    my $req = $bot->{_partyline_ban} or return;
+    my $same = $connected && $bot->{irc} && $bot->{irc} == $req->{irc};
+    return if $same && clock_gettime(CLOCK_MONOTONIC) < $req->{deadline};
+    # A late 311 carries no request ID. Do not reuse its nick until the
+    # closing numeric or a new connection has drained the previous lookup.
+    $bot->{_ban_wait_end}{$req->{key}} = $req->{mapping} if $same;
+    _take_ban_request($bot);
+    _ban_notice($bot, $req, "Ban WHOIS expired or disconnected. No ban applied.");
+}
+
+sub ban_whois_reply {
+    my ($bot, $irc, $code, $recipient, $target, $ident, $host) = @_;
+    return unless $bot->{irc} && $irc == $bot->{irc} && eval { $irc->is_connected };
+    return unless length($recipient // '') && length($target // '');
+    expire_ban_whois($bot, 1);
+    my $req = $bot->{_partyline_ban};
+    my $mapping = _ban_case_mapping($bot, $irc);
+    return unless fold_irc($recipient, $mapping) eq fold_irc($irc->nick, $mapping);
+    my $key = fold_irc($target, $mapping);
+    if ($code == 318 || $code == 401) {
+        if ($bot->{_ban_wait_end} && delete $bot->{_ban_wait_end}{$key}) {
+            delete $bot->{_ban_wait_end} unless keys %{$bot->{_ban_wait_end}};
+            return;
+        }
+    }
+    return unless $req && $key eq $req->{key} && $req->{mapping} eq $mapping;
+    return unless $code == 311 || $code == 318 || $code == 401;
+    $bot->{_ban_wait_end}{$key} = $mapping if $code == 311;
+    return unless _take_ban_request($bot) && _ban_session_current($bot, $req);
+    if ($code != 311) {
+        _ban_notice($bot, $req, "WHOIS ended without a usable identity. Ban cancelled.");
+        return;
+    }
+    my $cb = $bot->{channel_ban};
+    my $mask = $cb && defined($ident) && defined($host)
+        ? $cb->mask_from_hostmask("$target!$ident\@$host") : undef;
+    unless ($mask && !$cb->validate_mask($mask)) {
+        _ban_notice($bot, $req, "No safe ban mask. IRCCloud requires an exact UID.");
+        return;
+    }
+    my ($chan, $actor, $duration) = @$req{qw(channel actor duration)};
+    my $row = _partyline_unban_row($bot, $chan, $mask, $req->{session});
+    unless ($row && !defined($row->{id_channel_ban})) {
+        _ban_notice($bot, $req, "Could not verify account, channel or absence of an active ban.");
+        return;
+    }
+    my $channel_id = $row->{id_channel};
+    my ($id, $err) = eval {
+        $cb->add_ban(id_channel => $channel_id, mask => $mask, ban_level => 75,
+            created_by => $req->{uid}, created_by_nick => $actor, reason => $req->{reason},
+            expires_seconds => ($duration > 0 ? $duration : undef), source => 'partyline');
+    };
+    if ($@ || $err || ($id // '') !~ /\A[1-9][0-9]*\z/) {
+        _ban_notice($bot, $req, "Ban storage unconfirmed. Check active bans before retrying.");
+        return;
+    }
+    delete $bot->{partyline}{_stat_cache};
+    my $write = eval { $irc->send_message('MODE', undef, $chan, '+b', $mask) };
+    Mediabot::ChannelCommands::_channelban_after_write($write, sub {
+        my ($sent) = @_;
+        my $status = "MODE +b sent for $mask on $chan ($req->{label}, ban #$id).";
+        unless ($sent) {
+            my ($rows, $error) = eval {
+                $cb->mark_removed(id_channel => $channel_id, selector => $id,
+                    removed_by => $req->{uid}, removed_by_nick => $actor,
+                    remove_reason => 'Partyline MODE +b write failed');
+            };
+            $status = "MODE +b write failed. " . (!$@ && !$error && ($rows // '') eq '1'
+                ? "Ban #$id marked inactive." : "Database correction unconfirmed for ban #$id.");
+            delete $bot->{partyline}{_stat_cache} if $bot->{partyline};
+        }
+        $bot->{logger}->log($sent ? 2 : 1, "Partyline: $actor .ban $chan - $status");
+        _ban_notice($bot, $req, $status);
+    });
+    return;
 }
 
 # Resolve both selectors against the active record in the requested channel.
@@ -3635,8 +3764,8 @@ sub _partyline_unban_row {
         }
         1;
     };
-    eval { $sth->finish } if $sth;
-    return $ok ? $row : undef;
+    my $finished = !$sth || eval { $sth->finish };
+    return $ok && $finished ? $row : undef;
 }
 
 sub _cmd_unban {

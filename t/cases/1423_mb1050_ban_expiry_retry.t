@@ -342,5 +342,80 @@ for my $case (qw(missing ambiguous interrupted low disconnected throw false fail
         qr/Database update unconfirmed/ : qr/IRC write failed/), "$case accurate private status");
     release_1423($b);
 }
+{
+    package MB1705::IRC;
+    our @ISA = ('MB1050::IRC');
+    sub nick { 'mediabot' }
+    sub isupport { 'ascii' }
+    package MB1705::Bans;
+    our @ISA = ('MB1050::Bans');
+    sub add_ban {
+        my ($self,%args) = @_;
+        push @{$self->{inserted}}, \%args;
+        return ('0E0',undef) if $self->{invalid_id};
+        $self->{dbh}->do('INSERT INTO CHANNEL_BAN(id_channel_ban,id_channel,mask,active) VALUES(9,?,?,1)',
+            undef,@args{qw(id_channel mask)});
+        return (9,undef);
+    }
+}
+for my $case (qw(uid stale wrong_link wrong_nick wrong_recipient replaced token revoked
+                 no_uid missing end disconnect failed_whois bad_id pending failed_mode
+                 correction_error closed_stream)) {
+    my ($b,$party,$out) = party_1699();
+    $b->{partyline} = $party;
+    $party->{streams}{4} = $out;
+    my $irc = bless $b->{irc}, 'MB1705::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1705::Bans';
+    $b->{WHOIS_VARS} = {nick=>'Other',sub=>'mbWhereis'};
+    $irc->{send_error} = 1 if $case eq 'failed_whois';
+    my $start = sub { Mediabot::Partyline::Commands::_cmd_ban($party,$out,4,'#one','Visitor','10m','fixture') };
+    $start->();
+    my @args = ('mediabot','Visitor','uid987','pool.irccloud.com');
+    my $reply = sub { Mediabot::Partyline::Commands::ban_whois_reply($b,@_) };
+    $b->{_partyline_ban}{deadline} = 0 if $case eq 'stale';
+    $party->{users}{4} = {%{$party->{users}{4}}} if $case eq 'replaced';
+    $party->{users}{4}{pending_whois_token}++ if $case eq 'token';
+    $b->{dbh}->do('UPDATE USER_LEVEL SET level=2') if $case eq 'revoked';
+    $args[0] = 'OtherBot' if $case eq 'wrong_recipient';
+    $args[1] = 'SomeoneElse' if $case eq 'wrong_nick';
+    $args[2] = 'other' if $case eq 'no_uid';
+    $cb->{invalid_id} = 1 if $case eq 'bad_id';
+    $cb->{write_error} = 1 if $case eq 'correction_error';
+    $reply->($irc,401,@args) if $case eq 'missing';
+    $reply->($irc,318,@args) if $case eq 'end';
+    Mediabot::Partyline::Commands::expire_ban_whois($b,0) if $case eq 'disconnect';
+    my $link = $case eq 'wrong_link' ? bless({connected=>1},'MB1705::IRC') : $irc;
+    my $async = $case =~ /^(pending|failed_mode|correction_error|closed_stream)$/;
+    $irc->{pending} = Future->new if $async;
+    $reply->($link,311,@args) for 1..2;
+    if ($case eq 'stale') {
+        $start->();
+        ok(!$b->{_partyline_ban},'timed out nick cannot be reused until WHOIS ends');
+        $reply->($irc,318,@args);
+        $start->();
+        ok($b->{_partyline_ban},'new lookup accepted after terminal numeric');
+    }
+    if ($async) {
+        is(scalar @{$out->{lines}},1,"$case no premature MODE confirmation");
+        delete $party->{streams}{4} if $case eq 'closed_stream';
+        if ($case eq 'pending') { $irc->{pending}->done }
+        else { $irc->{pending}->fail('write failed') }
+    }
+    my $sent = $case eq 'uid' || $async;
+    my @modes = grep { $_->[0] eq 'MODE' } @{$irc->{sent}};
+    is_deeply(\@modes,$sent ? [['MODE',undef,'#one','+b','*!uid987@*']] : [],"$case one scoped MODE or none");
+    is_deeply(active_1423($b), $case =~ /^(uid|pending|correction_error)$/ ?
+        [1,2,3,4,9] : [1,2,3,4],"$case correct durable result");
+    is_deeply($b->{WHOIS_VARS},{nick=>'Other',sub=>'mbWhereis'},"$case independent WHOIS untouched");
+    if ($sent) {
+        is_deeply([@{$cb->{inserted}[0]}{qw(id_channel mask created_by expires_seconds)}],
+            [10,'*!uid987@*',7,600],"$case uses exact UID, actor and SQL duration");
+    }
+    like($out->{lines}[-1],qr/MODE \+b sent/, "$case confirms write") if $case eq 'uid' || $case eq 'pending';
+    like($out->{lines}[-1],qr/correction unconfirmed/,'failed correction is explicit') if $case eq 'correction_error';
+    is(scalar @{$out->{lines}},1,'no reply after stream replacement') if $case eq 'closed_stream';
+    delete $b->{partyline};
+    release_1423($b);
+}
 is_deeply(\@warnings, [], 'normal, deferred and failed expiry paths are warning-free');
 done_testing;

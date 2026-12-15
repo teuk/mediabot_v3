@@ -3162,6 +3162,8 @@ sub on_timer_tick {
     my $irc_connected = (defined($irc) && $irc->is_connected) ? 1 : 0;
 
     eval { Mediabot::Helpers::expire_user_whois($mediabot, $irc_connected); };
+    Mediabot::Partyline::Commands::expire_ban_whois($mediabot, $irc_connected)
+        if $mediabot->{_partyline_ban} || $mediabot->{_ban_wait_end};
 
     # mb701-B: transport truth wins immediately, even before the reconnect
     # grace/scheduler logic. mark_disconnected() is idempotent and invalidates
@@ -3270,6 +3272,8 @@ sub on_login {
     return unless ref($self) && ref($mediabot->{irc})
         && Scalar::Util::refaddr($self) == Scalar::Util::refaddr($mediabot->{irc});
     Mediabot::Helpers::expire_user_whois($mediabot, 0);
+    Mediabot::Partyline::Commands::expire_ban_whois($mediabot, 0)
+        if $mediabot->{_partyline_ban} || $mediabot->{_ban_wait_end};
     eval { $mediabot->_network_stats_exporter->reset; };
 
     $mediabot->{logger}->log(0,"on_login() Connected to irc server " . $mediabot->getServerHostname());
@@ -5113,6 +5117,8 @@ sub on_message_RPL_WHOISUSER {
     # Partyline visibility above remains available; unrelated WHOIS retains its
     # normal dispatch below. No Mediabot user-session or SQL auth mutation.
     return if $xauth_reply;
+    Mediabot::Partyline::Commands::ban_whois_reply($mediabot, $self, 311, @tArgs)
+        if $mediabot->{_partyline_ban};
     if (defined($WHOIS_VARS{'nick'}) && defined($WHOIS_VARS{'sub'})) {
         if (my $request = Mediabot::Helpers::take_user_whois($mediabot, $self, $tArgs[0], $target_name)) {
             Mediabot::Helpers::handle_user_whois(
@@ -5181,101 +5187,6 @@ sub on_message_RPL_WHOISUSER {
                }
                $stream->write($txt);
            }
-        elsif ($WHOIS_VARS{'sub'} eq "partylineBan") {
-            $mediabot->{logger}->log(4, "WHOIS partylineBan");
-
-            my $fd        = $WHOIS_VARS{'caller'};
-            my $stream    = $mediabot->{partyline} ? $mediabot->{partyline}->{streams}{$fd} : undef;
-            my $session   = $mediabot->{partyline} ? $mediabot->{partyline}->{users}{$fd} : undef;
-
-            # Guard against concurrent .ban calls overwriting WHOIS_VARS.
-            # Both the global WHOIS context and the Partyline session must carry
-            # the same one-shot token before we apply the ban.
-            my $whois_token   = $WHOIS_VARS{'token'} // '';
-            my $session_token = ($session && ref($session) eq 'HASH')
-                ? ($session->{pending_whois_token} // '')
-                : '';
-
-            unless ($whois_token ne '' && $session_token ne '' && $whois_token eq $session_token) {
-                $mediabot->{logger}->log(
-                    1,
-                    "partylineBan: WHOIS token mismatch for fd="
-                    . (defined($fd) ? $fd : 'undef')
-                    . " target=$target_name"
-                );
-
-                if ($stream) {
-                    $stream->write("WHOIS context changed before ban could be applied; please retry .ban.\r\n");
-                }
-
-                return;
-            }
-
-            delete $session->{pending_whois_token} if $session;
-            delete $session->{pending_whois_sub}   if $session;
-
-            my $chan      = $WHOIS_VARS{'channel'}  // '';
-            my $duration  = $WHOIS_VARS{'duration'} // 0;
-            my $dur_label = $WHOIS_VARS{'dur_label'} // 'permanent';
-            my $reason    = $WHOIS_VARS{'reason'}   // '';
-            my $actor     = $WHOIS_VARS{'actor'}    // 'partyline';
-
-            unless ($stream) {
-                $mediabot->{logger}->log(1, "partylineBan: stream $fd not found");
-                return;
-            }
-
-            my $fullmask = "$ident\@$sHostname";
-            my $cb = $mediabot->{channel_ban};
-
-            unless ($cb) {
-                $stream->write("ChannelBan module not available.\r\n");
-                return;
-            }
-
-            my $norm_mask = $cb->mask_from_hostmask("$target_name!$fullmask");
-            unless ($norm_mask) {
-                $stream->write("Could not derive ban mask from hostmask $fullmask.\r\n");
-                return;
-            }
-
-            my $err_val = $cb->validate_mask($norm_mask);
-            if ($err_val) {
-                $stream->write("Invalid mask $norm_mask: $err_val\r\n");
-                return;
-            }
-
-            my $chan_obj   = $mediabot->{channels}{lc $chan} // $mediabot->{channels}{lc($chan)};
-            my $id_channel = eval { $chan_obj->get_id } // 0;
-            unless ($id_channel) {
-                $stream->write("Channel $chan not found in bot state.\r\n");
-                return;
-            }
-
-            # mb350-B1: secondes -> expiration calculée côté SQL (une seule horloge)
-            my ($id_ban, $ban_err) = $cb->add_ban(
-                id_channel      => $id_channel,
-                mask            => $norm_mask,
-                ban_level       => 75,
-                reason          => $reason,
-                created_by_nick => $actor,
-                expires_seconds => ($duration > 0 ? $duration : undef),
-                source          => 'partyline',
-            );
-
-            if ($ban_err) {
-                $stream->write("Ban failed: $ban_err\r\n");
-                return;
-            }
-
-            eval {
-                $mediabot->{irc}->send_message('MODE', undef, $chan, '+b', $norm_mask);
-            };
-
-            my $exp_txt = $duration > 0 ? $dur_label : 'permanent';
-            $stream->write("Banned $norm_mask on $chan (expires: $exp_txt, ban #$id_ban).\r\n");
-            $mediabot->{logger}->log(2, "Partyline: $actor banned $norm_mask on $chan ($exp_txt)");
-        }
     }
 }
 
@@ -5511,6 +5422,8 @@ sub on_message_RPL_ENDOFWHOIS {
     # B1/A1: send closing line and clear Partyline whois state
     _partyline_whois_write($nick, "[318] $nick :End of WHOIS", clear => 1);
     return if $xauth_reply;
+    Mediabot::Partyline::Commands::ban_whois_reply($mediabot, $self, 318, @args)
+        if $mediabot->{_partyline_ban} || $mediabot->{_ban_wait_end};
     Mediabot::Helpers::end_user_whois($mediabot, $self, $args[0], $nick, 318);
 }
 
@@ -5536,6 +5449,8 @@ sub on_message_ERR_NOSUCHNICK {
         _partyline_whois_write($nick, "[401] $nick :$reason", clear => 1);
     }
 
+    Mediabot::Partyline::Commands::ban_whois_reply($mediabot, $self, 401, @args)
+        if $mediabot->{_partyline_ban} || $mediabot->{_ban_wait_end};
     return if Mediabot::Helpers::end_user_whois($mediabot, $self, $args[0], $nick, 401);
     return if $partyline;
     $mediabot->{logger}->log(4, "Ignoring unrelated ERR_NOSUCHNICK for $nick ($reason)");
