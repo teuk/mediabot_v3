@@ -45,6 +45,12 @@ use Mediabot::User;
                 && $sth->{Statement} =~ /SELECT id_user FROM USER WHERE nickname = \?/;
         return $sth->SUPER::fetchrow_hashref(@rest);
     }
+    sub fetchrow_arrayref {
+        my ($sth,@args)=@_;
+        return $sth->set_err(1714,'mask lookup interrupted')
+            if $sth->{Database}{private_mask_fault} && $sth->{Statement} =~ /SELECT id_user_hostmask FROM USER_HOSTMASK/;
+        return $sth->SUPER::fetchrow_arrayref(@args);
+    }
     package MB933::Logger;
     sub log {push @{$_[0]{rows}},[$_[1],$_[2]];1}
     package MB933::Channel;
@@ -116,7 +122,7 @@ sub setup {
 }
 sub invoke {
     my ($bot,$op,%args)=@_;
-    my (@wire,@audit,@warnings,$result,$error);
+    my (@wire,@audit,@console,@warnings,$result,$error);
     my $user=Mediabot::User->new({id_user=>1,nickname=>'Operator',auth=>$args{unauthenticated}?0:1});
     $user->{level_desc}=$args{low_level}?'User':'Owner';
     my $ctx=Mediabot::Context->new(bot=>$bot,nick=>'Operator',channel=>'#test',
@@ -126,6 +132,7 @@ sub invoke {
     no warnings qw(redefine once);
     my $notice=sub {push @wire,[@_[1..$#_]];1};
     local *Mediabot::botNotice=$notice;
+    local *Mediabot::UserCommands::noticeConsoleChan=sub {push @console,$_[1];1};
     local *Mediabot::UserCommands::botNotice=$notice;
     local *Mediabot::LoginCommands::botNotice=$notice;
     local *Mediabot::ChannelCommands::logBot=sub {push @audit,[@_[2..$#_]];1};
@@ -135,12 +142,13 @@ sub invoke {
     eval {
         $result=$op eq 'purge'
             ? ($args{imported}?Mediabot::purgeChannel_ctx($ctx):Mediabot::ChannelCommands::purgeChannel_ctx($ctx))
+            : $op eq 'host' ? Mediabot::UserCommands::addUserHost_ctx($ctx)
             : $op eq 'add' ? Mediabot::UserCommands::addUser_ctx($ctx)
             : $op eq 'register' ? Mediabot::LoginCommands::mbRegister_ctx($ctx)
             : Mediabot::Helpers::userAdd($bot,$args{mask},$args{nickname}//'Étoile',$args{password},$args{level}//'User',$args{username});
         1;
     } or $error=$@;
-    return {result=>$result,error=>$error//'',wire=>\@wire,audit=>\@audit,warnings=>\@warnings};
+    return {console=>\@console,result=>$result,error=>$error//'',wire=>\@wire,audit=>\@audit,warnings=>\@warnings};
 }
 sub trigger {
     my ($db,$table,$event,$body)=@_;
@@ -201,6 +209,36 @@ sub run_checks {
                     check(!($db->{private_mb933_commit}//0) && !($db->{private_mb933_rollback}//0),'caller work ended');
                     $db->rollback if $outer;
                 }
+            }
+        });
+        $group->('addhost requires complete reads and one confirmed insert',sub {
+            for my $raise (0,1) {
+                my ($b,$db)=setup($raise);
+                my $mask='*!uid12345@*';
+                my $add=sub {invoke($b,'host',args=>['Existing',$mask])};
+                for my $fault (qw(private_mb933_lookup_fail private_mask_fault private_mb933_prepare_fail ignore)) {
+                    if ($fault eq 'ignore') {
+                        $db->do('CREATE TRIGGER skip_mask BEFORE INSERT ON USER_HOSTMASK BEGIN SELECT RAISE(IGNORE); END')
+                            or die 'trigger setup failed';
+                    } else {
+                        $db->{$fault}=$fault eq 'private_mb933_prepare_fail'?'USER_HOSTMASK':1;
+                    }
+                    my $r=$add->();
+                    check(!$r->{error} && @{$r->{wire}}==1 && !@{$r->{console}} && !@{$r->{audit}},
+                        "unexpected host notification $fault RaiseError=$raise");
+                    check($r->{wire}[0][1] eq ($fault =~ /lookup|mask_fault/ ? 'Database unavailable.'
+                        : 'Unable to confirm hostmask addition for user Existing'),"wrong response $fault");
+                    check(!$db->selectrow_array('SELECT COUNT(*) FROM USER_HOSTMASK'),"unexpected write $fault");
+                    if ($fault eq 'ignore') {$db->do('DROP TRIGGER skip_mask')}
+                    else {delete $db->{$fault}}
+                }
+                my $r=$add->();
+                check(!$r->{error} && $r->{wire}[0][1] eq 'Hostmask added for user Existing'
+                    && @{$r->{console}}==1 && @{$r->{audit}}==1,'addhost recovery');
+                $r=$add->();
+                check(!$r->{error} && $r->{console}[0] =~ /already exists/,'duplicate notification');
+                check($db->selectrow_array('SELECT COUNT(*) FROM USER_HOSTMASK WHERE id_user=9 AND hostmask=?',undef,$mask)==1,
+                    'mask must remain unchanged and unique for the target');
             }
         });
         $group->('adduser and initial Owner registration report failure then permit a clean retry',sub {

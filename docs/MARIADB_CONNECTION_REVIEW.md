@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1713
+# MariaDB connection review • MB1714
 
 ## Current priorities • 2026-12-15
 
@@ -13,6 +13,8 @@ MB1712 covers both creation paths. IRC adduser calls Helpers::userAdd, which req
 [Case 70](../t/cases/70_user_object_db_safety.t) and the [admin fixture](../t/lib/MB933AdminFixture.pm) exercise SQLite failures. MariaDB concurrency and savepoint behavior still need target-host validation.
 
 MB1713 closes the gap before IRC adduser starts a transaction. Helpers::getIdUser exposes an optional completion flag. Only a confirmed miss allows creation. An interrupted lookup or failed cleanup stops the command before any write, notification to the proposed user or success audit. [Case 58](../t/cases/58_getiduser_db_safety.t) covers the helper and the admin fixture covers command recovery.
+
+MB1714 applies the completion flag to IRC addhost. The command requires AutoCommit and a complete duplicate lookup. The insert checks the account ID and nickname together. Only one affected row and successful cleanup allow a success notice. An uncertain write is never replayed. The duplicate check alone cannot guarantee uniqueness across concurrent writers.
 
 The inventory below is historical and has not been recounted.
 

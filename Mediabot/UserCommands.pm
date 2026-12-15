@@ -773,45 +773,69 @@ sub addUserHost_ctx {
     $new_hostmask =~ s/;//g;
     $new_hostmask =~ s/^\s+|\s+$//g;
 
-    $self->{logger}->log(3, "addUserHost_ctx() target='$target_user' hostmask='$new_hostmask'");
+    unless (length $new_hostmask) {
+        botNotice($self, $nick, "Syntax: addhost <username> <hostmask>");
+        return;
+    }
 
-    my $id_user = getIdUser($self, $target_user);
+    my $complete;
+    my $id_user = getIdUser($self, $target_user, \$complete);
+    unless ($complete) {
+        botNotice($self, $nick, 'Database unavailable.');
+        return;
+    }
     unless (defined $id_user) {
         botNotice($self, $nick, "User $target_user does not exist");
         logBot($self, $ctx->message, undef, "addhost", "User $target_user does not exist");
         return;
     }
 
-    # Check duplicate in USER_HOSTMASK
     my $dbh = Mediabot::Helpers::current_dbh($self);
-    unless ($dbh) { botNotice($self, $nick, 'Database unavailable.'); return; }
-    my $chk = $dbh->prepare(
-        "SELECT id_user_hostmask FROM USER_HOSTMASK WHERE id_user=? AND hostmask=? LIMIT 1"
-    );
-    unless ($chk && $chk->execute($id_user, $new_hostmask)) {
-        $self->{logger}->log(1, "addUserHost_ctx() SQL Error: $DBI::errstr");
-        $chk->finish if $chk;
+    unless ($dbh && $dbh->{AutoCommit}) {
+        botNotice($self, $nick, 'Database unavailable.');
         return;
     }
-    if ($chk->fetchrow_arrayref) {
-        $chk->finish;
+
+    my ($chk, $duplicate);
+    my $checked = eval {
+        $chk = $dbh->prepare(
+            "SELECT id_user_hostmask FROM USER_HOSTMASK WHERE id_user=? AND hostmask=? LIMIT 1"
+        ) or die "prepare failed\n";
+        $chk->execute($id_user, $new_hostmask) or die "execute failed\n";
+        $duplicate = $chk->fetchrow_arrayref;
+        die "fetch failed\n" if $chk->err;
+        1;
+    };
+    my $closed = $chk && eval { $chk->finish };
+    unless ($checked && $closed) {
+        $self->{logger}->log(1, 'addUserHost_ctx() hostmask lookup failed') if $self->{logger};
+        botNotice($self, $nick, 'Database unavailable.');
+        return;
+    }
+    if ($duplicate) {
         my $msg = $ctx->message->prefix . " Hostmask $new_hostmask already exists for user $target_user";
-        $self->{logger}->log(0, $msg);
+        $self->{logger}->log(0, $msg) if $self->{logger};
         noticeConsoleChan($self, $msg);
         logBot($self, $ctx->message, undef, "addhost", $msg);
         return;
     }
-    $chk->finish;
 
-    my $ins = $dbh->prepare(
-        "INSERT INTO USER_HOSTMASK (id_user, hostmask) VALUES (?, ?)"
-    );
-    unless ($ins && $ins->execute($id_user, $new_hostmask)) {
-        $self->{logger}->log(1, "addUserHost_ctx() SQL Insert Error: $DBI::errstr");
-        $ins->finish if $ins;
+    # Recheck the account in the write itself in case it changed after lookup.
+    my $ins;
+    my $written = eval {
+        $ins = $dbh->prepare(q{
+            INSERT INTO USER_HOSTMASK (id_user, hostmask)
+            SELECT id_user, ? FROM USER WHERE id_user = ? AND nickname = ?
+        }) or die "prepare failed\n";
+        my $count = $ins->execute($new_hostmask, $id_user, $target_user);
+        defined($count) && "$count" eq '1' && !$ins->err;
+    };
+    my $finished = $ins && eval { $ins->finish };
+    unless ($written && $finished) {
+        $self->{logger}->log(1, 'addUserHost_ctx() hostmask insert unconfirmed') if $self->{logger};
+        botNotice($self, $nick, "Unable to confirm hostmask addition for user $target_user");
         return;
     }
-    $ins->finish;
 
     my $msg = $ctx->message->prefix . " Hostmask $new_hostmask added for user $target_user";
     $self->{logger}->log(0, $msg);
