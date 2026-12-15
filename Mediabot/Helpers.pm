@@ -749,7 +749,9 @@ sub _create_account {
         1;
     };
     unless ($ok) {
-        my $clean = !$transaction_started || eval { $dbh->{AutoCommit} || $dbh->rollback };
+        # A failed commit can restore DBI's AutoCommit flag before the
+        # driver has discarded pending rows. Ownership decides cleanup.
+        my $clean = !$transaction_started || eval { $dbh->rollback or die "rollback failed\n"; 1 };
         if ($bootstrap) {
             $$bootstrap = 'uncertain' if $committing || !$clean;
             return undef if $$bootstrap eq 'occupied';
