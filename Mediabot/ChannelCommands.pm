@@ -2612,95 +2612,78 @@ sub channelUnban_ctx {
     my @args = @$args_ref;
     my $selector = shift @args;
 
-    unless (defined $selector && $selector ne '') {
+    unless (defined $selector && $selector =~ /\A[^\x00-\x20\x7f]{1,255}\z/) {
         _channelban_reply($ctx, "Syntax: unban [#channel] <id|mask>");
         return;
     }
 
-    my $dbh = Mediabot::Helpers::current_dbh($self);
-    unless ($dbh) { _channelban_reply($ctx, 'Database unavailable.'); return; }
-    my $sth;
-    my $row;
-
-    # B1/fix: test prepare + execute dans les deux branches
-    if ($selector =~ /^\d+$/) {
-        $sth = $dbh->prepare(q{
-            SELECT id_channel_ban, mask, ban_level
-            FROM CHANNEL_BAN
-            WHERE id_channel = ?
-              AND id_channel_ban = ?
-              AND active = 1
-            LIMIT 1
-        });
-        unless ($sth && $sth->execute($id_channel, $selector)) {
-            _channelban_reply($ctx, 'DB error (by id).');
-            $self->{logger}->log(1, "channelUnban_ctx: execute error: $DBI::errstr");
-            $sth->finish if $sth;
-            return;
-        }
+    my $bans = $self->{channel_ban};
+    my @matches = eval { $bans->active_unban_candidates($id_channel, $selector) };
+    if ($@) {
+        _channelban_reply($ctx, "Active ban lookup unavailable for $target_chan.");
+        return;
     }
-    else {
-        $sth = $dbh->prepare(q{
-            SELECT id_channel_ban, mask, ban_level
-            FROM CHANNEL_BAN
-            WHERE id_channel = ?
-              AND mask = ?
-              AND active = 1
-            ORDER BY id_channel_ban DESC
-            LIMIT 1
-        });
-        unless ($sth && $sth->execute($id_channel, $selector)) {
-            _channelban_reply($ctx, 'DB error (by mask).');
-            $self->{logger}->log(1, "channelUnban_ctx: execute error: $DBI::errstr");
-            $sth->finish if $sth;
-            return;
-        }
-    }
-
-    $row = $sth->fetchrow_hashref if $sth;
-    $sth->finish if $sth;
-
-    unless ($row) {
+    unless (@matches) {
         _channelban_reply($ctx, "No active ban found for '$selector' on $target_chan.");
         return;
     }
-
-    my $ban_level = int($row->{ban_level} || 75);
+    if (@matches > 1) {
+        _channelban_reply($ctx, "Multiple active bans match on $target_chan. Specify a ban ID.");
+        return;
+    }
+    my ($ban_id, $mask, $ban_level) = @{$matches[0]}{qw(id_channel_ban mask ban_level)};
+    unless (($ban_id // '') =~ /\A[1-9][0-9]*\z/ && ($mask // '') =~ /\A[^\x00-\x20\x7f]{1,255}\z/
+            && ($ban_level // '') =~ /\A[0-9]+\z/) {
+        _channelban_reply($ctx, "Invalid ban record on $target_chan. No change made.");
+        return;
+    }
     if ($actor_level < $ban_level) {
         _channelban_reply($ctx, "Your channel level ($actor_level) is below this ban level ($ban_level).");
+        return;
+    }
+    unless (eval { $self->{irc}->is_connected }) {
+        _channelban_reply($ctx, "IRC unavailable. Ban record left active.");
         return;
     }
 
     my $issuer = eval { $user->nickname } || $nick;
     my $uid    = eval { $user->id } || undef;
-
-    eval {
-        $self->{irc}->send_message("MODE", undef, ($target_chan, "-b", $row->{mask}));
-        1;
-    } or do {
-        my $err = $@ || 'unknown error';
-        _channelban_reply($ctx, "MODE -b failed: $err");
-        $self->{logger}->log(1, "channelban: MODE -b failed on $target_chan $row->{mask}: $err");
-        return;
+    my $complete = sub {
+        my ($sent) = @_;
+        unless ($sent) {
+            $self->{logger}->log(1, "channelban: MODE -b write failed for #$ban_id on $target_chan");
+            _channelban_reply($ctx, "IRC write failed. Ban record left active.");
+            return;
+        }
+        my ($rows, $err) = eval {
+            $bans->mark_removed(
+                id_channel      => $id_channel,
+                selector        => $ban_id,
+                removed_by      => $uid,
+                removed_by_nick => $issuer,
+                remove_reason   => 'manual unban',
+            );
+        };
+        if ($@ || $err || !defined($rows) || "$rows" ne '1') {
+            my $detail = !$@ && !$err && defined($rows) && "$rows" =~ /\A(?:0|0E0)\z/
+                ? 'No active database row changed' : 'Database update unconfirmed';
+            $self->{logger}->log(1, "channelban: $detail for #$ban_id on $target_chan");
+            _channelban_reply($ctx, "MODE -b sent. $detail for ban #$ban_id on $target_chan.");
+            return;
+        }
+        _channelban_reply($ctx, "MODE -b sent for $mask on $target_chan. Ban #$ban_id marked inactive.");
+        logBot($self, $ctx->message, $target_chan, "unban", $target_chan, $mask);
+        return $rows;
     };
 
-    my ($rows, $err) = $self->{channel_ban}->mark_removed(
-        id_channel      => $id_channel,
-        selector        => $row->{id_channel_ban},
-        removed_by      => $uid,
-        removed_by_nick => $issuer,
-        remove_reason   => 'manual unban',
-    );
-
-    if ($err) {
-        _channelban_reply($ctx, $err);
+    # A local write can finish later and does not imply server acceptance.
+    my $write = eval { $self->{irc}->send_message('MODE', undef, $target_chan, '-b', $mask) };
+    if (ref($write) && eval { $write->isa('Future') }) {
+        $write->on_ready(sub { $complete->($_[0]->is_done) });
+        $write->retain unless $write->is_ready;
         return;
     }
-
-    _channelban_reply($ctx, "Unbanned #$row->{id_channel_ban} $row->{mask} from $target_chan.");
-    logBot($self, $ctx->message, $target_chan, "unban", $target_chan, $row->{mask});
-
-    return $rows;
+    return $complete->($write ? 1 : 0);
 }
 
 

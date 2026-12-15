@@ -107,6 +107,7 @@ use Mediabot::ChannelBan;
 
         # channelUnban_ctx SELECT
         if ($sql =~ /FROM\s+CHANNEL_BAN/is) {
+            return undef if $self->{fetched}++;
             return $dbh->{unban_row};
         }
 
@@ -127,6 +128,7 @@ use Mediabot::ChannelBan;
         return;
     }
 
+    sub err { undef }
     sub rows { 1 }
     sub finish { 1 }
 }
@@ -521,6 +523,9 @@ return sub {
             args    => [ '51' ],
         );
 
+        $cb->{dbh} = $dbh;
+        no warnings 'once';
+        local *MockIRC::is_connected = sub { 1 };
         channelUnban_ctx($ctx);
 
         my @m = @{ $irc->{sent_messages} };
@@ -530,7 +535,7 @@ return sub {
         $assert->is($m[0]{command}, 'MODE', 'unban : MODE sent');
         $assert->is($m[0]{params}[1], '-b', 'unban : -b');
         $assert->is($m[0]{params}[2], '*!*remove@example.org', 'unban : mask');
-        $assert->ok($txt =~ /Unbanned #51/, 'unban : success notice');
+        $assert->ok($txt =~ /MODE -b sent .*Ban #51 marked inactive/, 'unban : success notice');
         $assert->is(scalar @{ $cb->{removed} }, 1, 'unban : mark_removed called');
     }
     # MB1103: the real command parser must refuse before storing or issuing MODE/KICK.

@@ -524,6 +524,20 @@ sub _read_ban_rows {
     return @rows;
 }
 
+# Require a complete result and let the caller distinguish zero matches
+# from ambiguous masks. Only the column name is selected locally.
+sub active_unban_candidates {
+    my ($self, $id_channel, $selector) = @_;
+    die "invalid channel\n" unless ($id_channel // '') =~ /\A[1-9][0-9]*\z/;
+    my $key = $selector =~ /\A[0-9]+\z/ ? 'id_channel_ban' : 'mask';
+    return $self->_read_ban_rows(1, qq{
+        SELECT id_channel_ban, mask, ban_level
+        FROM CHANNEL_BAN
+        WHERE id_channel = ? AND $key = ? AND active = 1
+        LIMIT 2
+    }, $id_channel, $selector);
+}
+
 sub list_active_bans {
     my ($self, $id_channel, $limit, $require_complete) = @_;
 

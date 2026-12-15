@@ -277,5 +277,70 @@ for my $fault (qw(prepare prepare_die execute execute_die fetch late fetch_die f
     is_deeply($stream->{lines},["No active bans on #one.\r\n"],'confirmed empty list stays distinct from a failed read');
     release_1423($b);
 }
+{
+    package MB1701::Context;
+    our @ISA = ('MB1700::Context');
+    sub message { undef }
+    package MB1701::User;
+    sub nickname { 'Operator' }
+    sub id { 12 }
+}
+for my $case (qw(missing ambiguous interrupted low disconnected throw false failed cancelled
+                 zero db_error db_die multiple deferred)) {
+    my $b = fixture_1423();
+    my $mask = '*!*one@host.example';
+    my $selector = $case eq 'missing' ? 99 : $mask;
+    my $level = $case eq 'low' ? 75 : 100;
+    my (@notices, @audit);
+    no warnings qw(redefine once);
+    local *Mediabot::ChannelCommands::_channelban_prepare = sub {
+        return ($b, 'Operator', bless({}, 'MB1701::User'), '#one', 10, $level, [$selector]);
+    };
+    local *Mediabot::ChannelCommands::botNotice = sub { push @notices, $_[2] };
+    local *Mediabot::ChannelCommands::logBot = sub { push @audit, $_[3] };
+    $b->{dbh}->do('UPDATE CHANNEL_BAN SET mask=? WHERE id_channel_ban=3', undef, $mask)
+        if $case eq 'ambiguous';
+    $b->{irc}{connected} = 0 if $case eq 'disconnected';
+    $b->{irc}{send_error} = 1 if $case eq 'throw';
+    $b->{irc}{pending} = 0 if $case eq 'false';
+    $b->{channel_ban}{zero_rows} = 1 if $case eq 'zero';
+    $b->{channel_ban}{write_error} = 1 if $case eq 'db_error';
+    my $future;
+    $b->{irc}{pending} = $future = Future->new if $case =~ /^(failed|cancelled|deferred)$/;
+    {
+        local $b->{channel_ban}{dbh} = $case eq 'interrupted'
+            ? bless({fault=>'late',queries=>[]}, 'MB1700::DB') : $b->{dbh};
+        my $original = \&MB1050::Bans::mark_removed;
+        local *MB1050::Bans::mark_removed = sub {
+            die "private diagnostic\n" if $case eq 'db_die';
+            return (2, undef) if $case eq 'multiple';
+            goto &$original;
+        };
+        Mediabot::ChannelCommands::channelUnban_ctx(bless({bot=>$b}, 'MB1701::Context'));
+        if (defined $future) {
+            is_deeply(active_1423($b), [1,2,3,4], "$case keeps SQL active while pending");
+            is_deeply([@notices,@audit], [], "$case waits before reporting");
+            $future->fail('write failed') if $case eq 'failed';
+            $future->cancel if $case eq 'cancelled';
+            $future->done if $case eq 'deferred';
+        }
+    }
+    my $success = $case eq 'deferred';
+    my $no_send = $case =~ /^(missing|ambiguous|interrupted|low|disconnected|throw)$/;
+    is_deeply($b->{irc}{sent}, $no_send ? [] : [['MODE',undef,'#one','-b',$mask]],
+        "$case sends at most one scoped MODE");
+    is_deeply(active_1423($b), $success ? [2,3,4] : [1,2,3,4], "$case database outcome");
+    is_deeply(\@audit, $success ? ['unban'] : [], "$case audit requires a confirmed update");
+    is(scalar @notices, 1, "$case reports once");
+    my %expected = (
+        missing => qr/No active ban found/, ambiguous => qr/Specify a ban ID/,
+        interrupted => qr/lookup unavailable/, low => qr/below this ban level/,
+        disconnected => qr/IRC unavailable/, zero => qr/No active database row changed/,
+        deferred => qr/MODE -b sent .*Ban #1 marked inactive/,
+    );
+    like($notices[0], $expected{$case} // ($case =~ /^(db_|multiple)/ ?
+        qr/Database update unconfirmed/ : qr/IRC write failed/), "$case accurate private status");
+    release_1423($b);
+}
 is_deeply(\@warnings, [], 'normal, deferred and failed expiry paths are warning-free');
 done_testing;
