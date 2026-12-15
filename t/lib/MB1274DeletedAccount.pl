@@ -14,7 +14,7 @@ use Mediabot::Helpers ();
 }
 return sub {
  my ($a)=@_;
- for my $mode (qw(success noauth rollback confirmation)) {
+ for my $mode (qw(success noauth rollback confirmation replacement operator interrupted ignored renamed)) {
   my $db=DBI->connect('dbi:SQLite:dbname=:memory:','','',{RaiseError=>1,PrintError=>0,Warn=>0,AutoCommit=>1});
   $db->do('PRAGMA foreign_keys=ON');
   $db->do('CREATE TABLE USER (id_user INTEGER PRIMARY KEY, nickname TEXT, auth INTEGER)');
@@ -52,11 +52,41 @@ return sub {
   $db->sqlite_trace(sub {push @sql,$_[0]});
   {
    no warnings qw(redefine once);
-   local *Mediabot::UserCommands::botNotice=sub {};
+   my @notices;
+   local *Mediabot::UserCommands::botNotice=sub {push @notices,$_[2]};
    local *Mediabot::UserCommands::logBot=sub {};
    Mediabot::UserCommands::delUser_ctx($ctx);
    $a->is($db->selectrow_array('SELECT count(*) FROM USER WHERE id_user=7'),1,"$mode: confirmation leaves the account intact");
+   if ($mode eq 'replacement') {
+    $db->do("UPDATE USER SET nickname='Former' WHERE id_user=7");
+    $db->do("INSERT INTO USER VALUES (11,'Target',1)");
+   } elsif ($mode eq 'operator') {
+    $principal->{id}=2;
+   } elsif ($mode eq 'interrupted') {
+    $db->do('ALTER TABLE USER RENAME TO unavailable_user');
+    Mediabot::UserCommands::delUser_ctx($ctx);
+    $a->is($notices[-1],'Unable to verify accounts. Deletion cancelled.','lookup failure cancels confirmation');
+    $db->do('ALTER TABLE unavailable_user RENAME TO USER');
+   } elsif ($mode eq 'ignored') {
+    $db->do('CREATE TRIGGER skip_user BEFORE DELETE ON USER BEGIN SELECT RAISE(IGNORE); END');
+   } elsif ($mode eq 'renamed') {
+    $db->do("CREATE TRIGGER rename_target AFTER DELETE ON USER_CHANNEL BEGIN UPDATE USER SET nickname='Changed' WHERE id_user=7; END");
+   }
    Mediabot::UserCommands::delUser_ctx($ctx) unless $mode eq 'confirmation';
+   if ($mode =~ /^(replacement|operator|interrupted)$/) {
+    my $id=$mode eq 'replacement'?11:7;
+    $a->is($notices[-1],"WARNING: This will permanently delete user 'Target' (id=$id). Repeat the command within 30s to confirm.",
+        "$mode: fresh confirmation required");
+    $a->is($db->selectrow_array("SELECT id_user FROM USER WHERE nickname='Target'"),$id,"$mode: current account retained");
+   }
+   if ($mode eq 'ignored' || $mode eq 'renamed') {
+    $a->is($notices[-1],'Database error -- user not deleted.',"$mode: no false acknowledgement");
+    $a->is($db->selectrow_array('SELECT nickname FROM USER WHERE id_user=7'),'Target',"$mode: account unchanged");
+    for my $table (qw(USER_CHANNEL USER_HOSTMASK USER_SEEN)) {
+     my $where=$table eq 'USER_SEEN' ? "nick='target'" : 'id_user=7';
+     $a->is($db->selectrow_array("SELECT COUNT(*) FROM $table WHERE $where"),1,"$mode: $table restored");
+    }
+   }
   }
   my $deleted=$mode eq 'success' || $mode eq 'noauth';
   $a->is($db->selectrow_array('SELECT count(*) FROM USER WHERE id_user=7'),$deleted?0:1,"$mode: database outcome");

@@ -265,7 +265,7 @@ MB928_NATIVE
             ['do', 'DELETE FROM USER_CHANNEL  WHERE id_user=?', 7],
             ['do', 'DELETE FROM USER_HOSTMASK WHERE id_user=?', 7],
             ['do', 'DELETE FROM USER_SEEN     WHERE nick = ?', lc($target)],
-            ['do', 'DELETE FROM USER          WHERE id_user=?', 7],
+            ['do', 'DELETE FROM USER WHERE id_user=? AND nickname=?', 7, $target],
         );
         if (!$a->{nominal}) {
             my $outer = $a->{fault} eq 'begin';

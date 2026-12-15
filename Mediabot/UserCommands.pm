@@ -1528,25 +1528,37 @@ sub delUser_ctx {
         return;
     }
 
-    my $id_user = getIdUser($self, $target);
-    unless ($id_user) {
+    # Consume the old request even if the lookup fails. A later retry must
+    # never confirm a different account that inherited either nickname.
+    my $confirm_key = "_deluser_pending_${nick}_${target}";
+    my $pending = delete $self->{$confirm_key};
+    my $operator_id = $user->id;
+    my $complete;
+    my $id_user = getIdUser($self, $target, \$complete);
+    unless ($complete && defined($operator_id) && $operator_id =~ /\A[1-9][0-9]*\z/) {
+        botNotice($self, $nick, 'Unable to verify accounts. Deletion cancelled.');
+        return;
+    }
+    unless (defined $id_user) {
         botNotice($self, $nick, "Undefined user $target");
         return;
     }
 
-    # A5: two-step confirmation — operator must confirm within 30s
-    my $confirm_key = "_deluser_pending_${nick}_${target}";
     my $now_confirm = time();
-    if (!$self->{$confirm_key}
-        || ($now_confirm - ($self->{$confirm_key}{at} // 0)) > 30)
+    if (!$pending
+        || ($pending->{operator_id} // '') ne $operator_id
+        || ($pending->{target_id} // '') ne $id_user
+        || ($pending->{at} // 0) > $now_confirm
+        || ($now_confirm - ($pending->{at} // 0)) > 30)
     {
-        $self->{$confirm_key} = { at => $now_confirm };
+        $self->{$confirm_key} = {
+            at => $now_confirm, operator_id => $operator_id, target_id => $id_user,
+        };
         botNotice($self, $nick,
             "WARNING: This will permanently delete user '$target' (id=$id_user). "
           . "Repeat the command within 30s to confirm.");
         return;
     }
-    delete $self->{$confirm_key};
 
     # B2/B3/A2: atomic transaction + cascade + eval safety
     my $dbh = Mediabot::Helpers::current_dbh($self);
@@ -1563,8 +1575,10 @@ sub delUser_ctx {
             or die "delete USER_HOSTMASK failed: " . $dbh->errstr . "\n";
         $dbh->do("DELETE FROM USER_SEEN     WHERE nick = ?",  undef, lc($target))
             or die "delete USER_SEEN failed: " . $dbh->errstr . "\n";
-        $dbh->do("DELETE FROM USER          WHERE id_user=?", undef, $id_user)
-            or die "delete USER failed: " . $dbh->errstr . "\n";
+        my $deleted = $dbh->do("DELETE FROM USER WHERE id_user=? AND nickname=?",
+            undef, $id_user, $target);
+        die "delete USER unconfirmed\n"
+            unless defined($deleted) && "$deleted" eq '1' && !$dbh->err;
         $dbh->commit or die "commit failed: " . $dbh->errstr . "\n";
         1;
     };
