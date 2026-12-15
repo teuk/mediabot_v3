@@ -352,9 +352,29 @@ sub _state_for {
     });
 }
 
+# Status and list corrections are independent per nick or mask. Channel
+# parameters share one slot per mode, regardless of the old/new value.
+sub _correction_slot {
+    my ($self, $change) = @_;
+    my $mode = $change->{mode};
+    return $mode . ':' . $self->_fold($change->{arg} // '')
+        if $change->{category} eq 'status' || $change->{category} eq 'A';
+    return $mode;
+}
+
+sub _supersede_correction {
+    my ($self, $state, $change) = @_;
+    if (my $pending = $state->{pending_corrections}) {
+        delete $pending->{$self->_correction_slot($change)};
+        delete $state->{pending_corrections} unless keys %$pending;
+    }
+}
+
 sub _remember_change {
     my ($self, $channel, $change) = @_;
     my $state = $self->_state_for($channel);
+    # A newer observation supersedes any delayed inverse for this target.
+    $self->_supersede_correction($state, $change);
     my ($mode, $sign, $category, $arg) =
         @{$change}{qw(mode sign category arg)};
 
@@ -399,6 +419,10 @@ sub remember_channel_modes {
     my $state = $self->_state_for($channel);
     $state->{simple} = {};
     $state->{scalar} = {};
+    if (my $pending = $state->{pending_corrections}) {
+        delete $pending->{$_} for grep { length($_) == 1 } keys %$pending;
+        delete $state->{pending_corrections} unless keys %$pending;
+    }
     my @changes = $self->parse_mode_changes($mode_string, @args);
     $self->_remember_change($channel, $_) for @changes;
     return scalar @changes;
@@ -682,7 +706,7 @@ sub _actor_is_privileged {
 
 # Net::Async::IRC may return a pending Future. A completed write confirms
 # local delivery only. Keep the Future alive until the callback has run.
-sub _sanction_write {
+sub _checked_write {
     my ($self, $complete, @args) = @_;
     my $write = eval { $self->_send(@args) };
     if (ref($write) && eval { $write->isa('Future') }) {
@@ -740,7 +764,7 @@ sub _sanction {
     unless ($id) {
         # Preserve the kick-only fallback when no managed ban can be issued.
         $self->_log(1, "Fullop: refusing unmanaged IRC ban on $channel, attempting KICK only");
-        $self->_sanction_write(sub {
+        $self->_checked_write(sub {
             $self->_log(1, "Fullop: fallback KICK write failed on $channel") unless $_[0];
         }, 'KICK', undef, $channel, $nick, DEFAULT_REASON);
         return 0;
@@ -757,7 +781,7 @@ sub _sanction {
     $self->{pending_ban_writes}{$id_channel}{$id} = 1;
     $result ||= {};
     $result->{sanction_pending} = 1;
-    $self->_sanction_write(sub {
+    $self->_checked_write(sub {
         my ($sent) = @_;
         delete $self->{pending_ban_writes}{$id_channel}{$id};
         delete $self->{pending_ban_writes}{$id_channel}
@@ -788,7 +812,7 @@ sub _sanction {
             $self->_log(1, "Fullop: stale KICK skipped for ban #$id on $channel");
             return;
         }
-        $self->_sanction_write(sub {
+        $self->_checked_write(sub {
             delete $result->{sanction_pending};
             unless ($_[0]) {
                 $self->_log(1, "Fullop: KICK write failed on $channel, preserving ban #$id");
@@ -802,6 +826,46 @@ sub _sanction {
         }, 'KICK', undef, $channel, $nick, DEFAULT_REASON);
     }, 'MODE', undef, $channel, '+b', $mask);
     return $result->{sanctioned} ? 1 : 0;
+}
+
+# Keep a multi-write correction ordered. Only the complete sequence earns
+# a correction metric. Each successful step can update the local mode cache.
+sub _write_correction {
+    my ($self, $job, $index) = @_;
+    my ($channel, $state, $slot, $result, $mode) = @$job{qw(channel state slot result mode)};
+    my $command = $job->{commands}[$index];
+    my $token = {};
+    $state->{pending_corrections}{$slot} = $token;
+    $self->_checked_write(sub {
+        my ($sent) = @_;
+        my $live = $self->{channel_state}{$self->_fold($channel)};
+        my $pending = $state->{pending_corrections};
+        my $current = $pending && $pending->{$slot} && $pending->{$slot} == $token;
+        if ($current) {
+            delete $pending->{$slot};
+            delete $state->{pending_corrections} unless keys %$pending;
+        }
+        my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
+        my $valid = $current && $live && $live == $state
+            && ($self->{send_cb} || ($irc && $irc == $job->{irc} && eval { $irc->is_connected }));
+        if ($sent && $valid) {
+            $self->_remember_change($channel, $_) for $self->parse_mode_changes(@$command);
+            if ($index + 1 < @{$job->{commands}}) {
+                $self->_write_correction($job, $index + 1);
+                return;
+            }
+            $result->{corrected} += scalar @{$job->{commands}};
+            if ($self->{bot} && $self->{bot}{metrics}) {
+                $self->{bot}{metrics}->inc('mediabot_fullop_corrections_total',
+                    { channel => $channel, mode => $mode });
+            }
+        } else {
+            my $why = $sent ? 'superseded' : 'write failed';
+            # Never include mode arguments (especially channel keys).
+            $self->_log(1, "Fullop: correction $why on $channel for mode $mode");
+        }
+        delete $result->{corrections_pending} unless --$result->{corrections_pending};
+    }, 'MODE', undef, $channel, @$command);
 }
 
 sub handle_mode {
@@ -853,35 +917,34 @@ sub handle_mode {
     }
         unless @protected;
 
-    my $corrected = 0;
+    my $result = {
+        enabled    => 1,
+        corrected  => 0,
+        protected  => scalar(@protected),
+        sanctioned => 0,
+        delegated  => scalar(@delegated),
+    };
+    my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
+    unless ($self->{send_cb} || ($irc && eval { $irc->is_connected })) {
+        $self->_log(1, "Fullop: disconnected, skipping corrections on $channel");
+        return $result;
+    }
+    my $state = $self->_state_for($channel);
     for my $change (@protected) {
+        $self->_supersede_correction($state, $change);
         my @commands = $self->_correction_commands($channel, $change);
         unless (@commands) {
             $self->_log(4,
                 "Fullop: protected $change->{sign}$change->{mode} on $channel required no reconstructable mode change");
             next;
         }
-
-        for my $command (@commands) {
-            $self->_send('MODE', undef, $channel, @$command);
-            my @inverse_change = $self->parse_mode_changes(@$command);
-            $self->_remember_change($channel, $_) for @inverse_change;
-            $corrected++;
-        }
-
-        if ($self->{bot} && $self->{bot}{metrics}) {
-            $self->{bot}{metrics}->inc('mediabot_fullop_corrections_total',
-                { channel => $channel, mode => $change->{mode} });
-        }
+        ++$result->{corrections_pending};
+        $self->_write_correction({
+            channel => $channel, state => $state, irc => $irc, result => $result,
+            mode => $change->{mode}, slot => $self->_correction_slot($change),
+            commands => \@commands,
+        }, 0);
     }
-
-    my $result = {
-        enabled    => 1,
-        corrected  => $corrected,
-        protected  => scalar(@protected),
-        sanctioned => 0,
-        delegated  => scalar(@delegated),
-    };
     $self->_sanction($channel, $prefix, $result);
     return $result;
 }

@@ -553,4 +553,84 @@ is_deeply($disabled_wire, [], 'reset cannot enable moderation');
         'first snapshot on a new transport starts with empty independent lists');
 }
 
+
+# MB1707: delayed writes must not count as complete corrections or replace
+# newer observations. The independent actor sanction remains synchronous here.
+{
+    package Local::Fullop::CorrectionMetrics;
+    sub inc {
+        my ($self, $name, $labels) = @_;
+        push @$self, [$labels->{channel}, $labels->{mode}]
+            if $name eq 'mediabot_fullop_corrections_total';
+    }
+}
+{
+    require Future;
+    for my $case (qw(success false exception failure cancel partial snapshot trusted rejoin reconnect)) {
+        my ($guard) = build_guard();
+        my $metrics = bless [], 'Local::Fullop::CorrectionMetrics';
+        $guard->{bot} = {metrics => $metrics};
+        $guard->remember_channel_modes('#open', '+k', 'previous');
+        my ($remove, $restore) = (Future->new, Future->new);
+        my @commands;
+        $guard->{send_cb} = sub {
+            my ($cmd, undef, $channel, $mode, $arg) = @_;
+            return 1 unless $cmd eq 'MODE' && $mode =~ /^[+-]k$/;
+            push @commands, [$mode,$arg];
+            die "write failed\n" if $case eq 'exception';
+            return 0 if $case eq 'false';
+            return $mode eq '-k' ? $remove : $restore;
+        };
+        my $r = $guard->handle_mode(channel=>'#open',prefix=>'Actor!ident@users.example',
+            mode_string=>'+k',mode_args=>['unexpected']);
+        is_deeply(\@commands,[['-k','unexpected']],"$case removal precedes restore");
+        is($r->{corrected},0,"$case no premature correction");
+        is($guard->_prior_scalar_arg('#open','k'),'previous',"$case no speculative key change");
+        is($r->{sanctioned},1,"$case independent sanction still handled");
+        if ($case !~ /^(false|exception)$/) {
+            is($r->{corrections_pending},1,"$case tracks unfinished correction");
+            if ($case eq 'snapshot') {
+                $guard->remember_channel_modes('#open','+k','newer');
+            } elsif ($case eq 'trusted') {
+                local $guard->{privileged_cb} = sub {1};
+                $guard->handle_mode(channel=>'#open',prefix=>'Owner!id@users.example',
+                    mode_string=>'+k',mode_args=>['newer']);
+            } elsif ($case eq 'rejoin' || $case eq 'reconnect') {
+                if ($case eq 'rejoin') { $guard->reset_channel('#open') }
+                else { $guard->reset_connection }
+                $guard->remember_channel_modes('#open','+k','newer');
+            }
+            if ($case eq 'failure') { $remove->fail('write failed') }
+            elsif ($case eq 'cancel') { $remove->cancel }
+            else { $remove->done }
+        }
+        if ($case eq 'success' || $case eq 'partial') {
+            is_deeply($commands[1],['+k','previous'],"$case restores the original key");
+            is($guard->_prior_scalar_arg('#open','k'),undef,"$case removal confirmed");
+            is(scalar @$metrics,0,"$case partial write has no success metric");
+            is($r->{corrected},0,"$case no credit until both writes finish");
+            if ($case eq 'success') { $restore->done } else { $restore->fail('write failed') }
+        } else {
+            is(scalar @commands,1,"$case no follow-up on stale or failed removal");
+        }
+        my $key = $case eq 'partial' ? undef
+            : $case =~ /^(snapshot|trusted|rejoin|reconnect)$/ ? 'newer' : 'previous';
+        is($guard->_prior_scalar_arg('#open','k'),$key,"$case final observed key");
+        is($r->{corrected},$case eq 'success' ? 2 : 0,"$case complete command count");
+        is_deeply([@$metrics],$case eq 'success' ? [['#open','k']] : [],"$case one metric per complete change");
+        ok(!exists($r->{corrections_pending}),"$case finished pending bookkeeping");
+    }
+
+    my ($guard) = build_guard();
+    my %writes = map { $_ => Future->new } qw(Alice Bob);
+    $guard->{send_cb} = sub { return $_[3] eq '+o' ? $writes{$_[4]} : 1 };
+    my $r = $guard->handle_mode(channel=>'#open',prefix=>'Actor!id@users.example',
+        mode_string=>'-oo',mode_args=>['Alice','Bob']);
+    $writes{Bob}->done;
+    $writes{Alice}->fail('write failed');
+    is($r->{corrected},1,'two distinct targets complete independently');
+    is_deeply($guard->{channel_state}{'#open'}{status}{o},{bob=>'Bob'},
+        'failed op is not recorded as restored');
+}
+
 1;
