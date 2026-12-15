@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1728
+# MariaDB connection review • MB1729
 
 ## Implementation status • 2026-12-15
 
@@ -37,6 +37,10 @@ RSS add and del acknowledge and log a change only after one affected row and suc
 The timezone command now checks the cached previous timezone in the UPDATE. When the requested value is already stored, an exact readback refreshes the cache without resetting time-based achievements. A different concurrent value blocks the change. If reconciliation fails, rollback only targets the timezone just written. A failed rollback requires checking the live row and refreshing the cache before retrying.
 
 [Case 65](../t/cases/65_channel_object_db_safety.t) covers refusal, missing rows, stale cache, successful changes and competing writes during rollback. On dev, use a disposable channel to verify MariaDB conversion and the reset counts. The timezone write and achievement reset remain separate operations.
+
+### MB1729 • Channel topic persistence
+
+All seven [channel setters](../Mediabot/Channel.pm) now use the same confirmed update path. A zero-row topic write refreshes the cache only when the stored value matches exactly. [Case 65](../t/cases/65_channel_object_db_safety.t) checks refused writes, case differences, unchanged values, clearing a topic, missing rows and prepare failures with both DBI error modes. The IRC topic command still sends TOPIC directly. It does not call this persistence method.
 
 ### Development acceptance for MB1719–MB1722
 

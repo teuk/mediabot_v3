@@ -108,38 +108,10 @@ return sub {
 
     my $src = _slurp_channel_object_safety(File::Spec->catfile('.', 'Mediabot', 'Channel.pm'));
 
-    $assert->ok(
-        $src =~ /sub _execute_update/,
-        'Channel.pm has shared _execute_update helper'
-    );
-
-    my $helper = _extract_sub_channel_object_safety($src, '_execute_update');
-
-    $assert->ok(
-        $helper =~ /unless \(\$sth\)/,
-        '_execute_update handles prepare failure'
-    );
-
-    $assert->ok(
-        $helper =~ /SQL prepare error/,
-        '_execute_update logs prepare failure'
-    );
-
-    $assert->ok(
-        $helper =~ /unless \(\$sth->execute\(\@\{\$binds \|\| \[\]\}\)\)/,
-        '_execute_update handles execute failure'
-    );
-
-    $assert->ok(
-        $helper =~ /\$sth->finish;\s*return 0;/s,
-        '_execute_update finishes statement on execute failure'
-    );
-
     for my $setter (qw(set_topic set_tmdb_lang set_timezone set_key set_description set_chanmode set_auto_join)) {
         my $func = _extract_sub_channel_object_safety($src, $setter);
 
-        my $method = $setter =~ /^set_(key|chanmode|auto_join|description|tmdb_lang|timezone)$/
-            ? '_execute_update_confirmed' : '_execute_update';
+        my $method = '_execute_update_confirmed';
         $assert->ok(
             $func =~ /->\Q$method\E\(/,
             "$setter uses $method"
@@ -340,6 +312,41 @@ my %out;
   }
  }
 }
+# Confirm topic persistence independently of the IRC TOPIC command.
+for my $raise (0,1) {
+ my ($b,$dir)=fixture();
+ my $db=$b->{dbh};
+ $db->{RaiseError}=$raise;
+ my $c=Mediabot::Channel->new({id=>1,db=>$b->{db},topic=>'old topic'});
+ my $attempt=sub {
+  my ($value,$expected,$cache)=@_;
+  my $status;
+  my $ok=$c->set_topic($value,\$status);
+  my $label="topic $expected RaiseError=$raise";
+  die "status $label" unless defined($status) && $status eq $expected;
+  die "result $label" unless $ok == ($expected eq 'changed' || $expected eq 'unchanged' ? 1 : 0);
+  die "cache $label" unless defined($c->get_topic) && $c->get_topic eq $cache;
+  $out{topics}++;
+ };
+ $db->do("CREATE TRIGGER refused BEFORE UPDATE ON CHANNEL BEGIN SELECT RAISE(ABORT,'refused'); END")
+     or die 'topic trigger';
+ $attempt->('blocked','unconfirmed','old topic');
+ $db->do('DROP TRIGGER refused');
+ $db->do('CREATE TRIGGER ignored BEFORE UPDATE ON CHANNEL BEGIN SELECT RAISE(IGNORE); END')
+     or die 'topic trigger';
+ $attempt->('OLD TOPIC','unconfirmed','old topic');
+ $c->{topic}='stale';
+ $attempt->('old topic','unchanged','old topic');
+ $db->do('DROP TRIGGER ignored');
+ $attempt->('','changed','');
+ my ($stored)=$db->selectrow_array('SELECT topic FROM CHANNEL WHERE id_channel=1');
+ die 'empty topic not persisted' unless defined($stored) && $stored eq '';
+ $db->do('DELETE FROM CHANNEL');
+ $attempt->('gone','missing','');
+ $db->do('DROP TABLE CHANNEL');
+ $attempt->('unavailable','unconfirmed','');
+ $db->disconnect;
+}
 # Model MariaDB's conversion probe, retaining real DBI reads and writes.
 for my $raise (0,1) {
  my ($b,$dir)=fixture();
@@ -520,6 +527,7 @@ MB918_NATIVE
     close $native;
     $assert->is($? >> 8, 0, 'native channel reconnect probe completes');
     my $result = JSON::PP::decode_json($output);
+    $assert->is($result->{topics},12,'MB1729: topic changes require a confirmed value in both DBI error modes');
     $assert->is($result->{timezone},14,'MB1728: only confirmed timezone changes reset achievements and rollback preserves concurrent edits');
     $assert->is($result->{settings},60,'MB1721/MB1727: notices, cache, audit and key redaction follow confirmed settings');
     $assert->is($result->{atomic},20,'MB1719: account and channel grant commit before publication in both DBI error modes');

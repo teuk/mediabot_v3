@@ -52,7 +52,7 @@ sub _execute_update_confirmed {
     $$status = 'unconfirmed' if ref($status) eq 'SCALAR';
     my %columns = (key => '`key`', chanmode => 'chanmode',
                    auto_join => 'auto_join', description => 'description',
-                   tmdb_lang => 'tmdb_lang', timezone => 'timezone');
+                   tmdb_lang => 'tmdb_lang', timezone => 'timezone', topic => 'topic');
     my $column = $columns{$field} or return 0;
     my $dbh = $self->_current_dbh;
     return 0 unless $dbh && $dbh->{AutoCommit} && defined $self->{id};
@@ -100,31 +100,6 @@ sub _execute_update_confirmed {
     }
     $$status = $result if ref($status) eq 'SCALAR';
     return $result eq 'changed' || $result eq 'unchanged';
-}
-
-sub _execute_update {
-    my ($self, $sql, $binds, $label) = @_;
-
-    # A5: prefer ensure_connected() to handle stale dbh after reconnect
-    my $dbh = $self->_current_dbh;
-    return 0 unless $dbh;
-
-    my $sth = $dbh->prepare($sql);
-
-    unless ($sth) {
-        $self->_log(1, "$label SQL prepare error: $DBI::errstr Query: $sql");
-        return 0;
-    }
-
-    unless ($sth->execute(@{$binds || []})) {
-        $self->_log(1, "$label SQL execute error: $DBI::errstr Query: $sql");
-        $sth->finish;
-        return 0;
-    }
-
-    my $rows = $sth->rows;
-    $sth->finish;
-    return $rows;
 }
 
 
@@ -250,18 +225,12 @@ sub get_user_info {
 # SETTERS (with database update)
 # ------------------------
 
-# Set channel topic and update DB
-# Set channel topic and update DB
+# An empty topic clears it. Publish only a confirmed value.
 sub set_topic {
-    my ($self, $new_topic) = @_;
+    my ($self, $new_topic, $status) = @_;
     return 0 unless defined $new_topic;
 
-    my $ok = $self->_execute_update(
-        "UPDATE CHANNEL SET topic=? WHERE id_channel=?",
-        [ $new_topic, $self->{id} ],
-        "set_topic()",
-    );
-
+    my $ok = $self->_execute_update_confirmed('topic', $new_topic, $status);
     $self->{topic} = $new_topic if $ok;
     return $ok ? 1 : 0;
 }
@@ -567,7 +536,10 @@ Toutes les méthodes suivantes modifient à la fois l’objet *et* la base SQL.
 
     $channel->set_topic("Bienvenue sur #gwen");
 
-Met à jour le topic IRC dans la base.
+Met à jour le topic en base et en cache après confirmation. Une chaîne vide
+efface le topic. Le second argument facultatif est une référence scalaire
+qui reçoit le résultat de la tentative en base (C<changed>, C<unchanged>,
+C<missing> ou C<unconfirmed>).
 
 =head2 set_tmdb_lang
 
