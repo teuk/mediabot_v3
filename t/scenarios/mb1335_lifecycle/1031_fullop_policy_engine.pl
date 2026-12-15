@@ -31,6 +31,7 @@ use Mediabot::Fullop;
         return (undef, $self->{error}) if defined $self->{error};
         return (scalar(@{ $self->{added} }), undef);
     }
+    sub live_op_masks { return [] }
     sub active_ban_for_join {
         my ($self) = @_;
         return undef unless defined $self->{existing_mask};

@@ -6,8 +6,12 @@ use Protocol::IRC ();
 use Protocol::IRC::Message ();
 use Mediabot::Fullop;
 use Future ();
+use DBI;
+use Mediabot::ChannelBan ();
 
 {
+    package MB1055::NoBans;
+    sub live_op_masks { return [] }
     package MB1055::IRC;
     our @ISA = ('Protocol::IRC');
     sub encoder { undef }
@@ -22,6 +26,7 @@ sub guard_1428 {
     my $logger=bless {rows=>[]}, 'MB1055::Logger';
     my $guard=Mediabot::Fullop->new(
         bot=>{irc=>$irc,logger=>$logger},
+        channel_ban=>bless({},'MB1055::NoBans'), channel_id_cb=>sub {10},
         enabled_cb=>sub { exists($opts{enabled}) ? $opts{enabled} : 1 },
         nicklist_cb=>sub { @{$opts{nicks}//[]} },
     );
@@ -115,6 +120,7 @@ for my $case (
         push @$self, [$name,$count,{%$labels}];
     }
     package MB1708::IRC;
+    sub nick { 'Bot' }
     sub is_connected { !$_[0]{offline} }
     sub send_message {
         my ($self,@args)=@_;
@@ -175,6 +181,61 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
         is($g->handle_join('#open','Bob'),0,'offline transport rejected');
         is(scalar @{$irc->{sent}},1,'no write attempted while offline');
     }
+}
+# MB1709: a NAMES list alone cannot identify the account behind a shared gateway.
+{
+    my $db = DBI->connect('dbi:SQLite:dbname=:memory:', '', '',
+        {RaiseError=>1, PrintError=>0, AutoCommit=>1});
+    $db->sqlite_create_function('NOW',0,sub {'2026-12-15 12:00:00'});
+    $db->do('CREATE TABLE CHANNEL_BAN(id_channel INTEGER,mask TEXT,active INTEGER,expires_at TEXT)');
+    my $add = sub { $db->do('INSERT INTO CHANNEL_BAN VALUES(?,?,?,?)',undef,@_) };
+    $add->(20,'*!uid123@*',1,undef);
+    $add->(10,'*!uid123@*',0,undef);
+    $add->(10,'*!uid123@*',1,'2026-12-15 12:00:00');
+    my ($g,$irc) = writes_1708((1) x 8);
+    my $now=100;
+    $g->{now_cb}=sub {$now};
+    $g->{channel_ban}=Mediabot::ChannelBan->new(dbh=>$db);
+    is($g->sweep_channel('#open','Alice'),1,'no live ban on channel keeps immediate sweep');
+    $irc->{sent}=[];
+    $add->(10,'*!uid123@*',1,undef);
+    $add->(10,'*!*@pool.irccloud.com',1,undef);
+    my @names=qw(Alice Bob Gone Missing Visitor Renamed Ambiguous);
+    is($g->sweep_channel('#open',@names),0,'active bans defer NAMES grants');
+    $g->sweep_channel('#open',@names);
+    is_deeply($irc->{sent},[['WHO',undef,'#open']],'one WHO per pending channel');
+    my $reply=sub {
+        my ($nick,$ident,$host)=@_;
+        $g->op_who_numeric($irc,352,'Bot','#OPEN',$ident,$host,'server',$nick);
+    };
+    my $end=sub { $g->op_who_numeric($irc,315,'Bot','#open') };
+    $reply->('Alice','uid123','pool.irccloud.com');
+    $reply->('Bob','uid1234','pool.irccloud.com');
+    $reply->('Gone','ident','gone.example');
+    $reply->('Visitor','ident','visitor.example');
+    $reply->('Renamed','ident','other.example');
+    $reply->('Ambiguous','ident','other.example');
+    $reply->('Ambiguous','uid123','elsewhere.example');
+    $reply->('Outside','ident','other.example');
+    $g->forget_op_candidate('#open','gone');
+    $g->forget_op_candidate(undef,'Renamed','NewNick');
+    $add->(10,'*!*@visitor.example',1,undef);
+    is($end->(),1,'only the verified neighboring UID remains eligible');
+    is_deeply($irc->{sent}[1],['MODE',undef,'#open','+o','Bob'],'no op for banned, missing, departed or ambiguous users');
+    is($end->(),0,'terminal numeric consumed once');
+    for my $case (qw(timeout reset recipient transport sql)) {
+        $irc->{sent}=[];
+        $g->sweep_channel('#open','Bob');
+        $reply->('Bob','uid1234','pool.irccloud.com');
+        if ($case eq 'timeout') { $now+=30; $g->expire_op_who }
+        $g->reset_channel('#open') if $case eq 'reset';
+        my $source=$case eq 'transport' ? bless({},'MB1708::IRC') : $irc;
+        $db->do('DROP TABLE CHANNEL_BAN') if $case eq 'sql';
+        is($g->op_who_numeric($source,315,$case eq 'recipient'?'Other':'Bot','#open'),0,"$case cannot grant +o");
+        is_deeply($irc->{sent},[['WHO',undef,'#open']],"$case has no MODE write");
+        $g->reset_channel('#open');
+    }
+    $db->disconnect;
 }
 is_deeply(\@warnings,[],'all packing and preserved policy paths remain warning-free');
 done_testing;

@@ -3162,6 +3162,8 @@ sub on_timer_tick {
     my $irc_connected = (defined($irc) && $irc->is_connected) ? 1 : 0;
 
     eval { Mediabot::Helpers::expire_user_whois($mediabot, $irc_connected); };
+    $mediabot->{fullop}->expire_op_who
+        if $mediabot->{fullop} && $mediabot->{fullop}->can('expire_op_who');
     Mediabot::Partyline::Commands::expire_ban_whois($mediabot, $irc_connected)
         if $mediabot->{_partyline_ban} || $mediabot->{_ban_wait_end};
 
@@ -3424,6 +3426,8 @@ sub on_message_KICK {
 
     log_debug_args('on_message_KICK', $message);
     my ($kicker_nick,$target_name,$kicked_nick,$text) = @{$hints}{qw<kicker_nick target_name kicked_nick text>};
+    $mediabot->{fullop}->forget_op_candidate($target_name, $kicked_nick)
+        if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
 
     # mb535-B1: expose channel lifecycle to the EventBus (plugin bridge).
     # is_self couvre les deux roles: le bot auteur du kick ne se commente pas,
@@ -3580,6 +3584,8 @@ sub on_message_NICK {
         %hChannelsNicks = %{$mediabot->gethChannelNicks()};
     }
     my ($old_nick,$new_nick) = @{$hints}{qw<old_nick new_nick>};
+    $mediabot->{fullop}->forget_op_candidate(undef, $old_nick, $new_nick)
+        if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
     # mb599-B1: expose nick changes to the EventBus (network-wide event, no
     # channel field — same reality as mb582's NULL id_channel). nick = the
     # OLD nick, new_nick = the new one; is_self covers the bot's own rename.
@@ -3689,6 +3695,8 @@ sub on_message_QUIT {
     my ($text) = @{$hints}{qw<text>};
     unless(defined($text)) { $text="";}
     my ($sNick,$sIdent,$sHost) = $mediabot->getMessageNickIdentHost($message);
+    $mediabot->{fullop}->forget_op_candidate(undef, $sNick)
+        if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
 
     # NS1: detect netsplit QUIT — message matches "server1.net server2.net"
     # During a netsplit, dozens of QUITs arrive with this pattern.
@@ -3760,6 +3768,8 @@ sub on_message_PART {
     unless (defined($text)) { $text = ""; }
 
     my ($sNick, $sIdent, $sHost) = $mediabot->getMessageNickIdentHost($message);
+    $mediabot->{fullop}->forget_op_candidate($target_name, $sNick)
+        if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
     my @tArgs = _irc_message_args($message);
     shift @tArgs;
 
@@ -4849,6 +4859,8 @@ sub on_message_JOIN {
     }
     my ($target_name) = @{$hints}{qw<target_name>};
     my ($sNick,$sIdent,$sHost) = $mediabot->getMessageNickIdentHost($message);
+    $mediabot->{fullop}->forget_op_candidate($target_name, $sNick)
+        if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
     my $is_self = 0;
     if ( $sNick eq $self->nick ) {
         eval { $mediabot->{fullop}->reset_channel($target_name) if $mediabot->{fullop}; };
@@ -4936,10 +4948,14 @@ sub on_message_JOIN {
         # Enforce active ChannelBans on JOIN: MODE +b + KICK if mask matches.
         # A banned joiner must never receive the automatic +Fullop op first.
         my $join_is_banned = 0;
-        if ($mediabot->{channel_ban} && length($sIdent // '') && length($sHost // '')) {
+        if ($mediabot->{channel_ban} && (!length($sIdent // '') || !length($sHost // ''))) {
+            $join_is_banned = 1;
+        } elsif ($mediabot->{channel_ban}) {
             my $chan_obj = $mediabot->{channels}{lc $target_name};
             my $id_channel = eval { $chan_obj->get_id } // 0;
-            if ($id_channel) {
+            if (!$id_channel) {
+                $join_is_banned = 1;
+            } else {
                 my $raw_hostmask = "$sNick!$sIdent\@$sHost";
                 my $ban = eval {
                     $mediabot->{channel_ban}->active_ban_for_join($id_channel, $raw_hostmask);
@@ -5289,6 +5305,9 @@ sub on_message_RPL_WHOREPLY {
     log_debug_args('on_message_RPL_WHOREPLY', $message);
 
     my @who_args = _irc_message_args($message);
+    if ($mediabot->{fullop} && $mediabot->{irc} && $self == $mediabot->{irc}) {
+        $mediabot->{fullop}->op_who_numeric($self, 352, @who_args);
+    }
 
     # WHO replies can be very noisy during joins/reconnects. They are useful
     # when debugging presence/userhost state, but not at DEBUG2. Also avoid
@@ -5303,6 +5322,10 @@ sub on_message_RPL_WHOREPLY {
 }
 
 sub on_message_RPL_ENDOFWHO {
+    my ($self, $message) = @_;
+    if ($mediabot->{fullop} && $mediabot->{irc} && $self == $mediabot->{irc}) {
+        $mediabot->{fullop}->op_who_numeric($self, 315, _irc_message_args($message));
+    }
     # End-of-WHO is routine IRC noise; keep it out of DEBUG2.
     $mediabot->{logger}->log(4, "End of WHO list.");
 }

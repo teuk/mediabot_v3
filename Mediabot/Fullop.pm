@@ -1044,11 +1044,121 @@ sub handle_join {
     return $self->_send_op_batches($channel, $nick);
 }
 
+# A nickname can be reused before the server finishes WHO. Drop that
+# candidate and let a new JOIN perform its own live ban check.
+sub forget_op_candidate {
+    my ($self, $channel, @nicks) = @_;
+    my @states = defined($channel) ? ($self->{channel_state}{$self->_fold($channel)})
+        : values %{$self->{channel_state}};
+    for my $state (@states) {
+        next unless $state && $state->{op_who};
+        my $request = $state->{op_who};
+        for my $nick (@nicks) {
+            next unless defined $nick;
+            my $key = $self->_fold($nick);
+            delete $request->{wanted}{$key};
+            delete $request->{identity}{$key};
+        }
+    }
+}
+
+sub _op_masks {
+    my ($self, $channel) = @_;
+    my $masks = eval { $self->{channel_ban}->live_op_masks($self->_channel_id($channel)) };
+    return $masks if ref($masks) eq 'ARRAY';
+    $self->_log(1, "Fullop: ban lookup unavailable on $channel, skipping op sweep");
+    return;
+}
+
 sub sweep_channel {
     my ($self, $channel, @nicks) = @_;
     return 0 unless $self->enabled($channel);
     @nicks = $self->_nicklist($channel) unless @nicks;
-    return $self->_send_op_batches($channel, @nicks);
+    return 0 unless @nicks;
+    my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
+    return 0 unless $self->_op_transport_current($irc);
+    my $state = $self->_state_for($channel);
+    my $masks = $self->_op_masks($channel);
+    unless ($masks && @$masks) {
+        delete $state->{op_who};
+        return $masks ? $self->_send_op_batches($channel, @nicks) : 0;
+    }
+
+    my $now = $self->_now;
+    return 0 unless defined $now;
+    my %wanted = map { $self->_fold($_) => 1 }
+        grep { defined($_) && !ref($_) && /\A[^,\s!@*?\x00\x7f]+\z/ } @nicks;
+    my $old = $state->{op_who};
+    if ($old && $old->{deadline} > $now && $old->{irc} == $irc
+            && $old->{mapping} eq $self->{casemapping}) {
+        # Coalesce repeated NAMES. Never import new identities into an
+        # older request or resurrect a candidate invalidated by a departure.
+        delete $old->{wanted}{$_} for grep { !$wanted{$_} } keys %{$old->{wanted}};
+        return 0;
+    }
+    delete $state->{op_who};
+    return 0 unless $irc && keys %wanted;
+    my $request = $state->{op_who} = {
+        irc => $irc, mapping => $self->{casemapping}, deadline => $now + 30,
+        wanted => \%wanted, identity => {}, order => [],
+    };
+    $self->_checked_write(sub {
+        return unless $state->{op_who} && $state->{op_who} == $request;
+        if ($_[0]) {
+            $request->{sent} = 1;
+            return;
+        }
+        delete $state->{op_who};
+        $self->_log(1, "Fullop: WHO write failed on $channel, skipping op sweep");
+    }, 'WHO', undef, $channel);
+    return 0;
+}
+
+sub expire_op_who {
+    my ($self) = @_;
+    my $now = $self->_now;
+    for my $state (values %{$self->{channel_state}}) {
+        my $req = $state->{op_who} or next;
+        delete $state->{op_who} if !defined($now) || $now >= $req->{deadline}
+            || !$self->_op_transport_current($req->{irc});
+    }
+}
+
+sub op_who_numeric {
+    my ($self, $irc, $code, $recipient, $channel, $ident, $host, $server, $nick) = @_;
+    return 0 unless defined($channel) && length($recipient // '');
+    my $state = $self->{channel_state}{$self->_fold($channel)} or return 0;
+    my $req = $state->{op_who} or return 0;
+    return 0 unless $req->{sent} && $irc && $req->{irc} == $irc && $self->_op_transport_current($irc)
+        && $self->_fold($recipient) eq $self->_fold($irc->nick);
+    my $now = $self->_now;
+    if (!defined($now) || $now >= $req->{deadline} || $req->{mapping} ne $self->{casemapping}) {
+        delete $state->{op_who};
+        return 0;
+    }
+    if ($code == 352) {
+        return 0 unless defined $nick;
+        my $key = $self->_fold($nick);
+        return 0 unless $req->{wanted}{$key};
+        if (exists $req->{identity}{$key}) {
+            delete $req->{wanted}{$key};
+            return 0;
+        }
+        $req->{identity}{$key} = [$nick, $ident, $host];
+        push @{$req->{order}}, $key;
+        return 0;
+    }
+    return 0 unless $code == 315;
+    delete $state->{op_who};
+    return 0 unless $self->enabled($channel);
+    my $masks = $self->_op_masks($channel) or return 0;
+    my @safe;
+    for my $key (@{$req->{order}}) {
+        next unless $req->{wanted}{$key};
+        my $identity = $req->{identity}{$key};
+        push @safe, $identity->[0] if $self->{channel_ban}->permits_auto_op($masks, @$identity);
+    }
+    return $self->_send_op_batches($channel, @safe);
 }
 
 sub activate_channel {

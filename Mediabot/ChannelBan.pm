@@ -338,6 +338,41 @@ sub _mask_matches_irc {
 # must distinguish a confirmed non-match from an incomplete lookup before writing.
 # Ordinary readers retain the same single row-or-undef result in every context.
 # ---------------------------------------------------------------------------
+# NAMES provides nicknames, not identities. Read one complete live set
+# per channel, including a final check when WHO has finished.
+sub live_op_masks {
+    my ($self, $id) = @_;
+    die "invalid channel\n" unless ($id // '') =~ /\A[1-9][0-9]*\z/;
+    my @rows = $self->_read_ban_rows(1, q{
+        SELECT mask FROM CHANNEL_BAN
+        WHERE id_channel = ? AND active = 1
+          AND (expires_at IS NULL OR expires_at > NOW())
+    }, $id);
+    my @masks;
+    for my $row (@rows) {
+        my $mask = $row->{mask};
+        die "invalid stored ban\n" unless defined($mask) && $mask =~ /\A[^\x00-\x20\x7f]{1,255}\z/;
+        push @masks, $mask;
+    }
+    return \@masks;
+}
+
+sub permits_auto_op {
+    my ($self, $masks, $nick, $ident, $host) = @_;
+    for ($nick, $ident, $host) {
+        return 0 unless defined($_) && /\A[^!@*?\s\x00\x7f]+\z/;
+    }
+    my $uid = _uid_ban_mask($ident);
+    return 0 if !defined($uid) && _irccloud_gateway($host);
+    my $raw = "$nick!$ident\@$host";
+    for my $mask (@$masks) {
+        # Shared gateways never identify a particular IRCCloud account.
+        next if defined($uid) && lc($mask) ne lc($uid);
+        return 0 if $self->_mask_matches_irc($mask, $raw);
+    }
+    return 1;
+}
+
 sub active_ban_for_join {
     my ($self, $id_channel, $raw_hostmask) = @_;
     return $self->active_ban_for_mask($id_channel, $raw_hostmask, 1, 1);
