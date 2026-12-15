@@ -1,6 +1,6 @@
 # t/cases/64_auth_credentials_update_db_safety.t
 # =============================================================================
-# Static regression checks for Auth credential/autologin DB safety.
+# Regression checks for Auth credential/autologin DB safety.
 # =============================================================================
 
 use strict;
@@ -13,6 +13,50 @@ BEGIN {
 }
 
 use File::Spec;
+use Mediabot::Auth ();
+use DBI;
+
+{
+    package MB1711::Log;
+    sub log { push @{$_[0]}, $_[2] }
+
+    package MB1711::DB;
+    sub prepare {
+        my ($db,$sql) = @_;
+        my $read = $sql =~ /^SELECT auth/;
+        push @{$db->{ops}}, $read ? 'read' : 'write';
+        return undef if $db->{fault} eq 'prepare';
+        die "private diagnostic\n" if $db->{fault} eq 'prepare_die';
+        return bless {db=>$db, read=>$read}, 'MB1711::Statement';
+    }
+
+    package MB1711::Statement;
+    sub execute {
+        my ($self,@args) = @_;
+        my $db = $self->{db};
+        die "private diagnostic\n" if $db->{fault} eq 'execute_die';
+        return undef if $db->{fault} eq 'execute';
+        $db->{binds} = \@args unless $self->{read};
+        return $self->{read} || ($db->{rows} // 0) ne '0' ? 1 : '0E0';
+    }
+    sub rows { $_[0]{db}{rows} }
+    sub fetchrow_hashref {
+        my $db = $_[0]{db};
+        die "private diagnostic\n" if $db->{fault} eq 'read_die';
+        return undef unless defined $db->{stored};
+        return {auth=>$db->{stored}};
+    }
+    sub err {
+        my ($self) = @_;
+        return $self->{db}{fault} eq ($self->{read} ? 'read_err' : 'write_err');
+    }
+    sub finish {
+        my ($self) = @_;
+        ++$self->{db}{finished};
+        die "private diagnostic\n" if $self->{db}{fault} eq 'finish_die';
+        return $self->{db}{fault} ne ($self->{read} ? 'read_finish' : 'finish');
+    }
+}
 
 sub _slurp_auth_credentials_safety {
     my ($path) = @_;
@@ -160,33 +204,56 @@ return sub {
         'maybe_autologin keeps auth update query'
     );
 
-    $assert->ok(
-        $auto =~ /unless \(\$sth\)/,
-        'maybe_autologin update handles prepare failure'
-    );
+    my $log = bless [],'MB1711::Log';
+    my $user = {id_user=>7,nickname=>'Example',username=>'#AUTOLOGIN#',
+        auth=>0,hostmasks=>'*!ident@one.example'};
+    for my $case (
+        [1, '', undef, 1, 'write'],
+        [0, '', 1, 1, 'write,read'],
+        ['0E0', '', 1, 1, 'write,read'],
+        [0, '', 0, 0, 'write,read'],
+        [0, '', undef, 0, 'write,read'],
+        (map { [0, $_, 1, 0, 'write,read'] } qw(read_err read_die read_finish)),
+        (map { [$_, '', 1, 0, 'write'] } (undef,-1,2)),
+        (map { [1, $_, 1, 0, 'write'] } qw(prepare prepare_die execute execute_die write_err finish finish_die)),
+    ) {
+        my ($rows,$fault,$stored,$expected,$ops) = @$case;
+        my $db = bless {rows=>$rows,fault=>$fault,stored=>$stored,ops=>[],finished=>0}, 'MB1711::DB';
+        my $auth = Mediabot::Auth->new(dbh=>$db,logger=>$log);
+        my ($ok,$reason) = $auth->maybe_autologin($user,'Live!ident@one.example');
+        my $label = join(' ', 'auth update', $rows // 'unknown', $fault, $stored // 'absent');
+        $assert->is($ok,$expected,"$label outcome");
+        $assert->is($auth->is_logged_in_id(7),$expected,"$label local flag");
+        $assert->is(exists($auth->{sessions}{live}) ? 1 : 0,$expected,"$label local session");
+        $assert->is(join(',',@{$db->{ops}}),$ops,"$label no repeated write");
+        $assert->is($db->{finished},scalar(@{$db->{ops}}) - ($fault =~ /^prepare/ ? 1 : 0),
+            "$label cleanup once per statement");
+        if ($fault =~ /^(prepare|execute)/) {
+            my $stage = $1;
+            $assert->is($reason,"db_update_" . $stage . "_failed","$label retains reason");
+        }
+    }
 
-    $assert->ok(
-        $auto =~ /db_update_prepare_failed/,
-        'maybe_autologin returns explicit prepare failure reason'
-    );
-
-    $assert->ok(
-        $auto =~ /unless \(\$sth->execute\(\$uid\)\)/,
-        'maybe_autologin update handles execute failure'
-    );
-
-    $assert->ok(
-        $auto =~ /\$sth->finish;\s*return \(0, "db_update_execute_failed"\);/s,
-        'maybe_autologin finishes statement on execute failure'
-    );
-
-    $assert->ok(
-        $auto =~ /my \$rows = \$sth->rows;\s*\$sth->finish;/s,
-        'maybe_autologin stores row count then finishes statement'
-    );
-
-    $assert->ok(
-        $auto !~ /eval\s*\{\s*my \$sth = \$dbh->prepare\("UPDATE USER SET auth=1/s,
-        'maybe_autologin no longer wraps unchecked update in eval'
-    );
+    for my $stored (0,1,undef) {
+        my $db = bless {rows=>0,fault=>'',stored=>$stored,ops=>[],finished=>0}, 'MB1711::DB';
+        my $auth = Mediabot::Auth->new(dbh=>$db,logger=>$log);
+        $assert->is($auth->_set_db_auth(7,0), defined($stored) && !$stored ? 1 : 0,
+            'unchanged logout requires the persisted zero flag');
+        $assert->is(join(',',@{$db->{binds}}),'0,7','logout stays scoped to the requested account');
+    }
+    my $db = DBI->connect('dbi:SQLite:dbname=:memory:','','',{RaiseError=>1,PrintError=>0});
+    $db->sqlite_create_function('NOW',0,sub {'2026-12-15 12:00:00'});
+    $db->do('CREATE TABLE USER(id_user INTEGER PRIMARY KEY,auth INTEGER,last_login TEXT)');
+    my $auth = Mediabot::Auth->new(dbh=>$db,logger=>$log);
+    my ($ok,$reason) = $auth->maybe_autologin($user,'Live!ident@one.example');
+    $assert->ok(!$ok && $reason eq 'db_update_unconfirmed' && !$auth->is_logged_in_id(7),
+        'native DBI missing record cannot establish a session');
+    $db->do('INSERT INTO USER VALUES(7,0,NULL)');
+    ($ok,$reason) = $auth->maybe_autologin($user,'Live!ident@one.example');
+    $assert->ok($ok && $auth->is_logged_in_id(7),'a fresh request succeeds after recovery');
+    $db->do('DROP TABLE USER');
+    $assert->ok($auth->logout('Live') && !$auth->is_logged_in_id(7),
+        'local logout still completes if the database reset throws');
+    $db->disconnect;
+    $assert->ok(!grep(/private diagnostic/, @$log),'raw database errors stay out of auth logs');
 };

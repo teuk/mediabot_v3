@@ -193,21 +193,8 @@ sub maybe_autologin {
     }
 
     my $sql_update = "UPDATE USER SET auth=1, last_login=NOW() WHERE id_user=?";
-    my $sth = $dbh->prepare($sql_update);
-
-    unless ($sth) {
-        $self->_log(0, "AUTOLOGIN: DB prepare error while updating auth for uid=$uid: $DBI::errstr");
-        return (0, "db_update_prepare_failed");
-    }
-
-    unless ($sth->execute($uid)) {
-        $self->_log(0, "AUTOLOGIN: DB execute error while updating auth for uid=$uid: $DBI::errstr");
-        $sth->finish;
-        return (0, "db_update_execute_failed");
-    }
-
-    my $rows = $sth->rows;
-    $sth->finish;
+    my ($rows, $write_error) = $self->_write_auth_state($dbh, $uid, 1, $sql_update, $uid);
+    return (0, $write_error) if defined $write_error;
 
     # mb372-B1: keep the session under the live IRC nickname, not only under
     # the registered database handle. QUIT/PART/KICK callbacks receive the
@@ -466,31 +453,53 @@ sub _has_session_for_uid {
     return 0;
 }
 
+# Execute once on the caller's connection. A successful zero-row UPDATE
+# may mean an unchanged value or a missing user. Resolve it without replay.
+sub _write_auth_state {
+    my ($self, $dbh, $uid, $expected, $sql, @bind) = @_;
+    return (undef, 'db_update_invalid_uid') unless ($uid // '') =~ /\A[1-9][0-9]*\z/;
+
+    my ($sth, $rows);
+    my $stage = 'prepare';
+    my $ok = eval {
+        $sth = $dbh->prepare($sql) or die 'prepare';
+        $stage = 'execute';
+        my $rv = $sth->execute(@bind) or die 'execute';
+        $stage = 'count';
+        $rows = $sth->can('rows') ? $sth->rows : $rv;
+        die 'statement error' if $sth->can('err') && $sth->err;
+        die 'invalid row count' unless defined($rows) && "$rows" =~ /\A(?:1|0|0E0)\z/;
+        1;
+    };
+    my $finished = !$sth || eval { $sth->finish };
+    unless ($ok && $finished) {
+        $stage = 'finish' if $ok;
+        $self->_log(1, "Auth: database update $stage failed for uid=$uid");
+        return (undef, "db_update_" . $stage . "_failed");
+    }
+    return (1, undef) if "$rows" eq '1';
+
+    my $check = 'SELECT auth FROM USER WHERE id_user = ?';
+    $check .= ' AND last_login IS NOT NULL' if $expected;
+    my ($row, $error) = $self->_read_user_data($dbh, $check, $uid, 'auth_state', 'user');
+    unless (!$error && $row && defined($row->{auth}) && "$row->{auth}" eq "$expected") {
+        $self->_log(1, "Auth: database update unconfirmed for uid=$uid");
+        return (undef, 'db_update_unconfirmed');
+    }
+    return (0, undef);
+}
+
 sub _set_db_auth {
     my ($self, $uid, $value) = @_;
     my $dbh = $self->_current_dbh;
-    return undef unless $dbh;
-    return 0 unless defined($uid) && "$uid" =~ /^\d+$/;
-
-    my $sth = eval { $dbh->prepare("UPDATE USER SET auth=? WHERE id_user=?") };
-    unless ($sth) {
-        my $err = $@ || $DBI::errstr || 'prepare failed';
-        $err =~ s/\s+/ /g;
-        $self->_log(1, "Auth logout DB prepare failed for uid=$uid: $err");
-        return 0;
+    unless ($dbh) {
+        $self->_log(1, "Auth: database unavailable for auth update");
+        return undef;
     }
-
-    my $ok = eval { $sth->execute($value ? 1 : 0, $uid) };
-    unless ($ok) {
-        my $err = $@ || $DBI::errstr || 'execute failed';
-        $err =~ s/\s+/ /g;
-        eval { $sth->finish };
-        $self->_log(1, "Auth logout DB execute failed for uid=$uid: $err");
-        return 0;
-    }
-
-    eval { $sth->finish };
-    return 1;
+    my $expected = $value ? 1 : 0;
+    my (undef, $error) = $self->_write_auth_state($dbh, $uid, $expected,
+        "UPDATE USER SET auth=? WHERE id_user=?", $expected, $uid);
+    return defined($error) ? 0 : 1;
 }
 
 sub _invalidate_bot_session {

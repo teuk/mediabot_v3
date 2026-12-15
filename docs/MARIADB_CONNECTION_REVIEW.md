@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1710
+# MariaDB connection review • MB1711
 
 ## Current priorities • 2026-12-15
 
@@ -6,7 +6,9 @@ The [MB1709 baseline](https://github.com/teuk/mediabot_v3/commit/7d41a061fa3d5d8
 
 MB1710 addresses the read side of priority 4. [Auth](../Mediabot/Auth.pm) resolves the user and ordered hostmasks on one handle. A failed read or cleanup discards the result. A confirmed missing user and a user with no masks remain distinct. [Case 54](../t/cases/54_auth_resolve_user_db_safety.t) covers DBI failures and recovery, including a failure after the first mask. Already materialized candidates still bypass SQL.
 
-Next, review the persisted outcome of Auth updates, including unchanged values and missing rows. Then establish transaction ownership for user creation. The inventory below is historical and has not been recounted.
+MB1711 checks Auth autologin and logout writes before reporting database success. One affected row completes the write. A zero count triggers a single read on the same connection to confirm the flag and, for autologin, the presence of a login timestamp. Missing rows, uncertain counts and failed statement cleanup cannot start a local session. Local logout still removes the session even when the database reset is unconfirmed. [Case 64](../t/cases/64_auth_credentials_update_db_safety.t) covers these outcomes.
+
+Next, establish transaction ownership for user creation. The inventory below is historical and has not been recounted.
 
 ## Historical review • MB1698
 
