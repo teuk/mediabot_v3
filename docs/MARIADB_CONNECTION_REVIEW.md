@@ -1,8 +1,38 @@
-# MariaDB connection review • MB1722
+# MariaDB connection review • MB1723
 
-## Priorities for 2026-12-15
+## Next priorities • 2026-12-15
 
-**Development-host acceptance is pending.** The four source changes below follow the [MB1718 source review](https://github.com/teuk/mediabot_v3/blob/e5af41bb645d54a154da348857eb38a263cd8420/docs/MARIADB_CONNECTION_REVIEW.md). The reference counts remain pinned to MB1717.
+**Start with `modinfo` on existing channel memberships.** The command changes the same access records as `add` and `del`, but it can still confirm a change after the membership disappears. This affects everyday channel administration. The first-Owner path comes next because it runs only during setup.
+
+Source review of [MB1722](https://github.com/teuk/mediabot_v3/commit/aa489468dd7021dcbe3877690ed5756957d68182). The following items are proposed work. No live database, concurrent IRC activity or production incident was observed. The four previous changes still require development-host acceptance.
+
+### MB1724 • Confirm changes to channel memberships
+
+[The issuer and target reads](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/UserCommands.pm#L934-L1003) consume a row and finish without checking the fetch error. [The update helper](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/UserCommands.pm#L1005-L1025) accepts a true DBI return, including zero affected rows. [The three writes](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/UserCommands.pm#L1087-L1146) match user and channel IDs alone. If a membership is removed between lookup and update, the handler can announce and audit a change that never occurred. If the level changes, a decision based on the earlier level can be stale.
+
+- Follow the [MB1720 transaction pattern](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/ChannelCommands.pm#L1360-L1456). Confirm the issuer, target, channel and membership identities on one handle. Inspect fetch errors before cleanup. Recheck the relevant authority and current target level under lock before writing. Leave caller-owned transactions alone.
+- Preserve the administrator exception, the 400 threshold for level and automode, strict rank comparisons and the 500 ceiling. Keep the existing self-greeting rules, the distinction between level zero and no membership, and the SQL NULL used by `greet none`.
+- Distinguish unchanged values from missing rows and failed reads. Require a confirmed change and commit before success audit. Invalidate the affected lowercase channel-level cache entry after a level change or an uncertain commit. Never replay a write automatically.
+- Extend [case 72](../t/cases/72_usermodinfo_db_safety.t) and its [cache fixture](../t/lib/MB1271ModinfoCache.pl) across level, automode and greet. Include an interrupted read, target removal or replacement, a changed issuer level, identical values, a rejected update and an uncertain commit. Check notices, audits, cache entries and unrelated memberships.
+
+### Remaining work in order
+
+| Priority | Observed behavior at MB1722 | Acceptance criteria |
+| --- | --- | --- |
+| MB1725 • First Owner and console grant | [Registration](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/LoginCommands.pm#L523-L549) counts users before [userAdd](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/Helpers.pm#L671-L701) starts its transaction. The Owner and mask commit before the optional console grant. The caller ignores [registerChannel](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/ChannelCommands.pm#L284-L299)'s return and can log level 500 even on failure. | Serialize first-Owner creation across connections and recheck eligibility inside the protected operation. Preserve setup without a console. When a console exists, verify the grant before logging it. Distinguish a committed account from an unconfirmed grant and avoid replaying registration. Exercise two concurrent requests and a refused grant in the [admin fixture](../t/lib/MB933AdminFixture.pm). |
+| MB1726 • RSS feed creation and removal | [add_feed](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/RSS/Repository.pm#L178-L209) accepts a truthy insert count and [the command](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/RSS/Commands.pm#L294-L316) discards its return. [delete_feed](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/RSS/Repository.pm#L211-L220) checks the count but deletes by ID alone after resolving a channel and label. | Require one inserted row. Keep duplicate-label and duplicate-URL handling. Bind removal to the original feed and destination. Distinguish zero rows from unknown counts and failed cleanup. Extend [case 1173](../t/cases/1173_mb809_rss_console_commands.t) with an ignored insert and a renamed or moved feed. |
+| MB1727 • TMDB language | [tmdblangset](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/ChannelCommands.pm#L4379-L4403) bypasses the [channel setter](https://github.com/teuk/mediabot_v3/blob/aa489468dd7021dcbe3877690ed5756957d68182/Mediabot/Channel.pm#L264-L276), accepts a true zero-row return and leaves the cached language untouched. | Reuse the confirmed-setting path from MB1721. Preserve language validation and permissions. Confirm unchanged values on the same connection and update the object only after confirmation. Exercise missing channels, write refusal and reconnect in [case 65](../t/cases/65_channel_object_db_safety.t). |
+
+### Development acceptance for MB1719–MB1722
+
+Use an isolated development channel and disposable records. Observe the persisted state from a second MariaDB connection alongside the bot's notices and audit entries.
+
+- **MB1719** — Verify both channel and initial grant are visible before JOIN. Refusing the grant must leave neither row.
+- **MB1720** — Verify a change to the issuer or target level cannot be overwritten by a decision based on stale rights. Check the same channel under mixed casing.
+- **MB1721** — Repeat each scalar setting with the same value and check the actual driver's affected-row behavior. Verify the channel key stays out of replies and action arguments.
+- **MB1722** — Verify interval conversion, disabled feeds and the same label on two channels. Replacing a feed must not acknowledge a change against its old ID.
+
+## Previous work • MB1719–MB1722
 
 ### 1. Channel registration implemented in MB1719
 
@@ -38,13 +68,13 @@ A zero count triggers one read on the same connection. A confirmed match returns
 
 [Case 1173](../t/cases/1173_mb809_rss_console_commands.t) exercises the console handler and repository with SQLite, including minutes converted to seconds, maximum article counts, enabled aliases, interrupted verification and replacement through a second connection. Confirm affected-row behavior and channel scoping on the development MariaDB instance before promotion.
 
-## Inventory at MB1717
+## Inventory at MB1722
 
-Recounted all 61 original paths at the pinned revision. **99 matching lines in 30 files**, down from 102 in 30 at MB1697. Only ChannelBan (11 to 9) and User (5 to 4) changed counts. Of the 99 lines, 24 in 13 files concern `InactiveDestroy`. They protect worker cleanup and should not be removed to reduce this count.
+Recounted the original 60 modules and `mediabot.pl` at MB1722. **99 matching lines in 30 files**. All 61 per-file counts are unchanged from MB1717. The earlier baseline was 102 in 30 files at MB1697. Of the 99 lines, 24 in 13 files concern `InactiveDestroy`. They protect worker cleanup and should not be removed to reduce this count.
 
-Count each line matching `\{dbh\}|->dbh\b` once, skipping lines whose first non-whitespace character is `#`. This measures direct references. It misses local variables and delegated operations. ChannelCommands has zero matches and contains the first three priorities. Module names omit `Mediabot/` and `.pm`.
+Count each line matching `\{dbh\}|->dbh\b` once, skipping lines whose first non-whitespace character is `#`. This measures direct references. It misses local variables and delegated operations. ChannelCommands has zero matches despite the console grant and TMDB findings above. Module names omit `Mediabot/` and `.pm`.
 
-| Area | MB1682 | MB1689 | MB1697 | MB1717 | Files and current counts |
+| Area | MB1682 | MB1689 | MB1697 | MB1717 and MB1722 | Files and current counts |
 | --- | ---: | ---: | ---: | ---: | --- |
 | Catalogue and radio administration | 5 | 3 | 0 | 0 | `AdminCommands` (0), `Radio/Request` (0) |
 | Games and user commands | 18 | 0 | 0 | 0 | `Games/Duel` (0), `Games/QuoteGame` (0), `Games/Trivia` (0), `Users/Birthdays` (0), `Users/Horoscope` (0), `Users/Levels` (0), `Users/Profiles` (0), `Users/Seen` (0) |
