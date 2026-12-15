@@ -1,8 +1,8 @@
-# MariaDB connection review • MB1719
+# MariaDB connection review • MB1720
 
 ## Priorities for 2026-12-15
 
-**Next up is channel access.** The remaining priorities below come from the [MB1718 source review](https://github.com/teuk/mediabot_v3/blob/e5af41bb645d54a154da348857eb38a263cd8420/docs/MARIADB_CONNECTION_REVIEW.md). The reference counts remain pinned to MB1717.
+**Next up is channel settings.** The remaining priorities below come from the [MB1718 source review](https://github.com/teuk/mediabot_v3/blob/e5af41bb645d54a154da348857eb38a263cd8420/docs/MARIADB_CONNECTION_REVIEW.md). The reference counts remain pinned to MB1717.
 
 ### 1. Channel registration implemented in MB1719
 
@@ -16,11 +16,18 @@ If commit or rollback is unconfirmed, check the channel by name and its level-50
 
 The [installation schema](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/install/mediabot.sql) uses InnoDB and unique keys for the channel name and the user/channel pair. Check those assumptions on the target before acceptance. No schema change is proposed.
 
+### 2. Channel access implemented in MB1720
+
+[ChannelCommands](../Mediabot/ChannelCommands.pm) now handles add and del through one transaction. A locking read on MariaDB checks the channel, both accounts, the operator's global role and both memberships. A missing membership remains distinct from level zero. Global administrator privileges must be present in both the session and database. Channel operators still require level 400 or above and must outrank the level being granted or removed.
+
+Removal also matches the observed target level. Both commands require one affected row and a confirmed commit before acknowledging or auditing the change. An uncertain commit or rollback evicts the target's channel cache entry and requests verification without replaying the write. Caller-owned transactions stay untouched.
+
+[Case 550](../t/cases/550_mb328_uchan_level_cache_case.t) covers public and private dispatch, interrupted reads, stale administrator rights, ignored and rejected writes, commit refusal and caller-owned work. SQLite exercises command behavior. Concurrent changes and locking behavior still need MariaDB validation on development.
+
 ### Remaining work in order
 
 | Order | Observed behavior at MB1717 | Acceptance criteria |
 | --- | --- | --- |
-| 2. Channel access | [Add](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/ChannelCommands.pm#L1360-L1455) and [remove](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/ChannelCommands.pm#L1515-L1605) consume level reads without checking the final fetch error. Both accept a true zero-row result. Removal matches IDs alone even if the target level changed. | Check both reads before cleanup. Preserve the administrator exception and existing hierarchy. Recheck the relevant levels at mutation time. Require one affected row for a change notice and audit. Exercise concurrent changes and retain [case-insensitive cache invalidation](../t/cases/550_mb328_uchan_level_cache_case.t). |
 | 3. Channel settings | [chanset](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/ChannelCommands.pm#L635-L677) ignores the return from the key, chanmode, auto_join and description setters. [The shared update helper](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/Channel.pm#L48-L74) returns the raw row count. The handler can report and log success after a failed write. | On zero rows, verify the stored value by channel ID on the same connection. Separate unchanged, missing and unavailable results. Keep the object and notices consistent, avoid exposing key values in diagnostics and preserve timezone compensation and feature-toggle handling. |
 | 4. RSS settings | [update_feed_setting](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/RSS/Repository.pm#L222-L253) returns 1 after a truthy execute even when a feed disappeared. [rss set](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/RSS/Commands.pm#L348-L353) then logs and confirms the change. | Verify zero rows against the same feed ID and normalized value, including interval units. Preserve invalid-setting and missing-feed replies. Pair the command fixture in [case 1173](../t/cases/1173_mb809_rss_console_commands.t) with real repository writes and a concurrent delete. |
 

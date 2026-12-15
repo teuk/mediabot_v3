@@ -1338,6 +1338,106 @@ sub channelJoin_ctx {
     logBot($self, $ctx->message, $target, "join", "");
 }
 
+# A defined grant (including zero) adds a membership. Undef removes it.
+# Lock the authority and membership rows until the write has committed.
+sub _change_channel_access {
+    my ($ctx, $user, $channel, $cid, $handle, $grant) = @_;
+    my ($self, $nick) = ($ctx->bot, $ctx->nick);
+    my $add = defined $grant;
+    my $command = $add ? 'add' : 'del';
+    my $complete;
+    my $target = getIdUser($self, $handle, \$complete);
+    unless ($complete) {
+        botNotice($self, $nick, 'Internal error (DB lookup failed).');
+        return;
+    }
+    unless (defined $target) {
+        botNotice($self, $nick, "User $handle does not exist");
+        return;
+    }
+
+    my $dbh = _channel_command_dbh($self, $nick) or return;
+    my $admin = eval { $user->has_level('Administrator') } || 0;
+    my ($owned, $sth, $refusal, $issuer, $denied, $committing);
+    my $stage = 'lookup';
+    my $ok = eval {
+        die "caller transaction\n" unless $dbh->{AutoCommit};
+        $dbh->begin_work or die "begin failed\n";
+        $owned = 1;
+        my $sql = q{
+            SELECT r.description AS actor_role, a.level AS actor_level, t.level AS target_level
+              FROM CHANNEL c
+              JOIN USER actor ON actor.id_user = ? AND actor.nickname = ?
+              JOIN USER_LEVEL r ON r.id_user_level = actor.id_user_level
+              JOIN USER recipient ON recipient.id_user = ? AND recipient.nickname = ?
+              LEFT JOIN USER_CHANNEL a ON a.id_channel = c.id_channel AND a.id_user = actor.id_user
+              LEFT JOIN USER_CHANNEL t ON t.id_channel = c.id_channel AND t.id_user = recipient.id_user
+             WHERE c.id_channel = ? AND c.name = ?
+        };
+        $sql .= ' FOR UPDATE' unless $dbh->{Driver}{Name} eq 'SQLite';
+        $sth = $dbh->prepare($sql) or die "prepare failed\n";
+        $sth->execute($user->id, $user->nickname, $target, $handle, $cid, $channel)
+            or die "execute failed\n";
+        my $row = $sth->fetchrow_hashref;
+        die "missing or interrupted access read\n" if $sth->err || !$row;
+        die "ambiguous access read\n" if $sth->fetchrow_hashref || $sth->err;
+        my $cursor = $sth;
+        undef $sth;
+        $cursor->finish or die "cleanup failed\n";
+
+        $issuer = $row->{actor_level} // 0;
+        my $current = $row->{target_level};
+        die "invalid level\n" if grep { defined($_) && !/\A[0-9]+\z/ } ($issuer, $current);
+        # A stale session alone cannot confer the global exception.
+        $admin &&= ($row->{actor_role} // '') =~ /\A(?:Owner|Master|Administrator)\z/i;
+        if (!$admin && $issuer < 400) {
+            $denied = 1;
+            $refusal = 'Your level does not allow you to use this command.';
+        } elsif ($add && defined $current) {
+            $refusal = "User $handle is already on $channel with level $current";
+        } elsif (!$add && !defined $current) {
+            $refusal = "User $handle does not appear to have access on $channel";
+        } elsif (!$admin && ($add ? $grant : $current) >= $issuer) {
+            $refusal = $add ? "You can't assign a level equal or higher than yours."
+                            : "You can't del a user with a level equal or greater than yours";
+        }
+        die "no change\n" if defined $refusal;
+
+        $stage = $add ? 'insert' : 'delete';
+        my $count = $add
+            ? $dbh->do('INSERT INTO USER_CHANNEL (id_user, id_channel, level) VALUES (?, ?, ?)',
+                       undef, $target, $cid, $grant)
+            : $dbh->do('DELETE FROM USER_CHANNEL WHERE id_user=? AND id_channel=? AND level=?',
+                       undef, $target, $cid, $current);
+        die "write unconfirmed\n" unless defined($count) && "$count" eq '1' && !$dbh->err;
+        $committing = 1;
+        $dbh->commit or die "commit failed\n";
+        1;
+    };
+    return $target if $ok;
+
+    eval { $sth->finish } if $sth;
+    my $clean = !$owned || eval { $dbh->{AutoCommit} || $dbh->rollback };
+    if ($committing || !$clean) {
+        # The server may have applied the write. Force a fresh lookup, never replay.
+        delete $self->{_uchan_level_cache}{"$target\x00" . lc($channel)};
+        botNotice($self, $nick, "Access change unconfirmed. Check $handle on $channel before retrying.");
+        return;
+    }
+    if ($denied) {
+        my $prefix = $ctx->message && $ctx->message->can('prefix') ? $ctx->message->prefix : $nick;
+        my $lvl = eval { $user->level_description } || eval { $user->level } || '?';
+        noticeConsoleChan($self, "$prefix $command user command denied for user " . ($user->nickname // '?')
+            . " [level=$lvl] on $channel (chan_level=$issuer)");
+    }
+    unless (defined $refusal) {
+        $self->{logger}->log(1, "Channel access $command: $stage failed") if $self->{logger};
+        $refusal = "Internal error (DB $stage failed).";
+    }
+    botNotice($self, $nick, $refusal);
+    return;
+}
+
 # Add a user to a channel with a specific level
 # Requires: authenticated + (Administrator+ OR channel-level >= 400)
 sub channelAddUser_ctx {
@@ -1406,93 +1506,9 @@ sub channelAddUser_ctx {
         return;
     }
 
-    # Resolve target user id
-    my $id_target_user = getIdUser($self, $target_handle);
-    unless ($id_target_user) {
-        botNotice($self, $nick, "User $target_handle does not exist");
-        return;
-    }
-
-    # Admin check (uses your has_level hierarchy)
-    my $is_admin = eval { $user->has_level('Administrator') ? 1 : 0 } || 0;
-
-    # Channel-level checks WITHOUT ambiguous SQL (query USER_CHANNEL only)
-    my $caller_chan_level = 0;
-    my $target_chan_level; # undef means no row; zero is a registered membership.
-
-    my $dbh = _channel_command_dbh($self, $nick) or return;
-    eval {
-        my $sth = $dbh->prepare(q{
-            SELECT level
-            FROM USER_CHANNEL
-            WHERE id_channel = ? AND id_user = ?
-            LIMIT 1
-        });
-
-        die "prepare USER_CHANNEL level lookup failed: " . ($DBI::errstr || 'unknown DBI error')
-            unless $sth;
-
-        # caller
-        unless ($sth->execute($id_channel, $user->id)) {
-            my $err = $DBI::errstr || 'unknown DBI error';
-            $sth->finish;
-            die "execute USER_CHANNEL caller level lookup failed: $err";
-        }
-        ($caller_chan_level) = $sth->fetchrow_array;
-        $caller_chan_level ||= 0;
-
-        # target
-        unless ($sth->execute($id_channel, $id_target_user)) {
-            my $err = $DBI::errstr || 'unknown DBI error';
-            $sth->finish;
-            die "execute USER_CHANNEL target level lookup failed: $err";
-        }
-        ($target_chan_level) = $sth->fetchrow_array;
-
-        $sth->finish;
-        1;
-    } or do {
-        $self->{logger}->log(1, "channelAddUser_ctx(): USER_CHANNEL lookup failed: $@");
-        botNotice($self, $nick, "Internal error (DB lookup failed).");
-        return;
-    };
-
-    # Privileges:
-    # - Administrator+ globally
-    # - OR caller channel-level >= 400
-    my $has_chan_priv = ($caller_chan_level >= 400) ? 1 : 0;
-
-    unless ($is_admin || $has_chan_priv) {
-        my $lvl = eval { $user->level_description } || eval { $user->level } || '?';
-        my $notice = ($ctx->message && $ctx->message->can('prefix') ? $ctx->message->prefix : $nick)
-                   . " add user command denied for user " . ($user->nickname // '?')
-                   . " [level=$lvl] on $channel (chan_level=$caller_chan_level)";
-        noticeConsoleChan($self, $notice);
-        botNotice($self, $nick, "Your level does not allow you to use this command.");
-        return;
-    }
-
-    # Already registered on this channel?
-    if (defined $target_chan_level) {
-        botNotice($self, $nick, "User $target_handle is already on $channel with level $target_chan_level");
-        return;
-    }
-
-    # Prevent assigning a level equal or higher than caller's (unless admin)
-    if (!$is_admin && !($target_level < $caller_chan_level)) {
-        botNotice($self, $nick, "You can't assign a level equal or higher than yours.");
-        return;
-    }
-
-    # Insert
-    my $sth = $dbh->prepare("INSERT INTO USER_CHANNEL (id_user, id_channel, level) VALUES (?, ?, ?)");
-    unless ($sth && $sth->execute($id_target_user, $id_channel, $target_level)) {
-        $self->{logger}->log(1, "channelAddUser_ctx(): SQL Error: $DBI::errstr while inserting USER_CHANNEL");
-        botNotice($self, $nick, "Internal error (DB insert failed).");
-        $sth->finish if $sth;
-        return;
-    }
-    $sth->finish if $sth;
+    my $id_target_user = _change_channel_access(
+        $ctx, $user, $channel, $id_channel, $target_handle, $target_level);
+    return unless defined $id_target_user;
 
     # mb112-IMP2 / mb328-B1: invalider le cache checkUserChannelLevel pour ce
     # user/chan. Clé normalisée en minuscules (cf. checkUserChannelLevel) pour
@@ -1561,90 +1577,9 @@ sub channelDelUser_ctx {
         return;
     }
 
-    # Resolve target user id
-    my $id_target = getIdUser($self, $target_handle);
-    unless ($id_target) {
-        botNotice($self, $nick, "User $target_handle does not exist");
-        return;
-    }
-
-    # Admin check (uses your has_level hierarchy)
-    my $is_admin = eval { $user->has_level('Administrator') ? 1 : 0 } || 0;
-
-    # Channel-level checks WITHOUT ambiguous SQL (query USER_CHANNEL only)
-    my $issuer_level = 0;
-    my $target_level; # Preserve a stored zero separately from a missing row.
-
-    my $dbh = _channel_command_dbh($self, $nick) or return;
-    eval {
-        my $sth = $dbh->prepare(q{
-            SELECT level
-            FROM USER_CHANNEL
-            WHERE id_channel = ? AND id_user = ?
-            LIMIT 1
-        });
-
-        die "prepare USER_CHANNEL level lookup failed: " . ($DBI::errstr || 'unknown DBI error')
-            unless $sth;
-
-        # issuer
-        unless ($sth->execute($id_channel, $user->id)) {
-            my $err = $DBI::errstr || 'unknown DBI error';
-            $sth->finish;
-            die "execute USER_CHANNEL issuer level lookup failed: $err";
-        }
-        ($issuer_level) = $sth->fetchrow_array;
-        $issuer_level ||= 0;
-
-        # target
-        unless ($sth->execute($id_channel, $id_target)) {
-            my $err = $DBI::errstr || 'unknown DBI error';
-            $sth->finish;
-            die "execute USER_CHANNEL target level lookup failed: $err";
-        }
-        ($target_level) = $sth->fetchrow_array;
-
-        $sth->finish;
-        1;
-    } or do {
-        $self->{logger}->log(1, "channelDelUser_ctx(): USER_CHANNEL lookup failed: $@");
-        botNotice($self, $nick, "Internal error (DB lookup failed).");
-        return;
-    };
-
-    # Permission: admin OR issuer channel-level >= 400
-    my $has_chan_priv = ($issuer_level >= 400) ? 1 : 0;
-    unless ($is_admin || $has_chan_priv) {
-        my $lvl = eval { $user->level_description } || eval { $user->level } || '?';
-        my $notice = ($ctx->message && $ctx->message->can('prefix') ? $ctx->message->prefix : $nick)
-                   . " del user command denied for user " . ($user->nickname // '?')
-                   . " [level=$lvl] on $channel (chan_level=$issuer_level)";
-        noticeConsoleChan($self, $notice);
-        botNotice($self, $nick, "Your level does not allow you to use this command.");
-        return;
-    }
-
-    # Target must actually be on the channel
-    unless (defined $target_level) {
-        botNotice($self, $nick, "User $target_handle does not appear to have access on $channel");
-        return;
-    }
-
-    # Prevent deleting someone with level equal or greater than issuer (unless admin)
-    if (!$is_admin && !($target_level < $issuer_level)) {
-        botNotice($self, $nick, "You can't del a user with a level equal or greater than yours");
-        return;
-    }
-
-    # Delete from USER_CHANNEL
-    my $sth = $dbh->prepare("DELETE FROM USER_CHANNEL WHERE id_user=? AND id_channel=?");
-    unless ($sth && $sth->execute($id_target, $id_channel)) {
-        $self->{logger}->log(1, "channelDelUser_ctx(): SQL Error: $DBI::errstr");
-        botNotice($self, $nick, "Internal error (DB delete failed).");
-        $sth->finish if $sth;
-        return;
-    }
-    $sth->finish if $sth;
+    my $id_target = _change_channel_access(
+        $ctx, $user, $channel, $id_channel, $target_handle, undef);
+    return unless defined $id_target;
 
     # mb112-IMP2 / mb328-B1: invalider le cache checkUserChannelLevel pour ce
     # user/chan. Clé normalisée en minuscules (cf. checkUserChannelLevel).
