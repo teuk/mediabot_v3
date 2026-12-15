@@ -120,8 +120,17 @@ return sub {
            . "\n" . _slurp_629(File::Spec->catfile('.', 'Mediabot', 'Partyline', 'Commands.pm'));
     my $npl = () = $pl =~ /SELECT id_channel FROM CHANNEL WHERE name/g;
     $assert->is($npl, 0, 'Partyline: plus aucun SELECT id_channel par nom (mb412)');
-    my $nplcalls = () = $pl =~ /Mediabot::Helpers::channel_id_cached\(/g;
-    $assert->ok($nplcalls >= 4, 'Partyline: les 4 sites utilisent le helper');
+    for my $cmd (qw(_cmd_remind _cmd_stats _cmd_bans)) {
+        my ($body) = $pl =~ /(^sub \Q$cmd\E\b.*?^\})/ms;
+        $assert->like($body // '', qr/Mediabot::Helpers::channel_id_cached\(/,
+            "Partyline: $cmd utilise le cache du canal");
+    }
+
+    # MB1699: .unban vérifie les droits et le canal dans la même requête.
+    my ($lookup) = $pl =~ /(^sub _partyline_unban_row\b.*?^\})/ms;
+    $assert->like($lookup // '',
+        qr/FROM USER u JOIN USER_LEVEL ul\b.*?JOIN CHANNEL c ON c\.name=\?.*?JOIN CHANNEL_BAN b ON b\.id_channel=c\.id_channel.*?WHERE u\.id_user=\? AND u\.nickname=\? AND ul\.level=\?/s,
+        'Partyline: .unban vérifie ensemble le compte, le niveau et le canal du ban');
 
     $assert->like($h, qr/mb411-R1/, 'tag mb411-R1');
 };
