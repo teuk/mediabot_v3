@@ -562,14 +562,16 @@ sub _now {
     return 0 + $now;
 }
 
-sub _literal_ban_host {
+sub _delegated_ban_key {
     my ($mask) = @_;
     return undef unless defined($mask) && $mask ne '';
+    return 'ident:' . lc($1) if $mask =~ /\A\*!(~?uid[0-9]+)\@\*\z/i;
     my ($host) = $mask =~ /\@([^@]+)$/;
     return undef unless defined($host)
         && $host ne ''
         && $host !~ /[*?\s]/;
-    return lc($host);
+    return undef if $host =~ /(?:\A|[.\/])irccloud\.com\.?\z/i;
+    return 'host:' . lc($host);
 }
 
 sub _purge_pending_delegations {
@@ -587,8 +589,8 @@ sub authorize_delegated_ban {
     return 0 unless $self->enabled($channel);
     return 0 unless $self->_delegated_ban_service_masks;
 
-    my $host = _literal_ban_host($args{mask});
-    return 0 unless defined($host);
+    my $key = _delegated_ban_key($args{mask});
+    return 0 unless defined($key);
 
     my $now = $self->_now;
     return 0 unless defined($now);
@@ -598,7 +600,7 @@ sub authorize_delegated_ban {
     shift @$pending while @$pending >= MAX_PENDING_DELEGATED_BANS;
     push @$pending, {
         channel    => $self->_fold($channel),
-        host       => $host,
+        target     => $key,
         ban_id     => $args{ban_id},
         expires_at => $now + DELEGATED_BAN_WINDOW_SECONDS,
     };
@@ -620,8 +622,8 @@ sub _consume_delegated_ban {
     my %service = map { lc($_) => 1 } $self->_delegated_ban_service_masks;
     return 0 unless defined($prefix) && $service{lc($prefix // '')};
 
-    my $host = _literal_ban_host($change->{arg});
-    return 0 unless defined($host);
+    my $key = _delegated_ban_key($change->{arg});
+    return 0 unless defined($key);
 
     my $now = $self->_now;
     return 0 unless defined($now);
@@ -632,7 +634,7 @@ sub _consume_delegated_ban {
     for my $idx (0 .. $#$pending) {
         my $token = $pending->[$idx];
         next unless $token->{channel} eq $channel_key;
-        next unless $token->{host} eq $host;
+        next unless $token->{target} eq $key;
         splice @$pending, $idx, 1;
 
         $self->_remember_change($channel, $change);
@@ -688,7 +690,13 @@ sub _sanction {
     if ($self->{channel_ban}) {
         $mask = $self->{channel_ban}->mask_from_hostmask($prefix);
     }
-    $mask //= "*!*$ident\@$host";
+    # A rejected gateway identity must never fall back to a host ban.
+    unless (defined($mask) && length($mask)) {
+        $self->_log(1, "Fullop: no safe ban mask on $channel for $nick");
+        $self->_announce($channel, $nick);
+        $self->_send('KICK', undef, $channel, $nick, DEFAULT_REASON);
+        return 0;
+    }
 
     my $id_channel = $self->_channel_id($channel);
     my ($id, $error);

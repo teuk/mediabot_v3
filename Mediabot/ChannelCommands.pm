@@ -2245,31 +2245,30 @@ sub _channelban_known_target_level {
 
 sub _channelban_latest_hostmask_for_nick {
     my ($self, $channel, $nick) = @_;
+    return unless defined $nick && $nick =~ /\A[^!@*?\s]+\z/;
 
-    return unless defined $nick && $nick ne '';
-    return if $nick =~ /[!@*?]/;
-
-    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
-    my $sth = $dbh->prepare(q{
-        SELECT cl.userhost
-        FROM CHANNEL_LOG cl
-        JOIN CHANNEL c ON c.id_channel = cl.id_channel
-        WHERE c.name = ?
-          AND cl.nick = ?
-          AND cl.userhost IS NOT NULL
-          AND cl.userhost LIKE '%!%@%'
-        ORDER BY cl.ts DESC, cl.id_channel_log DESC
-        LIMIT 1
-    });
-
-    unless ($sth && $sth->execute($channel, $nick)) {
-        $sth->finish if $sth;
-        return;
-    }
-
-    my ($hostmask) = $sth->fetchrow_array;
-    $sth->finish;
-
+    # Examine only the newest observation. Filtering invalid rows in SQL
+    # could silently resurrect a previous holder of this nickname.
+    my ($sth, $hostmask, $age);
+    my $ok = eval {
+        my $dbh = Mediabot::Helpers::current_dbh($self) or die 'connection';
+        $sth = $dbh->prepare(q{
+            SELECT cl.userhost, TIMESTAMPDIFF(SECOND, cl.ts, NOW())
+            FROM CHANNEL_LOG cl
+            JOIN CHANNEL c ON c.id_channel = cl.id_channel
+            WHERE c.name = ? AND cl.nick = ?
+            ORDER BY cl.ts DESC, cl.id_channel_log DESC
+            LIMIT 1
+        }) or die 'prepare';
+        $sth->execute($channel, $nick) or die 'execute';
+        ($hostmask, $age) = $sth->fetchrow_array;
+        die 'fetch' if $sth->err;
+        1;
+    };
+    my $finished = !$sth || eval { $sth->finish };
+    return unless $ok && $finished;
+    return unless defined($age) && $age =~ /\A[0-9]+\z/ && $age <= 300;
+    return unless defined($hostmask) && $hostmask =~ /\A\Q$nick\E![^!@\s*?]+\@[^!@\s*?]+\z/i;
     return $hostmask;
 }
 
@@ -2399,13 +2398,13 @@ sub _channelban_apply {
     if (defined $mask && $mask !~ /[!@*?]/) {
         my $latest = _channelban_latest_hostmask_for_nick($self, $target_chan, $mask);
         unless ($latest) {
-            _channelban_reply($ctx, "Cannot resolve hostmask for nick '$target'. Use an explicit mask like *!*user\@host.");
+            _channelban_reply($ctx, "No verified hostmask for '$target' in the last 5 minutes. Check the current ident.");
             return;
         }
 
         my $resolved = $self->{channel_ban}->mask_from_hostmask($latest);
         unless ($resolved) {
-            _channelban_reply($ctx, "Cannot build a safe ban mask from hostmask '$latest'.");
+            _channelban_reply($ctx, "Cannot build a safe mask for '$target'. IRCCloud requires an exact UID ident.");
             return;
         }
 
@@ -2473,7 +2472,7 @@ sub _channelban_apply {
         # A network service may mirror a public, already-authorized ban command.
         # Arm only after both durable storage and Mediabot's own MODE succeeded.
         # Fullop keeps this as a one-shot, short-lived delegation bound to the
-        # channel and target host; it never grants the service general privilege.
+        # channel and target host or UID; it never grants the service general privilege.
         if ($self->{fullop}) {
             my $ok = eval {
                 $self->{fullop}->authorize_delegated_ban(

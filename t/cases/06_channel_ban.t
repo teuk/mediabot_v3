@@ -242,6 +242,23 @@ return sub {
     }
 
     # -------------------------------------------------------------------------
+    # MB1703: exact IRCCloud ident, never the shared gateway.
+    {
+        my $mask = $cb->mask_from_hostmask('Alice!uid123@pool.irccloud.com');
+        $assert->is($mask, '*!uid123@*', 'UID does not depend on host');
+        $assert->is($cb->mask_from_hostmask('~uid123@other.example'), '*!~uid123@*', 'preserve tilde');
+        $assert->is($cb->normalize_mask('*!*uid123@pool.irccloud.com'), $mask, 'explicit UID mask narrowed');
+        $assert->ok(!defined $cb->validate_mask($mask), 'exact UID accepted');
+        $assert->ok($cb->_mask_matches_irc($mask, 'Bob!uid123@elsewhere.example'), 'same UID after move');
+        for my $ident (qw(uid1234 xuid123 uid12)) {
+            $assert->ok(!$cb->_mask_matches_irc($mask, "Alice!$ident\@pool.irccloud.com"), 'different ident excluded');
+        }
+        for my $bad ('*!*@pool.irccloud.com','*!uid*@*','*!uid12?@*','*!uid@*') {
+            $assert->ok(defined $cb->validate_mask($bad), 'no broad UID or shared host mask');
+        }
+        $assert->ok(!defined $cb->mask_from_hostmask('Alice!other@pool.irccloud.com'), 'no gateway fallback');
+    }
+
     # 10. min_ban_level
     # -------------------------------------------------------------------------
     {

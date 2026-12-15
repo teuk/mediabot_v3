@@ -137,6 +137,17 @@ return sub {
     $r = mb733_mode($delegated, prefix => 'Mirror!service@services.example', mode => '+b', args => ['*!*@blocked.example']);
     $a->is($r->{sanctioned}, 1, 'mb733: ban token still cannot be replayed');
 
+    my ($cloud) = mb733_guard();
+    $cloud->authorize_delegated_ban(channel => '#open', mask => '*!uid123@*', ban_id => 10);
+    my $mirror = sub {
+        return $cloud->_consume_delegated_ban('#open', 'Mirror!service@services.example',
+            {sign=>'+', mode=>'b', category=>'A', arg=>$_[0]});
+    };
+    $a->is($mirror->('*!uid1234@*'), 0, 'another UID cannot consume the delegation');
+    $a->is($mirror->('*!*@pool.irccloud.com'), 0, 'gateway ban cannot consume UID delegation');
+    $a->is($mirror->('*!uid123@*'), 1, 'exact UID mirror accepted');
+    $a->is($mirror->('*!uid123@*'), 0, 'UID mirror remains single use');
+
     my ($joins, $join_sent) = mb733_guard();
     $a->is($joins->handle_join('#open', 'Newcomer'), 1, 'mb733: Fullop still ops each new joiner');
     $same->($join_sent, [['MODE', undef, '#open', '+o', 'Newcomer']],

@@ -218,6 +218,7 @@ use MockMessage;
         # Only this MariaDB interval expression needs a private dialect bridge.
         my $sqlite = $sql;
         $sqlite =~ s/\(NOW\(\) \+ INTERVAL \? SECOND\)/datetime(NOW(), ? || ' seconds')/g;
+        $sqlite =~ s/TIMESTAMPDIFF\(SECOND, cl\.ts, NOW\(\)\)/strftime('%s', NOW()) - strftime('%s', cl.ts)/g;
         my $sth = $self->SUPER::prepare($sqlite, @rest);
         $sth->{private_mb922} = {state => $state, sql => $sql} if $sth && $state;
         return $sth;

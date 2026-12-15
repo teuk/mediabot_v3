@@ -192,27 +192,31 @@ sub looks_like_level {
 # Output:
 #   *!ident@host
 # -----------------------------------------------------------------------------
+# An IRCCloud gateway can serve many users. Match the entire ident,
+# including any unverified "~" prefix, independently of the gateway.
+sub _uid_ban_mask {
+    my ($ident) = @_;
+    return unless defined $ident && $ident =~ /\A~?uid[0-9]+\z/i;
+    return "*!$ident\@*";
+}
+
+sub _irccloud_gateway {
+    my ($host) = @_;
+    return defined($host) && $host =~ /(?:\A|[.\/])irccloud\.com\.?\z/i;
+}
+
 sub mask_from_hostmask {
     my ($self, $hostmask) = @_;
-
     return unless defined $hostmask;
-
     $hostmask =~ s/^\s+|\s+$//g;
-    return if $hostmask eq '';
-
-    if ($hostmask =~ /^([^!]+)!([^@]+)\@(.+)$/) {
-        my ($ident, $host) = ($2, $3);
-        $ident =~ s/^~//;
-        return "*!*$ident\@$host";
-    }
-
-    if ($hostmask =~ /^([^@]+)\@(.+)$/) {
-        my ($ident, $host) = ($1, $2);
-        $ident =~ s/^~//;
-        return "*!*$ident\@$host";
-    }
-
-    return;
+    return unless $hostmask =~ /\A(?:[^!\s@]+!)?([^!@\s*?]+)\@([^!@\s*?]+)\z/;
+    my ($ident, $host) = ($1, $2);
+    my $uid_mask = _uid_ban_mask($ident);
+    return $uid_mask if defined $uid_mask;
+    return if _irccloud_gateway($host);
+    $ident =~ s/^~//;
+    return unless length $ident;
+    return "*!*$ident\@$host";
 }
 
 # -----------------------------------------------------------------------------
@@ -231,6 +235,11 @@ sub normalize_mask {
 
     # Basic nick-like input: let caller resolve nick -> hostmask.
     return $mask if $mask !~ /[!@*?]/;
+
+    # Explicit ident@host and nick!ident@host follow the same UID rule.
+    if ($mask =~ /\A(?:[^!@\s]+!)?\*?(~?uid[0-9]+)\@[^!@\s]+\z/i) {
+        return _uid_ban_mask($1);
+    }
 
     # user@host -> *!user@host
     if ($mask !~ /!/ && $mask =~ /\@/) {
@@ -269,6 +278,10 @@ sub validate_mask {
 
     return "ban mask has empty nick part" unless $nick ne '';
     return "ban mask has empty user part" unless $user ne '';
+
+    return undef if $mask =~ /\A\*!~?uid[0-9]+\@\*\z/i;
+    return 'IRCCloud bans require an exact UID ident' if _irccloud_gateway($host);
+    return 'use an exact UID ban without a host' if $user =~ /\A\*?~?uid[0-9]+\z/i;
 
     my $compact = lc($mask);
     $compact =~ s/\s+//g;

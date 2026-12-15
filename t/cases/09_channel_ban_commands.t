@@ -122,7 +122,7 @@ use Mediabot::ChannelBan;
         # _channelban_latest_hostmask_for_nick($channel, $nick)
         if ($sql =~ /SELECT\s+cl\.userhost/is) {
             my $nick = $self->{bind}[1];
-            return $dbh->{hostmasks}{$nick};
+            return ($dbh->{hostmasks}{$nick}, $dbh->{age} // 0);
         }
 
         return;
@@ -553,6 +553,28 @@ return sub {
         }
         $assert->is(JSON::PP->new->canonical->encode(\@actual),JSON::PP->new->canonical->encode(\@wanted),
             'ban/kickban/kb reject overlarge durations with one notice and no storage, MODE or KICK');
+    }
+
+    # MB1703: only the most recent, channel-specific observation is usable.
+    for my $case (
+        [0, 'badnick!uid123@pool.irccloud.com', '*!uid123@*'],
+        [300, 'badnick!~uid123@other.example', '*!~uid123@*'],
+        [301, 'badnick!uid123@pool.irccloud.com', undef],
+        [-1, 'badnick!uid123@pool.irccloud.com', undef],
+        [0, 'someone!uid123@pool.irccloud.com', undef],
+        [0, 'badnick!other@pool.irccloud.com', undef],
+    ) {
+        my ($age,$raw,$expected) = @$case;
+        my $dbh = TestChannelBanDBH->new(actor_level=>100,hostmasks=>{badnick=>$raw});
+        $dbh->{age} = $age;
+        my ($bot,$irc,undef,$cb) = _make_test_bot(dbh=>$dbh);
+        channelKickBan_ctx(_ctx(bot=>$bot,command=>'kb',args=>['badnick','10m','75','fixture']));
+        $assert->is(scalar @{$cb->{added}}, defined($expected) ? 1 : 0, "age=$age storage for $raw");
+        $assert->is(join(',',_sent_commands($irc)), defined($expected) ? 'MODE,KICK' : '', "age=$age wire for $raw");
+        if (defined $expected) {
+            $assert->is($cb->{added}[0]{mask},$expected,'SQL uses the exact UID');
+            $assert->is($irc->{sent_messages}[0]{params}[2],$expected,'MODE uses the exact UID');
+        }
     }
 
     # MB1702: storage, MODE and KICK have independent completion points.
