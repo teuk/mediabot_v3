@@ -1,19 +1,18 @@
-# MariaDB connection review • MB1718
+# MariaDB connection review • MB1719
 
 ## Priorities for 2026-12-15
 
-**Start with `addchan`.** The bot can join a newly created channel before its initial level-500 grant exists. If registration fails, the operator sees a warning while the console still reports a successful link. This is the only finding below that combines a partial two-table write, an IRC join and contradictory notices.
+**Next up is channel access.** The remaining priorities below come from the [MB1718 source review](https://github.com/teuk/mediabot_v3/blob/e5af41bb645d54a154da348857eb38a263cd8420/docs/MARIADB_CONNECTION_REVIEW.md). The reference counts remain pinned to MB1717.
 
-This source review is pinned to [MB1717](https://github.com/teuk/mediabot_v3/commit/c177e9db7cf03a51134f619bbc15361d1e37922c). The findings describe reachable code paths. No live incident, database outage or target-host validation is inferred. The proposed changes below are pending.
+### 1. Channel registration implemented in MB1719
 
-### 1. Create the channel and its initial grant together
+[addChannel_ctx](../Mediabot/ChannelCommands.pm) now checks the target lookup result and acquires one connection for the transaction. It refuses to take over caller-owned work. On MariaDB the command locks the target account by ID and handle, checks the channel name, inserts the channel and captures its generated ID before inserting the level-500 grant. Each insert must affect one row.
 
-[addChannel_ctx](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/ChannelCommands.pm#L411-L472) treats a failed user lookup as a missing user. [exists_in_db](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/Channel.pm#L333-L357) also returns undef on both errors and misses. The command can then try to insert a channel. It publishes the object and calls JOIN before [registerChannel](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/Mediabot/ChannelCommands.pm#L284-L299) obtains a connection for the grant. That helper accepts a true DBI return even when zero rows were inserted.
+Only confirmed commit allows publication, a JOIN attempt, timer refresh and success reporting. Local JOIN failure leaves the registration intact. Local acceptance does not confirm server membership. The separate first-user registration path is unchanged.
 
-- Use the existing user lookup completion flag and distinguish a confirmed missing channel from an interrupted lookup. Stop before writing on either error.
-- Own one transaction on one handle. Confirm the target account, insert one channel, capture its positive generated ID and insert one level-500 grant. Keep helper lookups, reconnects and audit writes out of the transaction unless they explicitly use that handle. Preserve caller-owned work.
-- Publish the object, attempt JOIN, refresh timers and report the link only after a confirmed commit. Report IRC failure separately. If commit is uncertain, reconcile the stored channel and grant before retrying. Never repeat the writes automatically.
-- Extend [case 65](../t/cases/65_channel_object_db_safety.t). Its existing connection fixture replaces registration and JOIN with successful stubs. Exercise real grant SQL with a recording transport. Cover duplicate channels, interrupted reads, missing IDs, ignored or rejected grants and commit failure with both DBI error modes. Verify rollback from a second connection and check the order of post-commit effects.
+If commit or rollback is unconfirmed, check the channel by name and its level-500 USER_CHANNEL row against the intended user ID on a fresh connection before retrying. Do not retry a committed registration to fix an IRC failure.
+
+[Case 65](../t/cases/65_channel_object_db_safety.t) covers successful and failed registrations with a second SQLite connection and a recording JOIN callback. Target-host acceptance is pending, including MariaDB row locks, concurrent creation and connection loss during commit.
 
 The [installation schema](https://github.com/teuk/mediabot_v3/blob/c177e9db7cf03a51134f619bbc15361d1e37922c/install/mediabot.sql) uses InnoDB and unique keys for the channel name and the user/channel pair. Check those assumptions on the target before acceptance. No schema change is proposed.
 

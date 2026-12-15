@@ -194,6 +194,28 @@ use Mediabot::Channel;
 use Mediabot::Mediabot;
 use Mediabot::ChannelCommands;
 {
+ package MB1719::DBI;
+ our @ISA=('DBI');
+ package MB1719::DBI::db;
+ our @ISA=('DBI::db');
+ sub last_insert_id {
+  my $db=shift;
+  return undef if ($db->{private_fault}//'') eq 'id';
+  return $db->SUPER::last_insert_id(@_);
+ }
+ sub commit {
+  my $db=shift;
+  return $db->set_err(1719,'commit refused') if ($db->{private_fault}//'') eq 'commit';
+  return $db->SUPER::commit(@_);
+ }
+ package MB1719::DBI::st;
+ our @ISA=('DBI::st');
+ sub fetchrow_arrayref {
+  my $sth=shift;
+  return $sth->set_err(1719,'lookup interrupted')
+      if ($sth->{Database}{private_fault}//'') eq 'read' && $sth->{Statement} =~ /FROM CHANNEL WHERE name/;
+  return $sth->SUPER::fetchrow_arrayref(@_);
+ }
  package MB918::Log;
  sub log { push @{$_[0]{events}}, [$_[1],$_[2]]; 1 }
  package MB918::DB;
@@ -205,13 +227,14 @@ use Mediabot::ChannelCommands;
  }
  package MB918::Bot;
  our @ISA=('Mediabot');
- sub setup_channel_nicklist_timers { 1 }
+ sub setup_channel_nicklist_timers { $_[0]{timers}++; 1 }
  package MB918::Message;
  sub prefix { 'Alice!user@fixture' }
  package MB918::Ctx;
  sub bot {$_[0]{bot}} sub nick {'Alice'} sub message {bless {},'MB918::Message'}
  sub args {['#new','Alice']} sub require_level {$_[0]{checks}++;1}
 }
+$INC{'MB1719/DBI.pm'}=__FILE__;
 sub fixture {
  my $dir=tempdir(CLEANUP=>1);
  my $log=bless {events=>[]},'MB918::Log';
@@ -227,8 +250,6 @@ sub fixture {
  return ($b,$dir);
 }
 no warnings qw(redefine once);
-local *Mediabot::ChannelCommands::getIdUser=sub {1};
-local *Mediabot::ChannelCommands::registerChannel=sub {1};
 local *Mediabot::ChannelCommands::joinChannel=sub {1};
 local *Mediabot::ChannelCommands::botNotice=sub {push @{$_[0]{notices}},$_[2];1};
 local *Mediabot::ChannelCommands::logBot=sub {1};
@@ -239,7 +260,7 @@ sub channel {
  if($factory eq 'lookup'){return Mediabot::ChannelCommands::get_channel_by_name($b,'#test')}
  my $ctx=bless {bot=>$b},'MB918::Ctx';
  Mediabot::ChannelCommands::addChannel_ctx($ctx);
- $b->{dbh}->do(q{INSERT INTO USER_CHANNEL VALUES(1,2,450,'op','hello')});
+ $b->{dbh}->do(q{UPDATE USER_CHANNEL SET level=450,automode='op',greet='hello' WHERE id_user=1 AND id_channel=2});
  return $b->{channels}{'#new'};
 }
 sub reconnect {
@@ -249,6 +270,63 @@ sub reconnect {
  die 'fixture reconnect failed' unless $b->{dbh};
 }
 my %out;
+for my $raise (0,1) {
+ for my $mode (qw(success duplicate missing read id ignored rejected commit outer join_error)) {
+  my ($b,$dir)=fixture();
+  $b->{dbh}->disconnect;
+  my $dsn='dbi:SQLite:dbname='.$b->{db}{path};
+  my $db=$b->{dbh}=$b->{db}{dbh}=DBI->connect($dsn,'','',
+      {RootClass=>'MB1719::DBI',RaiseError=>$raise,PrintError=>0,AutoCommit=>1});
+  my $peer=DBI->connect($dsn,'','',{RaiseError=>1,PrintError=>0});
+  $db->{private_fault}=$mode;
+  $db->do("INSERT INTO CHANNEL(name) VALUES('#new')") if $mode eq 'duplicate';
+  $db->do('DELETE FROM USER') if $mode eq 'missing';
+  if ($mode eq 'ignored' || $mode eq 'rejected') {
+   my $action=$mode eq 'ignored'?'IGNORE':"ABORT,'grant refused'";
+   $db->do("CREATE TRIGGER refuse BEFORE INSERT ON USER_CHANNEL BEGIN SELECT RAISE($action); END")
+       or die 'grant trigger setup failed';
+  }
+  if ($mode eq 'outer') {
+   $db->begin_work;
+   $db->do("UPDATE CHANNEL SET topic='pending' WHERE id_channel=1");
+  }
+  my $linked=sub {scalar $peer->selectrow_array(q{
+    SELECT COUNT(*) FROM CHANNEL c JOIN USER_CHANNEL u ON u.id_channel=c.id_channel
+    WHERE c.name='#new' AND u.id_user=1 AND u.level=500})};
+  my ($joins,$visible,$console,@audit)=(0,0,0);
+  local *Mediabot::ChannelCommands::joinChannel=sub {
+   $joins++;
+   $visible=$db->{AutoCommit} && $b->{channels}{'#new'} && $linked->();
+   die "JOIN refused\n" if $mode eq 'join_error';
+   return 1;
+  };
+  local *Mediabot::ChannelCommands::noticeConsoleChan=sub {$console++};
+  local *Mediabot::ChannelCommands::logBot=sub {push @audit,$_[3]};
+  my $ctx=bless {bot=>$b},'MB918::Ctx';
+  my $id=Mediabot::ChannelCommands::addChannel_ctx($ctx);
+  my $saved=$mode eq 'success' || $mode eq 'join_error';
+  my $label="$mode RaiseError=$raise";
+  die "transaction ownership $label" unless !!$db->{AutoCommit} == ($mode ne 'outer');
+  if ($mode eq 'outer') {
+   die 'lost outer work' unless $db->selectrow_array('SELECT topic FROM CHANNEL WHERE id_channel=1') eq 'pending';
+   $db->rollback;
+  }
+  die "channel count $label" unless $peer->selectrow_array("SELECT COUNT(*) FROM CHANNEL WHERE name='#new'")==($saved || $mode eq 'duplicate'?1:0);
+  die "grant count $label" unless $linked->()==($saved?1:0);
+  if ($saved) {
+   die "publication order $label" unless $id==2 && $joins==1 && $visible && $console==1
+       && $b->{timers}==1 && join(',',@audit) eq 'registerChannel,addchan';
+   die "JOIN warning $label" unless !!grep(/JOIN/,@{$b->{notices}}) == ($mode eq 'join_error');
+  } else {
+   die "premature publication $label" if defined($id) || $joins || $console || @audit
+       || $b->{timers} || $b->{channels}{'#new'} || grep(/added and linked/,@{$b->{notices}});
+   die "missing failure notice $label" unless @{$b->{notices}};
+  }
+  $out{atomic}++;
+  $peer->disconnect;
+  $db->disconnect;
+ }
+}
 my @setters=(['set_topic','new topic','topic'],['set_tmdb_lang','fr-FR','tmdb_lang'],['set_timezone','Europe/Paris','timezone'],['set_key','newkey','key'],['set_description','new description','description'],['set_chanmode','+stn-k','chanmode'],['set_auto_join',0,'auto_join']);
 for my $factory(qw(populate lookup add)){
  my($b,$dir)=fixture();my$c=channel($b,$factory);die 'missing channel' unless$c;
@@ -302,6 +380,7 @@ MB918_NATIVE
     close $native;
     $assert->is($? >> 8, 0, 'native channel reconnect probe completes');
     my $result = JSON::PP::decode_json($output);
+    $assert->is($result->{atomic},20,'MB1719: account and channel grant commit before publication in both DBI error modes');
     my $json = JSON::PP->new->canonical;
     for my $factory (qw(populate lookup add)) {
         $assert->is($json->encode($result->{writes}{$factory}), $json->encode({

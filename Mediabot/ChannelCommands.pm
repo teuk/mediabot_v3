@@ -378,7 +378,66 @@ sub mbChangeNick_ctx {
     logBot($self, $ctx->message, undef, 'nick', $new_nick);
 }
 
-# Handle addtimer command (Owner only, Context-based)
+# Own both writes on the supplied connection. No IRC, cache publication,
+# reconnecting helpers or audit writes until the transaction has committed.
+sub _create_registered_channel {
+    my ($dbh, $name, $handle, $uid) = @_;
+    return (undef, 'busy') unless $dbh->{AutoCommit};
+
+    my ($owned, $committing, $id, $sth);
+    my $failure = 'database';
+    my $lookup = sub {
+        my ($sql, @bind) = @_;
+        $sth = $dbh->prepare($sql) or die "prepare failed\n";
+        $sth->execute(@bind) or die "execute failed\n";
+        my $row = $sth->fetchrow_arrayref;
+        die "fetch failed\n" if $sth->err;
+        my $found = $row ? $row->[0] : undef;
+        my $cursor = $sth;
+        undef $sth;
+        $cursor->finish or die "cleanup failed\n";
+        return $found;
+    };
+    my $ok = eval {
+        $dbh->begin_work or die "begin failed\n";
+        $owned = 1;
+        # MariaDB locks the selected account until the grant is committed.
+        # SQLite has no FOR UPDATE and serializes writers itself.
+        my $lock = $dbh->{Driver}{Name} eq 'SQLite' ? '' : ' FOR UPDATE';
+        my $account = $lookup->(
+            "SELECT id_user FROM USER WHERE id_user = ? AND nickname = ?$lock", $uid, $handle);
+        die "account changed\n" unless defined($account) && $account eq $uid;
+        if (defined $lookup->('SELECT id_channel FROM CHANNEL WHERE name = ?', $name)) {
+            $failure = 'exists';
+            die "duplicate channel\n";
+        }
+
+        # CHANNEL.name also protects against a concurrent insert after the read.
+        my $created = $dbh->do(
+            'INSERT INTO CHANNEL (name, description, auto_join) VALUES (?, ?, 1)',
+            undef, $name, $name);
+        die "channel unconfirmed\n" unless defined($created) && "$created" eq '1' && !$dbh->err;
+        $id = $dbh->last_insert_id(undef, undef, undef, undef);
+        die "missing channel ID\n" unless defined($id) && $id =~ /\A[1-9][0-9]*\z/;
+        my $granted = $dbh->do(
+            'INSERT INTO USER_CHANNEL (id_user, id_channel, level) VALUES (?, ?, 500)',
+            undef, $uid, $id);
+        die "grant unconfirmed\n" unless defined($granted) && "$granted" eq '1' && !$dbh->err;
+
+        $committing = 1;
+        $dbh->commit or die "commit failed\n";
+        1;
+    };
+    unless ($ok) {
+        eval { $sth->finish } if $sth;
+        my $clean = !$owned || eval { $dbh->{AutoCommit} || $dbh->rollback };
+        return (undef, 'uncertain') if $committing || !$clean;
+        return (undef, $failure);
+    }
+    return ($id, undef);
+}
+
+# Administrator command: addchan <#channel> <user>
 sub addChannel_ctx {
     my ($ctx) = @_;
 
@@ -408,51 +467,42 @@ sub addChannel_ctx {
 
     $self->{logger}->log(1, "$nick issued addchan command: $sChannel $sUser");
 
-    # Check if target user exists
-    my $id_target_user = getIdUser($self, $sUser);
-    unless ($id_target_user) {
+    my $complete;
+    my $id_target_user = getIdUser($self, $sUser, \$complete);
+    unless ($complete) {
+        botNotice($self, $nick, 'Database unavailable.');
+        return;
+    }
+    unless (defined $id_target_user) {
         botNotice($self, $nick, "User $sUser does not exist");
         return;
     }
 
-    # Build channel object
     my $dbh = _channel_command_dbh($self, $nick) or return;
-    my $channel = Mediabot::Channel->new({
-        name   => $sChannel,
-        db     => $self->{db},
-        dbh    => $dbh,
-        irc    => $self->{irc},
-        logger => $self->{logger},
+    my ($id_channel, $failure) = _create_registered_channel($dbh, $sChannel, $sUser, $id_target_user);
+    if ($failure) {
+        my $message = $failure eq 'exists' ? "Channel $sChannel already exists"
+            : $failure eq 'uncertain' ? "Registration of $sChannel is unconfirmed. Check the channel and its owner before retrying."
+            : $failure eq 'busy' ? 'Database unavailable.'
+            : "Error: failed to create channel $sChannel in DB.";
+        $self->{logger}->log(1, "addChannel_ctx() registration stopped: $failure");
+        botNotice($self, $nick, $message);
+        return;
+    }
+
+    $self->{channels}{lc($sChannel)} = Mediabot::Channel->new({
+        id => $id_channel, name => $sChannel, description => $sChannel, auto_join => 1,
+        db => $self->{db}, dbh => $dbh, irc => $self->{irc}, logger => $self->{logger},
     });
-
-    # Already exists?
-    if (my $existing_id = $channel->exists_in_db) {
-        botNotice($self, $nick, "Channel $sChannel already exists");
-        return;
+    delete $self->{_uchan_level_cache}{"$id_target_user\x00" . lc($sChannel)};
+    my $sent = eval { joinChannel($self, $sChannel, undef) };
+    botNotice($self, $nick, "Channel $sChannel added and linked to $sUser.");
+    unless ($sent) {
+        $self->{logger}->log(1, "addChannel_ctx() JOIN unconfirmed for $sChannel");
+        botNotice($self, $nick, "Registration saved, but JOIN for $sChannel was not confirmed locally.");
     }
-
-    # Create in DB
-    my $id_channel = $channel->create_in_db;
-    unless ($id_channel) {
-        $self->{logger}->log(1, "addChannel_ctx() failed SQL insert for $sChannel");
-        botNotice($self, $nick, "Error: failed to create channel $sChannel in DB.");
-        return;
-    }
-
-    # Store object in channel hash
-    $self->{channels}{lc($sChannel)} = $channel;
-
-    # Join + register
-    joinChannel($self, $sChannel, undef);
-
-    my $registered = registerChannel($self, $ctx->message, $nick, $id_channel, $id_target_user);
-    unless ($registered) {
-        $self->{logger}->log(1, "registerChannel failed $sChannel $sUser");
-        botNotice($self, $nick, "Channel created but registration with user $sUser failed.");
-    } else {
-        $self->{logger}->log(1, "registerChannel successful $sChannel $sUser");
-        botNotice($self, $nick, "Channel $sChannel added and linked to $sUser.");
-    }
+    logBot($self, $ctx->message, undef, "registerChannel",
+        "$nick registered user : $id_target_user level 500 on channel : $id_channel");
 
     # mb129-B1: setup_channel_nicklist_timers est appele uniquement au demarrage
     # et a chaque reconnect IRC. Sans intervention ici, un canal ajoute via
