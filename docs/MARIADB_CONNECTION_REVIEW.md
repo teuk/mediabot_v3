@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1715
+# MariaDB connection review • MB1716
 
 ## Current priorities • 2026-12-15
 
@@ -17,6 +17,8 @@ MB1713 closes the gap before IRC adduser starts a transaction. Helpers::getIdUse
 MB1714 applies the completion flag to IRC addhost. The command requires AutoCommit and a complete duplicate lookup. The insert checks the account ID and nickname together. Only one affected row and successful cleanup allow a success notice. An uncertain write is never replayed. The duplicate check alone cannot guarantee uniqueness across concurrent writers.
 
 MB1715 binds the 30-second IRC deluser confirmation to both account IDs. A failed or empty target lookup clears the pending request. If either account changes, a new warning is required. The final delete matches the target ID and nickname and must affect one row. Otherwise the command rolls back related deletions and leaves live account state intact. [Case 163](../t/cases/163_usercommands_add_del_ctx_args_defensive.t) includes the [account lifecycle scenarios](../t/lib/MB1274DeletedAccount.pl).
+
+MB1716 scopes moduser autologin and fortniteid reads and writes to the resolved account ID and nickname. Both require AutoCommit and complete status reads. A zero count triggers one reread on the same connection. A confirmed concurrent change returns the existing-value notice without a success audit. [Case 75](../t/cases/75_moduser_db_safety.t) covers these outcomes. Global level changes still use the separate levels API.
 
 The inventory below is historical and has not been recounted.
 

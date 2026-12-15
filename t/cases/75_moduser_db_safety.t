@@ -1,6 +1,6 @@
 # t/cases/75_moduser_db_safety.t
 # =============================================================================
-# Static regression checks for mbModUser_ctx DB safety.
+# Native regression checks for mbModUser_ctx DB safety.
 # =============================================================================
 
 use strict;
@@ -12,107 +12,82 @@ BEGIN {
     unshift @INC, "$Bin/../..";
 }
 
-use File::Spec;
+use DBI;
+use Mediabot::Context ();
+use Mediabot::User ();
+use Mediabot::UserCommands ();
 
-sub _slurp_moduser_safety {
-    my ($path) = @_;
-    open my $fh, '<:encoding(UTF-8)', $path or die "cannot read $path: $!";
-    local $/;
-    return <$fh>;
+{
+    package MB1716::DBI;
+    our @ISA=('DBI');
+    package MB1716::DBI::db;
+    our @ISA=('DBI::db');
+    package MB1716::DBI::st;
+    our @ISA=('DBI::st');
+    sub fetchrow_hashref {
+        my ($sth,@args)=@_;
+        my $row=$sth->SUPER::fetchrow_hashref(@args);
+        $sth->set_err(1716,'interrupted status read')
+            if $sth->{Database}{private_interrupt} && $sth->{Statement} =~ /SELECT CASE/;
+        return $row;
+    }
 }
-
-sub _extract_sub_moduser_safety {
-    my ($src, $name) = @_;
-
-    my $start = index($src, "sub $name");
-    die "sub $name not found" if $start < 0;
-
-    my $next = index($src, "\n# Helper: print moduser usage\nsub _sendModUserSyntax", $start);
-    die "next marker after $name not found" if $next < 0;
-
-    return substr($src, $start, $next - $start);
-}
+$INC{'MB1716/DBI.pm'}=__FILE__;
 
 return sub {
-    my ($assert) = @_;
-
-    my $src  = _slurp_moduser_safety(File::Spec->catfile('.', 'Mediabot', 'UserCommands.pm'));
-    my $func = _extract_sub_moduser_safety($src, 'mbModUser_ctx');
-
-    $assert->ok(
-        $func =~ /my \$select_one = sub/,
-        'moduser has local select helper'
-    );
-
-    $assert->ok(
-        $func =~ /my \$run_update = sub/,
-        'moduser has local update helper'
-    );
-
-    $assert->ok(
-        $func =~ /mbModUser_ctx\(\) SQL prepare error/,
-        'moduser select helper logs prepare failure'
-    );
-
-    $assert->ok(
-        $func =~ /mbModUser_ctx\(\) SQL execute error/,
-        'moduser select helper logs execute failure'
-    );
-
-    $assert->ok(
-        $func =~ /mbModUser_ctx\(\) update SQL prepare error/,
-        'moduser update helper logs prepare failure'
-    );
-
-    $assert->ok(
-        $func =~ /mbModUser_ctx\(\) update SQL execute error/,
-        'moduser update helper logs execute failure'
-    );
-
-    $assert->ok(
-        $func =~ /\$sth->finish;\s*return \(undef, "execute"\);/s,
-        'moduser select helper finishes statement on execute failure'
-    );
-
-    $assert->ok(
-        $func =~ /\$sth->finish;\s*return \(0, "execute"\);/s,
-        'moduser update helper finishes statement on execute failure'
-    );
-
-    $assert->ok(
-        $func =~ /SELECT 1 FROM USER WHERE nickname = \? AND username = '#AUTOLOGIN#'/,
-        'moduser keeps autologin status lookup'
-    );
-
-    $assert->ok(
-        $func =~ /UPDATE USER SET username = '#AUTOLOGIN#' WHERE nickname = \?/,
-        'moduser keeps autologin enable update'
-    );
-
-    $assert->ok(
-        $func =~ /UPDATE USER SET username = NULL WHERE nickname = \?/,
-        'moduser keeps autologin disable update'
-    );
-
-    $assert->ok(
-        $func =~ /SELECT 1 FROM USER WHERE nickname = \? AND fortniteid = \?/,
-        'moduser keeps fortniteid duplicate lookup'
-    );
-
-    $assert->ok(
-        $func =~ /UPDATE USER SET fortniteid = \? WHERE nickname = \?/,
-        'moduser keeps fortniteid update'
-    );
-
-    $assert->ok(
-        $func !~ /\$sth->execute\(\$target_nick\);\s*my \$already_on/s,
-        'moduser no longer has unchecked autologin execute path'
-    );
-
-    $assert->ok(
-        $func !~ /\$sth->execute\(\$target_nick, \$fortniteid\);\s*my \$already_set/s,
-        'moduser no longer has unchecked fortniteid execute path'
-    );
+    my ($assert)=@_;
+    for my $raise (0,1) {
+        my $db=DBI->connect('dbi:SQLite:dbname=:memory:','','',{
+            RootClass=>'MB1716::DBI',RaiseError=>$raise,PrintError=>0,AutoCommit=>1});
+        $db->do('PRAGMA recursive_triggers=OFF');
+        $db->do('CREATE TABLE USER(id_user INTEGER PRIMARY KEY,nickname TEXT UNIQUE,username TEXT,fortniteid TEXT)');
+        $db->do("INSERT INTO USER VALUES (7,'Target',NULL,NULL),(9,'Other',NULL,NULL)");
+        my $bot={dbh=>$db};
+        my $actor=Mediabot::User->new({id_user=>1,nickname=>'Operator',auth=>1});
+        $actor->{level_desc}='Master';
+        $actor->{level}=1;
+        my (@wire,@audit);
+        no warnings qw(redefine once);
+        local *Mediabot::UserCommands::botNotice=sub {push @wire,$_[2]};
+        local *Mediabot::UserCommands::logBot=sub {push @audit,$_[3]};
+        my $invoke=sub {
+            my ($cmd,$value,$notice,$event)=@_;
+            @wire=(); @audit=();
+            my $ctx=Mediabot::Context->new(bot=>$bot,nick=>'Operator',channel=>'#test',
+                command=>'moduser',args=>['Target',$cmd,$value]);
+            $ctx->{user}=$actor;
+            $ctx->{_user_fetched}=1;
+            Mediabot::UserCommands::mbModUser_ctx($ctx);
+            $assert->is(join('|',@wire),$notice,"$cmd $value notice RaiseError=$raise");
+            $assert->is(join('|',@audit),$event // '',"$cmd $value audit RaiseError=$raise");
+        };
+        for my $pair (['autologin','on'],['fortniteid','Nova']) {
+            $db->{private_interrupt}=1;
+            $invoke->(@$pair,'Internal error (DB lookup failed).');
+            delete $db->{private_interrupt};
+            $db->do("CREATE TRIGGER blocked BEFORE UPDATE ON USER BEGIN SELECT RAISE(IGNORE); END");
+            $invoke->(@$pair,'Internal error (DB update failed).');
+            $db->do('DROP TRIGGER blocked');
+            $db->do("CREATE TRIGGER blocked BEFORE UPDATE ON USER BEGIN SELECT RAISE(ABORT,'rejected'); END");
+            $invoke->(@$pair,'Internal error (DB update failed).');
+            $db->do('DROP TRIGGER blocked');
+        }
+        $assert->is($db->selectrow_array('SELECT COUNT(*) FROM USER WHERE username IS NOT NULL OR fortniteid IS NOT NULL'),
+            0,'failed reads and writes leave both accounts unchanged');
+        $invoke->('autologin','on','Set autologin ON for Target','moduser');
+        $invoke->('autologin','on','Autologin is already ON for Target');
+        $invoke->('autologin','off','Set autologin OFF for Target','moduser');
+        $invoke->('autologin','off','Autologin is already OFF for Target');
+        $invoke->('fortniteid','Nova','Set fortniteid Nova for Target','fortniteid');
+        $invoke->('fortniteid','Nova','fortniteid is already Nova for Target');
+        $db->do(q{CREATE TRIGGER concurrent BEFORE UPDATE ON USER WHEN NEW.fortniteid='Next'
+            BEGIN UPDATE USER SET fortniteid='Next' WHERE id_user=OLD.id_user;
+            SELECT RAISE(IGNORE); END});
+        $invoke->('fortniteid','Next','fortniteid is already Next for Target');
+        $assert->is($db->selectrow_array('SELECT fortniteid FROM USER WHERE id_user=7'),'Next','confirmed concurrent value');
+        $assert->ok(!defined($db->selectrow_array('SELECT fortniteid FROM USER WHERE id_user=9')),'other account unchanged');
+        $db->disconnect;
+    }
     my $probe = do './t/lib/MB1272GlobalGrant.pl' or die $@ || $!;
     $probe->($assert);
     my $party = do './t/lib/MB1275PartylineAuthority.pl' or die $@ || $!;

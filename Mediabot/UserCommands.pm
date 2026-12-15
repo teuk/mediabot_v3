@@ -1227,60 +1227,6 @@ sub mbModUser_ctx {
     my $handle = eval { $user->nickname } || $nick;
     my $level  = eval { $user->level };
 
-    # Local DB helpers for this command only.
-    my $dbh;
-    my $select_one = sub {
-        my ($sql, @bind) = @_;
-
-        $dbh //= Mediabot::Helpers::current_dbh($self);
-        return (undef, "connection") unless $dbh;
-        my $sth = $dbh->prepare($sql);
-
-        unless ($sth) {
-            $self->{logger}->log(1, "mbModUser_ctx() SQL prepare error: $DBI::errstr Query: $sql")
-                if $self->{logger};
-            return (undef, "prepare");
-        }
-
-        unless ($sth && $sth->execute(@bind)) {
-            $self->{logger}->log(1, "mbModUser_ctx() SQL execute error: $DBI::errstr Query: $sql")
-                if $self->{logger};
-            $sth->finish;
-            return (undef, "execute");
-        }
-
-        my $row = $sth->fetchrow_hashref();
-        $sth->finish;
-
-        return ($row, undef);
-    };
-
-    my $run_update = sub {
-        my ($sql, @bind) = @_;
-
-        $dbh //= Mediabot::Helpers::current_dbh($self);
-        return (0, "connection") unless $dbh;
-        my $sth = $dbh->prepare($sql);
-
-        unless ($sth) {
-            $self->{logger}->log(1, "mbModUser_ctx() update SQL prepare error: $DBI::errstr Query: $sql")
-                if $self->{logger};
-            return (0, "prepare");
-        }
-
-        unless ($sth && $sth->execute(@bind)) {
-            $self->{logger}->log(1, "mbModUser_ctx() update SQL execute error: $DBI::errstr Query: $sql")
-                if $self->{logger};
-            $sth->finish;
-            return (0, "execute");
-        }
-
-        my $rows = $sth->rows;
-        $sth->finish;
-
-        return ($rows, undef);
-    };
-
     # ---------------------------------------------------------
     # Arguments dispatch
     # moduser <user> level <Owner|Master|Administrator|User> [force]
@@ -1293,7 +1239,12 @@ sub mbModUser_ctx {
     }
 
     my $target_nick = shift @args;
-    my $target_uid  = getIdUser($self, $target_nick);
+    my $complete;
+    my $target_uid = getIdUser($self, $target_nick, \$complete);
+    unless ($complete) {
+        botNotice($self, $nick, "Internal error (DB lookup failed).");
+        return;
+    }
 
     unless ($target_uid) {
         botNotice($self, $nick, "User: $target_nick does not exist");
@@ -1358,109 +1309,88 @@ sub mbModUser_ctx {
     }
 
     # =========================================================
-    # AUTOLOGIN
+    # AUTOLOGIN and FORTNITEID share the same write confirmation rules.
     # =========================================================
-    elsif ($subcmd =~ /^autologin$/i) {
-        my $arg = lc($args[0] // '');
-
-        unless ($arg =~ /^(on|off)$/) {
-            botNotice($self, $nick, "moduser $target_nick autologin <on|off>");
-            return;
+    if ($subcmd =~ /\A(?:autologin|fortniteid)\z/i) {
+        my $auto = lc($subcmd) eq 'autologin';
+        my $value = $args[0] // '';
+        my ($lookup, $update, $already, $success, $event);
+        my (@read_bind, @write_bind);
+        if ($auto) {
+            my $flag = uc($value);
+            unless ($flag eq 'ON' || $flag eq 'OFF') {
+                botNotice($self, $nick, "moduser $target_nick autologin <on|off>");
+                return;
+            }
+            $lookup = q{SELECT CASE WHEN username = '#AUTOLOGIN#' THEN 'ON' ELSE 'OFF' END AS flag
+                        FROM USER WHERE id_user = ? AND nickname = ?};
+            $update = $flag eq 'ON'
+                ? q{UPDATE USER SET username = '#AUTOLOGIN#' WHERE id_user = ? AND nickname = ?}
+                : q{UPDATE USER SET username = NULL WHERE id_user = ? AND nickname = ? AND username = '#AUTOLOGIN#'};
+            $already = "Autologin is already $flag for $target_nick";
+            $success = "Set autologin $flag for $target_nick";
+            $event = 'moduser';
+        } else {
+            unless (length $value) {
+                botNotice($self, $nick, "moduser $target_nick fortniteid <id>");
+                return;
+            }
+            $lookup = q{SELECT CASE WHEN fortniteid = ? THEN 'ON' ELSE 'OFF' END AS flag
+                        FROM USER WHERE id_user = ? AND nickname = ?};
+            $update = 'UPDATE USER SET fortniteid = ? WHERE id_user = ? AND nickname = ?';
+            @read_bind = @write_bind = ($value);
+            $already = "fortniteid is already $value for $target_nick";
+            $success = "Set fortniteid $value for $target_nick";
+            $event = 'fortniteid';
         }
-
-        my ($row, $err) = $select_one->(
-            "SELECT 1 FROM USER WHERE nickname = ? AND username = '#AUTOLOGIN#'",
-            $target_nick,
-        );
-
-        if ($err) {
+        my $dbh = Mediabot::Helpers::current_dbh($self);
+        unless ($dbh && $dbh->{AutoCommit}) {
             botNotice($self, $nick, "Internal error (DB lookup failed).");
             return;
         }
-
-        if ($arg eq 'on') {
-            if ($row) {
-                botNotice($self, $nick, "Autologin is already ON for $target_nick");
-                return;
-            }
-
-            my ($rows, $upd_err) = $run_update->(
-                "UPDATE USER SET username = '#AUTOLOGIN#' WHERE nickname = ?",
-                $target_nick,
-            );
-
-            if ($upd_err) {
-                botNotice($self, $nick, "Internal error (DB update failed).");
-                return;
-            }
-
-            botNotice($self, $nick, "Set autologin ON for $target_nick");
-            logBot($self, $message, $channel, "moduser", @original_args_for_log);
-            return $rows;
-        }
-
-        # off
-        unless ($row) {
-            botNotice($self, $nick, "Autologin is already OFF for $target_nick");
-            return;
-        }
-
-        my ($rows, $upd_err) = $run_update->(
-            "UPDATE USER SET username = NULL WHERE nickname = ?",
-            $target_nick,
-        );
-
-        if ($upd_err) {
-            botNotice($self, $nick, "Internal error (DB update failed).");
-            return;
-        }
-
-        botNotice($self, $nick, "Set autologin OFF for $target_nick");
-        logBot($self, $message, $channel, "moduser", @original_args_for_log);
-        return $rows;
-    }
-
-    # =========================================================
-    # FORTNITEID
-    # =========================================================
-    elsif ($subcmd =~ /^fortniteid$/i) {
-        my $fortniteid = $args[0] // '';
-
-        unless ($fortniteid ne '') {
-            botNotice($self, $nick, "moduser $target_nick fortniteid <id>");
-            return;
-        }
-
-        my ($already_set, $err) = $select_one->(
-            "SELECT 1 FROM USER WHERE nickname = ? AND fortniteid = ?",
-            $target_nick,
-            $fortniteid,
-        );
-
-        if ($err) {
+        my $select_one = sub {
+            my ($sth, $row);
+            my $ok = eval {
+                $sth = $dbh->prepare($lookup) or die "prepare failed\n";
+                $sth->execute(@read_bind, $target_uid, $target_nick) or die "execute failed\n";
+                $row = $sth->fetchrow_hashref;
+                die "lookup failed\n" if $sth->err || !$row;
+                1;
+            };
+            my $finished = $sth && eval { $sth->finish };
+            return undef unless $ok && $finished && ($row->{flag} // '') =~ /\A(?:ON|OFF)\z/;
+            return $row->{flag} eq ($auto ? uc($value) : 'ON') ? 1 : 0;
+        };
+        my $matches = $select_one->();
+        unless (defined $matches) {
             botNotice($self, $nick, "Internal error (DB lookup failed).");
             return;
         }
-
-        if ($already_set) {
-            botNotice($self, $nick, "fortniteid is already $fortniteid for $target_nick");
+        if ($matches) {
+            botNotice($self, $nick, $already);
             return;
         }
 
-        my ($rows, $upd_err) = $run_update->(
-            "UPDATE USER SET fortniteid = ? WHERE nickname = ?",
-            $fortniteid,
-            $target_nick,
-        );
-
-        if ($upd_err) {
+        my ($sth, $count);
+        my $ok = eval {
+            $sth = $dbh->prepare($update) or die "prepare failed\n";
+            $count = $sth->execute(@write_bind, $target_uid, $target_nick);
+            defined($count) && !$sth->err;
+        };
+        my $finished = $sth && eval { $sth->finish };
+        # A concurrent update can make this a no-op. Never repeat the write
+        # or claim credit for a value that was only confirmed by a reread.
+        if ($ok && $finished && ($count eq '0E0' || $count eq '0') && $select_one->()) {
+            botNotice($self, $nick, $already);
+            return;
+        }
+        unless ($ok && $finished && $count eq '1') {
             botNotice($self, $nick, "Internal error (DB update failed).");
             return;
         }
-
-        botNotice($self, $nick, "Set fortniteid $fortniteid for $target_nick");
-        logBot($self, $message, $channel, "fortniteid", @original_args_for_log);
-        return $rows;
+        botNotice($self, $nick, $success);
+        logBot($self, $message, $channel, $event, @original_args_for_log);
+        return $count;
     }
 
     # =========================================================
