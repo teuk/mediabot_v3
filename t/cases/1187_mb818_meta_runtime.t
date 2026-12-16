@@ -470,6 +470,8 @@ is(scalar @queries,1,'the latest unsourced reply does not trigger a search witho
 
 # MB1754: replay the two-provider case with the third provider out of quota.
 for my $case (
+    ['fr',"tu es sûr d'avoir compris ?",'Oui, sans consulter Einstein.'],
+    ['en','Are you sure you understood?', 'Yes, I can follow you.'],
     ['fr',"j'espère que maintenant tu vas comprendre mes vannes",'Promis, je vais suivre.'],
     ['en',"I hope you'll finally get my jokes now",'I got that one.'],
     ['fr','tu vas me faire rêver maintenant ?', 'Ton lundi vient de poser sa démission.'],

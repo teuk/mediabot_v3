@@ -116,6 +116,31 @@ is($research->{sources}[0]{kind},'page_excerpt','successful page extraction is d
 is($research->{sources}[1]{kind},'search_excerpt','failed extraction retains its honest evidence type');
 unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extractor cannot substitute an unrequested page');
 
+# MB1757: checking the bot's understanding needs no previous turn.
+{
+    my @web=map {{task_type=>'factual',needs_web=>1}} 1..2;
+    for my $prompt ("tu es sûr d'avoir compris ?", 'T’es vraiment sûr d’avoir bien compris ?',
+        'Es-tu certain que tu as saisi ?', 'Est-ce que tu me suis ?', "T'es sûr d'avoir compris ma blague ?", 'Are you sure you got my joke?', 'Tu piges maintenant ?',
+        'T’as capté cette fois ?', 'Tu as compris ce que je veux dire ?',
+        'Are you sure you understood?', 'Are you really sure you got it?',
+        'Did you get what I meant?', 'Do you follow me?', 'Have you understood me?',
+        'You sure you understand now?', 'I think you finally got it') {
+        ok(!wants_web($prompt),"no external subject in comprehension check");
+        for my $recent (0,1) {
+            is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,recent_chat=>$recent,drafts=>\@web),
+                'chat',"understanding check resists two web votes (recent=$recent)");
+        }
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,mode=>'always'),'research','forced search');
+    }
+    for my $prompt ('Tu es sûr d’avoir compris ? Vérifie avec tes sources',
+        'Tu as compris pourquoi le ciel est bleu ?', 'Tu es sûr que Debian 13 est stable ?',
+        'Did you understand the new tax rules?', 'Are you sure you got it? Check https://example.org',
+        'Are you sure the latest release is stable?') {
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,recent_chat=>1,drafts=>\@web),
+            'research',"preserve a separate factual subject");
+    }
+}
+
 # MB1756: a delivered chat turn can be followed by a personal reaction.
 {
     my @web=map {{task_type=>'factual',needs_web=>1}} 1..2;

@@ -67,8 +67,38 @@ sub _external_facts {
     return 1 if _external_request($_[0]);
     return $s =~ /(?:\bcve[- ]20\d{2}[- ]\d{4,10}\b|\b(?:actuel\w*|current|latest|recent\w*|récent\w*|aujourd.hui|today|news|actualité\w*|actualite\w*|derni[eè]r\w*|horaires?|timetable|tarifs?|prices?|prix|co[uû]te|costs?|versions?|release|candidats?|candidates?|président\w*|president\w*|élection\w*|election\w*|météo|meteo|weather|bourse|bitcoin\w*|cryptomonnaie\w*|exchange rate|taux de change|posologie|dosages?|médicaments?|medicaments?|medication|médical\w*|medical|sympt[oô]mes?|symptoms?|traitements?|treatments?|dangereu\w*|dangerous|santé|sante|health|juridique|legal|imp[oô]ts?|taxes?|invest\w*)\b)/ ? 1:0;
 }
+# The bot's understanding can only be assessed in the conversation.
+# Require a comprehension verb and no object beyond the exchange itself.
+# A bare "are you sure?" can still refer to a fact requiring verification.
+sub _understanding_check {
+    my ($s)=@_;
+    $s =~ tr/’/'/;
+    my $sure=qr/(?:tu\s+es|t'es|es-tu)\s+(?:vraiment\s+)?(?:s[uû]re?|certaine?)/;
+    my $fr=qr/(?:vraiment|bien|enfin|tout|maintenant|cette\s+fois(?:-ci)?|mieux)/;
+    my $en=qr/(?:really|actually|finally|now|yet|this\s+time|fully)/;
+    return $s =~ /\A
+        (?:(?:bon|alors|donc|well|so|ok|okay)[,\s]+)?
+        (?:
+            (?:(?:est-ce\s+que|je\s+(?:sens|pense|crois|vois)\s+que)\s+)?
+            (?:
+                (?:$sure\s+d'avoir|(?:$sure\s+que\s+)?(?:tu\s+as|t'as|as-tu))\s+(?:$fr\s+){0,3}(?:compris|pig[eé]|capt[eé]|saisi)
+                |(?:$sure\s+que\s+)?tu\s+(?:me\s+suis|(?:me\s+)?(?:comprends|piges|captes|saisis))
+            )
+            (?:\s+(?:ce\s+que\s+je\s+(?:dis|veux\s+dire)|le\s+message|la\s+consigne|ma\s+(?:blague|vanne)))?
+            (?:,?\s+(?:$fr|hein|ou\s+pas)){0,2}
+          |
+            (?:(?:i\s+(?:think|feel|guess|see)|(?:are\s+)?you(?:'re)?\s+(?:really\s+)?(?:sure|certain))
+                \s+(?:that\s+)?)?
+            (?:(?:do|did|have|can)\s+)?you(?:'ve)?\s+(?:(?:have|$en)\s+){0,3}
+            (?:understand|understood|follow|get|got|catch|caught)
+            (?:\s+(?:me|it|that|my\s+joke|the\s+(?:point|message)|what\s+i\s+(?:mean|meant|said)))?
+            (?:,?\s+(?:$en|right)){0,2}
+        )\s*[.!?…]*\z/x ? 1:0;
+}
+
 sub _personal_context {
     my ($s)=@_;
+    return 1 if _understanding_check($s);
     # Personal recall is conversation context, not a public search target.
     # 'mon code Python' and 'my name server' are ordinary factual requests.
     return 1 if $s =~ /(?:\b(?:mot (?:repère|repere)|repère|repere|code (?:secret|repère|repere)|keyword|codeword)\b)/
