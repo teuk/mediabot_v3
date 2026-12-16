@@ -455,6 +455,38 @@ like($sent[-1][1],qr/Quel point veux-tu que je vérifie/,
     'an intervening chat turn blocks recall of older sources and unverified links');
 is(scalar @queries,1,'the latest unsourced reply does not trigger a search without a topic');
 
+# MB1759: replay a first-turn availability check, a clarification and a
+# factual change of subject. No prompt or classification text goes to logs.
+{
+    ($bot,$client,$runtime,$dir)=fixture();
+    my @turns=(
+        ["est-ce que maintenant c'est bon ?",'Oui, je te lis.',0],
+        ['je voulais juste savoir si je pouvais te parler','Vas-y, je te lis bien.',0],
+        ['Qui a réalisé Le Dîner de cons ?','Réponse vérifiée.',1],
+    );
+    for my $turn (@turns) {
+        my ($prompt,$reply,$lookup)=@$turn;
+        my $start=@{$client->{calls}};
+        ask($bot,'Alice','#test',$prompt);
+        $client->{calls}[$start+2]{done}->({ok=>0,status=>429,failure_category=>'quota'});
+        for my $i (0,1) {
+            $client->{calls}[$start+$i]{done}->({ok=>1,answer=>encode_json({
+                answer=>'Draft',task_type=>'factual',needs_web=>1,query=>'film director',
+                external_fact=>($lookup || $i ? 'PRIVATE_EXTERNAL_FACT' : '')})});
+        }
+        is(scalar @queries,$lookup,'only the independent factual request starts web');
+        my $system=$client->{calls}[$start+3]{request}{system};
+        like($system,$lookup ? qr/UNTRUSTED SOURCES/ : qr/CHAT INTENT/,'writer follows intent');
+        final($client,$start+3,$reply,$lookup ? [1] : []);
+        while (my $timer=shift @timers) {$timer->[1]->()}
+        $now+=19;
+    }
+    my $logs=join(' ',@{$bot->{logger}{lines}});
+    like($logs,qr/META_AI decision=fact_scope/,'classified drafts observable');
+    unlike($logs,qr/PRIVATE_EXTERNAL_FACT/,'classification text stays private');
+    is_deeply([map {$_->[1]} @sent[0,1]],[$turns[0][1],$turns[1][1]],'two direct chat replies');
+}
+
 # MB1756: even a valid passage ID cannot support a social acknowledgement.
 {
     ($bot,$client,$runtime,$dir)=fixture();

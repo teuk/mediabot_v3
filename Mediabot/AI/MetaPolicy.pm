@@ -405,6 +405,34 @@ sub _reaction_votes {
     return $votes>=($args->{minimum}//2) && $votes*2>@$drafts;
 }
 
+# Let contributors identify the information missing from the conversation.
+# A generated query is only a way to find it, never evidence of a need.
+# Return undef for legacy drafts, local tasks and mandatory research paths.
+sub _semantic_route {
+    my ($args)=@_;
+    my $drafts=$args->{drafts};
+    return unless ref($drafts) eq 'ARRAY' && grep {exists $_->{external_fact}} @$drafts;
+    my $s=$args->{prompt};
+    return if _external_facts($s) || research_kind($s) =~ /\A(?:cve|software|documentation)\z/;
+    return if _conversation_only(lc clean($s)) || _statement_without_request($s);
+    my $minimum=$args->{minimum}//2;
+    $minimum=2 if $minimum<2;
+    my %votes;
+    for my $draft (@$drafts) {
+        my $task=$draft->{task_type}//'';
+        if ($task eq 'factual' && $draft->{needs_web} && length clean($draft->{external_fact})) {
+            ++$votes{research};
+        } elsif (!$draft->{needs_web} && $task =~ /\A(?:translation|transformation|calculation)\z/) {
+            ++$votes{$task};
+        }
+    }
+    for my $route (qw(research calculation translation transformation)) {
+        my $n=$votes{$route}//0;
+        return $route eq 'research' ? 'research' : 'task' if $n>=$minimum && $n*2>@$drafts;
+    }
+    return 'chat';
+}
+
 sub research_needed {
     my (%args)=@_;my $prompt=$args{prompt};
     return 1 if ($args{mode}//'auto') eq 'always';
@@ -415,6 +443,8 @@ sub research_needed {
         |(?:can|could|will|would)\s+you\s+(?:tell\s+(?:me|us)|explain)
     )\s+(?:pourquoi|comment|quand|qui|combien|o[uù]|what|where|why|how|when|who)\b/ix;
     return 0 if _room_chat($prompt,$args{room_nicks});
+    my $semantic=_semantic_route(\%args);
+    return $semantic eq 'research' ? 1:0 if defined $semantic;
     return 0 if !wants_web($prompt) || _reaction_votes(\%args);
     my $kind=research_kind($prompt);
     my $drafts=ref($args{drafts}) eq 'ARRAY'?$args{drafts}:[];
@@ -440,8 +470,10 @@ sub intent_route {
     return 'research' if research_needed(%args);
     my $prompt=lc clean($args{prompt},2000);
     return 'task' if _rewrite_followup($prompt);
-    return 'chat' if _statement_without_request($prompt) || _reaction_votes(\%args) || _chat_followup(\%args) || is_acknowledgement($prompt) || _personal_context($prompt) || _addressed_chat($prompt)
-        || _room_chat($args{prompt},$args{room_nicks});
+    return 'chat' if _chat_followup(\%args) || _addressed_chat($prompt) || _room_chat($args{prompt},$args{room_nicks});
+    my $semantic=_semantic_route(\%args);
+    return $semantic if defined $semantic;
+    return 'chat' if _statement_without_request($prompt) || _reaction_votes(\%args) || is_acknowledgement($prompt) || _personal_context($prompt);
     my $drafts=ref($args{drafts}) eq 'ARRAY' ? $args{drafts} : [];
     my $minimum=$args{minimum}//2; $minimum=2 if $minimum<2;
     return 'chat' if @$drafts >= $minimum

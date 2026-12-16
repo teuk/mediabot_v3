@@ -133,7 +133,7 @@ sub _decision {
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
-        empty_answer source_format_failed web_attempt chat_quorum chat_continuation uncited_ack
+        empty_answer source_format_failed web_attempt chat_quorum chat_continuation uncited_ack fact_scope
     );
     return unless defined($code) && !ref($code) && $allowed{$code};
     eval {$self->{bot}{logger}->log(0,'META_AI decision='.$code)};
@@ -374,7 +374,7 @@ sub _send_previews {
 sub _log_event {
     my ($self,$event)=@_;
     return unless ref($event) eq 'HASH';
-    return $self->_decision($event->{kind}) if ($event->{kind}//'') =~ /\A(?:chat_quorum|chat_continuation|uncited_ack)\z/;
+    return $self->_decision($event->{kind}) if ($event->{kind}//'') =~ /\A(?:chat_quorum|chat_continuation|uncited_ack|fact_scope)\z/;
     my $line;
     if (($event->{kind}//'') eq 'draft_fallback') {
         my $reason=$event->{reason};

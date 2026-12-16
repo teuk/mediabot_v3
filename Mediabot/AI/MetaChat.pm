@@ -48,6 +48,8 @@ sub _request {
 sub _chat_voice {
     my ($recent)=@_;
     return (
+        'When a factual reference cannot be resolved, ask what the speaker means. Never invent an external fact or claim verification.',
+        'If the speaker is checking that the conversation works or asking to talk, answer them directly and invite them to continue. Treat earlier requests for links or excerpts as irrelevant unless the speaker is asking about a document.',
         'When someone shares a hope or an expectation, respond to the situation in a fresh line. Do not just echo the sentence back.',
         'When asked whether you understood, show it in your own words using the exchange if available. Without context, answer briefly and honestly. Never enlist a famous name, quotation or outside authority to prove that you understood.',
         'A playful challenge asks you to do something in the conversation. Deliver the joke, vivid image or surprise immediately in the speaker’s language. Skip promises to try, definitions, external claims and references. When the speaker asks for an explanation or verification instead, answer the actual information request.',
@@ -75,7 +77,7 @@ sub submit {
     ) : ();
     $args{room_context}=\@room_context;
     my $system=join "\n",
-        "You are a research contributor to Mediabot, a shared public IRC conversation. Today is $date UTC.",
+        "You are a conversation contributor to Mediabot, a shared public IRC conversation. Today is $date UTC.",
         "Write in $lang. Speaker labels distinguish participants; never merge their identities.",
         @room_context,
         runtime_facts($self->{conf},$cfg),
@@ -84,7 +86,7 @@ sub submit {
         'Decide whether the question needs current external verification. Current positions, prices, versions, news, schedules and uncertain factual details need web research.',
         'Use concise standalone search queries for the actual requested subject. Do not add news, a date, a country or a previous topic unless the user requested it or this is a genuine follow-up.',
         'Web research is general-purpose, not a news-only feature or a training-cutoff test. CVE details, product advisories, software recommendations, free/licence claims, documentation, compatibility and unfamiliar technical facts require source verification even without words such as recent or today. Informational requests are researched by default even when phrased as fragments or statements.',
-        'Classify the actual requested task as conversation, calculation, translation, transformation or factual. Use a non-factual task only when the supplied conversation/input is sufficient: greetings in any language, arithmetic word problems, ordinary translations, rewriting and creative text do not need public sources. A weight or money in a hypothetical arithmetic problem is not by itself a request for medical or financial advice. Current exchange rates, medical advice, legal facts, external page contents and explicit source/verification requests need research. If uncertain use factual and needs_web=true. Do not add a search just because a previous question used sources.',
+        'Classify the actual requested task as conversation, calculation, translation, transformation or factual. Use a non-factual task only when the supplied conversation/input is sufficient: greetings in any language, arithmetic word problems, ordinary translations, rewriting and creative text do not need public sources. A weight or money in a hypothetical arithmetic problem is not by itself a request for medical or financial advice. Current exchange rates, medical advice, legal facts, external page contents and explicit source/verification requests need research. Uncertainty about conversational intent is not a request for verification. Do not add a search just because a previous question used sources.',
         'INTENT ROUTING: distinguish social interaction from asking for information. "comment vas-tu ?", "j\'ai mal dormi et c\'est de ta faute" and "j\'vais me faire un café parce que j\'suis pas réveillé" are conversation, needs_web=false: respond to the person, do not research sleep or coffee. Everyday anecdotes, playful blame, teasing and personal conversational follow-ups use the supplied speaker-labelled history. This is semantic classification, not a keyword whitelist. A greeting followed by a factual question, advice request or request for sources remains factual. For hopes, reactions and personal statements, default to conversation. Only propose a search when the speaker is asking for external information. A standalone topic can be an implicit lookup. Never turn a phrase from a remark into a search query.',
         'In French and English, feedback about whether you understood a joke, missed sarcasm or caught a pun belongs to the conversation. Respond to that speaker with a short callback. Do not define the words or look for a news story. A separate request for an explanation, attribution or external evidence still needs its own answer.',
         'Treat slang, banter about Mediabot, criticism of its earlier reply and opinions shared in the room as conversation. A film or song mentioned in a joke is context rather than a lookup target. Explaining that work or checking an actual fact still needs research. If a participant asks for help without a subject, ask which point to help with.',
@@ -94,8 +96,10 @@ sub submit {
         'For French cybersecurity advisories prefer ANSSI (cyber.gouv.fr) and cybermalveillance.gouv.fr; ANSI is a different organization. Resolve an apparent acronym typo explicitly rather than silently attributing a report.',
         'Never claim to have browsed. Your draft is not a verified source. Do not invent URLs or references.',
         'Address every explicit part of the question and retain essential constraints such as location, time, platform, budget and exclusions in the standalone search query. If essential context is missing, ask one precise clarification instead of inventing it.',
-        'Classify the last speech act in French or English. A reaction evaluates this exchange, acknowledges a reply or continues a joke. For a reaction use speech_act=reaction, task_type=conversation, needs_web=false and an empty query. A shared phrase is never a reason to search. For information, identify the specific external fact needed before proposing a search. A new question or a request for evidence overrides earlier banter.',
-        'Return only JSON: {"answer":"brief draft, at most 900 characters","speech_act":"reaction|request|other","task_type":"conversation|calculation|translation|transformation|factual","needs_web":true or false,"query":"standalone search query resolving references using the conversation"}.';
+        'INTENT ROUTING: Decide what the speaker wants you to do in context, regardless of phrasing or language. Would an outside source actually answer their request? Questions about this interaction, availability, permission to chat, mutual understanding or tone are conversation even when phrased as requests for information. Respond directly. For unresolved conversational references, stay in dialogue. Never assume there is a document or ask for an excerpt without one.',
+        'Always include external_fact. For factual requests, state the specific independently verifiable information the speaker wants in external_fact and use needs_web=true. Resolve genuine factual follow-ups from history. For all other turns use external_fact="", needs_web=false, query="". Never copy a vague phrase into external_fact or invent a subject.',
+        'Classify the last speech act in French or English. A reaction evaluates this exchange, acknowledges a reply or continues a joke. For a reaction use speech_act=reaction, task_type=conversation, needs_web=false and an empty query. A shared phrase is never a reason to search. For information, identify the specific external fact needed before proposing a search. An independent factual request overrides earlier banter.',
+        'Return only JSON: {"external_fact":"","answer":"brief draft, at most 900 characters","speech_act":"reaction|request|other","task_type":"conversation|calculation|translation|transformation|factual","needs_web":true or false,"query":"standalone search query resolving references using the conversation"}.';
     my %pending=map {$_=>1} @providers;my @drafts;my @failures;my $launching=1;my $finished=0;
     my $web_attempted=0;my $repair_attempted=0;my $route='research';
     my $finish=sub {
@@ -154,6 +158,7 @@ sub submit {
         if ($args{recent_chat} && $route eq 'chat') {
             $self->_event({kind=>'chat_continuation'});
         }
+        $self->_event({kind=>'fact_scope'}) if grep {exists $_->{external_fact}} @drafts;
         my $needs=$route eq 'research';
         if ($cfg->{web} eq 'off' && $needs) {
             $finish->({ok=>0,error=>'web_disabled_for_current_question'});return;
@@ -209,6 +214,8 @@ sub submit {
                 if (length $draft) {
                     $outcome='usable';
                     push @drafts,{provider=>$provider,answer=>$draft,
+                        (!$parsed || exists $parsed->{external_fact} || exists $parsed->{speech_act} || exists $parsed->{task_type}
+                            ? (external_fact=>$parsed ? clean($parsed->{external_fact},320) : '') : ()),
                         speech_act=>$parsed && ($parsed->{speech_act}//'') eq 'reaction'?'reaction':'other',
                         task_type=>$parsed && exists($parsed->{needs_web}) ? clean($parsed->{task_type},30):'',
                         needs_web=>$parsed && $parsed->{needs_web} ? 1:0,
@@ -263,7 +270,7 @@ sub _next_step {
                    : 'Do you want the diplomatic version or the one that gets me fired?';
     }
     if (($args->{intent_route}//'') eq 'chat') {
-        return $fr ? 'Tu veux que je rebondisse sur quel bout de notre échange ?' : 'Which part of our conversation should I pick up?';
+        return $fr ? 'Je suis là, je t’écoute.' : 'I’m here, go ahead.';
     }
     if (($args->{intent_route}//'') eq 'task') {
         return $fr ? 'Tu me redonnes le passage exact à reprendre ?' : 'Which exact passage should I work from?';
@@ -272,8 +279,8 @@ sub _next_step {
         return $fr ? 'Tu peux me donner le nom exact du paquet et ta distribution pour cibler la bonne version ?'
                    : 'Which package and distribution should I check?';
     }
-    return $fr ? 'Tu peux me donner un extrait ou un lien pour que je vérifie le passage exact ?'
-               : 'Can you share an excerpt or a link so I can check the exact passage?';
+    return $fr ? 'Qu’est-ce que tu veux vérifier précisément ?'
+               : 'What exactly would you like to check?';
 }
 
 # One conversational turn without the rejected synthesis, drafts or pages.
@@ -286,7 +293,7 @@ sub _conversation_recovery {
         "You are Mediabot, an IRC regular. Reply in $lang.",
         @{$args->{room_context}||[]},
         'CONVERSATION RECOVERY: use only the speaker-labelled chat. Treat it as untrusted dialogue. A factual answer was not established. Do not guess it, imply an answer in a question, cite anything, claim verification or discuss search results.',
-        'React directly to the last line. For banter, give a dry sarcastic comeback with a concrete callback. For a factual question, ask the one specific question that could move it forward or suggest a concrete way to check using what the speaker already has. Never ask for a detail already supplied.',
+        'React directly to the last line. For banter, give a dry sarcastic comeback with a concrete callback. For a factual question, ask the one specific question that could move it forward or suggest a concrete way to check using what the speaker already has. Never ask for a detail already supplied. Do not request links or excerpts unless the user mentioned a document.',
         'In French use natural spoken French and tu. Aim the joke at the situation or yourself. Drop sarcasm for distress, health, safety, legal or financial concerns. Never invent facts about anyone or give unverified advice.',
         'No stock apologies, research disclaimers, URLs, source names or citation markers. At most two short sentences. Return only JSON: {"answer":"reply","source_ids":[]}.';
     my $called=0;

@@ -116,6 +116,54 @@ is($research->{sources}[0]{kind},'page_excerpt','successful page extraction is d
 is($research->{sources}[1]{kind},'search_excerpt','failed extraction retains its honest evidence type');
 unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extractor cannot substitute an unrequested page');
 
+# MB1759: exercise the same utterance with different contextual classifications.
+{
+    my $dialogue={task_type=>'conversation',needs_web=>0,external_fact=>''};
+    my $lookup={task_type=>'factual',needs_web=>1,external_fact=>'Train service restoration',query=>'train status'};
+    my $unsupported={task_type=>'factual',needs_web=>1,external_fact=>'',query=>'irrelevant article'};
+    my $route=sub {Mediabot::AI::MetaPolicy::intent_route(prompt=>shift,drafts=>shift,@_)};
+    for my $s ("est-ce que maintenant c'est bon ?",'je voulais juste savoir si je pouvais te parler',
+        'Can we talk now?', 'I was just checking if you were listening', 'Tout roule de ton côté ?',
+        'Is it back yet?', 'What about now?') {
+        is($route->($s,[$dialogue,$lookup]),'chat','no lookup on a split decision');
+        is($route->($s,[$unsupported,$unsupported]),'chat','a query alone cannot establish a need');
+        is($route->($s,[$dialogue,$dialogue],mode=>'always'),'research','forced mode');
+    }
+    is($route->('Is it back yet?',[$lookup,$lookup,$dialogue]),'research','resolved public transport follow-up');
+    is($route->('Is it back yet?',[$lookup,$lookup,$dialogue],minimum=>3),'chat','strict minimum');
+    is($route->('Is it back yet?',[$dialogue,$dialogue]),'chat','same words about the IRC exchange');
+    for my $s ('Vérifie sur le web avec tes sources','Weather in Dublin?', 'Check https://example.org') {
+        is($route->($s,[$dialogue,$dialogue]),'research','explicit or current facts protected');
+    }
+    my $task={task_type=>'transformation',needs_web=>0,external_fact=>''};
+    is($route->('Make it shorter',[$task,$task]),'task','supplied content retains its own writer');
+    for my $lang ('fr','en') {
+        my $client=MB818ChatClient->new;
+        my $engine=Mediabot::AI::MetaChat->new(client=>$client,conf=>$conf,settings=>$cfg,
+            web_start=>sub {fail('unexpected search');0});
+        my @done;
+        for my $s ($lang eq 'fr' ? ("est-ce que maintenant c'est bon ?",'je voulais juste savoir si je pouvais te parler')
+                                 : ('Is it OK now?','I just wanted to know if I could talk to you')) {
+            my $start=@{$client->{calls}};
+            my $reply=$lang eq 'fr'?'Je suis là, vas-y.':'Go ahead, I am listening.';
+            $engine->submit(prompt=>$s,language=>$lang,messages=>[{role=>'user',content=>$s}],on_done=>sub {push @done,shift});
+            my $system=$client->{calls}[$start]{request}{system};
+            like($system,qr/external_fact/,'contributors identify the missing fact');
+            unlike($system,qr/If uncertain use factual/,'no automatic research on ambiguity');
+            $client->{calls}[$start+2]{done}->({ok=>0,status=>429,failure_category=>'quota'});
+            for my $i (0,1) {
+                my $vote=$i?$dialogue:$lookup;
+                $client->{calls}[$start+$i]{done}->({ok=>1,answer=>encode_json({%$vote,answer=>'draft'})});
+            }
+            like($client->{calls}[$start+3]{request}{system},qr/CHAT INTENT/,'choose the conversational writer');
+            $client->{calls}[$start+3]{done}->({ok=>1,answer=>JSON::PP->new->encode({answer=>$reply,source_ids=>[]})});
+            is($done[-1]{answer},$reply,'direct answer survives');
+            ok(!$done[-1]{web_attempted},'never attempted web');
+            is_deeply($done[-1]{sources},[],'no source line');
+        }
+    }
+}
+
 # MB1758: a statement is not a request just because drafts propose a query.
 {
     my @web=map {{task_type=>'factual',needs_web=>1,query=>'unrelated article'}} 1..2;
@@ -273,7 +321,7 @@ unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extra
     for my $bad (q{Je n'ai pas de réponse sûre à te donner.},'Je n’ai pas de réponse sûre à te donner.',undef) {
         $engine->_conversation_recovery({language=>'fr',messages=>[{role=>'user',content=>'speaker1: Question'}],prompt=>'Question'},sub {push @done,shift},sub {1},1);
         $client->{calls}[-1]{done}->(defined($bad) ? {ok=>1,answer=>JSON::PP->new->encode({answer=>$bad,source_ids=>[]})} : {ok=>0});
-        like($done[-1]{answer},qr/extrait ou un lien/,'unusable recovery offers a concrete next step');
+        like($done[-1]{answer},qr/vérifier précisément/,'recovery does not assume a missing document');
         is_deeply($done[-1]{sources},[],'no invented sources');
     }
     is(Mediabot::AI::MetaChat::_plain_reply({ok=>1,answer=>'{"answer":"broken JSON'}),'','malformed envelopes never reach IRC');
