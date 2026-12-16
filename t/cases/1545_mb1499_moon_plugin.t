@@ -6,6 +6,7 @@ use English qw(-no_match_vars);
 use File::Spec;
 use File::Temp qw(tempdir);
 use FindBin qw($Bin);
+use lib "$Bin/../..";
 use IPC::Open3 qw(open3);
 use JSON::PP qw(decode_json encode_json);
 use POSIX qw(strftime);
@@ -36,10 +37,36 @@ local $ENV{MB1499_SCRIPT} = "$package/lib/moon.tcl";
 local $ENV{XDG_CACHE_HOME} = $temp;
 local $ENV{PATH} = "$shim:$ENV{PATH}";
 
+# Exercise a fresh interpreter for each CLI mode. Subsequent --try and
+# --test runs inherit only the loaded dependencies, never a previous run's
+# plugin registry, arguments or sidecar state.
+my %workshop_seen;
 sub run {
     my ($input, @argv) = @_;
     my ($in, $out, $err) = (undef, undef, gensym());
-    my $pid = open3($in, $out, $err, @argv);
+    my $preload = @argv >= 3 && $argv[0] eq $EXECUTABLE_NAME
+        && $argv[1] eq "$root/tools/plugin_v3_workshop.pl"
+        && ($argv[2] eq '--try' || $argv[2] eq '--test')
+        && $workshop_seen{$argv[2]}++;
+    if ($preload) {
+        require Mediabot::Plugin::WorkshopV3;
+        require Mediabot::Mediabot;
+        require IO::Async::Loop;
+        require Mediabot::Scheduler;
+    }
+    # open3's single dash forks with the same three pipes as the exec path.
+    my $pid = open3($in, $out, $err, $preload ? ('-') : @argv);
+    if (!$pid) {
+        local $0 = $argv[1];
+        local @ARGV = @argv[2..$#argv];
+        FindBin::again();
+        $CHILD_ERROR = 0;
+        local $! = 0;
+        my $result = do $0;
+        die $@ if length $@;
+        die "Cannot read $0: $!" if !defined($result) && $!;
+        exit 0;
+    }
     print {$in} encode_utf8($input);
     close $in or die "close test input: $!";
     local $/;
