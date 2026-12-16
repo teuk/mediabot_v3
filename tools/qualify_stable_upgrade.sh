@@ -323,6 +323,7 @@ use strict;
 use warnings;
 use DBI;
 use Mediabot::Channel;
+use Mediabot::Auth;
 use Mediabot::RSS::Repository;
 
 my ($db, $socket) = @ARGV;
@@ -372,6 +373,20 @@ die "caller transaction violated\n" if $nested || $writer->{AutoCommit};
 $writer->rollback;
 die "RSS exclusion delete failed\n" unless $repo->delete_exclusion(9101, $id) == 1
     && $exists->() == 0 && $repo->delete_exclusion(9101, $id) eq '0';
+# Verify reconnect revocation from an independent MariaDB session.
+my $auth = Mediabot::Auth->new(dbh => $writer);
+$writer->do(q{INSERT INTO USER (id_user,nickname,id_user_level,auth)
+    VALUES (97811,'mb1781_session',1,1),(97812,'mb1781_other',1,1)});
+$auth->set_session_user('First',{id_user=>97811});
+$auth->set_session_user('Second',{id_user=>97811});
+$auth->retire_irc_sessions;
+$writer->begin_work;
+die "revocation used caller transaction\n" if $auth->flush_retired_irc_sessions || $writer->{AutoCommit};
+$writer->rollback;
+die "revocation unconfirmed\n" unless $auth->flush_retired_irc_sessions
+    && $read->('SELECT COUNT(*) FROM USER WHERE id_user=97811 AND auth=0') == 1
+    && $read->('SELECT COUNT(*) FROM USER WHERE id_user=97812 AND auth=1') == 1;
+print "MB1781_SESSION_REVOCATION=OK\n";
 $_->disconnect for $peer, $writer;
 print "MB1768_NATIVE_WRITES=OK\n";
 MB1768_PERL

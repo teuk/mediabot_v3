@@ -3615,6 +3615,9 @@ sub handle_user_whois {
             push @notices, "$target is not authenticated. User $account";
         }
         else {
+            # The target may never speak before disconnect. Remember the UID
+            # even if the acknowledgement is lost after a committed update.
+            $self->{auth}{whois_auth_uids}{$user->id} = 1 if $self->{auth};
             my $confirmed = _whois_authenticate($user);
             # A lost acknowledgement can follow a committed update.
             clear_user_cache($self, "$target!$mask");

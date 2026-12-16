@@ -256,4 +256,81 @@ for my $mode (qw(last numeric skip_db)) {
     is(scalar @{$d->{executions}},0,'partial logout does not reset account authentication');
 }
 
+
+{
+    package MB1781::DB;
+    sub do {
+        my ($self,$sql,undef,@ids)=@_;
+        push @{$self->{writes}},[$sql,@ids];
+        die "write interrupted\n" if $self->{fail};
+        return '0E0';
+    }
+    sub selectrow_array { return $_[0]{remaining} }
+    sub err { return $_[0]{error} }
+}
+{
+    my $b=MB372::Bot->new;
+    my $d=bless {AutoCommit=>0,writes=>[]},'MB1781::DB';
+    my $g=MB372::Metrics->new;
+    my $a=Mediabot::Auth->new(dbh=>$d,bot=>$b,metrics=>$g);
+    $a->set_session_user('First',{id_user=>42});
+    $a->set_session_user('Second',{id_user=>42});
+    $a->set_logged_in(43,1);
+    $a->{whois_auth_uids}{44}=1;
+    $b->{sessions}{legacy}={id_user=>45};
+    $b->{logged_in}{46}=1;
+    $b->{$_}{old}=1 for qw(users_by_id users_by_nick logged_in_by_nick _user_cache _user_cache_ts);
+    $b->{WHOIS_VARS}={sub=>'userAuthNick',nick=>'Target'};
+    $a->retire_irc_sessions;
+    $a->retire_irc_sessions;
+    is($a->session_count,0,'all nicks retired');
+    is($g->last,0,'session count reset');
+    ok(!$a->is_logged_in_id(43),'UID-only state retired');
+    for my $slot (qw(sessions logged_in logged_in_by_nick users_by_id users_by_nick _user_cache _user_cache_ts WHOIS_VARS)) {
+        is_deeply($b->{$slot},{},"lost transport drops $slot");
+    }
+    ok(!$a->flush_retired_irc_sessions,'no write in a caller transaction');
+    is_deeply($d->{writes},[],'disconnect and transaction check are SQL-free');
+    $d->{AutoCommit}=1;
+    $d->{fail}=1;
+    ok(!$a->flush_retired_irc_sessions,'interrupted update keeps pending accounts');
+    $d->{fail}=0;
+    $d->{remaining}=1;
+    ok(!$a->flush_retired_irc_sessions,'persistent authentication blocks reconnect');
+    $d->{remaining}=0;
+    $d->{error}=1;
+    ok(!$a->flush_retired_irc_sessions,'driver error invalidates apparent zero');
+    $d->{error}=0;
+    ok($a->flush_retired_irc_sessions,'verified zero permits reconnect');
+    is_deeply($d->{writes}[-1],['UPDATE USER SET auth=0 WHERE id_user IN (?,?,?,?,?) AND auth<>0',42,43,44,45,46],
+        'scoped update deduplicates all retired identities across retries');
+    ok($a->flush_retired_irc_sessions,'nothing left to flush');
+    is(scalar @{$d->{writes}},4,'no repeated update after confirmation');
+}
+{package MB1781::Log; sub log {1}}
+
+{
+    my $main=read_file("$Bin/../../mediabot.pl");
+    my ($start)=$main =~ /(^sub reconnect \{.*?)(?=    \$mediabot->pickServer\(\);)/ms;
+    die 'missing reconnect boundary' unless $start;
+    my $run=eval q{
+        package MB1781::Reconnect;
+        our ($mediabot,$loop);
+    }.$start.q!
+        return 'ready';
+    }
+    sub { $mediabot=shift; return reconnect() }
+    !;
+    die $@ unless $run;
+    my $b=MB372::Bot->new;
+    my $d=bless {AutoCommit=>1,remaining=>1},'MB1781::DB';
+    $b->{logger}=bless {},'MB1781::Log';
+    $b->{auth}=Mediabot::Auth->new(dbh=>$d,bot=>$b);
+    $b->{auth}->set_session_user('Old',{id_user=>42});
+    ok(!$run->($b),'unconfirmed revocation stops before server selection');
+    ok($b->{irc_reconnect_requested} && !$b->{irc_reconnect_in_progress},'main tick can retry');
+    $d->{remaining}=0;
+    is($run->($b),'ready','confirmed retry reaches normal server selection');
+    is($b->{auth}->session_count,0,'reconnect cannot resurrect old session');
+}
 done_testing();

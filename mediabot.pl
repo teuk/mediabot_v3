@@ -3172,6 +3172,7 @@ sub on_timer_tick {
     # grace/scheduler logic. mark_disconnected() is idempotent and invalidates
     # every currently joined Wit generation on the first observed loss.
     if (!$irc_connected) {
+        $mediabot->{auth}->retire_irc_sessions if $mediabot->{auth};
         eval { $mediabot->{wit_runtime_state}->mark_disconnected() if $mediabot->{wit_runtime_state}; };
     }
 
@@ -5188,6 +5189,7 @@ sub on_message_ERROR {
     return unless ref($self) && ref($mediabot->{irc})
         && Scalar::Util::refaddr($self) == Scalar::Util::refaddr($mediabot->{irc});
     eval { $mediabot->xauth->reset; };
+    $mediabot->{auth}->retire_irc_sessions if $mediabot->{auth};
     log_debug_args('on_message_ERROR', $message);
     my @error_args = _irc_message_args($message);
     my $err_msg = @error_args ? join(" ", @error_args) : 'IRC connection closed';
@@ -5219,6 +5221,7 @@ sub on_message_KILL {
     return unless ref($self) && ref($mediabot->{irc})
         && Scalar::Util::refaddr($self) == Scalar::Util::refaddr($mediabot->{irc});
     eval { $mediabot->xauth->reset; };
+    $mediabot->{auth}->retire_irc_sessions if $mediabot->{auth};
     log_debug_args('on_message_KILL', $message);
     my @kill_args = _irc_message_args($message);
     my ($killer, $victim, $reason) = @kill_args;
@@ -5529,11 +5532,19 @@ sub _reset_irc_reconnect_state {
 sub reconnect {
     return if $mediabot->{irc_reconnect_in_progress};
     eval { $mediabot->xauth->reset; };
+    $mediabot->{auth}->retire_irc_sessions if $mediabot->{auth};
 
     # mb701-B: defensive invalidation also covers reconnects reached without a
     # protocol ERROR/KILL callback. Repeated invalidation is a no-op.
     eval { $mediabot->{wit_runtime_state}->mark_disconnected() if $mediabot->{wit_runtime_state}; };
 
+    if ($mediabot->{auth} && !$mediabot->{auth}->flush_retired_irc_sessions) {
+        # The existing countdown is rearmed by the main tick. Do not start
+        # an authenticated IRC transport with stale persistent flags.
+        $mediabot->{irc_reconnect_requested} = 1;
+        $mediabot->{logger}->log(1, 'reconnect(): session revocation unconfirmed, retry scheduled');
+        return;
+    }
     $mediabot->{irc_reconnect_in_progress} = 1;
     $mediabot->{logger}->log(0, "reconnect(): entered");
 

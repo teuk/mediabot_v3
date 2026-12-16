@@ -296,6 +296,8 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
 }
 
 
+use lib '.';
+use Mediabot::Auth ();
 # MB1263: actual lifecycle bodies, isolated recording collaborators (no IRC socket).
 {
     package MB1263::Recorder;
@@ -354,11 +356,21 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
             my $b=bless {irc=>$current,rec=>$rec,logger=>$rec,metrics=>$rec,
                 wit_runtime_state=>$rec,conf=>bless({},'MB1262::Conf'),channels=>{},
                 quit=>0,server=>'current-server'},'MB1263::Bot';
+            $b->{auth}=Mediabot::Auth->new(bot=>$b);
+            $b->{auth}->set_session_user('Operator',{id_user=>42});
+            $b->{_user_cache}{'Operator!u@host'}={auth=>1};
+            $b->{WHOIS_VARS}={sub=>'userAuthNick',caller=>'Operator',nick=>'Target'};
             my $handlers=$make->($b);
             my $sender=$source eq 'old' ? $old : $source eq 'absent' ? undef : $current;
             $b->{irc}=undef if $source eq 'detached';
             my $ok=eval {$handlers->{$event}->($sender,undef,{});1};
             ok($ok,"$event/$source: lifecycle callback completes") or diag $@;
+            if ($event ne 'on_login') {
+                my $keep=$source eq 'current'?0:1;
+                is($b->{auth}->session_count,$keep,"$event/$source: retire only current sessions");
+                is(scalar keys %{$b->{_user_cache}},$keep,"$event/$source: retire cached account");
+                is(!!$b->{WHOIS_VARS}{sub}?1:0,$keep,"$event/$source: retire pending auth WHOIS");
+            }
             if ($source ne 'current') {
                 is_deeply([$rec->{calls},@{$b}{qw(server quit timestamp quote timers completion exit)}],
                     [[],'current-server',0,undef,undef,undef,undef,undef],

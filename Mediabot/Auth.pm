@@ -308,6 +308,63 @@ sub logout {
     return $had_state ? 1 : 0;
 }
 
+# A network loss has no per-user QUIT events. Retire local authority now,
+# but leave SQL to the reconnect boundary, outside the transport callback.
+sub retire_irc_sessions {
+    my ($self) = @_;
+    my $bot = $self->{bot};
+    my $pending = $self->{retired_irc_uids} ||= {};
+    my @ids = keys %{ $self->{logged_in} || {} };
+    push @ids, keys %{ $self->{whois_auth_uids} || {} };
+    delete $self->{whois_auth_uids};
+    for my $owner ($self, $bot) {
+        next unless $owner;
+        for my $session (values %{ $owner->{sessions} || {} }) {
+            push @ids, $session->{id_user} if ref($session) eq 'HASH';
+        }
+    }
+    if ($bot) {
+        push @ids, keys %{ $bot->{logged_in} || {} };
+        for my $slot (qw(logged_in logged_in_by_nick sessions users_by_id users_by_nick
+                         _user_cache _user_cache_ts)) {
+            %{$bot->{$slot}} = () if ref($bot->{$slot}) eq 'HASH';
+        }
+        my $request = $bot->{WHOIS_VARS};
+        %$request = () if ref($request) eq 'HASH'
+            && ($request->{sub} // '') =~ /\A(?:userAuthNick|userVerifyNick|userAccessChannel)\z/;
+    }
+    for my $id (@ids) {
+        $pending->{$id} = 1 if defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]*\z/;
+    }
+    my $had_sessions = $self->session_count;
+    $self->{sessions} = {};
+    $self->{logged_in} = {};
+    eval { $self->_update_auth_session_metric() } if $had_sessions;
+    return 1;
+}
+
+# USER.auth can reconstruct a live session. Confirm revocation before login,
+# including retries after an ambiguous acknowledgement or a lost DB handle.
+sub flush_retired_irc_sessions {
+    my ($self) = @_;
+    my $pending = $self->{retired_irc_uids} || {};
+    my @ids = sort keys %$pending;
+    return 1 unless @ids;
+    my $ok = eval {
+        my $dbh = $self->_current_dbh or die 'no database';
+        die 'caller transaction' unless $dbh->{AutoCommit};
+        my $marks = join(',', ('?') x @ids);
+        my $where = "id_user IN ($marks) AND auth<>0";
+        $dbh->do("UPDATE USER SET auth=0 WHERE $where", undef, @ids) or die 'update';
+        my ($remaining) = $dbh->selectrow_array("SELECT COUNT(*) FROM USER WHERE $where", undef, @ids);
+        die 'unconfirmed' unless defined($remaining) && "$remaining" eq '0' && !$dbh->err;
+        1;
+    };
+    return 0 unless $ok;
+    delete @$pending{@ids};
+    return 1;
+}
+
 # session_count() — return number of in-memory authenticated sessions
 sub session_count {
     my ($self) = @_;

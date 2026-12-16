@@ -1056,6 +1056,7 @@ sub restart_irc {
 
     $self->{irc_restart_in_progress} = 1;
     Mediabot::IRC::JoinSchedule::cancel_for($self);
+    $self->{auth}->retire_irc_sessions if $self->{auth};
 
     # mb701-B: an explicit IRC restart immediately revokes every outstanding
     # proactive-Wit channel generation. Do this before best-effort QUIT so an
