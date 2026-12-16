@@ -427,6 +427,14 @@ sub set_session_user {
     $copy{auth}         = 1 unless defined $copy{auth};
     $copy{logged_in_at} = time() unless defined $copy{logged_in_at};
 
+    # A cache refresh rebuilds the row. Preserve a pending WHOIS proof only
+    # for the same live identity, never across logout or explicit login.
+    delete $copy{whois_proof};
+    if (ref($old) eq 'HASH' && $old->{whois_proof} && !exists($session->{logged_in_at})
+        && ($old_uid // '') eq $uid && ($old->{hostmask} // '') eq ($copy{hostmask} // '')
+        && ($old->{nickname} // '') eq ($copy{nickname} // '') && $old->{auth} && $copy{auth}) {
+        $copy{whois_proof} = $old->{whois_proof};
+    }
     $self->{sessions}{$key} = \%copy;
     $self->{logged_in}{$uid} = 1;
 

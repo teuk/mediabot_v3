@@ -91,7 +91,10 @@ for my $hook (qw(on_message_ERROR on_message_KILL reconnect)) {like(extract($hoo
 {
  my @notices;
  local *XH838Bot::botNotice=sub {push @notices, [@_[1,2]]};
- $bot->{WHOIS_VARS}={nick=>'Live',sub=>'userAuthNick',caller=>'operator'};
+ my $proof={};
+ local $bot->{auth}={sessions=>{operator=>{id_user=>9,auth=>1,whois_proof=>$proof}}};
+ $bot->{WHOIS_VARS}={nick=>'Live',sub=>'userAuthNick',caller=>'operator',
+     actor=>{uid=>9,handle=>'Chief',proof=>$proof}};
  feed(':server.undernet.org 311 Bot Other ident other.example * :Other');
  is($bot->{WHOIS_VARS}{nick},'Live','unrelated 311 preserves the pending request');
  feed(':server.undernet.org 311 Bot Live ident actual.example * :Live') for 1..2;

@@ -146,6 +146,11 @@ sub _extract_sub_whois_user_lookup_safety {
             return { level => 425, automode => undef, greet => undef } if $fault eq 'nulls';
             return { level => 425, automode => 'o', greet => 'hello' };
         }
+        if ($self->{db}{actor} && !$self->{actor_seen}++ && $fault ne 'deleted') {
+            return {id_user=>9,nickname=>($fault eq 'renamed'?'Other':'Chief'),
+                auth=>($fault eq 'disabled'?0:1),level_desc=>($fault eq 'demoted'?'User':'Administrator'),
+                hostmasks=>'admin@staff.test'};
+        }
         if ($self->{fetched}++) {
             $self->{err} = 1 if $fault eq 'partial';
             return undef;
@@ -164,6 +169,15 @@ sub _extract_sub_whois_user_lookup_safety {
     package T1658::IRC;
     sub send_message { push @{$_[0]{sent}}, "$_[1] $_[3]" }
 
+    package T1782::Message;
+    sub prefix { 'Op!admin@staff.test' }
+    package T1782::Context;
+    sub bot { $_[0]{bot} }
+    sub user { $_[0]{user} }
+    sub nick { 'Op' }
+    sub message { bless {},'T1782::Message' }
+    sub args { ['Live'] }
+    sub require_level { $_[0]{user}->has_level($_[1]) && $_[0]{user}->is_authenticated }
     package T1655::Bot;
     sub get_user_from_whois { goto &Mediabot::Helpers::get_user_from_whois }
     sub botNotice { push @{$_[0]{out}}, "$_[1] $_[2]" }
@@ -186,11 +200,35 @@ sub _lookup_bot_1655 {
     }, 'T1655::Bot';
 }
 
+sub _auth_request_1782 {
+    my ($bot,$fault)=@_;
+    require Mediabot::Auth;
+    require Mediabot::User;
+    $bot->{db}{live}{actor}=1;
+    my $actor={id_user=>9,nickname=>'Chief',auth=>1,hostmask=>'Op!admin@staff.test'};
+    $bot->{auth}=Mediabot::Auth->new(bot=>$bot,logger=>$bot->{logger});
+    $bot->{auth}->set_session_user('Op',$actor);
+    my $user=Mediabot::User->new($actor);
+    $user->{level_desc}='Administrator';
+    my $ctx=bless {bot=>$bot,user=>$user},'T1782::Context';
+    Mediabot::Helpers::userAuthNick_ctx($ctx);
+    my $pending=delete $bot->{WHOIS_VARS};
+    if ($fault eq 'logout' || $fault eq 'relogin' || $fault eq 'other-account') {
+        $bot->{auth}->logout('Op',skip_db=>1);
+    }
+    $bot->{auth}->set_session_user('Op',$actor) if $fault eq 'relogin' || $fault eq 'refresh';
+    $bot->{auth}->set_session_user('Op',{%$actor,id_user=>10}) if $fault eq 'other-account';
+    $bot->{auth}->set_session_user('Op',{%$actor,hostmask=>'Op!new@staff.test'}) if $fault eq 'other-mask';
+    delete $pending->{actor} if $fault eq 'missing-proof';
+    return $pending;
+}
+
 sub _run_whois_1655 {
     my ($route, $fault) = @_;
     my $bot = _lookup_bot_1655($fault);
-    Mediabot::Helpers::handle_user_whois($bot,
-        { sub => $route, caller => 'Op', channel => '#lab' }, 'Live', 'ident@host.test');
+    my $request=$route eq 'userAuthNick' ? _auth_request_1782($bot,$fault)
+        : { sub => $route, caller => 'Op', channel => '#lab' };
+    Mediabot::Helpers::handle_user_whois($bot,$request,'Live','ident@host.test');
     delete $bot->{auth}; # Release the auth back-reference in this fixture.
     return $bot;
 }
@@ -238,8 +276,17 @@ return sub {
         $assert->is(join(',', keys %{$bot->{_user_cache}}), 'Other!ident@host.test',
             "$fault discards only the uncertain target from cache");
     }
+    for my $fault (qw(logout relogin other-account other-mask missing-proof demoted disabled deleted renamed)) {
+        my $bot=_run_whois_1655('userAuthNick',$fault);
+        $assert->is(join(',',@{$bot->{irc}{sent}}),'WHOIS Live',"$fault: administrator started WHOIS");
+        $assert->ok(!exists $bot->{db}{live}{bind}{write},"$fault: no authentication update");
+        $assert->is(scalar @{$bot->{audit}},0,"$fault: no success audit");
+        $assert->unlike(join(' ',@{$bot->{out}}),qr/Known|authenticated/,"$fault: no account disclosure");
+    }
+    my $refresh=_run_whois_1655('userAuthNick','refresh');
+    $assert->is(scalar @{$refresh->{audit}},1,'a refresh of the same live session preserves the request');
     my $auth = _run_whois_1655('userAuthNick', '');
-    $assert->is($auth->{db}{live}{bind}{write}, '7|Known', 'update binds id and handle');
+    $assert->is($auth->{db}{live}{bind}{write}, '7|Known|9|Chief', 'update binds target and caller identities');
     $assert->is(join('|', @{$auth->{out}}), 'Op Live has been authenticated. User Known (User)',
         'confirmed login keeps the account and role');
     my $verify = _run_whois_1655('userVerifyNick', 'unknown');

@@ -387,6 +387,22 @@ die "revocation unconfirmed\n" unless $auth->flush_retired_irc_sessions
     && $read->('SELECT COUNT(*) FROM USER WHERE id_user=97811 AND auth=0') == 1
     && $read->('SELECT COUNT(*) FROM USER WHERE id_user=97812 AND auth=1') == 1;
 print "MB1781_SESSION_REVOCATION=OK\n";
+# Change the operator on a separate connection after the lookup, before UPDATE.
+require Mediabot::Helpers;
+require Mediabot::User;
+my $target = Mediabot::User->new({id_user=>97811,nickname=>'mb1781_session',dbh=>$writer});
+my $actor = {uid=>97812,handle=>'mb1781_other'};
+for my $case (['User',1,0],['Administrator',0,0],['Administrator',1,1],
+              ['Master',1,1],['Owner',1,1]) {
+    my ($role,$active,$expected)=@$case;
+    $peer->do(q{UPDATE USER SET id_user_level=(SELECT id_user_level FROM USER_LEVEL WHERE description=?),
+        auth=? WHERE id_user=97812},undef,$role,$active);
+    my $ok=Mediabot::Helpers::_whois_authenticate($target,$actor);
+    die "deferred auth mismatch for $role/$active\n"
+        unless !!$ok == $expected && $read->('SELECT auth FROM USER WHERE id_user=97811') == $expected;
+    $peer->do('UPDATE USER SET auth=0 WHERE id_user=97811');
+}
+print "MB1782_DEFERRED_AUTH=OK\n";
 $_->disconnect for $peer, $writer;
 print "MB1768_NATIVE_WRITES=OK\n";
 MB1768_PERL

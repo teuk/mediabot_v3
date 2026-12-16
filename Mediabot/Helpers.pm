@@ -3373,7 +3373,7 @@ sub getLevel {
 # Keep the selected account and subsequent command on the same connection.
 # ---------------------------------------------------------------------------
 sub get_user_from_whois {
-    my ($self, $whois_hostmask, $complete) = @_;
+    my ($self, $whois_hostmask, $complete, $actor) = @_;
     $$complete = 0 if $complete;
     return undef unless defined $whois_hostmask && $whois_hostmask ne '';
     my $dbh = current_dbh($self) or return undef;
@@ -3405,6 +3405,12 @@ sub get_user_from_whois {
         $sth = $dbh->prepare($sql) or die 'prepare';
         $sth->execute or die 'execute';
         while (my $row = $sth->fetchrow_hashref) {
+            # The existing account scan already includes the caller's live role.
+            if ($actor && ($row->{id_user} // '') eq $actor->{uid}
+                && ($row->{nickname} // '') eq $actor->{handle} && ($row->{auth} // '') eq '1'
+                && ($row->{level_desc} // '') =~ /\A(?:Administrator|Master|Owner)\z/i) {
+                $actor->{authorized} = 1;
+            }
             my ($matches, undef, undef, $score) =
                 $self->{auth}->hostmask_matches($row, $whois_hostmask);
             next unless $matches && $score > $best_score;
@@ -3442,13 +3448,19 @@ sub get_user_from_whois {
 # Bind the matched identity. A successful zero-row execute ("0E0") does
 # not confirm this write. Never replay a write after losing its reply.
 sub _whois_authenticate {
-    my ($user) = @_;
+    my ($user, $actor) = @_;
     my $sth;
     my $ok = eval {
         $sth = $user->{dbh}->prepare(q{
-            UPDATE USER SET auth=1 WHERE id_user=? AND nickname=? AND auth=0
+            UPDATE USER AS target
+            JOIN USER AS actor ON actor.id_user <> target.id_user
+            JOIN USER_LEVEL AS ul ON ul.id_user_level=actor.id_user_level
+            SET target.auth=1
+            WHERE target.id_user=? AND target.nickname=? AND target.auth=0
+              AND actor.id_user=? AND actor.nickname=? AND actor.auth=1
+              AND ul.description IN ('Administrator','Master','Owner')
         }) or die 'prepare';
-        $sth->execute($user->id, $user->nickname) or die 'execute';
+        $sth->execute($user->id, $user->nickname, $actor->{uid}, $actor->{handle}) or die 'execute';
         my $count = $sth->rows;
         defined($count) && $count == 1 && !$sth->err;
     };
@@ -3504,7 +3516,23 @@ sub start_user_whois {
     my ($ctx, $route, $target, $channel) = @_;
     my $self = $ctx->bot;
     my $command = $user_whois_commands{$route} or return;
+    my $actor;
+    if ($route eq 'userAuthNick') {
+        my $user = $ctx->user;
+        my $session = $self->{auth} && $self->{auth}{sessions}{lc $ctx->nick};
+        my $mask = eval { $ctx->message->prefix };
+        unless ($session && $session->{auth} && $user && length($mask // '')
+            && ($session->{hostmask} // '') eq $mask
+            && ($session->{id_user} // '') eq $user->id
+            && ($session->{nickname} // '') eq $user->nickname) {
+            $self->botNotice($ctx->nick, 'auth: active administrator session required.');
+            return;
+        }
+        $actor = { uid => $user->id, handle => $user->nickname,
+            proof => ($session->{whois_proof} ||= {}) };
+    }
     my $request = $self->{WHOIS_VARS} = {
+        ($actor ? (actor => $actor) : ()),
         nick     => $target,
         sub      => $route,
         caller   => $ctx->nick,
@@ -3583,13 +3611,27 @@ sub handle_user_whois {
     my $auth = $action eq 'userAuthNick';
     my $command = $user_whois_commands{$action} or return;
 
+    my $actor;
+    if ($auth) {
+        $actor = $request->{actor};
+        my $session = $self->{auth} && $self->{auth}{sessions}{lc $caller};
+        # Do not send account information to a reused nickname.
+        return unless $session && $session->{auth} && $actor && ref($actor->{proof})
+            && ref($session->{whois_proof}) && refaddr($session->{whois_proof}) == refaddr($actor->{proof})
+            && ($session->{id_user} // '') eq $actor->{uid};
+        delete $actor->{authorized};
+    }
     my $complete;
-    my $user = $self->get_user_from_whois($mask, \$complete);
+    my $user = $self->get_user_from_whois($mask, \$complete, $actor);
     unless ($complete) {
         $self->botNotice($caller, "$command: database unavailable.");
         return;
     }
 
+    if ($auth && !$actor->{authorized}) {
+        $self->botNotice($caller, 'auth: administrator access no longer confirmed.');
+        return;
+    }
     my @notices;
     if (!$user) {
         push @notices, $access ? 'No Match!' : "$target is not a known user with this hostmask : $mask";
@@ -3618,7 +3660,7 @@ sub handle_user_whois {
             # The target may never speak before disconnect. Remember the UID
             # even if the acknowledgement is lost after a committed update.
             $self->{auth}{whois_auth_uids}{$user->id} = 1 if $self->{auth};
-            my $confirmed = _whois_authenticate($user);
+            my $confirmed = _whois_authenticate($user, $actor);
             # A lost acknowledgement can follow a committed update.
             clear_user_cache($self, "$target!$mask");
             unless ($confirmed) {
