@@ -17,6 +17,7 @@ use Mediabot::RSS::Repository;
 use Mediabot::URLShortener qw(make_bot_shortener format_event);
 
 our $VERSION = '1.0';
+use constant MAX_QUEUED_PER_MODE => 1000;
 
 sub new {
     my ($class, %args) = @_;
@@ -389,6 +390,14 @@ sub _enqueue_announcements {
         $q->{items} = []; $q->{paced} = $paced;
     }
     $self->_drop_feed_candidate($ckey, $feed_id) if $paced;
+    # Keep separate budgets so a daily quota cannot stall ordinary feeds.
+    # Only scan channel queues if this batch could cross the limit.
+    my $room = MAX_QUEUED_PER_MODE;
+    if ($self->queued_count + scalar @{$args{items}} > $room) {
+        for my $other (values %{$self->{outq}}) {
+            $room -= scalar @{$other->{items}} if $other->{paced} == $paced;
+        }
+    }
     my $added = 0;
     for my $item (@{ $args{items} }) {
         next unless ref($item) eq 'HASH';
@@ -399,7 +408,7 @@ sub _enqueue_announcements {
         next if $paced && _utf8_text_bytes($line) > 400;
         my $qid = $feed_id . ':' . lc($key);
         next if $self->{queued}{$qid};
-        last if $paced && $self->queued_count >= 1000;
+        last if $added >= $room;
         $self->{queued}{$qid} = 1;
         push @{ $q->{items} }, {
             qid => $qid, feed_id => 0 + $feed_id, item_key => lc($key),
@@ -408,6 +417,10 @@ sub _enqueue_announcements {
         };
         $added++;
         last if $paced;
+    }
+    unless ($added || @{$q->{items}} || $q->{draining} || $q->{timer} || $q->{arm}) {
+        delete $self->{outq}{$ckey};
+        return 0;
     }
     $self->_drain_channel($ckey) if $added && !$q->{draining} && !$q->{timer}
         && (!$paced || !$self->_channel_busy($ckey));
@@ -496,8 +509,9 @@ sub _drain_channel {
         return 0;
     }
     my $paced = $policy->{active};
-    # Never release a protected cache as a legacy catch-up burst.
-    if ($q->{paced} && !$paced) {
+    # A legacy timer may fire after pacing is enabled. Discard its volatile
+    # copies in either direction and let the next poll apply the new policy.
+    if ($q->{paced} != ($paced ? 1 : 0)) {
         delete $self->{queued}{$_->{qid}} for @{$q->{items}};
         delete $self->{outq}{$ckey};
         return 0;

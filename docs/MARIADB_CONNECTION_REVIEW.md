@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1739
+# MariaDB connection review • MB1740
 
 ## Implementation status • 2026-12-16
 
@@ -85,6 +85,10 @@ After exclusion filtering, [paced_pending_items](../Mediabot/RSS/Repository.pm) 
 The poll worker retains the suppression transaction. The IRC process checks pending keys in a read-only query per batch of up to 100 distinct feeds in the channel. The newest linked article must also be the oldest pending row, so an incomplete purge blocks delivery. A failed batch read leaves the queue intact for retry. The selected feed still gets a final enabled check before delivery.
 
 Cases 902 and 1182 cover batch boundaries, eligibility and retry. Database reads in the IRC process remain synchronous. Live latency has not been measured.
+
+### MB1740 • RSS queue limits
+
+Each runtime admits at most 1,000 queued articles per delivery mode across channels. Ordinary feeds and paced feeds have separate budgets so a daily quota cannot exhaust ordinary capacity. Overflow remains pending in SQL for a later poll. A timer that sees a change of mode releases the old queue without sending or acknowledging its contents. Case 1172 covers admission, independent capacity and policy changes. Long-running memory use on the development host remains to be measured.
 
 ### Development acceptance for MB1719–MB1722
 

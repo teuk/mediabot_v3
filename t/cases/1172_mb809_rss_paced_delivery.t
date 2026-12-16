@@ -214,4 +214,39 @@ return sub {
                 announcements => [{item_key => $prepared->[0]{item_key}, line => 'Article 61'}]}});
         $a->is(scalar @sent, $sent_before + 1, 'a fresh eligible article is delivered');
     }
+    {
+        my $policy = Mediabot::RSS::Pacing->new(path => "$dir/limits.json", now => sub { $now });
+        my $r = Mediabot::RSS::Runtime->new(bot => $bot, loop => IO::Async::Loop->new, pacing => $policy);
+        my $db = MB809::Repo->new;
+        local *Mediabot::RSS::Runtime::_parent_repo = sub { $db };
+        # Hold the timer between ticks while several worker batches arrive.
+        local *Mediabot::RSS::Runtime::_arm_next = sub { $_[0]{outq}{$_[1]}{timer} = 1 };
+        my @batch = map { +{item_key => sprintf('%064x', $_), line => "News $_"} } 1..1002;
+        my $before = scalar @sent;
+        my $enqueue = sub {
+            my ($channel, $id, @items) = @_;
+            $r->_enqueue_announcements(channel => $channel, feed_id => $id, items => \@items);
+        };
+        $a->is($enqueue->('#plain', 80, @batch), 1000, 'ordinary RSS admission is bounded');
+        $a->is($r->queued_count, 999, 'first delivery frees a slot');
+        $a->is($enqueue->('#other', 81, @batch[1000,1001]), 1, 'ordinary channels share the remaining slot');
+        $a->is($enqueue->('#plain', 80, $batch[1000]), 1, 'next batch can fill the free slot');
+        $a->is($r->queued_count, 1000, 'timer holds a full ordinary queue');
+        $a->is($enqueue->('#full', 82, $batch[1001]), 0, 'overflow stays pending');
+        $a->ok(!exists $r->{outq}{'#full'}, 'overflow creates no empty channel queue');
+        $policy->configure('#paced', gap => 180, daily => 3);
+        {
+            local $r->{dispatching} = 1;
+            $a->is($enqueue->('#paced', 83, $batch[1001]), 1, 'paced feeds have independent capacity');
+            $r->_worker_done({id_rss_feed => 83, channel => '#paced'}, {ok => 1, value => {ok => 1}});
+        }
+        delete $r->{outq}{'#plain'}{timer};
+        $policy->configure('#plain', gap => 180, daily => 3);
+        $r->_drain_channel('#plain');
+        $a->is($r->queued_count, 0, 'mode change releases the legacy backlog');
+        $a->is(scalar @sent, $before + 2, 'mode change emits no stale output');
+        $a->is(scalar @{$db->{marked}}, 2, 'only delivered articles were acknowledged');
+        $enqueue->('#empty', 82, {});
+        $a->ok(!exists $r->{outq}{'#empty'}, 'rejected batch leaves no idle queue');
+    }
 };
