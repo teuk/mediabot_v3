@@ -143,6 +143,21 @@ for my $prompt ('comment vas-tu ?', "j'ai mal dormi et c'est de ta faute",
     ok(grep({$_->{kind} eq 'intent' && $_->{route} eq 'chat'} @events),'intent decision is observable');
 }
 my $social=[map {{task_type=>'conversation',needs_web=>0}} 1..3];
+for my $prompt ("t'as décidé d'être intelligent aujourd'hui ?", "Tu as décidé d’être drôle aujourd’hui ?",
+                'tu bosses ou tu fais semblant ?', 'alors, heureux ?', 'tu dors ?', 'comment vas-tu aujourd’hui ?',
+                'How are you today?', 'Are you awake today?') {
+    is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,mode=>'auto',
+        drafts=>[{task_type=>'factual',needs_web=>1}]),'chat',
+        "direct banter stays conversational despite a web vote");
+}
+for my $prompt ("tu bosses ou tu fais semblant ? quelle est la météo aujourd'hui ?",
+                'alors, heureux ? vérifie tes sources', 'How are you today? Latest Debian version?',
+                'what happened today?', 'tu dors ? https://example.org') {
+    is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,mode=>'auto',drafts=>$social),
+        'research',"mixed or factual request keeps research");
+}
+is(Mediabot::AI::MetaPolicy::intent_route(prompt=>'How are you today?',mode=>'always'),
+    'research','explicit always mode still wins over greetings');
 for my $prompt ('salut, quelle est la météo ?', 'je prends un café, avec tes sources explique ses effets sur la santé',
                 'vérifie les faits sur le site officiel', 'latest Debian version?', 'CVE-2026-12345',
                 'quels médicaments pour dormir ?', 'https://example.org/article') {

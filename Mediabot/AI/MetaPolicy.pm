@@ -123,9 +123,20 @@ sub wants_web {
 
 sub _addressed_chat {
     my ($prompt)=@_;
-    return 0 if _external_facts($prompt) || research_kind($prompt) =~ /\A(?:cve|software|documentation)\z/;
     my $s=_instruction($prompt);
     $s =~ tr/’/'/;
+    # A time word can qualify a greeting or a tease. Match the entire
+    # utterance so a second question still goes through the factual guards.
+    return 1 if $s =~ /\A(?:
+        (?:comment\s+(?:vas-tu|tu\s+vas|[çc]a\s+va)|tu\s+vas\s+bien|[çc]a\s+va
+          |tu\s+(?:dors|bosses|travailles)(?:\s+ou\s+tu\s+fais\s+semblant)?
+          |alors,?\s+heureu(?:x|se)
+          |(?:t'as|tu\s+as)\s+d[eé]cid[eé]\s+d'[eê]tre\s+(?:intelligent[e]?|dr[oô]le|sarcastique))
+          (?:\s+aujourd'hui)?
+        |(?:how\s+are\s+you(?:\s+doing)?|are\s+you\s+(?:awake|asleep|there|working))
+          (?:\s+today)?
+    )\s*[.!?]*\z/x;
+    return 0 if _external_facts($prompt) || research_kind($prompt) =~ /\A(?:cve|software|documentation)\z/;
     return 1 if $s =~ $SOURCE_FEEDBACK;
     # A request to change the bot's tone is itself a conversational turn.
     return 1 if $s =~ /\A(?:allez[ ,]+)?(?:sois|reste|r[eé]ponds?|parle)(?:[ -]moi)?\s+
