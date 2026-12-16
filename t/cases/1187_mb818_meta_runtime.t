@@ -368,7 +368,7 @@ $lang='en';
 my $sent_before_other=@sent;
 ok(ask($bot,'Bob','#other','Your sources?'),'source recall is handled on another enabled channel');
 is_deeply([map {$_->[1]} @sent[$sent_before_other..$#sent]],
-    ['I have no verified sources for that reply. What would you like me to check?'],
+    ['Which bit would you like me to check?'],
     'the other channel receives a clarification in English, with no cross-channel citations');
 is(scalar @{$client->{calls}},4,'the clarification does not call a contributor');
 
@@ -432,7 +432,8 @@ is(scalar @sent,0,'unsupported claims stay off IRC');
 like($client->{calls}[4]{request}{system},qr/CONVERSATION RECOVERY/,'one conversational recovery');
 unlike($client->{calls}[4]{request}{system},qr/UNTRUSTED SOURCES|A fact that the page/,'discarded evidence is isolated');
 my $comeback='Tu parles du film ou de la pièce ? Je garde le fauteuil de réalisateur au chaud.';
-final($client,4,$comeback);
+# Provider results are decoded characters, including the French accents.
+$client->{calls}[4]{done}->({ok=>1,answer=>JSON::PP->new->encode({answer=>$comeback,source_ids=>[]})});
 final($client,4,'Duplicate reply.');
 while (my $timer=shift @timers) {$timer->[1]->()}
 is_deeply([map {$_->[1]} @sent],[$comeback],'one contextual reply without unrelated citations');
