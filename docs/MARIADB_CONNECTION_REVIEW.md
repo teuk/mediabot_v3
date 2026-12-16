@@ -1,8 +1,28 @@
-# MariaDB connection review • MB1740
+# MariaDB connection review • MB1767
+
+## Qualification evidence
+
+The 2026-12-16 reports cover [MB1759](https://github.com/teuk/mediabot_v3/commit/e9bede2dac145035eb1f188cd188c2787f34363d)
+with MariaDB 11.8.9 and DBD::MariaDB 1.24.
+
+- **MB1760, development host.** The initial strict check reported the extra
+  column `USER.hostmasks_legacy`. With MB695 compatibility and the native
+  MariaDB driver, all 45 tables passed strict type and index checks. This
+  result depends on that compatibility setting
+  (`--allow-extra-column USER.hostmasks_legacy`). Two independent sessions
+  passed ping, read-only transactions and rollback.
+- **MB1761, disposable database.** All 22 checks passed, including visibility
+  of registration and owner grant from a second session, mixed-case duplicate
+  rejection, rollback on denied grants, preservation of caller transactions,
+  an InnoDB lock timeout, stale privilege refusal and connection reuse.
+
+These checks cover part of MB1719–MB1720. Live IRC ordering, audit output,
+scalar settings and RSS writes remain open. See the [readiness review](RELEASE_ACCEPTANCE_3.10DEV.md)
+for later automated evidence and the remaining acceptance checks.
 
 ## Implementation status • 2026-12-16
 
-**Development host** — MB1738 started with a successful DBI connection, IRC login and seven channel joins. MariaDB write acceptance remains pending. MB1724–MB1727 address the four priorities from the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md).
+MB1724–MB1727 address the four priorities from the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md).
 
 ### MB1724 • Channel membership changes
 

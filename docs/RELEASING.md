@@ -14,7 +14,7 @@ fresh-install and historical database checks. Publishing 3.11 would require
 its own release qualification and an explicit stable tag.
 
 See the [3.10dev readiness review](RELEASE_ACCEPTANCE_3.10DEV.md) for the
-3.9 upgrade gap, development checks and publication criteria.
+verified 3.9 upgrade rehearsal, remaining instance checks and publication criteria.
 
 ## Development cycle for 3.9
 
