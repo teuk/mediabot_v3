@@ -83,7 +83,7 @@ for my $mode (qw(current replaced)) {
     }
 }
 
-{
+for my $mode (qw(normal constructor start)) {
     my ($bot,$ctx,$loop)=fixture();
     my $reaped=0;
     my $watch=IO::Async::Loop->can('watch_process');
@@ -102,9 +102,28 @@ for my $mode (qw(current replaced)) {
     $OWNED{$pid}=1;
     close $gate_read;
     my ($deadline)=grep {$_->isa('IO::Async::Timer::Countdown')} $loop->notifiers;
-    $deadline->invoke_event('on_expire');
-    my ($backstop)=grep {$_->isa('IO::Async::Timer::Countdown') && refaddr($_)!=refaddr($deadline)} $loop->notifiers;
-    $backstop->invoke_event('on_expire');
+    my $backstop;
+    if ($mode eq 'normal') {
+        $deadline->invoke_event('on_expire');
+        ($backstop)=grep {$_->isa('IO::Async::Timer::Countdown') && refaddr($_)!=refaddr($deadline)} $loop->notifiers;
+        $backstop->invoke_event('on_expire');
+    }
+    else {
+        my $method=$mode eq 'constructor' ? 'new' : 'start';
+        my $failed=0;
+        {
+            no strict 'refs';
+            local *{"IO::Async::Timer::Countdown::$method"}=sub {
+                ++$failed;
+                $backstop=$_[0] if $mode eq 'start';
+                die "cannot arm timeout escalation\n";
+            };
+            ok(eval { $deadline->invoke_event('on_expire'); 1 },"$mode: timer error contained");
+        }
+        is($failed,1,"$mode: injected timer failure reached");
+        is(scalar(grep {$_->isa('IO::Async::Timer::Countdown')} $loop->notifiers),0,
+            "$mode: no timer left attached");
+    }
     is(scalar keys %{$bot->{_cmd_async_jobs}},0,'live-child deadline also releases its job slot');
     is(Mediabot::CommandAsync::async_stats_snapshot($bot)->{timeouts},1,'live-child timeout counted once');
     ok(pump($loop,sub {$reaped}),'real watch_process still reaps the terminated owned child');
@@ -112,7 +131,8 @@ for my $mode (qw(current replaced)) {
     is_deeply([map {$_->[0]} grep {$_->[1]==$pid} @SIGNALS],['TERM','KILL'],
         'live owned child receives the normal TERM/KILL escalation');
     my $before=scalar @SIGNALS;
-    $deadline->invoke_event('on_expire');$backstop->invoke_event('on_expire');
+    $deadline->invoke_event('on_expire');
+    $backstop->invoke_event('on_expire') if $backstop;
     is(scalar @SIGNALS,$before,'retained callbacks are inert after live-child finalization');
     is(scalar @{$bot->{out}},1,'late reap cannot duplicate its timeout notice');
 }

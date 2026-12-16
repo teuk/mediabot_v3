@@ -613,17 +613,27 @@ sub run_ctx_async {
                 return if $state->{finalized} || $state->{timed_out};
                 $state->{timed_out} = 1;
                 kill 'TERM', $pid unless $state->{process_done};
-                $t_kill = IO::Async::Timer::Countdown->new(
-                    delay => $KILL_AFTER_S,
-                    on_expire => sub {
-                        return if $state->{finalized};
-                        kill 'KILL', $pid unless $state->{process_done};
-                        # Missing EOF must not keep the per-channel slot forever.
-                        # watch_process still owns reaping if the child exits later.
-                        $finalize->();
-                    },
-                );
-                $loop->add($t_kill); $t_kill->start;
+                my $escalate = sub {
+                    return if $state->{finalized};
+                    kill 'KILL', $pid unless $state->{process_done};
+                    # Missing EOF must not keep the per-channel slot forever.
+                    # watch_process still owns reaping if the child exits later.
+                    $finalize->();
+                };
+                my $armed = eval {
+                    $t_kill = IO::Async::Timer::Countdown->new(
+                        delay => $KILL_AFTER_S, on_expire => $escalate,
+                    );
+                    $loop->add($t_kill);
+                    $t_kill->start;
+                    1;
+                };
+                unless ($armed) {
+                    # TERM alone may leave a stuck worker with no deadline.
+                    eval { $self->{logger}->log(1,
+                        "CommandAsync: escalation timer failed for '$label' pid=$pid") };
+                    $escalate->();
+                }
             },
         );
         $loop->add($stream);
