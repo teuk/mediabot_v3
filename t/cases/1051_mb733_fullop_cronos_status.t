@@ -148,6 +148,20 @@ return sub {
     $a->is($mirror->('*!uid123@*'), 1, 'exact UID mirror accepted');
     $a->is($mirror->('*!uid123@*'), 0, 'UID mirror remains single use');
 
+    $a->is($cloud->authorize_delegated_ban(channel=>'#open',mask=>'*!uid123@ordinary.example'),0,
+        'MB1737: host-bound UID cannot authorize a host delegation');
+    $a->is($cloud->authorize_delegated_ban(channel=>'#open',mask=>'*!*user@ordinary.example'),1,
+        'MB1737: ordinary literal host still arms a delegation');
+    for my $bad ('*!uid123@ordinary.example','*!*~uid123@ordinary.example',
+                 '*!*@pool.irccloud.com@ordinary.example','*!*@*irccloud.com') {
+        $a->is($mirror->($bad),0,'MB1737: unsafe mirror cannot consume a literal host delegation');
+    }
+    $a->is($mirror->('*!*@ordinary.example'),1,'MB1737: rejected masks leave the legitimate mirror available');
+    $a->is($mirror->('*!*@ordinary.example'),0,'MB1737: legitimate mirror remains single use');
+    $cloud->authorize_delegated_ban(channel=>'#open',mask=>'*!~uid123@*',ban_id=>11);
+    $a->is($mirror->('*!uid123@*'),0,'MB1737: unverified UID prefix is significant');
+    $a->is($mirror->('*!~uid123@*'),1,'MB1737: exact unverified UID mirror accepted');
+
     my ($joins, $join_sent) = mb733_guard();
     $a->is($joins->handle_join('#open', 'Newcomer'), 1, 'mb733: Fullop still ops each new joiner');
     $same->($join_sent, [['MODE', undef, '#open', '+o', 'Newcomer']],

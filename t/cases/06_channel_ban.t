@@ -259,6 +259,22 @@ return sub {
         $assert->ok(!defined $cb->mask_from_hostmask('Alice!other@pool.irccloud.com'), 'no gateway fallback');
     }
 
+    # MB1737: explicit host patterns must not restore a shared gateway ban.
+    {
+        for my $host (qw(*irccloud.com *.irccloud.* pool.irccl?ud.com *.IRCCLOUD.COM. irccloud.com* gateway/irccloud.c?m)) {
+            $assert->ok(defined $cb->validate_mask('*!*@'.$host), "shared domain blocked: $host");
+            my $uid = $cb->normalize_mask('Alice!~uid123@'.$host);
+            $assert->is($uid, '*!~uid123@*', "exact ident wins: $host");
+        }
+        for my $host (qw(*.example.com *.notirccloud.com irccloud.com.example 192.168.*)) {
+            $assert->ok(!defined $cb->validate_mask('*!*@'.$host), "ordinary host remains valid: $host");
+        }
+        for my $bad ('*!*@pool.irccloud.com@other.example','*!a!uid123@other.example',
+                     '*!*@pool.irccloud.com extra') {
+            $assert->ok(defined $cb->validate_mask($bad), 'malformed mask rejected');
+        }
+    }
+
     # 10. min_ban_level
     # -------------------------------------------------------------------------
     {

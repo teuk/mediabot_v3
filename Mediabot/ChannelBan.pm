@@ -205,6 +205,22 @@ sub _irccloud_gateway {
     return defined($host) && $host =~ /(?:\A|[.\/])irccloud\.com\.?\z/i;
 }
 
+# Explicit host globs can cover the shared domain even without a literal
+# ".irccloud.com" suffix. Check domain patterns at label/glob boundaries.
+sub _irccloud_host_pattern {
+    my ($host) = @_;
+    return 1 if _irccloud_gateway($host);
+    return 0 unless $host =~ /[*?]/;
+    for my $offset (0 .. length($host) - 1) {
+        next if $offset && substr($host, $offset - 1, 1) !~ m{[./*?]};
+        my $suffix = substr($host, $offset);
+        next unless $suffix =~ /[a-z]/i;
+        my $pattern = glob_pattern($suffix);
+        return 1 if 'irccloud.com' =~ /\A$pattern\z/i || 'irccloud.com.' =~ /\A$pattern\z/i;
+    }
+    return 0;
+}
+
 sub mask_from_hostmask {
     my ($self, $hostmask) = @_;
     return unless defined $hostmask;
@@ -279,8 +295,9 @@ sub validate_mask {
     return "ban mask has empty nick part" unless $nick ne '';
     return "ban mask has empty user part" unless $user ne '';
 
+    return 'malformed ban mask' if $mask =~ /[\x00-\x20\x7f]/ || $user =~ /!/ || $host =~ /[!@]/;
     return undef if $mask =~ /\A\*!~?uid[0-9]+\@\*\z/i;
-    return 'IRCCloud bans require an exact UID ident' if _irccloud_gateway($host);
+    return 'IRCCloud bans require an exact UID ident' if _irccloud_host_pattern($host);
     return 'use an exact UID ban without a host' if $user =~ /\A\*?~?uid[0-9]+\z/i;
 
     my $compact = lc($mask);

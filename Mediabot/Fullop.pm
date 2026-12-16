@@ -2,6 +2,7 @@ package Mediabot::Fullop;
 
 use strict;
 use warnings;
+use Mediabot::ChannelBan ();
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Mediabot::IRC::TextBudget qw(_irc_wire_bytes);
 use Protocol::IRC::Message ();
@@ -589,14 +590,13 @@ sub _now {
 
 sub _delegated_ban_key {
     my ($mask) = @_;
-    return undef unless defined($mask) && $mask ne '';
+    # Check the actual wire mask, never normalize a wider service change
+    # into the exact UID that was authorized by the original ban.
+    return undef unless defined($mask) && !ref($mask) && $mask =~ /\A[^\x00-\x20\x7f]{1,255}\z/;
+    return undef if Mediabot::ChannelBan->validate_mask($mask);
     return 'ident:' . lc($1) if $mask =~ /\A\*!(~?uid[0-9]+)\@\*\z/i;
-    my ($host) = $mask =~ /\@([^@]+)$/;
-    return undef unless defined($host)
-        && $host ne ''
-        && $host !~ /[*?\s]/;
-    return undef if $host =~ /(?:\A|[.\/])irccloud\.com\.?\z/i;
-    return 'host:' . lc($host);
+    my ($host) = $mask =~ /\@([^@*?]+)\z/;
+    return defined($host) ? 'host:' . lc($host) : undef;
 }
 
 sub _purge_pending_delegations {
