@@ -116,6 +116,29 @@ is($research->{sources}[0]{kind},'page_excerpt','successful page extraction is d
 is($research->{sources}[1]{kind},'search_excerpt','failed extraction retains its honest evidence type');
 unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extractor cannot substitute an unrequested page');
 
+# MB1753: preserve reference to supplied material, including elided French pronouns.
+{
+    for my $prompt ("tu peux l'écrire en sanscrit il appréciera la technicité",
+        'Tu pourrais me le traduire en italien ?', 'Peux-tu l’écrire en sanskrit ?',
+        'réécris-le en latin', 'Can you rewrite it as a limerick?') {
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,drafts=>[{needs_web=>1}]),
+            'task','rewrite request does not need external information');
+    }
+    for my $prompt ("tu peux l'écrire en latin avec tes sources ?",'tu peux le traduire depuis https://example.org') {
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt),'research','external content still requires evidence');
+    }
+    my $client=MB818ChatClient->new;
+    my $engine=Mediabot::AI::MetaChat->new(client=>$client,conf=>$conf,settings=>$cfg);
+    my @done;
+    for my $bad (q{Je n'ai pas de réponse sûre à te donner.},'Je n’ai pas de réponse sûre à te donner.',undef) {
+        $engine->_conversation_recovery({language=>'fr',messages=>[],prompt=>'Question'},sub {push @done,shift},sub {1},1);
+        $client->{calls}[-1]{done}->(defined($bad) ? {ok=>1,answer=>JSON::PP->new->encode({answer=>$bad,source_ids=>[]})} : {ok=>0});
+        like($done[-1]{answer},qr/extrait ou un lien/,'unusable recovery offers a concrete next step');
+        is_deeply($done[-1]{sources},[],'no invented sources');
+    }
+    is(Mediabot::AI::MetaChat::_plain_reply({ok=>1,answer=>'{"answer":"broken JSON'}),'','malformed envelopes never reach IRC');
+}
+
 # MB1752: conversation votes have a narrow scope.
 {
     my @web=map {{needs_web=>1,task_type=>'factual'}} 1..3;

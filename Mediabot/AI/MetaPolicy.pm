@@ -78,8 +78,22 @@ sub _personal_context {
     return 1 if $s =~ /\A(?:quel est mon (?:nom|prénom|prenom|surnom)|what is my (?:name|nickname)|tu (?:te souviens|me connais)|do you remember)\b/;
     return 0;
 }
+# Object pronouns point back to supplied material. Preserve the requested
+# language and register; do not turn the language name into a search topic.
+sub _rewrite_followup {
+    my ($s)=@_;
+    return 0 if _external_facts($s) || $s =~ /\b(?:cherche|v[eé]rifie|cite|sources?|search|verify|look\s+up)\b/;
+    return $s =~ /\A(?:
+        (?:tu\s+(?:peux|pourrais|veux)|(?:peux|pourrais|veux)[ -]tu)\s+
+        (?:me\s+)?(?:l['’](?:[eé]crire|exprimer|adapter)|(?:le|la|les|[çc]a)\s+
+            (?:r[eé][eé]crire|r[eé]diger|traduire|reformuler|dire|faire|mettre|transcrire|raconter))
+        |(?:[eé]cris|r[eé][eé]cris|traduis|reformule|r[eé]dige|dis|fais|mets)[ -](?:le|la|les|[çc]a)
+        |(?:(?:can|could|would)\s+you\s+)?(?:write|rewrite|translate|rephrase|say)\s+(?:it|that|this)
+    )\b/ix ? 1:0;
+}
 sub _conversation_only {
     my ($s)=@_;
+    return 1 if _rewrite_followup($s);
     return 1 if !length($s) || is_acknowledgement($s) || _personal_context($s);
     return 1 if $s =~ /\A(?:écris|ecris|rédige|redige|invente|raconte|traduis|traduire|corrige|reformule|résume|resume|write|compose|invent|translate|rewrite|summari[sz]e)\b/;
     return 1 if $s =~ /\A(?:peux.tu|tu peux|tu pourrais|can you|could you|would you)\s+(?:(?:me|m[’'])\s*)?(?:écrire|ecrire|rédiger|rediger|inventer|raconter|traduire|corriger|reformuler|résumer|resumer|write|compose|invent|translate|rewrite|summari[sz]e)\b/;
@@ -285,6 +299,7 @@ sub intent_route {
     my (%args)=@_;
     return 'research' if research_needed(%args);
     my $prompt=lc clean($args{prompt},2000);
+    return 'task' if _rewrite_followup($prompt);
     return 'chat' if _social_majority(\%args) || _chat_followup(\%args) || is_acknowledgement($prompt) || _personal_context($prompt) || _addressed_chat($prompt)
         || _room_chat($args{prompt},$args{room_nicks});
     my $drafts=ref($args{drafts}) eq 'ARRAY' ? $args{drafts} : [];

@@ -455,6 +455,26 @@ like($sent[-1][1],qr/Quel point veux-tu que je vérifie/,
     'an intervening chat turn blocks recall of older sources and unverified links');
 is(scalar @queries,1,'the latest unsourced reply does not trigger a search without a topic');
 
+# MB1753: ask for a playful notice, then rewrite the same brief in another language.
+{
+    ($bot,$client,$runtime,$dir)=fixture();
+    $bot->{nicks}={'#test'=>['EchoKid']};
+    complete_addressed_turn($bot,$client,'Rédige un faux CERFA pour annoncer ma pause à EchoKid');
+    my $start=@{$client->{calls}};
+    ask($bot,'Alice','#test',"tu peux l'écrire en sanscrit il appréciera la technicité");
+    drafts($client,$start,1);
+    my $request=$client->{calls}[$start+3]{request};
+    like(join(' ',map {$_->{content}} @{$request->{messages}}),qr/CERFA.*EchoKid/,'prior brief and recipient survive the follow-up');
+    like($request->{system},qr/requested output language/,'translation overrides default room language');
+    unlike($request->{system},qr/CONVERSATION RECOVERY/,'creative rewrite is not a failed lookup');
+    my $reply='सूचना — अहं विश्रामं करोमि।';
+    $client->{calls}[$start+3]{done}->({ok=>1,answer=>$reply});
+    is($sent[-1][1],$reply,'usable plain Unicode synthesis wins over a generic draft');
+    is_deeply(\@queries,[],'no research or source line on either turn');
+    is(scalar @sent,2,'one answer per turn');
+    is(history($dir)->[-1]{answer},$reply,'only delivered text becomes history');
+}
+
 # MB1752: distinguish an addressed remark from a vocabulary question.
 {
     ($bot,$client,$runtime,$dir)=fixture();

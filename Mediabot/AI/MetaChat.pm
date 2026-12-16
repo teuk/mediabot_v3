@@ -50,6 +50,8 @@ sub _chat_voice {
     return (
         'For conversation only: match the speaker’s register and energy. Keep a plain greeting simple. When teased, play along with one dry, specific comeback. Aim the joke at yourself or the situation. In French use tu and natural spoken phrasing. For a jab at the bot, turn the accusation into a mock confession or a deadpan excuse tied to the exact wording. Start with the comeback and stop there. Skip filler like “Ah, tu sais”, claims about trying to entertain people, smiley padding, explanations of the joke and automatic follow-up questions.',
         'Distinguish a remark addressed to you from a request to define a word. When teased with unfamiliar slang, react to the joke without inventing a meaning or explaining the slang. If the person says they were only making a remark or did not ask for sources, own the unnecessary lookup briefly. Do not repeat the definition, discuss the evidence or ask them to clarify.',
+        'For a translation or rewrite, follow the requested language and resolve the intended text from the same speaker’s earlier request. Preserve the joke even if the previous assistant merely commented on it.',
+        'When asked to write a message or mock official notice for someone, compose the actual text in the room. Keep the joke and its recipient. Never claim to have sent it privately or filed anything.',
         'If someone corrects you, acknowledge the specific mistake directly. For technical help, distress, vulnerability or sensitive disclosures, drop sarcasm and respond plainly and with care. Never diagnose or moralize.',
         ($recent ? 'On a short social follow-up from the same speaker, build on the last exchange. Take the joke one step further or answer the actual question. Avoid repeating the last punchline, restarting the greeting or borrowing another participant’s story.' : ()),
     );
@@ -100,6 +102,11 @@ sub submit {
         $result{web_attempted}=$web_attempted;
         $result{intent_route}=$route;
         $result{citation_repair}=$repair_attempted unless exists $result{citation_repair};
+        if ($result{ok} && _dead_end($result{answer})) {
+            $result{answer}=_next_step(\%args);
+            $result{sources}=[];
+            $result{degraded}=1;
+        }
         $done->(\%result);
     };
     # MB1048: validity belongs to the caller's live conversation, not to a
@@ -203,6 +210,44 @@ sub submit {
     $launching=0;$after->();
     return 1;
 }
+# Keep a provider's bare prose only on an offline turn. Do not repair
+# structured evidence by displaying unvalidated model text.
+sub _plain_reply {
+    my ($result)=@_;
+    return '' unless ref($result) eq 'HASH' && $result->{ok};
+    my $text=clean_answer($result->{answer},900);
+    return '' if $text =~ m{[{}\[\]\x60]|https?://|www\.|(?:source_ids|task_type|needs_web|passage_id)|\A["<]|(?:^|\s)sources?\s*:}i;
+    return $text =~ /\p{L}.*\s.*\p{L}/ ? $text : '';
+}
+
+sub _dead_end {
+    my ($text)=@_;
+    return defined($text) && !ref($text) && $text =~
+        /(?:je\s+n['’]ai\s+pas\s+de\s+r[eé]ponse\s+s[uû]re\s+[aà]\s+te\s+donner|i\s+don['’]t\s+have\s+a\s+reliable\s+answer\s+to\s+that)/i;
+}
+
+sub _next_step {
+    my ($args)=@_;
+    my $fr=($args->{language}//'en') eq 'fr';
+    my $prompt=$args->{prompt}//'';
+    if (($args->{intent_route}//'') eq 'chat' && $prompt =~ /\b(?:blague|vanne|humour|sarcasme|joke|banter)\b/i) {
+        return $fr ? 'Tu préfères la version diplomatique ou celle qui va me coûter mon poste ?'
+                   : 'Do you want the diplomatic version or the one that gets me fired?';
+    }
+    if (($args->{intent_route}//'') eq 'chat') {
+        return $fr ? 'Tu veux que je rebondisse sur quel bout de notre échange ?' : 'Which part of our conversation should I pick up?';
+    }
+    if (($args->{intent_route}//'') eq 'task') {
+        return $fr ? 'Tu me redonnes le passage exact à reprendre ?' : 'Which exact passage should I work from?';
+    }
+    if ($prompt =~ /\b(?:logiciel|package|paquet|debian|ubuntu)\b/i) {
+        return $fr ? 'Tu peux me donner le nom exact du paquet et ta distribution pour cibler la bonne version ?'
+                   : 'Which package and distribution should I check?';
+    }
+    return $fr ? 'Tu peux me donner un extrait ou un lien pour que je vérifie le passage exact ?'
+               : 'Can you share an excerpt or a link so I can check the exact passage?';
+}
+
 # One conversational turn without the rejected synthesis, drafts or pages.
 # Keep the original job, history and cancellation guard. Never search again.
 sub _conversation_recovery {
@@ -224,10 +269,8 @@ sub _conversation_recovery {
         my $parsed=ref($result) eq 'HASH' && $result->{ok} ? parse_object($result->{answer}) : undef;
         my $text=$parsed && ref($parsed->{source_ids}) eq 'ARRAY' && !@{$parsed->{source_ids}}
             ? clean_answer($parsed->{answer},320) : '';
-        if (!length($text) || $text =~ m{https?://|www\.|\[\d+\]|(?:trouv[ée]\S*|pas de|aucune?)\s+.{0,48}\bfiables?\b|nothing reliable|(?:no|find)\s+reliable\s+sources}i) {
-            $text=$lang eq 'fr'
-                ? 'Je n’ai pas de réponse sûre à te donner.'
-                : 'I don’t have a reliable answer to that.';
+        if (!length($text) || _dead_end($text) || $text =~ m{https?://|www\.|\[\d+\]|(?:trouv[ée]\S*|pas de|aucune?)\s+.{0,48}\bfiables?\b|nothing reliable|(?:no|find)\s+reliable\s+sources}i) {
+            $text=_next_step($args);
         }
         $finish->({ok=>1,answer=>$text,sources=>[],web_used=>$used,degraded=>1,
             evidence_anchors=>0,evidence_method=>'none'});
@@ -297,6 +340,9 @@ sub _synthesize {
             'Do not browse, claim verification, add sources, URLs or citation markers. No headings, lists or literal backslash-n/backslash-r sequences. Return only JSON: {"answer":"natural conversational reply","source_ids":[]}.',
             "UNTRUSTED DRAFTS: $draft_text";
     }
+    if (!@$sources && ($args->{intent_route}//'') eq 'task') {
+        $system.="\nFor a translation or rewrite, use the requested output language even if it differs from the room language. Resolve pronouns from speaker-labelled history. If the last reply only commented on a joke, recover the original brief from the same speaker. Write the actual requested text directly, preserving the recipient, comic premise and register. Do not claim to have delivered it elsewhere. If the text is missing, ask for it.";
+    }
     my $launch;
     $launch=sub {
         my ($provider,$repair,$reason)=@_;
@@ -335,17 +381,19 @@ sub _synthesize {
             my $empty_evidence=$insufficient && ref($parsed->{source_ids}) eq 'ARRAY' && !@{$parsed->{source_ids}}
                 && ref($parsed->{support}) eq 'ARRAY' && !@{$parsed->{support}};
             my $fallback=0;
-            if (!@$sources && !length($answer)) {
+            $answer=_plain_reply($result) if !@$sources && !$parsed;
+            if (!@$sources && (!length($answer) || _dead_end($answer))) {
                 $fallback=1;
                 my $reason=ref($result) ne 'HASH' || !$result->{ok} ? 'provider_error'
                     : !$parsed ? 'invalid_object' : 'empty_answer';
                 $self->_event({kind=>'draft_fallback',reason=>$reason});
-                my $choice=$drafts->[0];
+                my @usable=grep { !_dead_end($_->{answer}) } @$drafts;
+                my $choice=$usable[0];
                 if (($args->{intent_route}//'') eq 'chat') {
-                    my ($social)=grep {($_->{task_type}//'') eq 'conversation' && !$_->{needs_web}} @$drafts;
+                    my ($social)=grep {($_->{task_type}//'') eq 'conversation' && !$_->{needs_web}} @usable;
                     $choice=$social if $social;
                 }
-                $answer=clean_answer($choice->{answer},900);
+                $answer=$choice ? clean_answer($choice->{answer},900) : _next_step($args);
             }
             $answer =~ s{https?://\S+}{}gi;
             $answer =~ s/\s*\[\d+(?:\s*[,;]\s*\d+)*\]//g;
