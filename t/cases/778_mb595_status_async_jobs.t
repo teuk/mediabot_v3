@@ -6,7 +6,7 @@
 #       plat, absents = 0.
 #   [2] compteurs poses aux bons endroits du source (spawned au spawn,
 #       timeouts dans le chemin timed_out, completed au succes, fallback
-#       sync ×4 — no-loop/pipe/fork/watch_process —, lock_refused au refus
+#       sync ×3 — no-loop/pipe/fork —, lock_refused au refus
 #       de verrou).
 #   [3] .status affiche la ligne Async + le detail par job — MEMOIRE SEULE
 #       (contrat mb573 : la section ne contient ni kill ni waitpid ni DB).
@@ -63,8 +63,8 @@ return sub {
     $assert->like($src, qr/\{completed\}\+\+;\n\s*_replay_intents/,
         'mb595-778: completed incremente au succes, avant le rejeu');
     my $fb = () = $src =~ /\{fallback_sync\}\+\+/g;
-    $assert->is($fb, 4,
-        'mb597-778: fallback_sync sur les 4 replis (loop/pipe/fork/watch_process)');
+    $assert->is($fb, 3,
+        'mb597-778: fallback_sync sur les 3 replis (loop/pipe/fork)');
     $assert->like($src, qr/\{lock_refused\}\+\+/,
         'mb595-778: lock_refused au refus de verrou');
 

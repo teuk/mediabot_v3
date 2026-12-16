@@ -1,6 +1,7 @@
 use strict;
 use warnings;
 use Test::More;
+use IO::Select ();
 use Scalar::Util qw(weaken refaddr);
 use lib '.', 't/lib';
 our @SIGNALS;
@@ -114,5 +115,54 @@ for my $mode (qw(current replaced)) {
     $deadline->invoke_event('on_expire');$backstop->invoke_event('on_expire');
     is(scalar @SIGNALS,$before,'retained callbacks are inert after live-child finalization');
     is(scalar @{$bot->{out}},1,'late reap cannot duplicate its timeout notice');
+}
+# A child may have run the command before watch_process throws.
+for my $mode (qw(current replaced)) {
+    my ($bot,$ctx,$loop)=fixture();
+    my ($pid,$late,$ran);
+    my $parent=$;
+    my $replays=0;
+    pipe(my $reader,my $writer) or die $!;
+    local *IO::Async::Loop::watch_process=sub {
+        (undef,$pid,$late)=@_;
+        $OWNED{$pid}=1;
+        $ran=IO::Select->new($reader)->can_read(2) && sysread($reader,my $byte,1);
+        $bot->{irc}=bless({connected=>1},'MB840AsyncFixture::IRC') if $mode eq 'replaced';
+        die "watch registration failed\n";
+    };
+    ok(Mediabot::CommandAsync::run_ctx_async($bot,$ctx,'stats',sub {
+        if ($==$parent) { ++$replays; return }
+        syswrite($writer,'x');
+        select undef,undef,undef,0.5;
+    }),"$mode: failed registration is handled");
+    close $reader; close $writer;
+    ok($ran,"$mode: child already entered command");
+    is($replays,0,"$mode: parent never repeats command");
+    is(Mediabot::CommandAsync::async_stats_snapshot($bot)->{fallback_sync},0,
+        "$mode: no synchronous fallback after fork");
+    is(scalar keys %{$bot->{_cmd_async_jobs}},0,"$mode: channel slot released");
+    ok(pump($loop,sub { $pid && !CORE::kill(0,$pid) }),"$mode: failed worker reaped");
+    delete $OWNED{$pid};
+    $late->() if $late;
+    is(scalar @{$bot->{out}},$mode eq 'current'?1:0,"$mode: at most one notice on original connection");
+}
+{
+    my ($bot,$ctx,$loop)=fixture();
+    my ($reaped,$replays)=(0,0);
+    my $watch=IO::Async::Loop->can('watch_process');
+    local *IO::Async::Loop::watch_process=sub {
+        my ($l,$pid,$cb)=@_;
+        $OWNED{$pid}=1;
+        return $watch->($l,$pid,sub {delete $OWNED{$pid}; $reaped=1; $cb->(@_)});
+    };
+    {
+        local *IO::Async::Stream::new=sub { die "stream setup failed\n" };
+        ok(Mediabot::CommandAsync::run_ctx_async($bot,$ctx,'stats',sub { ++$replays }),
+            'stream setup failure after registration is handled');
+    }
+    ok(pump($loop,sub {$reaped}),'registered watcher retains responsibility for child exit');
+    is($replays,0,'stream failure cannot replay the command in the parent');
+    is(scalar @{$bot->{out}},1,'late watcher does not repeat the error notice');
+    is(scalar keys %{$bot->{_cmd_async_jobs}},0,'stream failure releases the slot');
 }
 done_testing;

@@ -317,8 +317,8 @@ sub _run_sync {
 # waitpid ici. Les jobs actifs sont rendus tries par anciennete avec leur
 # duree ecoulee ; les stats sont une copie a plat des compteurs cumules
 # depuis le demarrage (spawned/completed/timeouts/fallback_sync/
-# lock_refused — absents = 0). Le compteur fallback_sync couvre les quatre
-# replis : loop, pipe, fork et echec d'enregistrement watch_process.
+# lock_refused — absents = 0). Le repli synchrone est limite aux echecs
+# avant creation de l'enfant (loop, pipe, fork).
 sub async_jobs_snapshot {
     my ($self) = @_;
     my $jobs = $self->{_cmd_async_jobs} || {};
@@ -379,6 +379,17 @@ sub _encode_worker_result {
         pop @intents;
     }
     return '{"ok":0,"stage":"encode","detail":"payload"}';
+}
+
+# Registration failed, so no process watcher can be relied on to reap us.
+# Poll only this child, without retaining the command or its delivery context.
+sub _reap_unwatched {
+    my ($loop, $pid, $terminate) = @_;
+    my $seen;
+    do { $seen = waitpid($pid, POSIX::WNOHANG()) } while $seen < 0 && $!{EINTR};
+    return if $seen != 0;
+    kill 'KILL', $pid if $terminate;
+    $loop->watch_time(after => 0.05, code => sub { _reap_unwatched($loop, $pid, 0) });
 }
 
 sub run_ctx_async {
@@ -574,59 +585,71 @@ sub run_ctx_async {
         return _worker_completion_barrier($state, $finalize);
     };
 
-    $stream = IO::Async::Stream->new(
-        read_handle => $pipe,
-        on_read => sub {
-            my (undef, $buffref) = @_;
-            $state->{buffer} .= $$buffref;
-            $$buffref = '';
-            $state->{buffer} = substr($state->{buffer}, 0, $MAX_PAYLOAD + 1024)
-                if length($state->{buffer}) > $MAX_PAYLOAD + 1024;
-            return 0;
-        },
-        on_read_eof => sub {
-            $state->{pipe_eof} = 1;
-            $completion_barrier->();
-        },
-    );
-    $t_term = IO::Async::Timer::Countdown->new(
-        delay => $TIMEOUT_S,
-        on_expire => sub {
-            return if $state->{finalized} || $state->{timed_out};
-            $state->{timed_out} = 1;
-            kill 'TERM', $pid unless $state->{process_done};
-            $t_kill = IO::Async::Timer::Countdown->new(
-                delay => $KILL_AFTER_S,
-                on_expire => sub {
-                    return if $state->{finalized};
-                    kill 'KILL', $pid unless $state->{process_done};
-                    # Missing EOF must not keep the per-channel slot forever.
-                    # watch_process still owns reaping if the child exits later.
-                    $finalize->();
-                },
-            );
-            $loop->add($t_kill); $t_kill->start;
-        },
-    );
-
+    my $watching = 0;
     my $watch_ok = eval {
-        $loop->add($stream);
-        $loop->add($t_term); $t_term->start;
         $loop->watch_process($pid, sub {
             $state->{process_done} = 1;
             $completion_barrier->();
         });
+        $watching = 1;
+        $stream = IO::Async::Stream->new(
+            read_handle => $pipe,
+            on_read => sub {
+                my (undef, $buffref) = @_;
+                $state->{buffer} .= $$buffref;
+                $$buffref = '';
+                $state->{buffer} = substr($state->{buffer}, 0, $MAX_PAYLOAD + 1024)
+                    if length($state->{buffer}) > $MAX_PAYLOAD + 1024;
+                return 0;
+            },
+            on_read_eof => sub {
+                $state->{pipe_eof} = 1;
+                $completion_barrier->();
+            },
+        );
+        $t_term = IO::Async::Timer::Countdown->new(
+            delay => $TIMEOUT_S,
+            on_expire => sub {
+                return if $state->{finalized} || $state->{timed_out};
+                $state->{timed_out} = 1;
+                kill 'TERM', $pid unless $state->{process_done};
+                $t_kill = IO::Async::Timer::Countdown->new(
+                    delay => $KILL_AFTER_S,
+                    on_expire => sub {
+                        return if $state->{finalized};
+                        kill 'KILL', $pid unless $state->{process_done};
+                        # Missing EOF must not keep the per-channel slot forever.
+                        # watch_process still owns reaping if the child exits later.
+                        $finalize->();
+                    },
+                );
+                $loop->add($t_kill); $t_kill->start;
+            },
+        );
+        $loop->add($stream);
+        $loop->add($t_term); $t_term->start;
         1;
     };
     unless ($watch_ok) {
-        $self->{_cmd_async_stats}{fallback_sync}++;
-        kill 'KILL', $pid;
-        waitpid($pid, 0);
+        # The child may already have executed the command. Never replay it.
+        return 1 if $state->{finalized};
         $state->{finalized} = 1;
+        unless ($state->{process_done}) {
+            if ($watching) {
+                kill 'KILL', $pid; # watch_process owns the reap
+            }
+            else {
+                eval { _reap_unwatched($loop, $pid, 1); 1 } or
+                    eval { $self->{logger}->log(1, "CommandAsync: reap pending pid=$pid") };
+            }
+        }
         $cleanup->();
+        eval { close $pipe } if defined fileno($pipe);
         eval { $self->{logger}->log(1,
-            "CommandAsync: could not watch worker; running '$label' synchronously") };
-        return _run_sync($self, $label, $code, $delivery);
+            "CommandAsync: worker setup failed for '$label' pid=$pid; not replaying") };
+        eval { Mediabot::Helpers::botNotice($self, $nick,
+            "$label: worker monitoring failed. The result is unknown.") }
+            if _delivery_current($self, $delivery);
     }
     return 1;
 }
