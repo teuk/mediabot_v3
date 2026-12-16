@@ -1,6 +1,7 @@
 use strict;
 use warnings;
 use Test::More;
+use Fcntl qw(:flock);
 use File::Temp qw(tempdir);
 use JSON::PP ();
 use Mediabot::AI::MetaMemory;
@@ -75,4 +76,56 @@ unlink $path or die $!;
         'generation failure cannot create an unbound ticket');
     ok(!-e $path,'generation failure does not publish partial memory');
 }
+# MB1773: unchanged delivery checks can share validation, never authority.
+{
+    my $clock=2000;
+    my $file="$dir/checks.json";
+    my $mem=Mediabot::AI::MetaMemory->new(path=>$file,ttl=>60,clock=>sub{$clock});
+    my $ticket=$mem->begin_turn('scope','alice','Private prompt',100);
+    ok($mem->commit_turn($ticket,'Private answer'),'seed a delivered turn');
+    my $decodes=0;
+    my $decode=\&JSON::PP::decode;
+    no warnings 'redefine';
+    local *JSON::PP::decode=sub {++$decodes;goto &$decode};
+    ok($mem->current($ticket),'first callback checks the document');
+    $clock+=60;
+    ok($mem->current($ticket),'unchanged ticket valid at TTL boundary');
+    is($decodes,1,'unchanged bytes need one decode across callbacks');
+    unlike(JSON::PP->new->encode($mem->{current_snapshot}),qr/Private|speaker|alice/,
+        'no dialogue or participant data retained in the snapshot');
+    $clock++;
+    ok(!$mem->current($ticket),'unchanged bytes cannot extend the TTL');
+    $clock--;
+    ok(!$mem->current({%$ticket,epoch=>9}),'a different epoch cannot reuse validation');
+    ok(!$mem->current({%$ticket,incarnation=>'x'x32}),'malformed generation rejected on warm path');
+    open my $lock,'+<',"$file.lock" or die $!;
+    flock($lock,LOCK_EX|LOCK_NB) or die $!;
+    ok(!eval {$mem->current($ticket);1} && $@ =~ /memory busy/,'warm path still honors contention');
+    close $lock or die $!;
+
+    # Simulate another writer editing the file in place within one second.
+    my $stamp=(stat $file)[9];
+    open my $in,'<:raw',$file or die $!;
+    my $raw=do { local $/; <$in> };
+    close $in or die $!;
+    my $replace=sub {
+        open my $out,'>:raw',$file or die $!;
+        print {$out} $_[0] or die $!;
+        close $out or die $!;
+        utime $stamp,$stamp,$file or die $!;
+    };
+    (my $edited=$raw) =~ s/"epoch":1/"epoch":2/ or die 'fixture epoch';
+    $replace->($edited);
+    ok(!$mem->current($ticket),'same size and mtime cannot hide revocation');
+    $replace->('!' x length($raw));
+    ok(!eval {$mem->current($ticket);1} && $@ =~ /memory data invalid/,'corruption fails closed');
+    $replace->($raw);
+    ok($mem->current($ticket),'valid data recovers');
+    my $peer=Mediabot::AI::MetaMemory->new(path=>$file,ttl=>60,clock=>sub{$clock});
+    ok($peer->forget_actor('scope','alice') && !$mem->current($ticket),'peer erasure invalidates warm check');
+    ok(!$mem->commit_turn($ticket,'Late answer'),'no write uses cached authorization');
+    unlink $file or die $!;
+    ok(!$mem->current($ticket),'missing store cannot authorize a reply');
+}
+
 done_testing;

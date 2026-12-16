@@ -45,7 +45,7 @@ sub _ticket_room {
     return $room;
 }
 sub _locked {
-    my ($self,$code)=@_;
+    my ($self,$code,$probe)=@_;
     my $path=$self->{path}; my $dir=dirname($path);
     my $cursor=File::Spec->rootdir;
     for my $part (File::Spec->splitdir($dir)) {
@@ -55,14 +55,38 @@ sub _locked {
     }
     croak 'memory symlink refused' if -l $path || -l "$path.lock";
     make_path($dir,{mode=>0700}) unless -d $dir;
-    sysopen(my $lock,"$path.lock",O_RDWR|O_CREAT,0600) or croak 'memory lock open failed';
-    chmod 0600,"$path.lock" or croak 'memory lock mode failed';
+    sysopen(my $lock,"$path.lock",O_RDWR|O_CREAT|O_NOFOLLOW|O_NONBLOCK,0600) or croak 'memory lock open failed';
+    croak 'memory lock invalid' unless -f $lock;
+    chmod 0600,$lock or croak 'memory lock mode failed';
     flock($lock,LOCK_EX|LOCK_NB) or croak 'memory busy';
     my $state={version=>1,rooms=>{},usage=>{}};
+    my $digest;
     if (-e $path) {
-        croak 'memory file too large' if !-f $path || -s $path > 4*1024*1024;
-        open my $fh,'<:raw',$path or croak 'memory read failed';
-        local $/; my $raw=<$fh>; close $fh;
+        sysopen(my $fh,$path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK) or croak 'memory read failed';
+        binmode $fh,':raw' or croak 'memory read failed';
+        my $limit=4*1024*1024;
+        croak 'memory file too large' if !-f $fh || -s $fh > $limit;
+        my $raw='';
+        while (1) {
+            my $n=sysread($fh,$raw,65536,length($raw));
+            next if !defined($n) && $!{EINTR};
+            croak 'memory read failed' unless defined $n;
+            last unless $n;
+            croak 'memory file too large' if length($raw)>$limit;
+        }
+        close $fh or croak 'memory read failed';
+
+        # Delivery callbacks recheck the same ticket several times. Only
+        # current() can reuse a validated room, under the normal lock and
+        # after hashing all bytes (including same-size external changes).
+        if (ref($probe) eq 'HASH') {
+            $digest=sha256_hex($raw);
+            my $last=$self->{current_snapshot};
+            if ($last && $last->{digest} eq $digest) {
+                my $room=_ticket_room($last,$probe);
+                return $self->{clock}->()-$room->{at} <= $self->{ttl} ? 1:0 if $room;
+            }
+        }
         $state=eval {JSON::PP->new->utf8->decode($raw)};
         croak 'memory data invalid' if $@ || ref($state) ne 'HASH'
             || ($state->{version}//0)!=1 || ref($state->{rooms}) ne 'HASH'
@@ -90,6 +114,12 @@ sub _locked {
                 && length(clean($turn->{prompt},4000)) && length(clean($turn->{answer},1600));
         }
         delete $state->{rooms}{$key} if $now-($room->{at}//0)>$self->{ttl};
+    }
+    # Keep one room's validity fields only. Never retain prompts or answers.
+    if (defined $digest && (my $room=_ticket_room($state,$probe))) {
+        $self->{current_snapshot}={digest=>$digest,rooms=>{$probe->{scope}=>{
+            epoch=>0+$room->{epoch},incarnation=>$room->{incarnation},at=>0+($room->{at}//0),
+        }}};
     }
     my ($result,$dirty)=$code->($state,$now);
     if ($dirty) {
@@ -190,7 +220,7 @@ sub current {
     return $self->_locked(sub {
         my ($state)=@_;
         return (_ticket_room($state,$ticket) ? 1:0,0);
-    });
+    },$ticket);
 }
 sub forget_actor {
     my ($self,$scope,$nick)=@_;my $key=$self->_key($scope);my $actor=$self->actor($nick);
