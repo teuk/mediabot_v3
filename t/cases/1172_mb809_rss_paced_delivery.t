@@ -205,9 +205,13 @@ return sub {
         $a->is(scalar @{$repo->pending_items(9, 10)}, 1, 'the SQL item is left for re-evaluation');
         my $newer = item809(61);
         $repo->insert_item(9, $newer, announced => 0);
+        # Model the worker's suppression step before handing its result to the IRC loop.
+        my $prepared = $repo->paced_pending_items(9);
+        $a->is($prepared->[0]{item_key}, $newer->{item_key}, 'worker prepares the newest eligible article');
+        $a->is(scalar @{$repo->pending_items(9, 10)}, 1, 'worker suppresses the obsolete article before delivery');
         $runtime->_worker_done({id_rss_feed => 9, id_channel => 8, channel => '#quiet'},
             {ok => 1, value => {ok => 1, exclusion_signature => exclusion_signature($repo->{rules}),
-                announcements => [{item_key => $newer->{item_key}, line => 'Article 61'}]}});
+                announcements => [{item_key => $prepared->[0]{item_key}, line => 'Article 61'}]}});
         $a->is(scalar @sent, $sent_before + 1, 'a fresh eligible article is delivered');
     }
 };
