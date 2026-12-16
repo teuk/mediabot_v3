@@ -81,6 +81,25 @@ sub diagnostic_status {
     return { %$policy, unconfirmed_acks => $count };
 }
 
+# SQL owns pending articles. Detach volatile output before stopping timers,
+# since cleanup can re-enter the loop. Retain receipts for accepted sends.
+sub retire_irc_output {
+    my ($self) = @_;
+    my $old = $self->{outq};
+    $self->{outq} = {};
+    $self->{queued} = {};
+    $_->{retired} = 1 for values %{$self->{inflight}};
+    for my $q (values %$old) {
+        $q->{retired} = 1;
+        $q->{arm}{cancelled} = 1 if $q->{arm};
+    }
+    for my $q (values %$old) {
+        my $timer = delete $q->{timer} or next;
+        eval { $timer->stop };
+        eval { $self->{loop}->remove($timer) };
+    }
+}
+
 sub tick {
     my ($self) = @_;
     my $bot = $self->{bot};
@@ -88,6 +107,7 @@ sub tick {
     # mediabot.pl sets _start_time only after the IRC login Future has
     # completed. Never let a scheduler tick publish while login is incomplete.
     return 0 unless $bot->{_start_time};
+    return 0 if $bot->{irc_reconnect_in_progress};
 
     my $capacity = $self->{max_workers} - $self->inflight_count;
     if ($capacity <= 0) {
@@ -218,6 +238,8 @@ sub _start_feed_worker {
         delete $self->{inflight}{$id};
         delete $self->{inflight_channels}{$id};
         delete $self->{workers}{$id};
+        # Do not release capacity until the original worker actually finishes.
+        return if $ticket->{retired};
         my $handled = eval {
             local $self->{dispatching} = 1;
             $self->_worker_done($feed, $result);
@@ -494,12 +516,13 @@ sub _arm_next {
 sub _drain_channel {
     my ($self, $ckey) = @_;
     my $q = $self->{outq}{$ckey} or return 0;
-    return 0 if $q->{draining};
+    return 0 if $q->{draining} || $self->{bot}{irc_reconnect_in_progress};
     unless (@{$q->{items} || []}) {
         delete $self->{outq}{$ckey};
         return 0;
     }
     my $policy = eval { $self->{pacing}->status($q->{channel}) };
+    return 0 if $q->{retired};
     unless ($policy) {
         $self->_log(1, "rss_poll_dispatch: pacing state unavailable; output held");
         unless ($q->{paced}) {
@@ -517,6 +540,7 @@ sub _drain_channel {
         return 0;
     }
     my $repo = eval { $self->_parent_repo };
+    return 0 if $q->{retired};
     unless ($repo) {
         unless ($paced) {
             delete $self->{queued}{$_->{qid}} for @{$q->{items}};
@@ -531,6 +555,7 @@ sub _drain_channel {
             exclusion_signature($repo->exclusion_rules($checked->{id_channel}) // []);
         };
         $self->_log(1, 'rss_poll_dispatch: exclusion rules unavailable; output held') unless defined $current;
+        return 0 if $q->{retired};
         my @ready;
         for my $item (@{$q->{items}}) {
             if (!defined($item->{exclusion_signature})
@@ -563,6 +588,7 @@ sub _drain_channel {
         while (@pending && !@ready) {
             my @batch = splice @pending, 0, 100;
             my $keys = eval { $repo->paced_delivery_keys($q->{channel}, \@batch) };
+            return 0 if $q->{retired};
             unless (ref($keys) eq 'HASH') {
                 $self->_log(1, 'rss_poll_dispatch: paced candidate lookup failed; output held');
                 return 0;
@@ -592,6 +618,7 @@ sub _drain_channel {
     $q->{draining} = 1;
     delete $self->{queued}{ $item->{qid} };
     my $enabled = eval { $repo->is_feed_enabled($item->{feed_id}) };
+    return 0 if $q->{retired};
     if (!defined $enabled) {
         # A failed read is not a disabled feed. The paced scheduler can retry
         # this candidate. Legacy delivery reloads pending items from SQL.
@@ -623,7 +650,7 @@ sub _drain_channel {
         # SQL is the retry queue. Acceptance into AntiFlood's volatile queue
         # would otherwise mark an article announced before any send.
         my $accepted = eval {
-            $allowed && $self->{bot}{irc}->is_connected
+            $allowed && $self->{bot}{irc}->is_connected && !$q->{retired}
                 ? Mediabot::Helpers::botPrivmsg($self->{bot}, $q->{channel}, $item->{line},
                     {no_defer => 1})
                 : 0
@@ -646,7 +673,7 @@ sub _drain_channel {
         }
         else {
             $self->_log(2, "rss_poll_dispatch: output rejected; item remains pending feed=$item->{feed_id} key=$item->{item_key}");
-            if ($paced) {
+            if ($paced && !$q->{retired}) {
                 push @{$q->{items}}, $item;
                 $self->{queued}{$item->{qid}} = 1;
             }
@@ -655,6 +682,7 @@ sub _drain_channel {
     else {
         $self->_log(3, "rss_poll_dispatch: dropped queued item for deleted/disabled feed=$item->{feed_id}");
     }
+    return 0 if $q->{retired};
     $q->{draining} = 0;
     if (@{ $q->{items} || [] }) {
         # Only the scheduler may reconsider paced candidates. No per-item timer

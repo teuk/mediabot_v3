@@ -1795,6 +1795,9 @@ sub setIrc {
         # Publish before cleanup: reentrant sends belong to the new transport,
         # and a nested setIrc must not be overwritten after cleanup returns.
         $self->{irc} = $irc;
+        if ($old_irc && $self->{rss_runtime}) {
+            $self->{rss_runtime}->retire_irc_output;
+        }
         if ($old_irc && eval { $old_irc->can('retire_output') }) {
             eval { $old_irc->retire_output; 1 } or do {
                 eval { $self->{logger}->log(1, 'IRC output retirement cleanup failed') if $self->{logger}; };

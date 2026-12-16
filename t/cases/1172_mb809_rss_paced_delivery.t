@@ -324,4 +324,72 @@ return sub {
                 "$label clean runtime for next cycle");
         }
     }
+    # MB1764: swap transports with an armed timer, paced work, a live
+    # worker and a missing acknowledgement on the same RSS runtime.
+    {
+        require Mediabot::Mediabot;
+        my $loop=IO::Async::Loop->really_new;
+        my $initial=scalar $loop->notifiers;
+        my $old=bless {connected=>1},'MB809::IRC';
+        my $fresh=bless {connected=>1},'MB809::IRC';
+        my $owner={irc=>$old,_start_time=>1};
+        my $policy=Mediabot::RSS::Pacing->new(path=>"$dir/swap.json",now=>sub {$now});
+        $policy->configure('#held',gap=>5);
+        my $r=Mediabot::RSS::Runtime->new(bot=>$owner,loop=>$loop,pacing=>$policy,
+            worker_class=>'MB1764::Worker',output_delay=>0.1);
+        local $owner->{rss_runtime}=$r;
+        my $db=MB809::Repo->new;
+        my (@wire,$done);
+        local *Mediabot::RSS::Runtime::_parent_repo=sub {$db};
+        local *Mediabot::Helpers::botPrivmsg=sub {push @wire,$_[2];1};
+        no warnings 'once';
+        local *MB1764::Worker::start=sub {my ($class,%arg)=@_;$done=$arg{on_done};bless {},$class};
+        my $add=sub {
+            my ($channel,$feed,@ids)=@_;
+            my @items=map {+{item_key=>sprintf('%064x',$_),line=>"article $_"}} @ids;
+            $r->_enqueue_announcements(channel=>$channel,feed_id=>$feed,items=>\@items);
+        };
+        $db->{fail_mark}=1;
+        $add->('#plain',7,1,2);
+        $db->{fail_mark}=0;
+        { local $r->{dispatching}=1; $add->('#held',8,3) }
+        my $feed={id_rss_feed=>9,channel=>'#worker',label=>'test'};
+        $r->_start_feed_worker($feed);
+        Mediabot::setIrc($owner,$old);
+        $a->is($r->queued_count,2,'MB1764: same transport preserves scheduled work');
+        $a->ok($r->{outq}{'#plain'}{timer},'MB1764: timer armed before replacement');
+        Mediabot::setIrc($owner,$fresh);
+        $a->is($r->queued_count,0,'MB1764: swap retires both delivery modes');
+        $a->is(scalar $loop->notifiers,$initial,'MB1764: retired timer detached');
+        $a->is($r->inflight_count,1,'MB1764: running poll still owns its slot');
+        $done->({ok=>1,value=>{ok=>1,announcements=>[{item_key=>'a'x64,line=>'stale'}]}});
+        $a->is($r->inflight_count,0,'MB1764: late completion releases poll slot');
+        $a->is(join(',',@wire),'article 1','MB1764: old worker cannot send after reconnect');
+        $a->is(scalar @{$db->{marked}},0,'MB1764: stale output never acknowledged');
+        $a->is($r->diagnostic_status('#plain')->{unconfirmed_acks},1,'MB1764: retain pending receipt');
+        $add->('#plain',7,1);
+        $a->is($r->diagnostic_status('#plain')->{unconfirmed_acks},0,'MB1764: retry receipt only');
+        {
+            local $owner->{irc_reconnect_in_progress}=1;
+            my $lookups=0;
+            local *Mediabot::RSS::Runtime::_parent_repo=sub { ++$lookups; $db };
+            $r->tick;
+            $a->is($lookups,0,'MB1764: no new poll during login');
+        }
+        $r->_start_feed_worker($feed);
+        $done->({ok=>1,value=>{ok=>1,announcements=>[{item_key=>'b'x64,line=>'fresh'}]}});
+        $a->is(join(',',@wire),'article 1,fresh','MB1764: new poll delivers exactly once');
+        $a->is(join(',',@{$db->{marked}}),sprintf('%064x',1).','.('b'x64),'MB1764: exact receipts');
+        {
+            local *MB809::Repo::is_feed_enabled=sub {
+                Mediabot::setIrc($owner,bless {connected=>1},'MB809::IRC');
+                return 1;
+            };
+            $add->('#plain',7,4);
+        }
+        $a->is(scalar @wire,2,'MB1764: replacement during final lookup blocks stale send');
+        $a->is(scalar @{$db->{marked}},2,'MB1764: no receipt for interrupted lookup');
+        $add->('#plain',7,5);
+        $a->is($wire[-1],'article 5','MB1764: same channel can resume after another swap');
+    }
 };
