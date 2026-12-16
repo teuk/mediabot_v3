@@ -33,6 +33,15 @@ use Mediabot::RSS::Runtime;
         $_->{announced}=1 for @items[1..$#items];
         return @items ? [$items[0]] : [];
     }
+    sub paced_delivery_keys {
+        my ($s,$channel,$ids)=@_;
+        my %keys;
+        for my $id (@$ids) {
+            my $rows=$s->pending_items($id,100);
+            $keys{$id}=$rows->[0]{item_key} if $s->{enabled} && @$rows==1;
+        }
+        return \%keys;
+    }
     sub is_feed_enabled {$_[0]{enabled}}
     sub exclusion_rules {$_[0]{rules} // []}
     sub mark_announced {
@@ -126,11 +135,7 @@ return sub {
     $repo->insert_item(1,item809(8),announced=>0);
     $now+=10800;
     {
-        my $reads=0;
-        local *MB809::Repo::is_feed_enabled=sub {
-            die "feed status unavailable\n" if ++$reads == 2;
-            return 1;
-        };
+        local *MB809::Repo::is_feed_enabled=sub { die "feed status unavailable\n" };
         $enqueue->($restart,1,item809(8));
         $a->is($restart->queued_count,1,'failed final feed check retains the paced candidate');
         $a->is(scalar @sent,2,'failed final feed check prevents output');

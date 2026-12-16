@@ -536,17 +536,17 @@ sub _drain_channel {
     if ($paced) {
         return 0 if $policy->{wait} || $self->_channel_busy($ckey);
         return 0 unless eval { $self->{bot}{irc}->is_connected };
+        my $keys = eval {
+            $repo->paced_delivery_keys($q->{channel}, [map { $_->{feed_id} } @{$q->{items}}])
+        };
+        unless (ref($keys) eq 'HASH') {
+            $self->_log(1, 'rss_poll_dispatch: paced candidate lookup failed; output held');
+            return 0;
+        }
         my (@ready, @drop);
         for my $candidate (@{$q->{items}}) {
-            my ($enabled, $latest);
-            my $ok = eval {
-                $enabled = $repo->is_feed_enabled($candidate->{feed_id});
-                $latest = $repo->paced_pending_items($candidate->{feed_id}) if $enabled;
-                1;
-            };
-            return 0 unless $ok;
-            if ($enabled && $latest && @$latest
-                && $latest->[0]{item_key} eq $candidate->{item_key}
+            my $key = $keys->{$candidate->{feed_id}};
+            if (defined($key) && $key eq $candidate->{item_key}
                 && _utf8_text_bytes($candidate->{line}) <= 400) {
                 push @ready, $candidate;
             }

@@ -15,7 +15,13 @@ use Mediabot::RSS::Runtime;
     sub new {bless {due=>[], pending=>{}, enabled=>{}, marked=>[], errors=>[]}, shift}
     sub list_due_feeds {$_[0]{due}}
     sub is_feed_enabled {$_[0]{enabled}{$_[1]}}
-    sub paced_pending_items {$_[0]{pending}{$_[1]} || []}
+    sub paced_delivery_keys {
+        my ($s,$channel,$ids)=@_;
+        push @{$s->{batches}}, [sort {$a<=>$b} @$ids];
+        die "batch unavailable\n" if $s->{fail_batch};
+        return {map {$_=>$s->{pending}{$_}[0]{item_key}}
+            grep {$s->{enabled}{$_} && @{$s->{pending}{$_} || []}==1} @$ids};
+    }
     sub record_poll_error {push @{$_[0]{errors}}, $_[1]; 1}
     sub mark_announced {
         my ($self,$id,$keys)=@_;
@@ -70,7 +76,14 @@ return sub {
     $a->is(scalar @sent,0,'mb816: fastest feed cannot take slot while peers are still polling');
     $complete->(4);$complete->(3);
     $a->is(scalar @sent,0,'mb816: incomplete channel batch still holds publication');
+    $repo->{fail_batch}=1;
     $complete->(2);
+    $a->is(join(',',@{$repo->{batches}[0]}),'1,2,3,4','MB1739: one lookup for all ready feeds');
+    $a->is($r->queued_count,4,'MB1739: failed batch read preserves every candidate');
+    $a->is(scalar @sent,0,'MB1739: failed batch cannot publish');
+    $a->is($p->status('#35+ans')->{used},0,'MB1739: failed batch takes no quota');
+    delete $repo->{fail_batch};
+    $r->_drain_ready_channels;
     $a->like($sent[-1],qr/^Feed 1 /,'mb816: initial rotation uses stable feed ids, not completion order');
     $a->is($r->queued_count,3,'mb816: only latest unused candidate for each other feed retained');
     $a->ok(!grep({$_->{timer}} values %{$r->{outq}}),'mb816: paced pool has no catch-up timer');

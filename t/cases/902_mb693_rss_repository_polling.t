@@ -153,6 +153,7 @@ my @reads1080=(
     ['due-feed',sub {$_[0]->list_due_feeds(1)}],
     ['enabled lookup',sub {$_[0]->is_feed_enabled(1)}],
     ['pending',sub {$_[0]->pending_items(1,2)}],
+    ['delivery-keys',sub {$_[0]->paced_delivery_keys('#one',[1,2])}],
     ['latest-pending',sub {$_[0]->paced_pending_items(1)}],
 );
 sub _invoke1080 {
@@ -570,6 +571,32 @@ return sub {
         }
         $assert->is($json902->encode(\@observed),$json902->encode(\@expected),
             'MB1111: record a fetch failure once, retry a refused child write and keep driver details out of the fallback');
+    }
+
+    for my $raise (0,1) {
+        my ($r,$db)=_fixture1080($raise);
+        my $label="MB1739 RaiseError=$raise";
+        $db->do("UPDATE RSS_ITEM SET item_key=? WHERE id_rss_item=3",undef,'a'x64);
+        $db->do("UPDATE RSS_ITEM SET item_key=? WHERE id_rss_item=4",undef,'b'x64);
+        $db->{private_probe}=1;
+        my $keys=$r->paced_delivery_keys('#one',[1,2,2,3]);
+        $db->{private_probe}=0;
+        $assert->is($json902->encode($keys),$json902->encode({2=>'b'x64}),"$label incomplete purge withheld");
+        $assert->is(scalar @{$db->{private_statements}},1,"$label one statement for multiple feeds");
+        $assert->ok($db->{private_statements}[0]{private_read} && !$db->{private_statements}[0]{Active},
+            "$label parent uses a closed read cursor");
+        $assert->is(_pending1080($db),'1,2,3',"$label parent never purges the backlog");
+        $r->paced_pending_items(1);
+        $db->do('UPDATE RSS_FEED SET enabled=0 WHERE id_rss_feed=2');
+        $keys=$r->paced_delivery_keys('#one',[1,2]);
+        $assert->is($json902->encode($keys),$json902->encode({1=>'a'x64}),"$label worker cleanup enables delivery, disabled feed omitted");
+        $assert->is(scalar keys %{$r->paced_delivery_keys('#two',[1])},0,"$label other channel isolated");
+        $db->{private_statements}=[];
+        $db->{private_probe}=1;
+        $r->paced_delivery_keys('#one',[1..101]);
+        $db->{private_probe}=0;
+        $assert->is(scalar @{$db->{private_statements}},2,"$label batches bounded to 100 feeds");
+        $assert->ok(_clean1080($db),"$label batch cursors closed");
     }
 
     for my $raise (0,1) {

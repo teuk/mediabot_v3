@@ -18,7 +18,7 @@ use Mediabot::RSS::Runtime;
     sub is_connected {1}
     package MB907::Repo;
     sub is_feed_enabled {1}
-    sub paced_pending_items {my ($s,$id)=@_;return [{item_key=>$s->{latest}{$id}}]}
+    sub paced_delivery_keys {return $_[0]{latest}}
     sub mark_announced {my ($s,$id,$keys)=@_;push @{$s->{acks}},[$id,@$keys];1}
     package MB907::Runtime;
     our @ISA=('Mediabot::RSS::Runtime');

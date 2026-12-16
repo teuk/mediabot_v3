@@ -435,6 +435,44 @@ sub _eligible_pending {
     die "RSS pending exclusions exceeded the scan budget\n";
 }
 
+# The poll worker owns suppression. The IRC loop only checks the already
+# prepared candidates, in bounded batches and without taking write locks.
+sub paced_delivery_keys {
+    my ($self, $channel, $ids) = @_;
+    die "invalid RSS channel\n" unless is_channel($channel);
+    die "invalid RSS delivery batch\n" unless ref($ids) eq 'ARRAY' && @$ids <= 1000;
+    my %seen;
+    my @feeds;
+    for my $id (@$ids) {
+        die "invalid RSS feed id\n" unless defined($id) && $id =~ /\A[1-9][0-9]*\z/;
+        push @feeds, $id unless $seen{$id}++;
+    }
+    my %keys;
+    while (@feeds) {
+        my @batch = splice @feeds, 0, 100;
+        my $marks = join(',', ('?') x @batch);
+        # The newest linked item must also be the oldest pending row.
+        # This excludes incomplete purges but tolerates newer linkless rows.
+        my $rows = $self->_read_rows('delivery-keys', qq{
+            SELECT ri.id_rss_feed,
+                   MAX(CASE WHEN ri.url <> '' THEN ri.item_key END) AS item_key
+              FROM RSS_ITEM ri
+              JOIN RSS_FEED rf ON rf.id_rss_feed = ri.id_rss_feed
+              JOIN CHANNEL c ON c.id_channel = rf.id_channel
+             WHERE c.name = ? AND rf.enabled = 1 AND ri.announced_at IS NULL
+               AND ri.id_rss_feed IN ($marks)
+             GROUP BY ri.id_rss_feed
+            HAVING MIN(ri.id_rss_item) = MAX(CASE WHEN ri.url <> '' THEN ri.id_rss_item END)
+        }, $channel, @batch);
+        for my $row (@$rows) {
+            my $key = $row->{item_key};
+            next unless defined($key) && $key =~ /\A[0-9a-f]{64}\z/i;
+            $keys{$row->{id_rss_feed}} = lc $key;
+        }
+    }
+    return \%keys;
+}
+
 # Paced salons retain only the newest pending candidate for each feed. Older
 # candidates are suppressed durably, rather than queued for a later catch-up.
 sub paced_pending_items {

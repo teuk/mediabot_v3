@@ -1,8 +1,8 @@
-# MariaDB connection review • MB1735
+# MariaDB connection review • MB1739
 
 ## Implementation status • 2026-12-16
 
-**Development host** — MB1732 started with a successful DBI connection, IRC login and seven channel joins. MariaDB write acceptance remains pending. MB1724–MB1727 address the four priorities from the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md).
+**Development host** — MB1738 started with a successful DBI connection, IRC login and seven channel joins. MariaDB write acceptance remains pending. MB1724–MB1727 address the four priorities from the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md).
 
 ### MB1724 • Channel membership changes
 
@@ -79,6 +79,12 @@ The [poller](../Mediabot/RSS/Poller.pm) withholds pending output on unconfirmed 
 After exclusion filtering, [paced_pending_items](../Mediabot/RSS/Repository.pm) marks older entries in its own transaction. A locking read must find the same pending candidate, no older pending row and no newer linked item. A clean feed can legitimately update zero rows. An unconfirmed result withholds the candidate. A later poll can select it again. IRC delivery remains outside the transaction.
 
 [Case 902](../t/cases/902_mb693_rss_repository_polling.t) covers partial suppression, commit refusal, an intervening arrival, retry and feed isolation in both DBI error modes. SQLite omits FOR UPDATE. Concurrent MariaDB locking still needs development-host acceptance.
+
+### MB1739 • Paced RSS delivery in the IRC loop
+
+The poll worker retains the suppression transaction. The IRC process checks pending keys in a read-only query per batch of up to 100 distinct feeds in the channel. The newest linked article must also be the oldest pending row, so an incomplete purge blocks delivery. A failed batch read leaves the queue intact for retry. The selected feed still gets a final enabled check before delivery.
+
+Cases 902 and 1182 cover batch boundaries, eligibility and retry. Database reads in the IRC process remain synchronous. Live latency has not been measured.
 
 ### Development acceptance for MB1719–MB1722
 
