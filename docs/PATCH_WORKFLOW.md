@@ -5,6 +5,22 @@ needed only for relevant uncommitted/local files or when GitHub is inaccessible.
 Record the full `git rev-parse HEAD` value for each delivery. Do not send a
 production configuration or database dump to reproduce an offline bug.
 
+## GitHub delivery for authorized work
+
+Start from the exact remote branch head. Review the diff, run available
+targeted checks away from the development server and preserve the current
+development version line. Record the base and result SHAs. Push only the
+reviewed files with a non-forced update against the expected head. If the
+branch has moved, inspect the new changes before proceeding.
+
+Monitor the complete CI suite and Debian 13 workflow for that commit.
+Report their results separately from live acceptance. Keep the development
+server out of the test and commit process. Synchronization and service
+deployment are separate operations. Never automate answers to local
+commit prompts as a substitute for this workflow.
+
+The remaining sections describe the optional manual patch workflow.
+
 ## Prepare a separate checkout
 
 ```bash
@@ -66,7 +82,7 @@ code, change services, commit or push. Git performs its normal path checks;
 there is no `--unsafe-paths`, `--reject` or `--3way` fallback. A new base requires
 a newly reviewed patch rather than bypassing the guard.
 
-## Validate and commit
+## Validate and commit a manual patch
 
 Run the patch's targeted lane first. For runtime changes, then run one full
 suite with progress visible before the final commit. On the maintainer checkout:

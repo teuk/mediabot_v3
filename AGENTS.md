@@ -18,6 +18,15 @@
 - Never include private configuration, credentials, logs, user data or local
   deployment files in patches, commits or issues.
 
+## Maintainer-directed GitHub delivery
+
+For authorized remote commits, use the GitHub workflow in
+[PATCH_WORKFLOW.md](docs/PATCH_WORKFLOW.md). Run checks in an isolated
+workspace and monitor CI and Debian 13 for the pushed SHA. Do not ask the
+maintainer to run tests or confirm commits on the development server.
+Report any outstanding deployment checks separately. The local patch and
+commit.sh instructions below apply only to an explicitly chosen host workflow.
+
 ## Validation
 
 - Prefer extending relevant existing cases to adding one test file per patch.
@@ -42,5 +51,4 @@
   ignored by Git and is not available from a fresh clone.
 - Public commit messages are English, with a precise Harry Potter-inspired phrase
   and a suitable emoji. Do not claim a remote commit/push until verified.
-- A GitHub draft branch/PR can support review when authorized, but does not replace
-  host validation or the maintainer's required commit.sh flow. Never force-push.
+- A GitHub draft branch/PR can support review when authorized. Never force-push.

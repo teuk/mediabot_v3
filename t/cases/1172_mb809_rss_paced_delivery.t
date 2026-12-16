@@ -3,6 +3,7 @@ use warnings;
 use utf8;
 use File::Temp qw(tempdir);
 use IO::Async::Loop;
+use Time::HiRes ();
 use Encode qw(encode);
 use Mediabot::RSS qw(format_rss_announcement);
 use Mediabot::RSS::Exclusions qw(exclusion_signature);
@@ -248,5 +249,79 @@ return sub {
         $a->is(scalar @{$db->{marked}}, 2, 'only delivered articles were acknowledged');
         $enqueue->('#empty', 82, {});
         $a->ok(!exists $r->{outq}{'#empty'}, 'rejected batch leaves no idle queue');
+    }
+    # MB1763: repeat saturation and recovery on the same runtime and loop.
+    # SQL and IRC are fixtures. The queue, timer and on-disk policy are native.
+    {
+        my $clock = 2_000_000;
+        my $loop = IO::Async::Loop->really_new;
+        my $policy = Mediabot::RSS::Pacing->new(path=>"$dir/cycles.json", now=>sub { $clock });
+        my $r = Mediabot::RSS::Runtime->new(bot=>$bot, loop=>$loop, pacing=>$policy, output_delay=>0.1);
+        my $initial = scalar $loop->notifiers;
+        my $db = MB809::Repo->new;
+        local *Mediabot::RSS::Runtime::_parent_repo = sub { $db };
+        my @lines;
+        local *Mediabot::Helpers::botPrivmsg = sub { push @lines, $_[2]; 1 };
+        my $enqueue = sub {
+            my ($channel,$id,@items)=@_;
+            return $r->_enqueue_announcements(channel=>$channel,feed_id=>$id,items=>\@items);
+        };
+        for my $cycle (1..10) {
+            my $label = "MB1763 cycle $cycle";
+            $clock += 600;
+            $policy->configure('#slow',gap=>5,daily=>0);
+            $policy->configure('#plain',gap=>0,daily=>0);
+            $db = MB809::Repo->new;
+            @lines=();
+            my @items = map {+{item_key=>sprintf('%064x',$cycle*10000+$_),line=>"c$cycle-$_"}} 1..2002;
+            my $fill_paced = sub {
+                local $r->{dispatching}=1;
+                my $count=0;
+                for my $id (1..1000) {
+                    $db->insert_item($id,$items[$id-1],announced=>0);
+                    $count += $enqueue->('#slow',$id,$items[$id-1]);
+                }
+                $a->is($count,1000,"$label paced capacity");
+                $a->is($enqueue->('#slow',1001,$items[1000]),0,"$label paced overflow");
+            };
+            my $fill_plain = sub {
+                $a->is($enqueue->('#plain',2000,@items[1001..2000]),1000,"$label ordinary capacity");
+                $a->is($enqueue->('#plain',2000,$items[2001]),1,"$label refill after first send");
+                $a->is($enqueue->('#plain',2001,$items[1000]),0,"$label ordinary overflow");
+            };
+            if ($cycle % 2) { $fill_paced->(); $fill_plain->() }
+            else { $fill_plain->(); $fill_paced->() }
+            $a->is($r->queued_count,2000,"$label independent budgets");
+            $a->ok($r->{outq}{'#plain'}{timer},"$label ordinary timer armed");
+            $db->{fail_mark}=1;
+            $r->_drain_channel('#slow');
+            $a->is($r->diagnostic_status('#slow')->{unconfirmed_acks},1,"$label failed receipt retained");
+            $a->is(join(',',@lines),"c$cycle-1002,c$cycle-$cycle","$label rotation and independent delivery");
+
+            # Change both policies before the pending ordinary timer expires.
+            $policy->configure('#slow',gap=>0,daily=>0);
+            $r->_drain_channel('#slow');
+            $policy->configure('#plain',gap=>5,daily=>0);
+            my $deadline=Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC())+3;
+            while (exists $r->{outq}{'#plain'} &&
+                   Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC())<$deadline) {
+                $loop->loop_once(0.05);
+            }
+            $a->is($r->queued_count,0,"$label obsolete queues retired");
+            $a->is(scalar keys %{$r->{outq}},0,"$label no channel queue retained");
+            $a->is(scalar $loop->notifiers,$initial,"$label timer detached");
+
+            # Re-poll the unconfirmed article after cooldown. Retry only its SQL receipt.
+            $clock += 600;
+            $db->{fail_mark}=0;
+            $policy->configure('#slow',gap=>5,daily=>0);
+            $enqueue->('#slow',$cycle,$items[$cycle-1]);
+            $a->is(scalar @lines,2,"$label no stale or duplicate output");
+            $a->is(join(',',@{$db->{marked}}),join(',',map {$_->{item_key}} @items[1001,$cycle-1]),
+                "$label exactly the delivered items acknowledged");
+            $a->is($r->diagnostic_status('#slow')->{unconfirmed_acks},0,"$label receipt recovered");
+            $a->ok(!@{$r->{ack_order}} && !$r->queued_count && !keys %{$r->{outq}},
+                "$label clean runtime for next cycle");
+        }
     }
 };
