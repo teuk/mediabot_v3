@@ -116,6 +116,33 @@ is($research->{sources}[0]{kind},'page_excerpt','successful page extraction is d
 is($research->{sources}[1]{kind},'search_excerpt','failed extraction retains its honest evidence type');
 unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extractor cannot substitute an unrequested page');
 
+# MB1754: classify the speaker's intent before contributor voting.
+{
+    my @web=map {{task_type=>'factual',needs_web=>1}} 1..2;
+    for my $prompt ("j'espère que maintenant tu vas comprendre mes vannes",
+        'J’espère que tu comprendras enfin mon humour !','T’as compris ma blague ?',
+        'tu as encore raté la chute','Tu piges le second degré maintenant ?',
+        'I hope you understand my jokes now',"I hope you'll finally get my jokes now",
+        'Did you get my joke?', 'You missed my sarcasm again.', 'You finally caught the pun!',
+        'I was just kidding, I did not ask for sources', "That was a joke, I don't need a source",
+        "Don't search the web") {
+        for my $drafts ([],\@web) {
+            is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,drafts=>$drafts),
+                'chat','feedback stays local before and after draft votes');
+        }
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,mode=>'always'),'research',
+            'explicit operator override remains available');
+    }
+    for my $prompt ('qui a inventé le jeu de mots ?', 'Explique le second degré, avec tes sources',
+        'Tu as compris ma blague ? Cherche son origine', 'Tu comprends mes vannes, quelle est la météo ?',
+        'Do you get my jokes? Look up the origin of this pun.', 'I hope you can find the author of this joke',
+        'You got my joke, now check the latest release','What does sarcasm mean?',
+        'Can you explain my joke with sources?', 'I was joking, but who wrote this book?') {
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,drafts=>\@web),
+            'research','factual, mixed and reference questions retain research');
+    }
+}
+
 # MB1753: preserve reference to supplied material, including elided French pronouns.
 {
     for my $prompt ("tu peux l'écrire en sanscrit il appréciera la technicité",

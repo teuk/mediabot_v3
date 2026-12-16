@@ -455,6 +455,33 @@ like($sent[-1][1],qr/Quel point veux-tu que je vérifie/,
     'an intervening chat turn blocks recall of older sources and unverified links');
 is(scalar @queries,1,'the latest unsourced reply does not trigger a search without a topic');
 
+# MB1754: replay the two-provider case with the third provider out of quota.
+for my $case (
+    ['fr',"j'espère que maintenant tu vas comprendre mes vannes",'Promis, je vais suivre.'],
+    ['en',"I hope you'll finally get my jokes now",'I got that one.'],
+) {
+    ($bot,$client,$runtime,$dir)=fixture();
+    my ($language,$prompt,$reply)=@$case;
+    $lang=$language;
+    ask($bot,'Alice','#test',$prompt);
+    $client->{calls}[2]{done}->({ok=>0,status=>429,failure_category=>'quota'});
+    for my $i (0,1) {
+        $client->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
+            task_type=>'factual',needs_web=>1,answer=>'Lookup draft',query=>'irrelevant'})});
+    }
+    is_deeply(\@queries,[],"$lang: feedback never starts a lookup after a quota failure");
+    my $system=$client->{calls}[3]{request}{system};
+    like($system,qr/CHAT INTENT/,"$lang: feedback gets the chat writer");
+    like($system,qr/Reply in \Q$lang\E\./,"$lang: preserve room language");
+    final($client,3,$reply,[]);
+    is_deeply([map {$_->[1]} @sent],[$reply],"$lang: one reply without a source line");
+    ok(!exists(history($dir)->[0]{source_urls}),"$lang: no unrelated references saved");
+    complete_addressed_turn($bot,$client,$lang eq 'fr'
+        ? 'Vérifie la dernière version de Debian avec tes sources'
+        : 'Check the latest Debian version with sources');
+    is(scalar @queries,1,"$lang: the next turn can still request research");
+}
+
 # MB1753: ask for a playful notice, then rewrite the same brief in another language.
 {
     ($bot,$client,$runtime,$dir)=fixture();

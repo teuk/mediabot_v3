@@ -142,6 +142,15 @@ my $announcement_marker=qr/(?:maintenant|enfin|[aà]\s+pr[eé]sent|l[aà]|vraime
 # clauses so a new question after the correction still gets its own route.
 sub _search_feedback {
     my ($s)=@_;
+    my $comment=qr/(?:(?:it|that|this)\s+was|it's|that's)\s+(?:just\s+|only\s+)?a\s+(?:remark|comment|joke)/;
+    my $no_lookup=qr/(?:
+        (?:i\s+(?:didn't|did\s+not)\s+ask\s+for|i\s+(?:don't|do\s+not)\s+need|no\s+need\s+for)
+        \s+(?:a\s+|any\s+)?(?:sources?|citations?|links?|(?:web\s+)?search|research)
+        |not\s+a\s+(?:(?:web\s+)?search|question|request\s+for\s+sources)
+        |(?:please\s+)?(?:don't|do\s+not)\s+(?:google\s+(?:it|that)|search\s+the\s+web)
+    )/x;
+    return 1 if $s =~ /\A(?:$comment|i\s+was\s+(?:only\s+|just\s+)?(?:joking|kidding)|$no_lookup)
+        (?:[\s,;.!]+$no_lookup){0,3}\s*[.!…]*\z/x;
     my $remark=qr/(?:c'(?:est|[eé]tait)|je\s+faisais)\s+(?:juste\s+|simplement\s+)?une\s+(?:remarque|blague|vanne|boutade|r[eé]flexion)/;
     my $negative=qr/(?:
         pas\s+une\s+(?:demande\s+de\s+)?(?:recherche|question)
@@ -161,11 +170,42 @@ sub _direct_remark {
         \s+(?:[\p{L}'-]+\s+){0,5}[\p{L}'-]+\s*[.!…]*\z/x ? 1:0;
 }
 
+# Distinguish feedback about our own exchange from a request about a
+# public topic. Require both the addressee and an interaction cue. A joke
+# mentioned in a title, a quote or a second request is not enough.
+sub _conversation_feedback {
+    my ($s)=@_;
+    my $fr_time=qr/(?:maintenant|enfin|cette\s+fois(?:-ci)?|[aà]\s+pr[eé]sent|toujours|un\s+jour|mieux|bien|vraiment|encore)/;
+    my $fr_subject=qr/(?:(?:mes|tes|nos|ta|ma|cette|la|le|mon|ton|notre)\s+|l')
+        (?:vannes?|blagues?|plaisanteries?|boutades?|humour|sarcasme|ironie|second\s+degr[eé]|jeux?\s+de\s+mots?|r[eé]partie|chute|clin\s+d'oeil)/x;
+    my $en_time=qr/(?:now|finally|this\s+time|at\s+last|by\s+now|still|really|actually|better|even|yet|again)/;
+    my $en_subject=qr/(?:my|your|our|the|that|this)\s+
+        (?:jokes?|humou?r|sarcasm|irony|banter|puns?|punchlines?|sense\s+of\s+humou?r|wisecracks?)/x;
+    # Bound both ends. An additional request or a title changes the meaning.
+    return $s =~ /\A
+        (?:(?:bon|alors|well|ok|okay)[,\s]+)?
+        (?:
+            (?:(?:j'esp[eè]re|je\s+(?:pense|crois|vois))\s+que\s+|est-ce\s+que\s+)?
+            (?:$fr_time,?\s+){0,2}
+            (?:tu\s+(?:(?:ne\s+)?(?:vas|sais|peux|as|n'as)\s+)?|t'as\s+)
+            (?:$fr_time\s+){0,2}
+            (?:comprend\w*|compren\w*|compris|pige\w*|capt\w*|saisi\w*|rates?|rat[eé]|reconna\w*|appr[eé]ci\w*|aim\w*)
+            \s+(?:(?:pas|plus|jamais|$fr_time)\s+){0,2}$fr_subject
+            (?:,?\s+(?:$fr_time|hein|toi)){0,2}
+          |
+            (?:(?:i\s+(?:hope|think|guess|see)(?:\s+that)?|hopefully|do|did|can|will|have)\s+)?
+            (?:$en_time,?\s+){0,2}you(?:'ll|'ve)?\s+
+            (?:(?:can|will|have|don't|didn't|can't|never|$en_time)\s+){0,3}
+            (?:get|got|understand|understood|catch|caught|miss(?:ed)?|recogni[sz]e|appreciate|enjoy|like)
+            \s+$en_subject(?:,?\s+(?:$en_time|right|huh)){0,2}
+        )\s*[.!?…]*\z/x ? 1:0;
+}
+
 sub _addressed_chat {
     my ($prompt)=@_;
     my $s=_instruction($prompt);
     $s =~ tr/’/'/;
-    return 1 if _search_feedback($s);
+    return 1 if _search_feedback($s) || _conversation_feedback($s);
     # A time word can qualify a greeting or a tease. Match the entire
     # utterance so a second question still goes through the factual guards.
     return 1 if $s =~ /\A(?:
