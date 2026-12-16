@@ -223,4 +223,53 @@ for my $mode (qw(live reaped replaced)) {
     is($stats->{completed},0,"$mode: corrupt result never delivered");
     is($stats->{timeouts},0,"$mode: read failure is not a timeout");
 }
+
+# Feed the parent directly after reap so malformed frames bypass the child encoder.
+{
+    my $valid='{"ok":1,"intents":[["privmsg","#test","accepted"]]}';
+    my $exact=$valid . (' ' x ($Mediabot::CommandAsync::MAX_PAYLOAD-length($valid)));
+    for my $case (
+        ['exact limit',$exact],
+        ['one byte over',$exact,' '],
+        ['valid prefix followed by garbage',$exact,' ' x 1024,'x'],
+        ['broken JSON','{"ok":1'],
+        ['non-object','[]'],
+        ['missing intents','{"ok":1}'],
+        ['wrong flag','{"ok":"yes","intents":[]}'],
+        ['bad truncation flag','{"ok":1,"intents":[],"truncated":"yes"}'],
+        ['wrong container','{"ok":1,"intents":{}}'],
+        ['bad second entry','{"ok":1,"intents":[["privmsg","#test","partial"],42]}'],
+        ['nested value','{"ok":1,"intents":[["notice","Caller",{}]]}'],
+        ['unknown kind','{"ok":1,"intents":[["other","Caller","bad"]]}'],
+        ['bad log','{"ok":1,"intents":[],"wlogs":[[3,"partial log"],{}]}'],
+        ['too many replies',JSON::PP::encode_json({ok=>1,intents=>[
+            map {['privmsg','#test','line']} 1..($Mediabot::CommandAsync::MAX_INTENTS+1)]})],
+    ) {
+        my ($name,@chunks)=@$case;
+        my ($bot,$ctx,$loop)=fixture();
+        my $reaped=0;
+        my $watch=IO::Async::Loop->can('watch_process');
+        local *IO::Async::Loop::watch_process=sub {
+            my ($l,$pid,$cb)=@_;
+            return $watch->($l,$pid,sub {$reaped=1;$cb->(@_)});
+        };
+        Mediabot::CommandAsync::run_ctx_async($bot,$ctx,'stats',sub {});
+        my ($stream)=grep {$_->isa('IO::Async::Stream')} $loop->notifiers;
+        $loop->remove($stream);
+        ok(pump($loop,sub {$reaped}),"$name: child reaped");
+        ok(eval {
+            $stream->invoke_event('on_read',\$_,0) for @chunks;
+            $stream->invoke_event('on_read_eof');
+            $stream->invoke_event('on_read_eof');
+            1;
+        },"$name: no exception escapes the callback");
+        my $valid_frame=$name eq 'exact limit';
+        is_deeply($bot->{out},$valid_frame ? [['#test','accepted']] :
+            [['Caller','stats: invalid worker result.']],"$name: atomic delivery");
+        is(Mediabot::CommandAsync::async_stats_snapshot($bot)->{completed},
+            $valid_frame?1:0,"$name: only valid results count");
+        is(scalar keys %{$bot->{_cmd_async_jobs}},0,"$name: slot released");
+        ok(!grep(/partial log/,@{$bot->{logger}{lines}}),"$name: no partial logs");
+    }
+}
 done_testing;

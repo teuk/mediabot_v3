@@ -381,6 +381,38 @@ sub _encode_worker_result {
     return '{"ok":0,"stage":"encode","detail":"payload"}';
 }
 
+# Validate the complete frame before replaying even the first log or IRC line.
+sub _decode_worker_result {
+    my ($wire) = @_;
+    my $res = eval { JSON::PP->new->utf8->max_depth(8)->decode($wire) };
+    return unless ref($res) eq 'HASH';
+    for my $field (qw(ok truncated)) {
+        next if $field eq 'truncated' && !exists $res->{$field};
+        return unless defined($res->{$field}) && !ref($res->{$field}) && $res->{$field} =~ /\A[01]\z/;
+    }
+    return if ref($res->{stage}) || ref($res->{detail});
+    if (exists $res->{wlogs}) {
+        my $logs = $res->{wlogs};
+        # The worker may append a single summary for dropped log lines.
+        return unless ref($logs) eq 'ARRAY' && @$logs <= $MAX_WLOGS + 1;
+        for my $line (@$logs) {
+            return unless ref($line) eq 'ARRAY' && @$line == 2;
+            return if grep { !defined($_) || ref($_) } @$line;
+            return unless $line->[0] =~ /\A-?[0-9]+\z/;
+        }
+    }
+    if ($res->{ok} || exists $res->{intents}) {
+        my $intents = $res->{intents};
+        return unless ref($intents) eq 'ARRAY' && @$intents <= $MAX_INTENTS;
+        for my $line (@$intents) {
+            return unless ref($line) eq 'ARRAY' && @$line == 3;
+            return if grep { !defined($_) || ref($_) } @$line;
+            return unless $line->[0] =~ /\A(?:privmsg|notice|action)\z/ && length $line->[1];
+        }
+    }
+    return $res;
+}
+
 # Registration failed, so no process watcher can be relied on to reap us.
 # Poll only this child, without retaining the command or its delivery context.
 sub _reap_unwatched {
@@ -563,14 +595,19 @@ sub run_ctx_async {
                 "CommandAsync: '$label' result discarded (delivery context changed)") };
             return;
         }
-        my $res = eval { JSON::PP::decode_json($state->{buffer}) };
-        if (ref($res) eq 'HASH') {
-            for my $wl (@{ $res->{wlogs} || [] }) {
-                eval { $self->{logger}->log($wl->[0],
-                    "[worker $label] $wl->[1]") };
-            }
+        my $res = $state->{oversized} ? undef : _decode_worker_result($state->{buffer});
+        unless ($res) {
+            my $reason = $state->{oversized} ? 'oversized' : 'invalid';
+            eval { $self->{logger}->log(1, "CommandAsync: '$label' $reason worker result pid=$pid") };
+            eval { Mediabot::Helpers::botNotice($self, $nick, "$label: invalid worker result.") }
+                if _delivery_current($self, $delivery);
+            return;
         }
-        if (ref($res) eq 'HASH' && $res->{ok}) {
+        for my $wl (@{ $res->{wlogs} || [] }) {
+            eval { $self->{logger}->log($wl->[0],
+                "[worker $label] $wl->[1]") };
+        }
+        if ($res->{ok}) {
             $self->{_cmd_async_stats}{completed}++;
             _replay_intents($self, $res->{intents}, $label, $news_irc, $delivery);
             eval { Mediabot::Helpers::botNotice($self, $nick,
@@ -581,8 +618,7 @@ sub run_ctx_async {
                 . scalar(@{ $res->{intents} || [] }) . " line(s))") };
         }
         else {
-            my $detail = ref($res) eq 'HASH'
-                ? ($res->{detail} // $res->{stage} // 'unknown') : 'no result';
+            my $detail = $res->{detail} // $res->{stage} // 'unknown';
             eval { $self->{logger}->log(1,
                 "CommandAsync: '$label' failed: $detail") };
             eval { Mediabot::Helpers::botNotice($self, $nick, 'Database error.') }
@@ -604,10 +640,17 @@ sub run_ctx_async {
             read_handle => $pipe,
             on_read => sub {
                 my (undef, $buffref) = @_;
-                $state->{buffer} .= $$buffref;
+                # Drain through EOF, but never decode a clipped JSON prefix.
+                if (!$state->{oversized}) {
+                    if (length($$buffref) > $MAX_PAYLOAD - length($state->{buffer})) {
+                        $state->{oversized} = 1;
+                        $state->{buffer} = '';
+                    }
+                    else {
+                        $state->{buffer} .= $$buffref;
+                    }
+                }
                 $$buffref = '';
-                $state->{buffer} = substr($state->{buffer}, 0, $MAX_PAYLOAD + 1024)
-                    if length($state->{buffer}) > $MAX_PAYLOAD + 1024;
                 return 0;
             },
             on_read_error => sub {
