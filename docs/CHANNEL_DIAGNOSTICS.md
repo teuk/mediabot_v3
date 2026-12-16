@@ -77,6 +77,13 @@ document, possibly changed by another channel.
 - RSS gap is minutes, daily is a rolling 24-hour constraint, zero disables that
   constraint, and used/reserved_24h counts reservations, including attempts
   whose later IRC write failed. Wait is the native policy delay.
+- Since MB1736, `unconfirmed_acks` counts articles for the selected channel
+  accepted for IRC output whose database acknowledgement remains unconfirmed
+  in this process. A successful retry removes the entry. A nonzero value can
+  persist for a superseded item. Restart clears the cache and the oldest entry
+  is evicted at 1,000 entries across the instance. Zero means no retained
+  entries. `unknown` means the runtime supplied no usable count. The count
+  remains available when the pacing file is busy or invalid.
 - RandomQuote shows the runtime's effective default or channel override,
   stored next attempt and pending ticket. With no channel row it is unscheduled;
   a known default interval does not invent a deadline. Pending is not proof of

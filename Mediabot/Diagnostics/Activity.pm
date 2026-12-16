@@ -17,15 +17,20 @@ sub _observation {
     my $raw=eval {$component->diagnostic_status($channel)};
     my $bad={runtime=>'present',state=>'unavailable',reason=>'read_failed'};
     return $bad unless ref($raw) eq 'HASH' && defined($raw->{state}) && !ref($raw->{state});
+    # Retry state is independent of the on-disk pacing policy.
+    my %acks;
+    if ($kind eq 'rss' && _number($raw->{unconfirmed_acks},1000)) {
+        $acks{unconfirmed_acks}=0+$raw->{unconfirmed_acks};
+    }
     my $state=$raw->{state};
     if ($state =~ /\A(?:busy|invalid|unavailable)\z/) {
         my $reason=$raw->{reason};
-        return {runtime=>'present',state=>$state,
+        return {runtime=>'present',state=>$state,%acks,
             reason=>defined($reason) && !ref($reason) && $REASONS{$reason} ? "$reason" : 'read_failed'};
     }
     return $bad unless $state eq 'fresh' || $state eq 'absent';
     return $bad unless defined($raw->{source}) && !ref($raw->{source}) && $raw->{source} =~ /\A(?:channel|default)\z/;
-    my $out={runtime=>'present',state=>$state,source=>"$raw->{source}"};
+    my $out={runtime=>'present',state=>$state,%acks,source=>"$raw->{source}"};
     if (exists $raw->{file_modified_at}) {
         return $bad unless _number($raw->{file_modified_at},9999999999);
         $out->{file_modified_at}=0+$raw->{file_modified_at};
@@ -91,6 +96,9 @@ sub lines {
             }
             $text.='; file_mtime='._when($o->{file_modified_at});
         } else {$text.="; reason=$o->{reason}" if exists $o->{reason}}
+        if ($kind eq 'rss') {
+            $text.='; unconfirmed_acks='.($o->{unconfirmed_acks} // 'unknown');
+        }
         push @lines,$text;
     }
     for my $name (@TASKS) {

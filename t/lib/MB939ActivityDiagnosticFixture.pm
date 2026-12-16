@@ -115,6 +115,8 @@ sub run_checks {
                 check(Time::HiRes::time-$t<1,'state read blocked');
                 my$key=$kind eq 'rss'?'rss':'randomquote';my$expected=$fault eq 'busy'?'busy':$fault=~/invalid|too_large/?'invalid':'unavailable';
                 check($a->{$key}{state} eq $expected,"bad state: $kind $fault");
+                check(defined($a->{rss}{unconfirmed_acks}) && $a->{rss}{unconfirmed_acks}==0,
+                    'pacing file fault hid the independent RSS retry count');
                 my$reason=$fault=~/symlink/?'unsafe_path':$fault=~/fifo/?'not_regular':$fault;
                 check($a->{$key}{reason} eq $reason,"bad reason: $kind $fault");
                 check($a->{$key eq 'rss'?'randomquote':'rss'}{state} eq 'fresh' && $r->{database} eq 'fresh','fault poisoned independent observations');
@@ -141,9 +143,13 @@ sub run_checks {
     });
     $group->('extended Telnet and DCC reports remain private UTF-8 bounded and expose no quote text',sub {
         for my$transport(qw(telnet dcc)) {
-            my($raw,$other)=MB938ChannelDiagnosticFixture::wire($transport,'#café',sub {populate($_[0],channel=>'#café')});
+            my($raw,$other)=MB938ChannelDiagnosticFixture::wire($transport,'#café',sub {
+                populate($_[0],channel=>'#café');
+                $_[0]{rss_runtime}{unconfirmed}={PRIVATE_ARTICLE=>'#café',PRIVATE_OTHER=>'#other'};
+            });
             my$text=decode('UTF-8',$raw,FB_CROAK);
             check($text=~/RandomQuote: runtime=present; state=fresh/ && $text=~/RSS: runtime=present; state=fresh/ && $text=~/reserved_24h=1/,'activity not rendered on native wire');
+            check($text=~/unconfirmed_acks=1\b/ && $other!~/unconfirmed_acks/,'private RSS confirmation count');
             check($text=~/Channel diagnosis #café/ && $text=~/Task\(instance\) rss_poll_dispatch: state=absent/,'UTF-8 or task renderer');
             check($other!~/diagnos|RandomQuote|reserved_24h|café/ && $text!~/PRIVATE_|\.json/,'private output leaked');
             check(length($raw)<6000,'wire byte bound');
@@ -157,6 +163,12 @@ sub run_checks {
         $b->{rss_runtime}=bless {result=>{state=>'fresh',source=>'channel',gap=>'PRIVATE_\nINJECT',daily=>0,used=>0,wait=>0}},'MB939::Untrusted';
         $b->{scheduler}=bless{result=>{name=>'PRIVATE_',mode=>'periodic',started=>1}},'MB939::BadScheduler';
         $r=MB938ChannelDiagnosticFixture::collect($b);check($r->{activity}{rss}{state} eq 'unavailable' && $r->{activity}{tasks}{rss_poll_dispatch}{state} eq 'unavailable','invalid observation accepted');
+        for my $bad_count (1001,-1,'PRIVATE_COUNT',[]) {
+            $b->{rss_runtime}{result}={state=>'fresh',source=>'channel',gap=>5,daily=>2,
+                used=>0,wait=>0,unconfirmed_acks=>$bad_count};
+            my $obs=MB938ChannelDiagnosticFixture::collect($b)->{activity}{rss};
+            check($obs->{state} eq 'fresh' && !exists($obs->{unconfirmed_acks}),'invalid RSS count accepted');
+        }
         my$lines=Mediabot::Diagnostics::Channel->new(bot=>$b)->lines($r);
         check(@$lines<=24 && !grep({length($_)>400 || /[\r\n\x1b]/}@$lines),'unbounded extended report');
         check($json->encode($r)!~/PRIVATE_|INJECT|\/private/,'unapproved component field leaked');

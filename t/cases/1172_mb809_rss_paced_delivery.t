@@ -158,12 +158,18 @@ return sub {
     $enqueue->($restart,1,item809(8));
     $enqueue->($runtime,1,item809(8));
     $a->is(scalar @sent,3,'mb809: acknowledgement failure cannot duplicate news inside cooldown');
+    $a->is($restart->diagnostic_status('#35+ANS')->{unconfirmed_acks},1,
+        'MB1736: accepted output with failed SQL confirmation is visible in its channel');
+    $a->is($restart->diagnostic_status('#other')->{unconfirmed_acks},0,
+        'MB1736: another channel cannot see the outstanding confirmation');
     $now+=86400;
     $repo->{fail_mark}=0;
     $enqueue->($restart,1,item809(8));
     $a->is(scalar @sent,3,'MB1732: after cooldown retry SQL without a second IRC send');
     $a->is(scalar @{$repo->pending_items(1,100)},0,'MB1732: paced retry clears pending SQL work');
     $a->is($p->status('#35+ans')->{used},0,'MB1732: retry consumes no new quota');
+    $a->is($restart->diagnostic_status('#35+ans')->{unconfirmed_acks},0,
+        'MB1736: successful SQL retry clears the observed count');
     my $line=format_rss_announcement(label=>'LeMonde',title=>('Été 🦆 ' x 100),url=>'https://example.org/article',max_bytes=>400);
     $a->ok(length(encode('UTF-8',$line))<=400,'mb809: accented and emoji title stays inside one IRC line');
     $a->like($line,qr/https:\/\/example.org\/article\001\z/,'mb809: bounded line preserves URL and closing CTCP');

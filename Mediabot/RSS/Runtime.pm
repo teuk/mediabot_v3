@@ -71,7 +71,14 @@ sub _parent_repo {
 sub inflight_count { scalar keys %{ $_[0]->{inflight} || {} } }
 sub queued_count   { scalar keys %{ $_[0]->{queued} || {} } }
 
-sub diagnostic_status { return $_[0]->{pacing}->observe($_[1]) }
+sub diagnostic_status {
+    my ($self, $channel) = @_;
+    my $policy = $self->{pacing}->observe($channel);
+    my $ckey = lc $channel;
+    # Scan only on demand. The retry cache is bounded to 1,000 entries.
+    my $count = grep { $_ eq $ckey } values %{ $self->{unconfirmed} };
+    return { %$policy, unconfirmed_acks => $count };
+}
 
 sub tick {
     my ($self) = @_;
@@ -613,7 +620,7 @@ sub _drain_channel {
                     $self->_log(1, 'rss_poll_dispatch: acknowledgement cache full; oldest entry evicted');
                 }
                 push @{$self->{ack_order}}, $item->{qid};
-                $self->{unconfirmed}{$item->{qid}} = 1;
+                $self->{unconfirmed}{$item->{qid}} = $ckey;
                 $self->_log(1, "rss_poll_dispatch: sent but could not mark announced feed=$item->{feed_id} key=$item->{item_key}");
             }
         }
