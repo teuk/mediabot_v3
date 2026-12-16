@@ -378,16 +378,31 @@ sub insert_item {
     $title = substr($title, 0, 600);
     my $announced = $opts{announced} ? 1 : 0;
 
-    my $sth = $self->dbh->prepare(q{
+    my $dbh = $self->dbh;
+    die "RSS item insert requires AutoCommit\n" unless $dbh->{AutoCommit};
+    $key = lc $key;
+    my $inserted = _feed_write($dbh, 'item insert', q{
         INSERT IGNORE INTO RSS_ITEM
             (id_rss_feed, item_key, title, url, published_raw, announced_at)
         VALUES (?, ?, ?, ?, ?, IF(? = 1, NOW(), NULL))
-    }) or die "RSS item insert prepare failed";
-    $sth->execute($id_feed, lc($key), $title, $url, $published, $announced)
-        or die "RSS item insert execute failed";
-    my $rows = $sth->rows;
-    $sth->finish;
-    return $rows > 0 ? 1 : 0;
+    }, $id_feed, $key, $title, $url, $published, $announced);
+    return 1 if $inserted;
+
+    # IGNORE can suppress errors other than a duplicate. Only a matching
+    # row on this handle may let the poll advance its HTTP validators.
+    my $sth;
+    my $verified = eval {
+        $sth = $dbh->prepare(q{
+            SELECT item_key FROM RSS_ITEM
+             WHERE id_rss_feed = ? AND item_key = ?
+        }) or die "prepare failed\n";
+        $sth->execute($id_feed, $key) or die "execute failed\n";
+        my $row = $sth->fetchrow_hashref;
+        !$sth->err && $row && defined($row->{item_key}) && lc($row->{item_key}) eq $key;
+    };
+    my $finished = $sth && eval { $sth->finish };
+    die "RSS item insertion unconfirmed\n" unless $verified && $finished;
+    return 0;
 }
 
 sub pending_items {

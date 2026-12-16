@@ -1,8 +1,8 @@
-# MariaDB connection review • MB1732
+# MariaDB connection review • MB1733
 
 ## Implementation status • 2026-12-16
 
-**Development host** — MB1729 started with a successful DBI connection, IRC login and seven channel joins. MariaDB write acceptance remains pending. MB1724–MB1727 address the four priorities from the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md).
+**Development host** — MB1732 started with a successful DBI connection, IRC login and seven channel joins. MariaDB write acceptance remains pending. MB1724–MB1727 address the four priorities from the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md).
 
 ### MB1724 • Channel membership changes
 
@@ -61,6 +61,12 @@ All seven [channel setters](../Mediabot/Channel.pm) now use the same confirmed u
 After immediate IRC output acceptance, [the runtime](../Mediabot/RSS/Runtime.pm) remembers up to 1,000 unconfirmed feed/key pairs. If a pair resurfaces, only the SQL acknowledgement is retried. No additional IRC quota is reserved. The oldest entry is evicted at capacity. Restart, eviction or another bot process can still allow duplicate output. IRC acceptance does not guarantee receipt.
 
 [Case 902](../t/cases/902_mb693_rss_repository_polling.t) covers DBI confirmation and unpaced recovery. [Case 1172](../t/cases/1172_mb809_rss_paced_delivery.t) covers recovery after cooldown. MariaDB and live delivery acceptance remain pending.
+
+### MB1733 • RSS item insertion
+
+[insert_item](../Mediabot/RSS/Repository.pm) requires AutoCommit and one inserted row for a new item. A zero-row INSERT IGNORE triggers an indexed lookup of the normalized item key in the same feed on the same connection. An absent row, uncertain count or failed verification stops the poll before it records success and HTTP validators. Previously committed items remain available for deduplication on the next poll.
+
+[Case 902](../t/cases/902_mb693_rss_repository_polling.t) covers duplicate keys, cross-feed isolation, ignored writes, retry and cursor failures in both DBI error modes. Verify MariaDB behavior with a disposable feed on dev.
 
 ### Development acceptance for MB1719–MB1722
 

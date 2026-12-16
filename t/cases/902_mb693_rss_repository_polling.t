@@ -563,6 +563,47 @@ return sub {
 
     for my $raise (0,1) {
         my ($r,$db)=_fixture1080($raise);
+        my $label="MB1733 RaiseError=$raise";
+        $db->do('DELETE FROM RSS_ITEM');
+        $db->do('CREATE UNIQUE INDEX rss_identity ON RSS_ITEM(id_rss_feed,item_key)');
+        my $item={item_key=>'A'x64,title=>'Original',url=>'https://one.example/new'};
+        $assert->is($r->insert_item(2,$item),1,"$label inserts a new item");
+        $assert->is($r->insert_item(2,{%$item,item_key=>'a'x64},announced=>1),0,
+            "$label recognizes a normalized duplicate");
+        my ($pending)=$db->selectrow_array('SELECT COUNT(*) FROM RSS_ITEM WHERE announced_at IS NULL');
+        $assert->is($pending,1,"$label duplicate does not consume pending delivery");
+
+        $db->do("CREATE TRIGGER refused BEFORE INSERT ON RSS_ITEM BEGIN SELECT RAISE(IGNORE); END")
+            or die 'RSS insert trigger';
+        my $feed=$r->get_feed('#one','Alpha');
+        my $poller=Mediabot::RSS::Poller->new(repo=>$r,fetcher=>sub {
+            return {ok=>1,status=>200,etag=>'fresh',feed=>{items=>[$item]}};
+        });
+        my $result=$poller->poll_feed($feed);
+        $assert->is($result->{error},'repository_error',"$label another feed cannot confirm ignored insert");
+        my $state=$db->selectrow_arrayref('SELECT last_success_at,etag FROM RSS_FEED WHERE id_rss_feed=1');
+        $assert->is($json902->encode($state),'["old",null]',"$label no success or validator advance");
+        $db->do('DROP TRIGGER refused');
+        my $retry=$poller->poll_feed($feed);
+        $assert->ok($retry->{ok} && $retry->{inserted}==1 && @{$retry->{pending}}==1,
+            "$label same article recoverable on next poll");
+
+        $db->{private_probe}=1;
+        $db->{private_fault}='fetch_empty';
+        my $ok=eval { $r->insert_item(1,$item); 1 };
+        my $error=$@;
+        $assert->ok(!$ok && $error eq "RSS item insertion unconfirmed\n",
+            "$label duplicate lookup failure stays private");
+        delete $db->{private_fault};
+        $db->{private_cleanup_throw}=1;
+        $ok=eval { $r->insert_item(1,$item); 1 };
+        $assert->ok(!$ok,"$label failed read cleanup cannot confirm a duplicate");
+        delete $db->{private_cleanup_throw};
+        $assert->ok(_clean1080($db),"$label insert and verification statements released");
+    }
+
+    for my $raise (0,1) {
+        my ($r,$db)=_fixture1080($raise);
         my ($first,$second,$third)=map {$_ x 64} qw(a b c);
         my $id=0;
         for my $key ($first,$second,$third,$first) {
