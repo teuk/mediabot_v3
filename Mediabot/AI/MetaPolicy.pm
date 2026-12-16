@@ -137,6 +137,17 @@ sub _addressed_chat {
           (?:\s+today)?
     )\s*[.!?]*\z/x;
     return 0 if _external_facts($prompt) || research_kind($prompt) =~ /\A(?:cve|software|documentation)\z/;
+    # Teasing the bot is a social act even when phrased as a question.
+    # Require the whole construction so an attached request keeps its route.
+    return 1 if $s =~ /\A(?:dis[,]?\s+)?(?:t'aimes?|tu\s+aimes?)\s+(?:bien\s+)?
+        (?:faire\s+(?:le|la)\s+(?:malin[e]?|mariol[e]?|clown|pitre|fut[eé][e]?)|frimer|te\s+la\s+jouer)
+        (?:\s*,?\s+(?:hein|toi|non|pas\s+vrai))?\s*[.!?]*\z/x;
+    return 1 if $s =~ /\A(?:(?:je\s+(?:dis|pense|trouve)|j'dis)\s+(?:(?:juste|simplement)\s+)?que\s+)?
+        (?:tu\s+es|t'es)\s+(?:(?:vraiment|encore)\s+)?(?:un[e]?|le|la)\s+
+        (?:(?:sacr[eé]e?|vrai[e]?|petit[e]?|dr[oô]le\s+de)\s+)?
+        (?:truand[e]?|filou|escroc|clown|mariol[e]?|farceur|rigolo|bandit|charlatan|guignol|blagueur)
+        (?:\s+(?:en|[aà]\s+la|avec\s+un[e]?)\s+[\p{L}-]+(?:\s+[\p{L}-]+)?)?
+        (?:,?\s+(?:toi|hein))?\s*[.!?]*\z/x;
     return 1 if $s =~ $SOURCE_FEEDBACK;
     # A request to change the bot's tone is itself a conversational turn.
     return 1 if $s =~ /\A(?:allez[ ,]+)?(?:sois|reste|r[eé]ponds?|parle)(?:[ -]moi)?\s+
@@ -186,6 +197,8 @@ sub _chat_followup {
     # must keep the normal factual and explicit-source checks.
     return $s =~ /\A(?:
         (?:et\s+)?(?:toi(?:\s+alors)?|alors|apr[eè]s|pourquoi|ensuite)
+        |(?:et\s+)?(?:comment\s+(?:[çc]a\s+se\s+fait|se\s+fait-il)\s+que\s+tu|pourquoi\s+tu)
+            \s+(?:n'y\s+arrives?|y\s+arrives?|ne\s+r[eé]ussis|r[eé]ussis)\s+(?:toujours\s+)?(?:pas|jamais)
         |ah\s+bon|vraiment|s[eé]rieux|(?:tu\s+es|t'es)\s+s[uû]r[e]?|vas[ -]y|continue
         |(?:and\s+)?(?:you|why|then)|what\s+about\s+you|really|are\s+you\s+sure|go\s+on
     )\s*[.!?]*\z/x ? 1:0;

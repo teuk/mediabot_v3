@@ -311,6 +311,45 @@ sub complete_addressed_turn {
     return $system;
 }
 
+# MB1748: consecutive teasing, even if every contributor requests research.
+{
+    ($bot,$client,$runtime,$dir)=fixture();
+    $bot->{nicks}={'#test'=>['EchoKid']};
+    $bot->{conf}{'meta_ai.RATE_MAX'}=10;
+    my @turns=("Tu aimes bien faire le malin, hein ?",
+        "Et comment ça se fait que tu n'y arrives pas ?",
+        'je dis simplement que tu es un bandit en pyjama',
+        "Tu as un nouveau rival nommé EchoKid");
+    for my $turn (@turns) {
+        my $start=@{$client->{calls}};
+        complete_addressed_turn($bot,$client,$turn);
+        my $system=$client->{calls}[$start+3]{request}{system};
+        like($system,qr/CHAT INTENT:.*sarcasm/,'a jab stays conversational despite web votes');
+        like($system,qr/Start with the comeback and stop there/,'reply goes straight to the comeback');
+        unlike($system,qr/UNTRUSTED SOURCES|CONVERSATION RECOVERY/,'no evidence or recovery stage');
+    }
+    my $last=$client->{calls}[-1]{request};
+    like($last->{system},qr/CURRENT IRC NICKNAMES: \["EchoKid"\]/,'the rival resolves to a live nickname');
+    like($last->{system},qr/Apply this boundary silently/,'presence is a constraint, not a disclaimer');
+    like(join(' ',map {$_->{content}} @{$last->{messages}}),qr/bandit en pyjama/,'the previous joke is available for a callback');
+    is_deeply(\@queries,[],'no search across the four turns');
+    is(scalar @sent,4,'each turn produces a single reply');
+    complete_addressed_turn($bot,$client,'Tu es un clown, quelle est la dernière version de Debian ?');
+    is(scalar @queries,1,'an appended factual request keeps research');
+    for my $case (
+        ["Et comment ça se fait que tu n’y arrives pas ?",0,'research'],
+        ["Et comment ça se fait que tu n’y arrives pas ?",1,'chat'],
+        ['pourquoi tu y arrives jamais ?',1,'chat'],
+        ['tu aimes bien faire le malin, toi ?',0,'chat'],
+        ['je trouve que t’es un sacré filou en pyjama',0,'chat'],
+        ['tu es un truand en bermuda, cite tes sources',1,'research'],
+        ['pourquoi tu n’y arrives pas avec cette version de Debian ?',1,'research'],
+    ) {
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$case->[0],recent_chat=>$case->[1],
+            drafts=>[{needs_web=>1,task_type=>'factual'}]),$case->[2],'context and the whole utterance determine the route');
+    }
+}
+
 ($bot,$client,$runtime,$dir)=fixture();
 $bot->{nicks}={'#test'=>['Papillon','About']};
 $bot->{conf}{'meta_ai.RATE_MAX'}=8;
