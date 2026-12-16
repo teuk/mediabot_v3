@@ -116,18 +116,19 @@ unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extra
 # MB1325: semantic social intent uses the existing labelled conversation.
 for my $prompt ('comment vas-tu ?', "j'ai mal dormi et c'est de ta faute",
                 "j'vais me faire un café parce que j'suis pas réveillé",
-                'my alarm clock has betrayed me again', 'tu te souviens de mon café ?') {
+                'my alarm clock has betrayed me again', 'tu te souviens de mon café ?', 'Et toi ?') {
+    my $followup=$prompt eq 'Et toi ?';
     my $client=MB818ChatClient->new; my (@done,@events); my $web=0;
     my @context=({role=>'user',content=>"Alice: je prends mon café sans sucre\nBob: moi je préfère le thé"},
         {role=>'assistant',content=>'Alice, ton café a au moins le mérite de ne pas discuter.'},
         {role=>'user',content=>"Alice: $prompt"});
     my $engine=Mediabot::AI::MetaChat->new(client=>$client,conf=>$conf,settings=>$cfg,
         on_event=>sub {push @events,shift},web_start=>sub {$web++;die 'unexpected social web request'});
-    $engine->submit(prompt=>$prompt,messages=>\@context,language=>'fr',on_done=>sub {push @done,shift});
+    $engine->submit(prompt=>$prompt,messages=>\@context,language=>'fr',recent_chat=>$followup,on_done=>sub {push @done,shift});
     for my $index (2,0,1) {
         like($client->{calls}[$index]{request}{system},qr/INTENT ROUTING/,'contributors receive explicit social versus factual task criteria');
         $client->{calls}[$index]{done}->({ok=>1,answer=>encode_json({answer=>'Ton café attend sa promotion de réveil officiel.',
-            task_type=>'conversation',needs_web=>JSON::PP::false,query=>''})});
+            task_type=>($followup?'factual':'conversation'),needs_web=>($followup?JSON::PP::true:JSON::PP::false),query=>''})});
     }
     is($web,0,'social intent does not launch public research');
     is(scalar @{$client->{calls}},4,'social route retains three contributors and one synthesis');
@@ -141,6 +142,21 @@ for my $prompt ('comment vas-tu ?', "j'ai mal dormi et c'est de ta faute",
     is_deeply($done[0]{sources},[],'chat has no source line');
     ok(!$done[0]{web_used} && !$done[0]{web_attempted},'chat never claims browsing');
     ok(grep({$_->{kind} eq 'intent' && $_->{route} eq 'chat'} @events),'intent decision is observable');
+}
+{
+    my %args=(mode=>'auto',drafts=>[{task_type=>'factual',needs_web=>1}]);
+    for my $prompt ('Et toi ?', 'Pourquoi ?', 'T’es sûr ?', 'ah bon ?', 'Vas-y !', 'Really?', 'And you?', 'Go on') {
+        is(Mediabot::AI::MetaPolicy::intent_route(%args,prompt=>$prompt,recent_chat=>1),'chat',
+            'short reaction continues recent chat even with a web vote');
+        is(Mediabot::AI::MetaPolicy::intent_route(%args,prompt=>$prompt),'research',
+            'same reaction without chat context retains the factual vote');
+    }
+    for my $prompt ('Pourquoi le ciel est bleu ?', 'Et toi ? vérifie tes sources', 'Latest version?', 'Really? https://example.org') {
+        is(Mediabot::AI::MetaPolicy::intent_route(%args,prompt=>$prompt,recent_chat=>1),'research',
+            'new topic or explicit evidence request retains research');
+    }
+    is(Mediabot::AI::MetaPolicy::intent_route(%args,prompt=>'Pourquoi ?',recent_chat=>1,mode=>'always'),
+        'research','forced research still takes precedence');
 }
 my $social=[map {{task_type=>'conversation',needs_web=>0}} 1..3];
 for my $prompt ("t'as décidé d'être intelligent aujourd'hui ?", "Tu as décidé d’être drôle aujourd’hui ?",

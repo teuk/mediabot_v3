@@ -57,4 +57,25 @@ sysopen(my $held,"$path.lock",O_RDWR) or die $!;flock($held,LOCK_EX) or die $!;
 ok(!eval {$again->begin_turn('scope','actor','prompt',100);1},'busy lock fails without blocking the IRC process');
 close $held;
 
+{
+    my $time=1000;
+    my $mem=Mediabot::AI::MetaMemory->new(path=>"$dir/chat.json",ttl=>3600,clock=>sub {$time});
+    my $begin=sub {$mem->begin_turn($_[0],$_[1],$_[2]//'Et toi ?',50)};
+    my $first=$begin->('#a','alice','Tu bosses ou tu fais semblant ?');
+    ok(!$begin->('#a','alice')->{recent_chat},'pending answers cannot establish chat context');
+    $mem->commit_turn($first,'Je supervise la machine à café.',[],'chat');
+    ok(!$begin->('#b','alice')->{recent_chat},'chat context stays in its room');
+    ok(!$begin->('#a','bob')->{recent_chat},'another speaker cannot inherit the chat route');
+    $mem->commit_turn($begin->('#b','alice','Comment vas-tu ?'),'Bien.',[],'chat');
+    ok($begin->('#b','alice')->{recent_chat},'a direct greeting question can start a conversation');
+    $time+=300;
+    ok($begin->('#a','alice')->{recent_chat},'same speaker can follow up for five minutes');
+    $time++;
+    ok(!$begin->('#a','alice')->{recent_chat},'reading the room does not refresh delivered chat');
+    $mem->commit_turn($begin->('#a','alice','Tu dors ?'),'Non.',[],'chat');
+    $mem->commit_turn($begin->('#a','bob','Latest version?'),'Version 3.9.',[],'research');
+    ok(!$begin->('#a','alice')->{recent_chat},'intervening factual turns end continuity');
+    $mem->commit_turn($begin->('#a','alice','merci'),'De rien.',[],'chat');
+    ok(!$begin->('#a','alice')->{recent_chat},'a courtesy after research cannot override factual context');
+}
 1;

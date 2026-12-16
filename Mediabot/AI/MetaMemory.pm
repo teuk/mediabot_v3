@@ -151,6 +151,11 @@ sub begin_turn {
         my $name=$room->{names}{$actor}//'';
         push @messages,{role=>'user',content=>$speaker.(length($name)?" ($name)":'').': '.clean($prompt,4000)};
         my %recall;
+        # Only the last delivered turn in this room can establish continuity.
+        # Old records carry no chat marker and keep normal intent routing.
+        my $last=$room->{turns}[-1];
+        $recall{recent_chat}=1 if $last && $last->{chat} && $last->{actor} eq $actor
+            && defined($last->{at}) && $last->{at}<=$now && $now-$last->{at}<=300;
         if ($recall_sources) {
             # A new substantive reply ends the topic, even if it had no sources.
             my ($previous)=grep {!is_acknowledgement($_->{prompt})} reverse @{$room->{turns}};
@@ -162,14 +167,18 @@ sub begin_turn {
     });
 }
 sub commit_turn {
-    my ($self,$ticket,$answer,$source_urls)=@_;
+    my ($self,$ticket,$answer,$source_urls,$route)=@_;
     my $urls=_source_urls($source_urls);
     return $self->_locked(sub {
         my ($state,$now)=@_; my $room=_ticket_room($state,$ticket);
         return (0,0) unless $room;
         my ($current_actor)=grep {$room->{actors}{$_} eq $ticket->{speaker}} keys %{$room->{actors}};
+        my $social=($route//'') eq 'chat' && !@$urls
+            && ($ticket->{recent_chat} || !is_acknowledgement($ticket->{prompt})
+                || $ticket->{prompt} =~ /\?\s*\z/);
         push @{$room->{turns}},{actor=>$current_actor//$ticket->{actor},speaker=>$ticket->{speaker},
             name=>$ticket->{name}//'',prompt=>$ticket->{prompt},answer=>clean($answer,1600),at=>$now,
+            ($social ? (chat=>1) : ()),
             (@$urls ? (source_urls=>$urls) : ())};
         splice @{$room->{turns}},0,@{$room->{turns}}-$self->{turns} if @{$room->{turns}}>$self->{turns};
         $room->{at}=$now;

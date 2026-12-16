@@ -177,10 +177,24 @@ sub _room_chat {
     return !_external_facts($topic);
 }
 
+sub _chat_followup {
+    my ($args)=@_;
+    return 0 unless $args->{recent_chat};
+    my $s=lc clean($args->{prompt});
+    $s =~ tr/’/'/;
+    # A complete reaction only. Extra words, URLs or a second question
+    # must keep the normal factual and explicit-source checks.
+    return $s =~ /\A(?:
+        (?:et\s+)?(?:toi(?:\s+alors)?|alors|apr[eè]s|pourquoi|ensuite)
+        |ah\s+bon|vraiment|s[eé]rieux|(?:tu\s+es|t'es)\s+s[uû]r[e]?|vas[ -]y|continue
+        |(?:and\s+)?(?:you|why|then)|what\s+about\s+you|really|are\s+you\s+sure|go\s+on
+    )\s*[.!?]*\z/x ? 1:0;
+}
+
 sub research_needed {
     my (%args)=@_;my $prompt=$args{prompt};
     return 1 if ($args{mode}//'auto') eq 'always';
-    return 0 if _addressed_chat($prompt) || _room_chat($prompt,$args{room_nicks});
+    return 0 if _chat_followup(\%args) || _addressed_chat($prompt) || _room_chat($prompt,$args{room_nicks});
     return 0 if !wants_web($prompt);
     my $kind=research_kind($prompt);
     my $drafts=ref($args{drafts}) eq 'ARRAY'?$args{drafts}:[];
@@ -205,7 +219,7 @@ sub intent_route {
     my (%args)=@_;
     return 'research' if research_needed(%args);
     my $prompt=lc clean($args{prompt},2000);
-    return 'chat' if is_acknowledgement($prompt) || _personal_context($prompt) || _addressed_chat($prompt)
+    return 'chat' if _chat_followup(\%args) || is_acknowledgement($prompt) || _personal_context($prompt) || _addressed_chat($prompt)
         || _room_chat($args{prompt},$args{room_nicks});
     my $drafts=ref($args{drafts}) eq 'ARRAY' ? $args{drafts} : [];
     my $minimum=$args{minimum}//2; $minimum=2 if $minimum<2;

@@ -105,7 +105,7 @@ sub submit {
         unless (@drafts) {$finish->({ok=>0,error=>'all_providers_failed'});return}
         my %rank;@rank{@providers}=(0..$#providers);
         @drafts=sort {$rank{$a->{provider}}<=>$rank{$b->{provider}}} @drafts;
-        $route=intent_route(prompt=>$args{prompt},mode=>$cfg->{web},
+        $route=intent_route(prompt=>$args{prompt},mode=>$cfg->{web},recent_chat=>$args{recent_chat},
             drafts=>\@drafts,minimum=>$cfg->{min_providers},room_nicks=>$nicks);
         $args{intent_route}=$route;
         $self->_event({kind=>'intent',route=>$route});

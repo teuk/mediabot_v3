@@ -491,7 +491,7 @@ sub _ask {
             push @$chunks,$source_line if defined($source_line) && !$recall;
             $self->_emit($channel,$chunks,$cfg,$alive,sub {
                 my ($sent)=@_;
-                eval {$memory->commit_turn($ticket,$sent,\@displayed)} if defined($sent) && !$recall;
+                eval {$memory->commit_turn($ticket,$sent,\@displayed,$result->{intent_route})} if defined($sent) && !$recall;
                 $release->();
                 my $shortened=grep {$urls->{$_} ne $_} keys %$urls;
                 my $anchors=defined($result->{evidence_anchors}) && !ref($result->{evidence_anchors})
@@ -542,6 +542,7 @@ sub _ask {
         client=>$client,web=>$web,web_start=>$web_start,clock=>$self->{clock},
         on_event=>sub {$self->_log_event($_[0])},evidence_mode=>'passage_ids');
     my $ok=eval {$engine->submit(messages=>$ticket->{messages},prompt=>$prompt,room_nicks=>$room_nicks,
+        recent_chat=>$ticket->{recent_chat},
         language=>$lang,on_done=>$done,is_current=>$alive);1};
     $done->({ok=>0,error=>'failed'}) unless $ok;
     return 1;
