@@ -127,6 +127,11 @@ sub _addressed_chat {
     my $s=_instruction($prompt);
     $s =~ tr/’/'/;
     return 1 if $s =~ $SOURCE_FEEDBACK;
+    # A request to change the bot's tone is itself a conversational turn.
+    return 1 if $s =~ /\A(?:allez[ ,]+)?(?:sois|reste|r[eé]ponds?|parle)(?:[ -]moi)?\s+
+        (?:(?:un\s+peu\s+)?plus\s+|(?:avec|sur)\s+un\s+ton\s+|comme\s+un\s+chatbot(?:\s+avec\s+un\s+ton\s+)?)?
+        (?:sarcastique|ironique|mordant|naturel|dr[oô]le|comme\s+un\s+chatbot)(?:\s+stp)?\s*[.!?]*\z/x;
+    return 1 if $s =~ /\A(?:encore\s+)?(?:tu\s+n'as|t'as|tu\s+as)\s+(?:encore\s+)?rien\s+trouv[eé]\s+de\s+fiable(?:\s+toi)?\s*[.!?]*\z/;
     # Match the conversational construction, including casual IRC spelling.
     # A title mention, quotation or independent question must still route normally.
     return 1 if $s =~ /\A(?:en faite?\s+)?(?:t'?es|tu es)\s+(?:chelou|louche|bizarre|dr[oô]le)(?:\s+toi)?\s*[.!?]*\z/;

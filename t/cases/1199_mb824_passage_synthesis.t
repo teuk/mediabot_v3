@@ -93,9 +93,11 @@ is($out->[0]{evidence_error},'source_changed','changed live source cannot valida
 for my $language (qw(fr en)) {
     ($client,$out)=fixture(language=>$language);
     complete($client,3,selected($client,3,basis=>'insufficient',answer=>'PRIVATE_UNSUPPORTED_ASSERTION'));
+    my $followup=$language eq 'fr'?'Tu utilises quelle distribution ?':'Which distribution are you using?';
+    complete($client,4,{answer=>$followup,source_ids=>[]});
     ok($out->[0]{ok},'honest insufficient evidence remains an accepted limited reply');
     unlike($out->[0]{answer},qr/PRIVATE_UNSUPPORTED_ASSERTION/,'unsupported prose is replaced before IRC delivery');
-    is($out->[0]{answer},$language eq 'fr'?'Je n’ai rien trouvé de fiable sur ce point.':'I found nothing reliable on that point.',
+    is($out->[0]{answer},$followup,
         'the brief limitation follows channel language');
     is_deeply($out->[0]{sources},[],'an insufficient passage does not produce a source line');
 }

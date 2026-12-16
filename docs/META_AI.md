@@ -7,6 +7,21 @@ Addressed questions are opt-in through the channel's **`+MetaAI` chanset**.
 No channel allowlist in the configuration is needed once MetaAI is registered.
 The optional global `ENABLED=0` override remains an emergency stop.
 
+## Conversational recovery (MB1738)
+
+MetaAI uses dry humor and callbacks to the current speaker in casual chat.
+A request to change tone can stay in chat even if a contributor suggests a
+search. Factual follow-ups still use the evidence checks.
+
+When synthesis reports insufficient evidence or a successful native search
+returns no usable references, one extra synthesis request can use the existing
+speaker-labelled conversation. It receives no rejected answer, search excerpts
+or contributor drafts. It can respond to banter, ask a specific question or
+suggest how to check a detail. There is no second search or citation repair
+for this reply. A failed recovery falls back to a short request for a clue.
+This extra request can increase latency and provider usage. Serious topics
+call for a straightforward, considerate response.
+
 ## Intent routing and conversational sarcasm (MB1325)
 
 In the default `WEB_MODE=auto`, each turn selects a route using the existing
@@ -24,8 +39,8 @@ independent contributors. This adds no separate classifier API call:
   current facts and sensitive advice keep their research guards. Contributor
   disagreement or insufficient agreement defaults to research for unfamiliar
   wording. A greeting before a factual question does not make it small talk.
-  When no retrieved evidence answers the question, MetaAI gives a short
-  explanation without a source line. Partial answers keep only citations
+  When no retrieved evidence answers the question, MetaAI returns to
+  conversation without a source line. Partial answers keep only citations
   supporting at least one requested fact.
 - **Task:** calculations, translations and transformations retain their task
   instructions rather than acquiring the chat persona.

@@ -383,6 +383,9 @@ like($sent[-1][1],qr/Quel point veux-tu que je vérifie/,
 is(scalar @queries,1,'the latest unsourced reply does not trigger a search without a topic');
 
 for my $prompt (
+    'sois plus sarcastique',
+    'réponds comme un chatbot avec un ton sarcastique',
+    'tu as encore rien trouvé de fiable ?',
     'en faite tes chelou toi',
     'sa tombe bien mediabot, quand tu a rien a repondre, tu pourrais fermer ta gueule ?',
     'tu sais qui ta ramené a ce diner mediabot ? et ce que ca veux dire ?',
@@ -407,6 +410,7 @@ for my $prompt (
 }
 
 for my $prompt (
+    'sois sarcastique, qui a réalisé Le Dîner de cons ?',
     'tes sources sont merdiques, cite les sources officielles sur la réforme',
     'qui a chanté « Ah si tu pouvais fermer ta gueule » ?',
     'n’empêche que Villeret est excellent, qui a réalisé Le Dîner de cons ?',
@@ -424,9 +428,14 @@ my ($catalogue)=$client->{calls}[3]{request}{system}=~/^UNTRUSTED SOURCES: ([^\n
 my $passage=decode_json($catalogue)->[0]{passages}[0]{passage_id};
 $client->{calls}[3]{done}->({ok=>1,answer=>encode_json({answer=>'A fact that the page did not establish.',
     basis=>'insufficient',source_ids=>[1],support=>[{source_id=>1,passage_id=>$passage}]})});
+is(scalar @sent,0,'unsupported claims stay off IRC');
+like($client->{calls}[4]{request}{system},qr/CONVERSATION RECOVERY/,'one conversational recovery');
+unlike($client->{calls}[4]{request}{system},qr/UNTRUSTED SOURCES|A fact that the page/,'discarded evidence is isolated');
+my $comeback='Tu parles du film ou de la pièce ? Je garde le fauteuil de réalisateur au chaud.';
+final($client,4,$comeback);
+final($client,4,'Duplicate reply.');
 while (my $timer=shift @timers) {$timer->[1]->()}
-is_deeply([map {$_->[1]} @sent],[q{Je n’ai rien trouvé de fiable sur ce point.}],
-    'a verified evidence limit is brief and emits no unrelated citation');
+is_deeply([map {$_->[1]} @sent],[$comeback],'one contextual reply without unrelated citations');
 ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be recalled as delivered references');
 
 {
