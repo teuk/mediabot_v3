@@ -376,7 +376,13 @@ sub _log_event {
     return unless ref($event) eq 'HASH';
     return $self->_decision('chat_quorum') if ($event->{kind}//'') eq 'chat_quorum';
     my $line;
-    if (($event->{kind}//'') eq 'provider') {
+    if (($event->{kind}//'') eq 'draft_fallback') {
+        my $reason=$event->{reason};
+        return unless defined($reason) && !ref($reason)
+            && $reason =~ /\A(?:provider_error|invalid_object|empty_answer)\z/;
+        $line='META_AI draft_fallback='.$reason;
+    }
+    elsif (($event->{kind}//'') eq 'provider') {
         my $provider=defined($event->{provider}) && !ref($event->{provider})
             && $event->{provider}=~/\A(?:openai|anthropic|gemini)\z/?$event->{provider}:'unknown';
         my $outcome=defined($event->{outcome}) && !ref($event->{outcome})

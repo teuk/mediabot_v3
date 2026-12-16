@@ -336,6 +336,9 @@ sub _synthesize {
             my $fallback=0;
             if (!@$sources && !length($answer)) {
                 $fallback=1;
+                my $reason=ref($result) ne 'HASH' || !$result->{ok} ? 'provider_error'
+                    : !$parsed ? 'invalid_object' : 'empty_answer';
+                $self->_event({kind=>'draft_fallback',reason=>$reason});
                 my $choice=$drafts->[0];
                 if (($args->{intent_route}//'') eq 'chat') {
                     my ($social)=grep {($_->{task_type}//'') eq 'conversation' && !$_->{needs_web}} @$drafts;

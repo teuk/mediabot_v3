@@ -455,7 +455,31 @@ like($sent[-1][1],qr/Quel point veux-tu que je vérifie/,
     'an intervening chat turn blocks recall of older sources and unverified links');
 is(scalar @queries,1,'the latest unsourced reply does not trigger a search without a topic');
 
+# MB1750: when synthesis falls back, report only the reason code.
+for my $case (
+    [{ok=>0,error=>'PRIVATE_FAILURE'},'provider_error'],
+    [{ok=>1,answer=>'PRIVATE_UNSTRUCTURED'},'invalid_object'],
+    [{ok=>1,answer=>'{"answer":"","source_ids":[]}'},'empty_answer'],
+) {
+    ($bot,$client,$runtime,$dir)=fixture();
+    ask($bot,'Alice','#test',"c'est le moment de vérité");
+    drafts($client,0,1);
+    $client->{calls}[3]{done}->($case->[0]);
+    is_deeply(\@queries,[],'standalone announcement needs no web query');
+    is_deeply([map {$_->[1]} @sent],['Draft'],'fallback keeps a single conversational reply');
+    $runtime->_log_event({kind=>'draft_fallback',reason=>"invalid_object\nPRIVATE_REASON"});
+    is_deeply([grep {/draft_fallback/} @{$bot->{logger}{lines}}],
+        ["META_AI draft_fallback=$case->[1]"],'only a bounded fallback reason is logged');
+    unlike(join(' ',@{$bot->{logger}{lines}}),qr/PRIVATE_|Alice|moment de/,'no model text or speaker data logged');
+}
+is(Mediabot::AI::MetaPolicy::intent_route(prompt=>"c'est le moment de vérité",mode=>'always'),
+    'research','explicit always-web mode remains authoritative');
+
 for my $prompt (
+    "c'est le moment de vérité",
+    'Bon, c’est le moment de verite !',
+    'voici l’heure de vérité…',
+    "It's the moment of truth!",
     'sois plus sarcastique',
     'réponds comme un chatbot avec un ton sarcastique',
     'tu as encore rien trouvé de fiable ?',
@@ -483,6 +507,9 @@ for my $prompt (
 }
 
 for my $prompt (
+    'Qui a réalisé le film « Le Moment de vérité » ?',
+    "C'est le moment de vérité, quelle est la dernière version de Debian ?",
+    "C'est le moment de vérité : cherche les sources officielles",
     'sois sarcastique, qui a réalisé Le Dîner de cons ?',
     'tes sources sont merdiques, cite les sources officielles sur la réforme',
     'qui a chanté « Ah si tu pouvais fermer ta gueule » ?',

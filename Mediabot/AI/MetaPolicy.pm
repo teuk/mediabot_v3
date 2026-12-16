@@ -137,6 +137,13 @@ sub _addressed_chat {
           (?:\s+today)?
     )\s*[.!?]*\z/x;
     return 0 if _external_facts($prompt) || research_kind($prompt) =~ /\A(?:cve|software|documentation)\z/;
+    # Standalone announcements before a test are conversational. Keep the
+    # whole-line boundary: a title, an explanation or a query can follow.
+    return 1 if $s =~ /\A(?:(?:bon|allez|alors|voil[aà])[\s,!:]+)?
+        (?:(?:c'est|voici|voil[aà])\s+(?:enfin\s+)?(?:le\s+moment|l'heure)\s+de\s+v[eé]rit[eé]
+          |c'est\s+(?:parti|le\s+grand\s+jour)|on\s+va\s+voir\s+(?:[çc]a|ce\s+que\s+tu\s+vaux)
+          |(?:it'?s|this\s+is)\s+the\s+moment\s+of\s+truth|here\s+we\s+go)
+        \s*[.!?…]*\z/x;
     # Teasing the bot is a social act even when phrased as a question.
     # Require the whole construction so an attached request keeps its route.
     return 1 if $s =~ /\A(?:dis[,]?\s+)?(?:t'aimes?|tu\s+aimes?)\s+(?:bien\s+)?
