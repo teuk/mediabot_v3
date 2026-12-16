@@ -57,6 +57,8 @@ my @history=({role=>'user',content=>'speaker1: Tell me about ExampleSoft'},
 $engine->submit(prompt=>'latest version?',messages=>\@history,language=>'en',on_done=>sub {push @results,shift});
 for my $index (0..2) {$client->{calls}[$index]{done}->({ok=>1,answer=>encode_json({answer=>'unverified draft',
     needs_web=>JSON::PP::true,query=>'ExampleSoft latest stable release official website'})})}
+like($client->{calls}[3]{request}{system},qr/Keep technical answers precise and free of jokes/,'technical research keeps a direct voice');
+unlike($client->{calls}[3]{request}{system},qr/CHAT INTENT|short social follow-up/,'no banter instructions on sourced answers');
 like($web_queries[0],qr/ExampleSoft/,'model-generated standalone query resolves a follow-up subject');
 is_deeply($client->{calls}[0]{request}{messages},\@history,'contributors share multi-speaker history');
 like($client->{calls}[3]{request}{system},qr/Official release/,'actual extracted source evidence enters synthesis');
@@ -70,6 +72,7 @@ $engine=Mediabot::AI::MetaChat->new(client=>$client,conf=>$conf,settings=>$cfg,
 $engine->submit(prompt=>'today?',messages=>\@messages,language=>'en',on_done=>sub {push @results,shift});
 for my $index (0..2) {$client->{calls}[$index]{done}->({ok=>1,answer=>encode_json({answer=>'Draft',needs_web=>1,query=>'today official news'})})}
 is(scalar(@{$client->{calls}}),4,'failed shared search launches native web exactly once');
+like($client->{calls}[3]{request}{system},qr/Keep technical answers precise and free of jokes/,'native search uses the same technical tone');
 is($client->{calls}[3]{request}{purpose},'meta_web','fallback explicitly requires native browsing');
 $client->{calls}[3]{done}->({ok=>1,answer=>'Verified current fact.',sources=>[{url=>'https://www.example.org/news',title=>'Official'}]});
 ok($results[0]{ok} && $results[0]{web_used},'native web fallback requires real citation metadata');
@@ -112,6 +115,36 @@ is(scalar(@{$research->{sources}}),2,'unsafe source is discarded');
 is($research->{sources}[0]{kind},'page_excerpt','successful page extraction is distinct from search snippets');
 is($research->{sources}[1]{kind},'search_excerpt','failed extraction retains its honest evidence type');
 unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extractor cannot substitute an unrequested page');
+
+# MB1747: a failed chat synthesis should not let a research draft
+# displace a usable conversational answer, even if it arrived first.
+{
+    my $client=MB818ChatClient->new;
+    my @done;
+    my $engine=Mediabot::AI::MetaChat->new(client=>$client,conf=>$conf,settings=>$cfg,
+        web_start=>sub {die 'unexpected search during banter'});
+    my @context=({role=>'user',content=>'speaker1: Tu bosses ?'},
+        {role=>'assistant',content=>'Je surveille la pause.'},
+        {role=>'user',content=>'speaker1: Et toi ?'});
+    $engine->submit(prompt=>'Et toi ?',messages=>\@context,language=>'fr',recent_chat=>1,
+        on_done=>sub {push @done,shift});
+    my $reply='Je prends la relève, la pause était épuisée.';
+    for my $i (0..2) {
+        like($client->{calls}[$i]{request}{system},qr/For conversation only:.*one dry, specific comeback/,
+            'drafts distinguish playful teasing from a plain greeting');
+        $client->{calls}[$i]{done}->({ok=>1,answer=>JSON::PP->new->encode({
+            task_type=>$i?'conversation':'factual',needs_web=>$i?0:1,
+            answer=>('Search needed',$reply,'Autre réponse')[$i]})});
+    }
+    my $system=$client->{calls}[3]{request}{system};
+    like($system,qr/short social follow-up.*Avoid repeating the last punchline/,'continue the exchange without recycling the joke');
+    like($system,qr/technical help, distress, vulnerability or sensitive disclosures, drop sarcasm/,'sensitive and technical exchanges stay direct');
+    $client->{calls}[3]{done}->({ok=>0});
+    is(scalar @done,1,'failed synthesis completes once');
+    is($done[0]{answer},$reply,'first eligible conversational draft wins in provider order');
+    ok($done[0]{degraded} && !$done[0]{web_attempted},'fallback is marked and remains offline');
+    is_deeply($done[0]{sources},[],'fallback does not attach sources');
+}
 
 # MB1325: semantic social intent uses the existing labelled conversation.
 for my $prompt ('comment vas-tu ?', "j'ai mal dormi et c'est de ta faute",
