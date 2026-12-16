@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1731
+# MariaDB connection review • MB1732
 
 ## Implementation status • 2026-12-16
 
@@ -53,6 +53,14 @@ All seven [channel setters](../Mediabot/Channel.pm) now use the same confirmed u
 [reset_channel_hourbands](../Mediabot/Achievements.pm) locks the channel by ID and name inside the existing reset transaction. Both deletes must return known counts and finish successfully. Before committing, the reset checks for surviving rows using the same scope. An empty scope is valid. Cache and pending work are cleared only after commit.
 
 [Case 826](../t/cases/826_mb646_achievements_db_identity.t) uses SQLite to exercise ignored deletes, a renamed channel, unknown counts and cleanup failure. MariaDB locking and concurrent writes still require dev acceptance. The timezone update and this reset remain separate transactions.
+
+### MB1732 • RSS delivery acknowledgements
+
+[mark_announced](../Mediabot/RSS/Repository.pm) now returns the number of distinct confirmed keys. A short update requires a complete readback on the same connection and feed. Missing keys, rejected writes and unknown counts cannot confirm delivery.
+
+After immediate IRC output acceptance, [the runtime](../Mediabot/RSS/Runtime.pm) remembers up to 1,000 unconfirmed feed/key pairs. If a pair resurfaces, only the SQL acknowledgement is retried. No additional IRC quota is reserved. The oldest entry is evicted at capacity. Restart, eviction or another bot process can still allow duplicate output. IRC acceptance does not guarantee receipt.
+
+[Case 902](../t/cases/902_mb693_rss_repository_polling.t) covers DBI confirmation and unpaced recovery. [Case 1172](../t/cases/1172_mb809_rss_paced_delivery.t) covers recovery after cooldown. MariaDB and live delivery acceptance remain pending.
 
 ### Development acceptance for MB1719–MB1722
 

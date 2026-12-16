@@ -442,22 +442,54 @@ sub paced_pending_items {
     return [$copy];
 }
 
+# Return the number of distinct confirmed keys, including prior acknowledgements.
 sub mark_announced {
     my ($self, $id_feed, $keys) = @_;
-    die "invalid RSS feed id" unless defined($id_feed) && $id_feed =~ /^\d+$/;
+    die "invalid RSS feed id" unless defined($id_feed) && $id_feed =~ /\A[1-9][0-9]*\z/;
     return 0 unless ref($keys) eq 'ARRAY' && @$keys;
-    my @keys = grep { defined($_) && !ref($_) && /^[0-9a-f]{64}$/i } @$keys;
-    return 0 unless @keys;
-    splice @keys, 10 if @keys > 10;
-
+    my %wanted;
+    for my $key (@$keys) {
+        die "invalid RSS announcement key\n"
+            unless defined($key) && !ref($key) && $key =~ /\A[0-9a-f]{64}\z/i;
+        $wanted{lc $key} = 1;
+    }
+    my @keys = sort keys %wanted;
+    die "RSS announcement batch too large\n" if @keys > 10;
+    my $dbh = $self->dbh;
+    die "RSS acknowledgement requires AutoCommit\n" unless $dbh->{AutoCommit};
     my $marks = join(',', ('?') x @keys);
-    my $sql = "UPDATE RSS_ITEM SET announced_at = NOW() "
-            . "WHERE id_rss_feed = ? AND item_key IN ($marks) AND announced_at IS NULL";
-    my $sth = $self->dbh->prepare($sql) or die "RSS announce prepare failed";
-    $sth->execute($id_feed, map { lc($_) } @keys) or die "RSS announce execute failed";
-    my $rows = $sth->rows;
-    $sth->finish;
-    return $rows > 0 ? $rows : 0;
+    my $scope = "WHERE id_rss_feed = ? AND item_key IN ($marks)";
+    my $sth;
+    my $finish = sub {
+        my $cursor = $sth;
+        undef $sth;
+        $cursor->finish or die "cleanup failed\n";
+    };
+    my $ok = eval {
+        $sth = $dbh->prepare("UPDATE RSS_ITEM SET announced_at = NOW() $scope AND announced_at IS NULL")
+            or die "prepare failed\n";
+        my $count = $sth->execute($id_feed, @keys);
+        die "invalid count\n" unless defined($count) && !$sth->err
+            && "$count" =~ /\A(?:0E0|[0-9]+)\z/ && $count <= @keys;
+        $finish->();
+        if ($count < @keys) {
+            # A prior attempt may have committed despite a lost response.
+            $sth = $dbh->prepare("SELECT item_key FROM RSS_ITEM $scope AND announced_at IS NOT NULL")
+                or die "read prepare failed\n";
+            $sth->execute($id_feed, @keys) or die "read failed\n";
+            while (my $row = $sth->fetchrow_arrayref) {
+                delete $wanted{lc $row->[0]} if defined $row->[0];
+            }
+            die "incomplete acknowledgement\n" if $sth->err || keys %wanted;
+            $finish->();
+        }
+        1;
+    };
+    unless ($ok) {
+        eval { $sth->finish } if $sth;
+        die "RSS announcement unconfirmed\n";
+    }
+    return scalar @keys;
 }
 
 sub record_poll_success {

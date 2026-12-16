@@ -44,6 +44,8 @@ sub new {
         inflight_channels => {},
         outq          => {},
         queued        => {},
+        unconfirmed   => {},
+        ack_order     => [],
         workers       => {},
         worker_class  => $args{worker_class} || 'Mediabot::AsyncWorker',
     }, $class;
@@ -569,6 +571,17 @@ sub _drain_channel {
             return 0;
         }
     }
+    elsif ($enabled && $self->{unconfirmed}{$item->{qid}}) {
+        # The parent already accepted this article. Retry only the idempotent
+        # SQL acknowledgement, before reserving another IRC delivery slot.
+        my $confirmed = eval { $repo->mark_announced($item->{feed_id}, [ $item->{item_key} ]) };
+        if (defined($confirmed) && "$confirmed" eq '1') {
+            delete $self->{unconfirmed}{$item->{qid}};
+            @{$self->{ack_order}} = grep { $_ ne $item->{qid} } @{$self->{ack_order}};
+        } else {
+            $self->_log(1, "rss_poll_dispatch: acknowledgement still pending feed=$item->{feed_id}");
+        }
+    }
     elsif ($enabled) {
         my $allowed = !$paced;
         if ($paced) {
@@ -587,7 +600,15 @@ sub _drain_channel {
             my $marked = eval {
                 $repo->mark_announced($item->{feed_id}, [ $item->{item_key} ])
             };
-            if (!$marked) {
+            if (!defined($marked) || "$marked" ne '1') {
+                # Bound memory even if failed rows are deleted or superseded.
+                if (@{$self->{ack_order}} >= 1000) {
+                    my $oldest = shift @{$self->{ack_order}};
+                    delete $self->{unconfirmed}{$oldest};
+                    $self->_log(1, 'rss_poll_dispatch: acknowledgement cache full; oldest entry evicted');
+                }
+                push @{$self->{ack_order}}, $item->{qid};
+                $self->{unconfirmed}{$item->{qid}} = 1;
                 $self->_log(1, "rss_poll_dispatch: sent but could not mark announced feed=$item->{feed_id} key=$item->{item_key}");
             }
         }

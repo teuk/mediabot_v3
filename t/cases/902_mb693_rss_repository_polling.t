@@ -561,13 +561,38 @@ return sub {
             'MB1111: record a fetch failure once, retry a refused child write and keep driver details out of the fallback');
     }
 
+    for my $raise (0,1) {
+        my ($r,$db)=_fixture1080($raise);
+        my ($first,$second,$third)=map {$_ x 64} qw(a b c);
+        my $id=0;
+        for my $key ($first,$second,$third,$first) {
+            $db->do('UPDATE RSS_ITEM SET item_key=? WHERE id_rss_item=?',undef,$key,++$id);
+        }
+        my $label="MB1732 RaiseError=$raise";
+        $assert->is($r->mark_announced(1,[$first,uc($first)]),1,"$label deduplicates normalized keys");
+        $assert->is($r->mark_announced(1,[$first]),1,"$label confirms an existing mark");
+        $assert->is($r->mark_announced(1,[$first,$second]),2,"$label verifies a partial update");
+        $db->do('CREATE TRIGGER refused BEFORE UPDATE ON RSS_ITEM BEGIN SELECT RAISE(IGNORE); END');
+        my $ignored=eval { $r->mark_announced(1,[$second,$third]) };
+        $assert->ok(!$ignored && _pending1080($db) eq '3',"$label refuses an incomplete batch");
+        my $missing=eval { $r->mark_announced(2,[$second]) };
+        $assert->ok(!$missing,"$label another feed cannot confirm an absent item");
+        my ($other)=$db->selectrow_array('SELECT announced_at FROM RSS_ITEM WHERE id_rss_item=4');
+        $assert->ok(!defined($other),"$label same key in another feed remains pending");
+        $db->do('DROP TRIGGER refused');
+        $db->begin_work;
+        my $outer=eval { $r->mark_announced(1,[$third]) };
+        $assert->ok(!$outer && !$db->{AutoCommit} && _pending1080($db) eq '3',"$label preserves caller transaction");
+        $db->rollback;
+        $db->disconnect;
+    }
     MB881OutputFixture::with_policy(sub {
         my @observed;
         no warnings qw(redefine once);
         local *MB881::IRC::is_connected = sub {$_[0]{connected}};
         my $send=MB881::IRC->can('do_PRIVMSG');
         local *MB881::IRC::do_PRIVMSG = sub {return $_[0]{connected} ? $send->(@_) : undef};
-        for my $blocked (qw(flood offline)) {
+        for my $blocked (qw(flood offline ack)) {
             my ($repo,$db)=_fixture1080(1);
             $db->do('UPDATE RSS_ITEM SET item_key=? WHERE id_rss_item=1',undef,'a'x64);
             my $bot=MB881OutputFixture::new_bot();
@@ -589,6 +614,18 @@ return sub {
                 $runtime->_enqueue_announcements(feed_id=>1,channel=>'#one',
                     items=>[{item_key=>$pending->{item_key},line=>$pending->{title}}]);
             };
+            if ($blocked eq 'ack') {
+                $db->do('CREATE TRIGGER refused BEFORE UPDATE ON RSS_ITEM BEGIN SELECT RAISE(IGNORE); END');
+                $attempt->();
+                $attempt->();
+                $assert->is(_pending1080($db),'1,2,3','MB1732: ignored acknowledgement remains pending');
+                $db->do('DROP TRIGGER refused');
+                $attempt->();
+                $assert->is(_pending1080($db),'2,3','MB1732: retry confirms the original article');
+                $assert->is(scalar @{$bot->{irc}{wire}},1,'MB1732: repeated SQL attempts send only one IRC line');
+                $db->disconnect;
+                next;
+            }
             $attempt->();
             push @observed,[$blocked,_pending1080($db),
                 scalar(@{$bot->{irc}{wire}}),exists($bot->{_flood_outq})?1:0];
