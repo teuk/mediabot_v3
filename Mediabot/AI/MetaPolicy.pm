@@ -124,10 +124,34 @@ sub wants_web {
 # A standalone announcement may carry discourse markers before, inside
 # or after it. Never discard arbitrary words or the rest of the line.
 my $announcement_marker=qr/(?:maintenant|enfin|[aà]\s+pr[eé]sent|l[aà]|vraiment|bel\s+et\s+bien|donc|bien|justement|pour\s+de\s+bon)/;
+# Correcting a previous search is a conversational turn. Match complete
+# clauses so a new question after the correction still gets its own route.
+sub _search_feedback {
+    my ($s)=@_;
+    my $remark=qr/(?:c'(?:est|[eé]tait)|je\s+faisais)\s+(?:juste\s+|simplement\s+)?une\s+(?:remarque|blague|vanne|boutade|r[eé]flexion)/;
+    my $negative=qr/(?:
+        pas\s+une\s+(?:demande\s+de\s+)?(?:recherche|question)
+        |(?:(?:je\s+n'ai|j'ai)\s+)?pas\s+besoin\s+de\s+(?:sources?|recherches?|liens?)
+        |(?:je\s+n'ai|j'ai)\s+pas\s+demand[eé]\s+(?:de\s+|une\s+)(?:sources?|recherche)
+        |(?:ne\s+)?cherche\s+pas\s+sur\s+(?:le\s+web|internet)
+    )/x;
+    return $s =~ /\A(?:non[,\s]+)?(?:$remark|$negative)(?:[\s,;.!]+$negative){0,3}\s*[.!…]*\z/ ? 1:0;
+}
+
+# A short statement about the bot can contain invented words. The noun
+# itself is never evidence that the speaker asked for a dictionary lookup.
+sub _direct_remark {
+    my ($s)=@_;
+    return 0 if $s =~ /\b(?:et|puis|cherche|v[eé]rifie|explique|donne|d[eé]finition|signifie|sources?|traduis|pourquoi|comment|quel\w*|combien|quand|est-ce|dis-moi)\b/;
+    return $s =~ /\A(?:toi,?\s+)?(?:tu\s+(?:sens|pues|ressembles\s+[aà]|as\s+l'air|fais\s+penser\s+[aà])|t'as\s+l'air)
+        \s+(?:[\p{L}'-]+\s+){0,5}[\p{L}'-]+\s*[.!…]*\z/x ? 1:0;
+}
+
 sub _addressed_chat {
     my ($prompt)=@_;
     my $s=_instruction($prompt);
     $s =~ tr/’/'/;
+    return 1 if _search_feedback($s);
     # A time word can qualify a greeting or a tease. Match the entire
     # utterance so a second question still goes through the factual guards.
     return 1 if $s =~ /\A(?:
@@ -140,6 +164,7 @@ sub _addressed_chat {
           (?:\s+today)?
     )\s*[.!?]*\z/x;
     return 0 if _external_facts($prompt) || research_kind($prompt) =~ /\A(?:cve|software|documentation)\z/;
+    return 1 if _direct_remark($s);
     # Standalone announcements before a test are conversational. Keep the
     # whole-line boundary: a title, an explanation or a query can follow.
     return 1 if $s =~ /\A(?:(?:bon|allez|alors|voil[aà]|$announcement_marker)[\s,!:]+){0,3}
@@ -216,11 +241,27 @@ sub _chat_followup {
     )\s*[.!?]*\z/x ? 1:0;
 }
 
+# For casual personal statements only, let two independent social drafts
+# outweigh a third lookup vote. Never use majority voting on questions,
+# bare topics, explicit requests or factual risk signals.
+sub _social_majority {
+    my ($args)=@_;
+    my $drafts=$args->{drafts};
+    return 0 unless ref($drafts) eq 'ARRAY' && @$drafts>=3;
+    my $s=lc clean($args->{prompt});
+    return 0 if length($s)>160 || $s =~ /[?;:]|[.!]\s+\p{L}/;
+    return 0 unless $s =~ /\A(?:(?:tu|je|you|i)\s+|[tj]['’]|you['’]|i['’])/;
+    return 0 if _external_facts($s) || research_kind($s) ne 'general';
+    return 0 if $s =~ /\b(?:peux|pourrais|sais|connais|voudrais|veux|besoin|cherche|explique|donne|dis|signifie|sources?|traduis|d[eé]finition|v[eé]rifie|comment|pourquoi|quand|combien|quel\w*|know|tell|explain|find|need|want|can|could|should|would|what|how|why|verify|check)\b/;
+    my $votes=grep {($_->{task_type}//'') eq 'conversation' && !$_->{needs_web}} @$drafts;
+    return $votes>=($args->{minimum}//2) && $votes*2>@$drafts;
+}
+
 sub research_needed {
     my (%args)=@_;my $prompt=$args{prompt};
     return 1 if ($args{mode}//'auto') eq 'always';
     return 0 if _chat_followup(\%args) || _addressed_chat($prompt) || _room_chat($prompt,$args{room_nicks});
-    return 0 if !wants_web($prompt);
+    return 0 if !wants_web($prompt) || _social_majority(\%args);
     my $kind=research_kind($prompt);
     my $drafts=ref($args{drafts}) eq 'ARRAY'?$args{drafts}:[];
     # A previous technical topic is context, not the type of this new task.
@@ -244,7 +285,7 @@ sub intent_route {
     my (%args)=@_;
     return 'research' if research_needed(%args);
     my $prompt=lc clean($args{prompt},2000);
-    return 'chat' if _chat_followup(\%args) || is_acknowledgement($prompt) || _personal_context($prompt) || _addressed_chat($prompt)
+    return 'chat' if _social_majority(\%args) || _chat_followup(\%args) || is_acknowledgement($prompt) || _personal_context($prompt) || _addressed_chat($prompt)
         || _room_chat($args{prompt},$args{room_nicks});
     my $drafts=ref($args{drafts}) eq 'ARRAY' ? $args{drafts} : [];
     my $minimum=$args{minimum}//2; $minimum=2 if $minimum<2;

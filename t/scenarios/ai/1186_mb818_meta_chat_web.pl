@@ -116,6 +116,30 @@ is($research->{sources}[0]{kind},'page_excerpt','successful page extraction is d
 is($research->{sources}[1]{kind},'search_excerpt','failed extraction retains its honest evidence type');
 unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extractor cannot substitute an unrequested page');
 
+# MB1752: conversation votes have a narrow scope.
+{
+    my @web=map {{needs_web=>1,task_type=>'factual'}} 1..3;
+    my @mixed=({needs_web=>0,task_type=>'conversation'},$web[0],{needs_web=>0,task_type=>'conversation'});
+    my $route=sub {Mediabot::AI::MetaPolicy::intent_route(prompt=>shift,drafts=>shift,@_)};
+    for my $s ('tu sens du seuf','tu sens la chaussette !',"t’as l’air fatigué",
+        'c’était juste une vanne, pas une question', "je n’ai pas besoin de sources",
+        "c'était une remarque pas une demande de recherche, j'ai pas besoin de source") {
+        is($route->($s,\@web),'chat','direct remark or negative feedback overrides lookup votes');
+        is($route->($s,\@web,mode=>'always'),'research','explicit always mode is preserved');
+    }
+    for my $s ('tu me fatigues avec ton air de ministre','je rigole encore de ta réponse','you crack me up') {
+        is($route->($s,\@mixed),'chat','social majority on a personal statement');
+        is($route->($s,\@mixed,minimum=>3),'research','strict minimum preserved');
+        is($route->($s,[$web[0],$mixed[0]]),'research','a split vote is insufficient');
+    }
+    for my $s ('seuf','tu sens du seuf ?','que signifie seuf ?', 'tu sens du seuf, vérifie les sources',
+        "c'était une remarque, quelle est la météo ?",'tu connais la définition de seuf',
+        'je veux le prix du bitcoin','you should check the latest release','tu sens le gaz, que faire ?',
+        'tu me fais rire https://example.org','je me demande comment installer Debian') {
+        is($route->($s,\@mixed),'research','topic, question or external request keeps research');
+    }
+}
+
 # MB1749: control completion order and timer expiry without wall-clock sleeps.
 {
     my $trial=sub {

@@ -455,6 +455,23 @@ like($sent[-1][1],qr/Quel point veux-tu que je vérifie/,
     'an intervening chat turn blocks recall of older sources and unverified links');
 is(scalar @queries,1,'the latest unsourced reply does not trigger a search without a topic');
 
+# MB1752: distinguish an addressed remark from a vocabulary question.
+{
+    ($bot,$client,$runtime,$dir)=fixture();
+    for my $prompt ('tu sens du seuf', "c'était une remarque pas une demande de recherche, j'ai pas besoin de source") {
+        my $start=@{$client->{calls}};
+        complete_addressed_turn($bot,$client,$prompt);
+        my $sys=$client->{calls}[$start+3]{request}{system};
+        like($sys,qr/CHAT INTENT/,'remark and correction remain conversational despite three web votes');
+        like($sys,qr/without inventing a meaning/,'no unsolicited slang definition');
+        like($sys,qr/own the unnecessary lookup briefly/,'correction is acknowledged');
+    }
+    is_deeply(\@queries,[],'no lookup during either social turn');
+    is_deeply([map {$_->[1]} @sent],['Test answer.','Test answer.'],'no unsolicited references');
+    complete_addressed_turn($bot,$client,'Que signifie le mot seuf ?');
+    is(scalar @queries,1,'an actual definition request still enters research');
+}
+
 # MB1750: when synthesis falls back, report only the reason code.
 for my $case (
     [{ok=>0,error=>'PRIVATE_FAILURE'},'provider_error'],
