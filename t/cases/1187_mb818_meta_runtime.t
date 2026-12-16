@@ -66,18 +66,48 @@ sub final {my ($client,$index,$answer,$ids)=@_;$client->{calls}[$index]{done}->(
 sub history {my ($dir)=@_;return [] unless -e "$dir/state.json";
     open my $fh,'<:raw',"$dir/state.json" or die $!;local $/;my $state=decode_json(<$fh>);close $fh;
     return [map {@{$_->{turns}}} values %{$state->{rooms}}];}
+# MB1746: replay admission without exposing user data in diagnostics.
+{
+    my ($probe,$client,$rt)=fixture();
+    my $logs=$probe->{logger}{lines};
+    my @turn=($probe,['PrivateNick','ident','private.host'],'PrivateNick','#test','PRIVATE_PROMPT');
+    $rt->_decision("disabled\nPRIVATE_PROMPT");
+    $rt->_decision({secret=>'PRIVATE_PROMPT'});
+    is_deeply($logs,[],'unrecognized diagnostic values never reach the logger');
+    {
+        local *Mediabot::AI::MetaRuntime::channel_policy=sub {{enabled=>0,mode=>'unavailable'}};
+        ok(Mediabot::AI::MetaRuntime::handle(@turn),'unavailable policy still blocks legacy fallback');
+        is($logs->[-1],'META_AI decision=unavailable','policy read failure is explicit');
+    }
+    {
+        local *Mediabot::AI::MetaRuntime::channel_policy=sub {{enabled=>0,mode=>'chanset'}};
+        ok(!Mediabot::AI::MetaRuntime::handle_bare(@turn),'disabled bare address keeps its fallback');
+        is($logs->[-1],'META_AI decision=disabled','disabled channel is distinct from policy failure');
+    }
+    $probe->{wit_runtime_state}{generation}=undef;
+    ok(Mediabot::AI::MetaRuntime::handle_bare(@turn),'missing generation consumes the turn');
+    is_deeply([@$logs[-2,-1]],['META_AI decision=accepted_bare','META_AI decision=missing_generation'],
+        'admitted bare address has a reason for non-delivery');
+    is(scalar @{$client->{calls}},0,'diagnostics do not start providers');
+    unlike(join(' ',@$logs),qr/PrivateNick|#test|private\.host|PRIVATE_PROMPT/,'no identifiers or content in decisions');
+    local *MB818RuntimeLogger::log=sub {die 'logger unavailable'};
+    ok(eval {$rt->_decision('disabled');1},'logger failures do not interrupt dispatch');
+}
 my ($bot,$client,$runtime,$dir)=fixture();
 $bot->{conf}{'meta_ai.ENABLED'}=0;
 ok(!ask($bot,'Alice','#test','traduis ce texte en anglais'),'disabled mode preserves legacy route');
 is(scalar(@{$client->{calls}}),0,'disabled mode makes no API call');
+like(join(' ',@{$bot->{logger}{lines}}),qr/\bdecision=legacy_fallback\b/,'records legacy_fallback');
 $bot->{conf}{'meta_ai.ENABLED'}=1;$chanset=0;
 ok(!ask($bot,'Alice','#test','traduis ce texte en anglais'),'existing channel chatGPT gate is respected');
 $chanset=1;
 ok(!ask($bot,'Alice','#elsewhere','traduis ce texte en anglais'),'allowlist blocks unlisted channels');
 ok(ask($bot,'Alice','#TEST','traduis ce texte en anglais'),'case-folded allowed channel starts collective mode');
 is(scalar(@{$client->{calls}}),3,'runtime launches three independent contributor requests');
+like(join(' ',@{$bot->{logger}{lines}}),qr/\bdecision=accepted_punctuated\b/,'records accepted_punctuated');
 ask($bot,'Bob','#test','a follow-up');
 like($notices[-1][1],qr/déjà en cours/,'another participant cannot start an overlapping job in the same channel');
+like(join(' ',@{$bot->{logger}{lines}}),qr/\bdecision=channel_busy\b/,'records channel_busy');
 drafts($client,0,0);final($client,3,'Une réponse utile. 'x60);
 is(scalar(@sent),1,'first line is emitted immediately');
 is(scalar(@timers),1,'second line waits for a timer');
@@ -111,6 +141,7 @@ is(scalar(keys %{$runtime->{jobs}}),0,'flood refusal releases the job');
 ($bot,$client,$runtime,$dir)=fixture();$runtime->{client_factory}=sub {die 'private exception'};
 ask($bot,'Alice','#test','traduis ce texte en anglais');
 is(scalar(keys %{$runtime->{jobs}}),0,'client construction failure cannot wedge the channel');
+like(join(' ',@{$bot->{logger}{lines}}),qr/\bdecision=client_failed\b/,'records client_failed');
 unlike($notices[-1][1],qr/private exception/,'private setup error is not exposed to IRC');
 
 ($bot,$client,$runtime,$dir)=fixture();ask($bot,'Alice','#test','mon mot repère : Alice');drafts($client,0,0);final($client,3,'Alice reply');
@@ -130,6 +161,7 @@ ok(!grep($_->[1]=~/[\x00\r\n\x01]/,@sent),'answers contain no CTCP framing or em
 ($bot,$client,$runtime,$dir)=fixture();$bot->{conf}{'meta_ai.RATE_MAX'}=1;ask($bot,'Alice','#test','calcule 2+2');drafts($client,0,0);final($client,3,'Done');
 ask($bot,'Bob','#test','second');like($notices[-1][1],qr/limite/,'channel rate budget applies across participants');
 is(scalar(@{$client->{calls}}),4,'rate refusal does not call providers');
+like(join(' ',@{$bot->{logger}{lines}}),qr/\bdecision=channel_rate\b/,'records channel_rate');
 open my $source,'<','mediabot.pl' or die $!;local $/;my $main=<$source>;close $source;
 like($main,qr/MetaRuntime::handle\(\$mediabot,\$message,\$who,\$where/,'actual addressed IRC route calls the collective runtime');
 like($main,qr/MetaRuntime::note_rename/,'actual IRC nick event preserves observed identity changes');
@@ -334,6 +366,7 @@ unlike(complete_addressed_turn($bot,$client,'Et lui ?'),qr/^CURRENT IRC NICKNAME
 $bot->{conf}{'meta_ai.WEB_MODE'}='always';
 complete_addressed_turn($bot,$client,'Et elle ?');
 is(scalar @queries,1,'always mode retains forced research');
+like(join(' ',@{$bot->{logger}{lines}}),qr/\bdecision=web_attempt\b/,'records web_attempt');
 
 ($bot,$client,$runtime,$dir)=fixture();
 $bot->{conf}{'meta_ai.RATE_MAX'}=12;
@@ -349,6 +382,7 @@ is_deeply([map {$_->[1]} @sent[$sent_before_recall..$#sent]],[$debian_sources],
 complete_addressed_turn($bot,$client,'Et tes sources ?');
 is(scalar @{$client->{calls}},$calls_before_recall,'repeated source recall makes no model calls');
 is(scalar @queries,$queries_before_recall,'repeated source recall starts no new search');
+like(join(' ',@{$bot->{logger}{lines}}),qr/\bdecision=source_recall\b/,'records source_recall');
 is(scalar @{history($dir)},2,'source recall leaves the substantive turn in conversation memory');
 
 my $callback;

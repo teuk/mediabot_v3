@@ -124,6 +124,21 @@ sub _scope {
     return join("\0",File::Spec->rel2abs($bot->{config_file}//'mediabot.conf'),
         eval {$bot->{conf}->get('connection.CONN_SERVER_NETWORK')} // 'unknown',fold($channel));
 }
+# Only fixed diagnostic codes cross the logging boundary. Never pass the
+# address, prompt, actor, query, URL or a raw exception to the logger.
+sub _decision {
+    my ($self,$code)=@_;
+    my %allowed=map {$_=>1} qw(
+        accepted_bare accepted_punctuated disabled unavailable legacy_fallback
+        invalid_prompt missing_identity missing_generation memory daily_limit
+        channel_busy global_busy channel_rate global_rate not_enough_providers
+        client_failed stale_context source_recall clarification local local_failed
+        empty_answer source_format_failed web_attempt
+    );
+    return unless defined($code) && !ref($code) && $allowed{$code};
+    eval {$self->{bot}{logger}->log(0,'META_AI decision='.$code)};
+    return;
+}
 sub _notice {
     my ($self,$nick,$lang,$reason)=@_;
     my %text=(
@@ -136,6 +151,7 @@ sub _notice {
         web=>['Le web me fait faux bond. Tu as un lien à vérifier ?','I could not verify the information needed on the web. Please try again later.'],
         failed=>['Je n’ai pas obtenu de réponse exploitable. Réessaie un peu plus tard.','I could not obtain a usable answer. Please try again later.'],
     );
+    $self->_decision($reason) if $reason eq 'memory' || $reason eq 'daily_limit' || $reason eq 'not_enough_providers';
     my $pair=$text{$reason}||$text{failed};
     Mediabot::Helpers::botNotice($self->{bot},$nick,$pair->[$lang eq 'fr'?0:1]);
 }
@@ -409,7 +425,7 @@ sub _ask {
     my $memory=eval {$self->_memory($cfg)};
     unless ($memory) {$self->_notice($nick,$lang,'memory');return 1}
     my $actor=_identity($bot,$message,$nick);
-    unless (defined $actor) {$self->_notice($nick,$lang,'failed');return 1}
+    unless (defined $actor) {$self->_decision('missing_identity');$self->_notice($nick,$lang,'failed');return 1}
     if ($prompt eq '/forget') {
         my $ok=eval {
             $memory->forget_actor($scope,$actor);
@@ -428,8 +444,9 @@ sub _ask {
         $self->_notice($nick,$lang,$ok?'forgotten':'memory');return 1;
     }
     my $generation=eval {$bot->{wit_runtime_state}->capture_generation($channel)};
-    return 1 unless defined $generation;
+    unless (defined $generation) {$self->_decision('missing_generation');return 1}
     if (exists($self->{jobs}{$key}) || keys(%{$self->{jobs}})>=$cfg->{max_jobs}) {
+        $self->_decision(exists($self->{jobs}{$key})?'channel_busy':'global_busy');
         $self->_notice($nick,$lang,'busy');return 1;
     }
     my $now=$self->{clock}->();
@@ -437,6 +454,7 @@ sub _ask {
         $self->{rate}{$bucket}=[grep {$_<=$now && $now-$_<60} @{$self->{rate}{$bucket}||[]}];
     }
     if (@{$self->{rate}{$key}}>=$cfg->{rate_max} || @{$self->{rate}{__global__}}>=$cfg->{global_rate_max}) {
+        $self->_decision(@{$self->{rate}{$key}}>=$cfg->{rate_max}?'channel_rate':'global_rate');
         $self->_notice($nick,$lang,'rate');return 1;
     }
     my $recall=clean($prompt) =~ /\A (?:(?:et|and)\s+)?
@@ -461,7 +479,7 @@ sub _ask {
     my $completed=0;
     my $done=sub {
         my ($result)=@_;return if $completed++;
-        unless ($alive->()) {$release->();return}
+        unless ($alive->()) {$self->_decision('stale_context');$release->();return}
         unless (ref($result) eq 'HASH' && $result->{ok}) {
             $release->();my $error=ref($result) eq 'HASH'?$result->{error}//'failed':'failed';
             my %known=map {$_=>1} qw(failed all_providers_failed web_disabled_for_current_question
@@ -480,14 +498,14 @@ sub _ask {
         my $sources=ref($result->{sources}) eq 'ARRAY'?$result->{sources}:[];
         my $deliver=sub {
             my ($presentation)=@_;
-            unless ($alive->()) {$release->();return}
+            unless ($alive->()) {$self->_decision('stale_context');$release->();return}
             my $base=eval {$bot->{conf}->get('shorturl.PUBLIC_BASE_URL')}//'';
             my $urls=display_urls($sources,$presentation,$base);
             my @displayed;
             my $source_line=@$sources?_source_line($sources,$lang,$urls,\@displayed):undef;
-            if (@$sources && !defined($source_line)) {$release->();$self->_notice($nick,$lang,'web');return}
+            if (@$sources && !defined($source_line)) {$self->_decision('source_format_failed');$release->();$self->_notice($nick,$lang,'web');return}
             my $chunks=$recall && defined($source_line) ? [$source_line] : format_meta_reply($result->{answer});
-            unless (@$chunks) {$release->();$self->_notice($nick,$lang,'failed');return}
+            unless (@$chunks) {$self->_decision('empty_answer');$release->();$self->_notice($nick,$lang,'failed');return}
             push @$chunks,$source_line if defined($source_line) && !$recall;
             $self->_emit($channel,$chunks,$cfg,$alive,sub {
                 my ($sent)=@_;
@@ -504,6 +522,7 @@ sub _ask {
         else {$deliver->({})}
     };
     if ($recall) {
+        $self->_decision('source_recall');
         $self->_log_event({kind=>'intent',route=>'task'});
         my $answer=$lang eq 'fr'
             ? 'Quel point veux-tu que je vérifie ?'
@@ -513,6 +532,7 @@ sub _ask {
     }
     my ($room_nicks,$clarify)=_room_context($bot,$channel,$prompt,$ticket->{messages});
     if ($clarify && $cfg->{web} ne 'always') {
+        $self->_decision('clarification');
         $self->_log_event({kind=>'intent',route=>'chat'});
         $done->({ok=>1,answer=>$lang eq 'fr' ? 'Tu parles de qui ?' : 'Who do you mean?'});
         return 1;
@@ -525,7 +545,7 @@ sub _ask {
     my $client=eval {$self->{client_factory} ? $self->{client_factory}->(\%overrides,\@order)
         : Mediabot::AI::Client->new(conf=>$bot->{conf},loop_owner=>$bot,
             config_overrides=>\%overrides,provider_order=>\@order)};
-    unless ($client) {$release->();$self->_notice($nick,$lang,'failed');return 1}
+    unless ($client) {$self->_decision('client_failed');$release->();$self->_notice($nick,$lang,'failed');return 1}
     my $web=Mediabot::AI::MetaWeb->new(api_key=>eval {$bot->{conf}->get('tavily.API_KEY')} // '',
         domains=>$cfg->{domains},clock=>$self->{clock});
     my $web_start=$self->{web_start} || sub {
@@ -539,7 +559,8 @@ sub _ask {
         return $worker?1:0;
     };
     my $engine=Mediabot::AI::MetaChat->new(conf=>$bot->{conf},settings=>$cfg,
-        client=>$client,web=>$web,web_start=>$web_start,clock=>$self->{clock},
+        client=>$client,web=>$web,clock=>$self->{clock},
+        web_start=>sub {$self->_decision('web_attempt');return $web_start->(@_)},
         on_event=>sub {$self->_log_event($_[0])},evidence_mode=>'passage_ids');
     my $ok=eval {$engine->submit(messages=>$ticket->{messages},prompt=>$prompt,room_nicks=>$room_nicks,
         recent_chat=>$ticket->{recent_chat},
@@ -552,21 +573,24 @@ sub _local {
     my $bot=$self->{bot};my $key=fold($channel);
     my $lang=Mediabot::Helpers::channel_lang($bot,$channel);
     if (exists($self->{jobs}{$key}) || keys(%{$self->{jobs}})>=$cfg->{max_jobs}) {
+        $self->_decision(exists($self->{jobs}{$key})?'channel_busy':'global_busy');
         $self->_notice($nick,$lang,'busy');return 1;
     }
     my $generation=eval {$bot->{wit_runtime_state}->capture_generation($channel)};
-    return 1 unless defined $generation;
+    unless (defined $generation) {$self->_decision('missing_generation');return 1}
     my $now=$self->{clock}->();
     for my $bucket ($key,'__global__') {
         $self->{rate}{$bucket}=[grep {$_<=$now && $now-$_<60} @{$self->{rate}{$bucket}||[]}];
     }
     if (@{$self->{rate}{$key}}>=$cfg->{rate_max} || @{$self->{rate}{__global__}}>=$cfg->{global_rate_max}) {
+        $self->_decision(@{$self->{rate}{$key}}>=$cfg->{rate_max}?'channel_rate':'global_rate');
         $self->_notice($nick,$lang,'rate');return 1;
     }
     push @{$self->{rate}{$key}},$now;push @{$self->{rate}{__global__}},$now;
+    $self->_decision('local');
     my $result=eval {Mediabot::AI::MetaKnowledge::answer(bot=>$bot,plan=>$plan,channel=>$channel,
         message=>$message,language=>$lang,settings=>$cfg)};
-    unless (ref($result) eq 'HASH' && length($result->{text}//'')) {$self->_notice($nick,$lang,'failed');return 1}
+    unless (ref($result) eq 'HASH' && length($result->{text}//'')) {$self->_decision('local_failed');$self->_notice($nick,$lang,'failed');return 1}
     my $signature=$self->_signature($cfg);
     my $epoch=policy_epoch($bot,$channel);
     my $alive=sub {
@@ -610,14 +634,19 @@ sub _handle_address {
     my $runtime=$bot->{_meta_ai_runtime}||=__PACKAGE__->new(bot=>$bot);
     my $raw=join(' ',@words);my $prompt=clean($raw,4001);
     my $policy=channel_policy($bot,$cfg,$channel);
-    return 0 if $bare && !$policy->{enabled};
-    # Once +MetaAI is registered, addressed questions belong to that policy.
-    # A disabled/unavailable gate must not silently fall back to legacy GPT.
-    return $policy->{mode} eq 'legacy' ? 0:1
-        unless $prompt eq '/forget' || $policy->{enabled};
+    if (!$policy->{enabled} && ($bare || $prompt ne '/forget')) {
+        my $legacy=!$bare && $policy->{mode} eq 'legacy';
+        $runtime->_decision($legacy ? 'legacy_fallback'
+            : $policy->{mode} eq 'unavailable' ? 'unavailable' : 'disabled');
+        # Bare addresses keep their ordinary fallback. A registered MetaAI
+        # policy must never promote a blocked request to legacy chatGPT.
+        return $bare || $legacy ? 0:1;
+    }
     unless (length($prompt) && length($prompt)<=4000) {
+        $runtime->_decision('invalid_prompt');
         $runtime->_notice($nick,Mediabot::Helpers::channel_lang($bot,$channel),'failed');return 1;
     }
+    $runtime->_decision($bare?'accepted_bare':'accepted_punctuated');
     my $plan=$prompt eq '/forget' ? undef : Mediabot::AI::MetaKnowledge::plan($bot,$prompt,$runtime->{clock}->());
     return $runtime->_local($message,$nick,$channel,$prompt,$cfg,$plan) if $plan;
     return $runtime->_ask($message,$nick,$channel,$prompt,$cfg);
