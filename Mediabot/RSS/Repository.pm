@@ -75,6 +75,7 @@ sub add_exclusion {
     my $dbh = $self->dbh;
     local $dbh->{RaiseError} = 1;
     local $dbh->{PrintError} = 0;
+    die "RSS exclusion add requires AutoCommit\n" unless $dbh->{AutoCommit};
     $dbh->begin_work or die "RSS exclusion transaction failed\n";
     my $result = eval {
         # Serialize rule additions for this channel, including its first rule.
@@ -94,8 +95,10 @@ sub add_exclusion {
             $outcome = { status => 'full' };
         }
         else {
-            $dbh->do('INSERT INTO RSS_EXCLUSION (id_channel, pattern) VALUES (?, ?)',
-                undef, $id_channel, $pattern) or die "RSS exclusion insert failed\n";
+            my $count = $dbh->do('INSERT INTO RSS_EXCLUSION (id_channel, pattern) VALUES (?, ?)',
+                undef, $id_channel, $pattern);
+            # A zero-row success can leave a previous insert ID on the handle.
+            die "RSS exclusion insert failed\n" unless defined($count) && "$count" eq '1' && !$dbh->err;
             my $id = $dbh->last_insert_id(undef, undef, 'RSS_EXCLUSION', 'id_rss_exclusion');
             die "RSS exclusion ID unavailable\n" unless defined $id && $id > 0;
             $outcome = { status => 'added', id => $id };
@@ -112,12 +115,21 @@ sub add_exclusion {
 
 sub delete_exclusion {
     my ($self, $id_channel, $id) = @_;
+    my $dbh = $self->dbh;
+    die "RSS exclusion delete requires AutoCommit\n" unless $dbh->{AutoCommit};
     return undef unless defined $self->exclusion_rules($id_channel);
-    my $affected = $self->dbh->do(q{
+    my $affected = $dbh->do(q{
         DELETE FROM RSS_EXCLUSION WHERE id_channel = ? AND id_rss_exclusion = ?
     }, undef, $id_channel, $id);
-    die "RSS exclusion delete failed\n" unless defined $affected;
-    return $affected > 0 ? 1 : 0;
+    die "RSS exclusion delete failed\n" unless defined($affected) && !$dbh->err;
+    return 1 if "$affected" eq '1';
+    die "RSS exclusion delete unconfirmed\n" unless "$affected" eq '0E0' || "$affected" eq '0';
+
+    # Confirm absence in the same channel without repeating the DELETE.
+    my $remaining = $self->exclusion_rules($id_channel);
+    die "RSS exclusion delete unconfirmed\n"
+        if !defined($remaining) || grep { $_->{id_rss_exclusion} == $id } @$remaining;
+    return 0;
 }
 
 sub list_feeds {

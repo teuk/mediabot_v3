@@ -314,3 +314,61 @@ cmp --silent "$WORK/migrated.sql" "$WORK/reapplied.sql" || {
   echo "ERROR: post-$STABLE_VERSION reapplication is not deterministic" >&2; exit 1;
 }
 echo "${PROOF}_REAPPLY=OK"
+
+# Only after dump comparisons, on the disposable CI database. Check actual
+# repository writes from an independent connection using the unpacked code.
+if [ "$TARGET_VERSION" = 3.11 ]; then
+  perl -I"$CANDIDATE" - "$UPGRADE_DB" "$SOCKET" <<'MB1768_PERL'
+use strict;
+use warnings;
+use DBI;
+use Mediabot::Channel;
+use Mediabot::RSS::Repository;
+
+my ($db, $socket) = @ARGV;
+die "unexpected fixture database\n" unless $db eq 'mediabot_rc311_upgrade';
+my ($writer, $peer) = map {
+    DBI->connect("DBI:MariaDB:database=$db;mariadb_socket=$socket", 'root', '',
+        {RaiseError => 1, PrintError => 0, AutoCommit => 1})
+} 1..2;
+my $read = sub { scalar $peer->selectrow_array(shift, undef, @_) };
+die "shared session\n" if $writer->selectrow_array('SELECT CONNECTION_ID()')
+    == $read->('SELECT CONNECTION_ID()');
+
+my $channel = Mediabot::Channel->new({id => 9101, dbh => $writer});
+for my $pair ([key => 'fixture'], [chanmode => '+nt'], [auto_join => 1],
+              [description => 'release check']) {
+    my ($field, $value) = @$pair;
+    my $set = "set_$field";
+    for my $expected (qw(changed unchanged)) {
+        my $status;
+        die "channel $field $expected failed\n"
+            unless $channel->$set($value, \$status) && $status eq $expected
+                && $read->("SELECT `$field` FROM CHANNEL WHERE id_channel=9101") eq $value;
+    }
+}
+my $repo = Mediabot::RSS::Repository->new(dbh => $writer);
+my @feed = ('#release-rss', 'release fixture');
+die "RSS disable failed\n" unless $repo->update_feed_setting(@feed, 'enabled', 'off') == 1;
+die "RSS interval failed\n" unless $repo->update_feed_setting(@feed, 'interval', 17) == 1
+    && $repo->update_feed_setting(@feed, 'interval', 17) == 2
+    && $read->('SELECT poll_interval FROM RSS_FEED WHERE id_rss_feed=9201 AND enabled=0') == 1020;
+
+my $rule = $repo->add_exclusion(9101, '^MB1768');
+die "RSS exclusion insert failed\n" unless $rule->{status} eq 'added';
+my $id = $rule->{id};
+my $exists = sub {
+    $read->('SELECT COUNT(*) FROM RSS_EXCLUSION WHERE id_channel=9101 AND id_rss_exclusion=? AND pattern=?',
+        $id, '^MB1768');
+};
+die "RSS exclusion visibility failed\n" unless $exists->() == 1;
+$writer->begin_work;
+my $nested = eval { $repo->delete_exclusion(9101, $id); 1 };
+die "caller transaction violated\n" if $nested || $writer->{AutoCommit};
+$writer->rollback;
+die "RSS exclusion delete failed\n" unless $repo->delete_exclusion(9101, $id) == 1
+    && $exists->() == 0 && $repo->delete_exclusion(9101, $id) eq '0';
+$_->disconnect for $peer, $writer;
+print "MB1768_NATIVE_WRITES=OK\n";
+MB1768_PERL
+fi

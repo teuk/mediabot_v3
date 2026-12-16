@@ -26,6 +26,11 @@ use Time::Local ();
     our @ISA=('DBI');
     package MB1080::DBI::db;
     our @ISA=('DBI::db');
+    sub do {
+        my ($db, $sql, @args) = @_;
+        return -1 if $db->{private_unknown_delete} && $sql =~ /DELETE FROM RSS_EXCLUSION/;
+        return $db->SUPER::do($sql, @args);
+    }
     sub begin_work {
         my $db=shift;
         my $hook=delete $db->{private_before_purge};
@@ -366,6 +371,33 @@ return sub {
         my $rule = $repo->add_exclusion(1, $pattern);
         $assert->is($rule->{status}, 'added', 'rule becomes available after online migration');
         $assert->is($repo->add_exclusion(1, $pattern)->{id}, $rule->{id}, 'duplicate rule keeps its original ID');
+        # MB1768: an ignored INSERT leaves SQLite's previous insert ID intact.
+        for my $raise (0, 1) {
+            local $db->{RaiseError} = $raise;
+            for my $op (qw(INSERT DELETE)) {
+                $db->do("CREATE TRIGGER refused BEFORE $op ON RSS_EXCLUSION BEGIN SELECT RAISE(IGNORE); END")
+                    or die 'RSS exclusion trigger';
+                my $ok = eval {
+                    $op eq 'INSERT' ? $repo->add_exclusion(1, 'ignored')
+                                    : $repo->delete_exclusion(1, $rule->{id});
+                    1;
+                };
+                $assert->ok(!$ok && $db->{AutoCommit}, "ignored $op rejected and handle released ($raise)");
+                $db->do('DROP TRIGGER refused') or die 'drop exclusion trigger';
+            }
+            $db->{private_unknown_delete} = 1;
+            my $unknown = eval { $repo->delete_exclusion(1, $rule->{id}); 1 };
+            delete $db->{private_unknown_delete};
+            $assert->ok(!$unknown, "unknown exclusion delete count rejected ($raise)");
+            $db->begin_work or die 'begin exclusion test';
+            my $added = eval { $repo->add_exclusion(1, 'nested'); 1 };
+            my $removed = eval { $repo->delete_exclusion(1, $rule->{id}); 1 };
+            my $rules = $repo->exclusion_rules(1);
+            $assert->ok(!$added && !$removed && !$db->{AutoCommit}
+                && @$rules == 1 && $rules->[0]{id_rss_exclusion} == $rule->{id},
+                "exclusion writes preserve caller transaction and rule ($raise)");
+            $db->rollback or die 'rollback exclusion test';
+        }
         $assert->is($repo->delete_exclusion(2, $rule->{id}), 0, 'another channel cannot remove the rule by ID');
         $assert->is(scalar @{$repo->exclusion_rules(2)}, 0, 'other channel has independent rules');
         $assert->ok(compile_exclusion('Été') && !compile_exclusion('(')
