@@ -7,7 +7,6 @@ use Mediabot::XAuth;
 {package X838IRC;sub nick_folded{$_[0]{nick}}sub is_connected{$_[0]{connected}}sub send_message{my $s=shift;die 'transport failed' if $s->{fail};push @{$s->{sent}},[@_];return 1}}
 {package X838Log;sub log{push @{$_[0]{lines}},$_[2]}}
 {package X838Bot;sub joinChannels{$_[0]{joins}++}sub joinChannel{$_[0]{console}++}sub getLoop{return undef}}
-{package X838Timer;sub stop{$_[0]{stopped}++}}
 {package X838Chan;sub get_description{'console'}sub get_name{'#console'}sub get_key{''}}
 sub fixture {
     my (%overrides)=@_;my $now=100;
@@ -127,12 +126,15 @@ numeric($x,$irc,'311','Bot','Bot','ident','TestAccount.users.undernet.org','*','
 numeric($x,$irc,'318','Bot','Bot','end');
 is(count($irc,'PRIVMSG'),1,'a cloak hostname alone does not prove account authentication');
 ($x,$b,$irc,$clock)=fixture();$x->on_login($irc);whois($x,$irc,'TestAccount');numeric($x,$irc,'221','Bot','+x');
-my $join_timer=bless {},'X838Timer';$b->{_join_timers}=[$join_timer];
+my $schedule=Mediabot::IRC::JoinSchedule->new($b,undef);
 $b->{conf}{'undernet.UNET_CSERVICE_CHECK_INTERVAL'}=600;$x->tick;
-is($join_timer->{stopped}//0,0,'same-transport configuration refresh preserves released paced JOIN timers');
-is(scalar @{$b->{_join_timers}},1,'refresh retains the pending join schedule');
+ok($schedule->current,'same-transport configuration refresh preserves released paced JOIN timers');
+is($b->{_join_schedule},$schedule,'refresh retains the pending join schedule');
 whois($x,$irc,'TestAccount');numeric($x,$irc,'221','Bot','+x');
 is($b->{joins},1,'refreshing configuration does not repeat completed initial joins');
+$x->reset;
+ok(!$schedule->current,'disconnect invalidates the previously released schedule');
+ok(!$x->status->{authenticated} && !$x->status->{cloak},'disconnect revokes account and cloak proof');
 ($x,$b,$irc,$clock)=fixture();$x->on_login($irc);whois($x,$irc,'TestAccount');
 my $sent_before=scalar @{$irc->{sent}};
 numeric($x,$irc,'221','Other','+x');

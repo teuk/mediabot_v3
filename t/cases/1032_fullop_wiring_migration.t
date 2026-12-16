@@ -392,20 +392,28 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
 }
 
 
+use lib '.';
+use Mediabot::XAuth ();
+use Mediabot::IRC::JoinSchedule ();
+use IO::Async::Timer::Countdown ();
 # MB1264: deterministic replay of login-created timer closures, no network/sleeps.
 {
     package MB1264::IRC;
-    sub is_connected {1}
+    sub is_connected {!$_[0]{offline}}
     sub send_message {push @{$_[0]{sent}},[@_[1..$#_]]}
     package MB1264::Channel;
+    sub get_name {$_[0]{name}}
     sub get_description {'ordinary'}
     sub get_auto_join {1}
     sub get_key {$_[0]{key}}
     package MB1264::Loop;
+    sub remove {push @{$_[0]{removed}},$_[1]}
     sub add {push @{$_[0]{timers}},$_[1]}
     package MB1264::Timer;
+    sub stop {$_[0]{stopped}++}
     sub start {$_[0]{started}++}
     package MB1264::Bot;
+    sub getLoop {$_[0]{loop}}
     our @ISA=('MB1263::Bot');
     sub joinChannel {
         my($s,$name,$key)=@_;push @{$s->{joins}},[$name,$key];
@@ -435,8 +443,8 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
         my $loop=bless {timers=>[]},'MB1264::Loop';
         my $b=bless {irc=>$irc,rec=>$rec,logger=>$rec,metrics=>$rec,
             wit_runtime_state=>$rec,conf=>bless({},'MB1262::Conf'),joins=>[],
-            channels=>{'#beta'=>bless({key=>'key-b'},'MB1264::Channel'),
-                       '#alpha'=>bless({key=>'key-a'},'MB1264::Channel')}},'MB1264::Bot';
+            channels=>{'#beta'=>bless({name=>'#beta',key=>'key-b'},'MB1264::Channel'),
+                       '#alpha'=>bless({name=>'#alpha',key=>'key-a'},'MB1264::Channel')}},'MB1264::Bot';
         $make->($b,$loop)->($irc,undef,{});
         is_deeply($rec->{calls}[0], ['expire_user_whois', 0],
             'login clears pending WHOIS before resetting the exporter');
@@ -480,6 +488,69 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
         $loop->{timers}[1]{on_expire}->();
         is(scalar @{$b->{joins}},1,'remaining original JOIN is inert after reentrant replacement');
     }
+    # Replay the production joinChannels path used after X authentication.
+    my ($join_body)=slurp('Mediabot/Mediabot.pm') =~ /(^sub joinChannels \{.*?^\})/ms;
+    my $join=eval q{
+        package MB1780::Replay;
+        sub joinChannel { shift->joinChannel(@_) }
+    }.$join_body.q{ \&joinChannels };
+    die $@ unless $join;
+    {
+        my ($b,$loop,$irc)=$fixture->();
+        my $old=$loop->{timers}[0]{on_expire};
+        $old->(); $old->();
+        is(scalar @{$b->{joins}},1,'a repeated login callback cannot duplicate JOIN');
+        is(scalar @{$loop->{removed}},1,'expired JOIN detached from loop');
+        my $who=$loop->{timers}[2]{on_expire};
+        $who->(); $who->();
+        is(scalar @{$irc->{sent}},1,'a repeated callback cannot duplicate WHO');
+        is(scalar @{$loop->{removed}},2,'expired WHO detached from loop');
+    }
+    {
+        my ($b,$loop,$irc)=$fixture->();
+        $loop->{timers}[0]{on_expire}->();
+        my ($old_join,$old_who)=@{$loop->{timers}}[1,2];
+        $make->($b,$loop)->($irc,undef,{});
+        is(scalar @{$loop->{removed}},3,'same-transport login retires pending JOIN and WHO');
+        $old_join->{on_expire}->(); $old_who->{on_expire}->();
+        is(scalar @{$b->{joins}},1,'obsolete login cannot issue another JOIN');
+        is(scalar @{$irc->{sent}},0,'obsolete login cannot issue WHO');
+        $loop->{timers}[3]{on_expire}->();
+        is(scalar @{$b->{joins}},2,'replacement login can issue a fresh JOIN');
+    }
+    for my $mode (qw(replace reset empty offline)) {
+        my ($b,$loop,$irc)=$fixture->();
+        $b->{loop}=$loop;
+        $loop->{timers}=[];
+        $join->($b);
+        my ($who,$later)=@{$loop->{timers}};
+        is_deeply($b->{joins},[['#alpha','key-a']],"$mode: authenticated first JOIN stays immediate");
+        my $new=bless {sent=>[]},'MB1264::IRC';
+        $b->{irc}=$new if $mode eq 'replace';
+        $irc->{offline}=1 if $mode eq 'offline';
+        Mediabot::XAuth->new(bot=>$b)->reset if $mode eq 'reset';
+        if ($mode eq 'empty') {
+            $b->{channels}={};
+            $join->($b);
+        }
+        $later->{on_expire}->(); $who->{on_expire}->();
+        is(scalar @{$b->{joins}},1,"$mode: stale JOIN rejected");
+        is_deeply([@{$irc->{sent}},@{$new->{sent}}],[],"$mode: stale WHO rejected");
+        is(scalar @{$loop->{timers}},2,"$mode: no stale follow-up scheduled");
+    }
+    {
+        my ($b,$loop,$irc)=$fixture->();
+        $b->{loop}=$loop;
+        $loop->{timers}=[];
+        $join->($b);
+        my ($who,$later)=@{$loop->{timers}};
+        $later->{on_expire}->();
+        $who->{on_expire}->();
+        $loop->{timers}[2]{on_expire}->();
+        is_deeply($b->{joins},[['#alpha','key-a'],['#beta','key-b']],'authenticated schedule preserves order and keys');
+        is_deeply($irc->{sent},[['WHO',undef,'#alpha'],['WHO',undef,'#beta']],'both current rooms receive WHO');
+    }
+
 }
 
 

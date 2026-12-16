@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1780 (2026-12-16) shares the owned countdown lifecycle between login
+and post-authentication JOIN/WHO sequences. Case 1032 exercises cancellation,
+transport replacement and single delivery offline. Live reconnect and
+privilege revocation remain open in the 3.10dev acceptance plan.
+
 Accepted by the maintainer on 2026-11-11, after review of MB1207
 (`d2efb58ddea9c370505b92639e2973233d2d02e0`).
 

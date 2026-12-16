@@ -38,7 +38,7 @@ return sub {
 
     $assert->like($body // '', qr/my\s+\$join_step\s*=\s*1\.5/,
         'joinChannels throttles JOINs with 1.5s step');
-    $assert->like($body // '', qr/IO::Async::Timer::Countdown->new/s,
+    $assert->like($body // '', qr/\$schedule->after\(\$who_delay,.*?\$schedule->after\(\$delay,\s*\$do_join\)/s,
         'joinChannels schedules JOIN/WHO timers');
     $assert->like($body // '', qr/joinChannel\(\$self,\s*\$name,\s*\$key\)/,
         'joinChannels still uses joinChannel helper');

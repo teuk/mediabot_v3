@@ -95,7 +95,7 @@ return sub {
     # plutôt qu'un contexte exact (espaces/accents fragiles).
     # Quotegame uses the shared countdown; case 1311 checks its lifetime.
     my %checks = (
-        'Mediabot/Mediabot.pm'        => [ qr/mb326-B1/, qr/undef \$who_timer;/, qr/undef \$timer;/ ],
+        'Mediabot/IRC/JoinSchedule.pm' => [ qr/countdown\(/, qr/cancel_countdown\(/, qr/delete .*timers/ ],
         'Mediabot/IRC/Timer.pm'  => [ qr/mb326-B1/, qr/undef \$timer;/ ],
         'Mediabot/Radio/Request.pm'   => [ qr/mb326-B1/, qr/undef \$timer;/ ],
     );

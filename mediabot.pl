@@ -15,6 +15,7 @@ use POSIX qw/setsid strftime mktime/;
 use Getopt::Long;
 use File::Basename;
 use Mediabot::Mediabot;
+use Mediabot::IRC::JoinSchedule ();
 use Mediabot::Helpers ();
 use Mediabot::Conf;
 use Mediabot::Log;
@@ -3336,50 +3337,24 @@ sub on_login {
             $c && $c->get_auto_join
             && (($c->get_description // '') ne 'console')
         } keys %{ $mediabot->{channels} // {} };
-        # MB1264: delayed startup belongs to this login's transport. Do not
-        # retain a departed transport solely for callbacks waiting to expire.
-        my $login_irc = $self;
-        Scalar::Util::weaken($login_irc);
-        my $login_is_current = sub {
-            return ref($login_irc) && ref($mediabot->{irc})
-                && Scalar::Util::refaddr($login_irc) == Scalar::Util::refaddr($mediabot->{irc});
-        };
+        # MB1264 / MB1780: each callback belongs to one login, even when
+        # a later login reuses the same transport.
+        my $schedule = Mediabot::IRC::JoinSchedule->new($mediabot, $loop);
         my $join_delay = 0;
         for my $chan_name (@chans_to_join) {
             my $c = $mediabot->{channels}{lc $chan_name};
             my $key = $c->get_key // '';
-            $join_delay += 1500;  # 1.5s between each JOIN
-            my $jt = IO::Async::Timer::Countdown->new(
-                delay => $join_delay / 1000,
-                on_expire => sub {
-                    return unless $login_is_current->();
-                    $mediabot->{logger}->log(1, "NS3: joining $chan_name (throttled)");
-                    return unless $login_is_current->();
-                    eval { $mediabot->joinChannel($chan_name, $key) };
-                    return unless $login_is_current->();
-                    # NS4: schedule WHO after join to sync nicklist
-                    my $who_t = IO::Async::Timer::Countdown->new(
-                        delay     => 3,
-                        on_expire => sub {
-                            return unless $login_is_current->();
-                            # mb160-B2: $irc etait undef ici (defini lexicalement
-                            # dans _build_irc() seulement). Donc le test
-                            # `if $irc && $irc->is_connected` etait toujours
-                            # false et WHO n'etait jamais envoye -> nicklist
-                            # post-join cassee sur le path NS3 throttle.
-                            # Fix : utiliser $mediabot->{irc} qui est defini.
-                            my $bot_irc = $mediabot->{irc};
-                            eval { $bot_irc->send_message('WHO', undef, $chan_name) }
-                                if $bot_irc && $bot_irc->is_connected;
-                            $mediabot->{logger}->log(2, "NS4: WHO sent for $chan_name after join");
-                        },
-                    );
-                    $loop->add($who_t);
-                    $who_t->start;
-                },
-            );
-            $loop->add($jt);
-            $jt->start;
+            $join_delay += 1500;
+            $schedule->after($join_delay / 1000, sub {
+                $mediabot->{logger}->log(1, "NS3: joining $chan_name (throttled)");
+                return unless $schedule->current;
+                eval { $mediabot->joinChannel($chan_name, $key) };
+                $schedule->after(3, sub {
+                    my $bot_irc = $mediabot->{irc};
+                    eval { $bot_irc->send_message('WHO', undef, $chan_name) };
+                    $mediabot->{logger}->log(2, "NS4: WHO sent for $chan_name after join");
+                });
+            });
         }
         $mediabot->{logger}->log(1, 'NS3: scheduled ' . scalar(@chans_to_join) . ' throttled joins (' . ($join_delay/1000) . 's total)');
     }

@@ -1,5 +1,6 @@
 package Mediabot::XAuth;
 use strict;
+use Mediabot::IRC::JoinSchedule ();
 use warnings;
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Scalar::Util qw(refaddr weaken);
@@ -50,15 +51,9 @@ sub connect_modes {
     return $m=~/[A-Za-z]/?$m:'';
 }
 sub _log {my ($s,$reason)=@_;eval{$s->{bot}{logger}->log(0,'XAUTH state='.$s->{state}.' reason='.$reason)};return}
-sub _cancel_joins {
-    my ($s)=@_;return unless $s->{gated};my $b=$s->{bot} or return;
-    my $loop=eval{$b->getLoop};
-    for my $key (qw(_join_timers _join_who_timers)) {
-        for my $t (@{delete($b->{$key})||[]}) {eval{$t->stop};eval{$loop->remove($t)} if $loop}
-    }
-}
 sub reset {
-    my ($s)=@_;$s->_cancel_joins;
+    my ($s)=@_;
+    Mediabot::IRC::JoinSchedule::cancel_for($s->{bot}) if $s->{bot};
     delete @{$s}{qw(irc signature pending due next_check last_login last_verified authenticated cloak released gated nick)};
     $s->{state}='disconnected';return 1;
 }

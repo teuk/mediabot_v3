@@ -12,6 +12,7 @@ use Mediabot::Channel::NicklistTimers ();
 use Mediabot::Conf;
 use Mediabot::NetworkStats qw(parse_numeric);
 use Mediabot::XAuth;
+use Mediabot::IRC::JoinSchedule ();
 use Mediabot::Log;
 use Mediabot::Context;
 use Mediabot::Command;
@@ -1054,6 +1055,7 @@ sub restart_irc {
     }
 
     $self->{irc_restart_in_progress} = 1;
+    Mediabot::IRC::JoinSchedule::cancel_for($self);
 
     # mb701-B: an explicit IRC restart immediately revokes every outstanding
     # proactive-Wit channel generation. Do this before best-effort QUIT so an
@@ -1882,6 +1884,8 @@ sub getMessageNickIdentHost {
 sub joinChannels {
     my ($self) = @_;
 
+    my $loop = eval { $self->getLoop };
+    my $schedule = Mediabot::IRC::JoinSchedule->new($self, $loop);
     my @channels = sort {
         (($a->get_name // '') cmp ($b->get_name // ''))
     } grep {
@@ -1894,22 +1898,6 @@ sub joinChannels {
     }
 
     $self->{logger}->log(0, "Auto join channels");
-
-    my $loop = eval { $self->getLoop } // undef;
-
-    # NS3: avoid a JOIN burst after reconnect/netsplit.
-    # Keep timer refs so Countdown timers are not garbage-collected.
-    for my $old (@{ delete $self->{_join_timers} // [] }) {
-        eval { $old->stop if $old->can('stop') };
-        eval { $loop->remove($old) if $loop };
-    }
-    for my $old (@{ delete $self->{_join_who_timers} // [] }) {
-        eval { $old->stop if $old->can('stop') };
-        eval { $loop->remove($old) if $loop };
-    }
-
-    $self->{_join_timers}     = [];
-    $self->{_join_who_timers} = [];
 
     my $join_step = 1.5;
     my $who_delay = 3;
@@ -1924,7 +1912,7 @@ sub joinChannels {
         }
 
         my $do_join = sub {
-            return unless $self->{irc};
+            return unless $schedule->current;
 
             joinChannel($self, $name, $key);
             $self->{logger}->log(2, "NS3: joining channel $name (throttled)");
@@ -1935,53 +1923,18 @@ sub joinChannels {
             # NS4: refresh nicklist quickly after JOIN instead of waiting for
             # the periodic nicklist refresh interval.
             if ($loop) {
-                my $who_timer;
-                $who_timer = IO::Async::Timer::Countdown->new(
-                    delay => $who_delay,
-                    on_expire => sub {
-                        eval {
-                            $self->{irc}->send_message('WHO', undef, $name)
-                                if $self->{irc} && $self->{irc}->is_connected;
-                        };
-                        $self->{logger}->log(4, "NS4: WHO requested for $name after JOIN")
-                            if $self->{logger};
-                        @{ $self->{_join_who_timers} // [] } =
-                            grep { $_ != $who_timer } @{ $self->{_join_who_timers} // [] };
-                        # mb326-B1: retirer du loop et rompre le cycle closure<->timer.
-                        # on_expire ne retirait pas le Countdown firé du loop (il y
-                        # restait inerte) et la closure capturait $who_timer ->
-                        # double rétention (loop + cycle) jamais libérée. Le nettoyage
-                        # NS3 en tête de routine ne les voit plus (auto-retirés du
-                        # tableau ci-dessus), d'où accumulation sur un bot long-running.
-                        eval { $loop->remove($who_timer) } if $loop;
-                        undef $who_timer;
-                    },
-                );
-                push @{ $self->{_join_who_timers} }, $who_timer;
-                $loop->add($who_timer);
-                $who_timer->start;
+                $schedule->after($who_delay, sub {
+                    eval { $self->{irc}->send_message('WHO', undef, $name) };
+                    $self->{logger}->log(4, "NS4: WHO requested for $name after JOIN")
+                        if $self->{logger};
+                });
             }
         };
 
         my $delay = $idx * $join_step;
 
         if ($loop && $delay > 0) {
-            my $timer;
-            $timer = IO::Async::Timer::Countdown->new(
-                delay => $delay,
-                on_expire => sub {
-                    $do_join->();
-                    @{ $self->{_join_timers} // [] } =
-                        grep { $_ != $timer } @{ $self->{_join_timers} // [] };
-                    # mb326-B1: même correctif que les WHO timers — retirer du loop
-                    # et rompre le cycle closure<->timer pour éviter la fuite.
-                    eval { $loop->remove($timer) } if $loop;
-                    undef $timer;
-                },
-            );
-            push @{ $self->{_join_timers} }, $timer;
-            $loop->add($timer);
-            $timer->start;
+            $schedule->after($delay, $do_join);
 
             $self->{logger}->log(2, sprintf("NS3: scheduled JOIN %s in %.1fs", $name, $delay));
         }
