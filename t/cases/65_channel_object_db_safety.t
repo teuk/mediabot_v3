@@ -337,6 +337,8 @@ for my $raise (0,1) {
    $invoke->(qr/^Could not confirm/,0,'prior');
    $db->do('DROP TRIGGER ignored');
    $invoke->($tmdb ? qr/^tmdb_lang set to 'fr-FR' for #TeSt$/ : qr/^Set #TeSt /,1,$value);
+   # Exercise a real repeat without relying on an ignore trigger.
+   $invoke->(qr/^No change needed/,0,$value) unless $tmdb;
    $db->do('CREATE TRIGGER ignored BEFORE UPDATE ON CHANNEL BEGIN SELECT RAISE(IGNORE); END')
        or die 'trigger setup';
    $c->{$field}='stale';
@@ -568,7 +570,7 @@ MB918_NATIVE
     $assert->is($result->{creation_checks},20,'MB1730: publish only a verified channel ID after commit in both DBI error modes');
     $assert->is($result->{topics},12,'MB1729: topic changes require a confirmed value in both DBI error modes');
     $assert->is($result->{timezone},14,'MB1728: only confirmed timezone changes reset achievements and rollback preserves concurrent edits');
-    $assert->is($result->{settings},60,'MB1721/MB1727: notices, cache, audit and key redaction follow confirmed settings');
+    $assert->is($result->{settings},68,'MB1721/MB1727: notices, cache, audit and key redaction follow confirmed settings');
     $assert->is($result->{atomic},20,'MB1719: account and channel grant commit before publication in both DBI error modes');
     my $json = JSON::PP->new->canonical;
     $assert->is($json->encode($result->{tmdb}),

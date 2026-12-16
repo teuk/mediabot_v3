@@ -66,6 +66,15 @@ sub _execute_update_confirmed {
     my $ok = eval {
         my $sql = "UPDATE CHANNEL SET $column=? WHERE id_channel=?";
         my @bind = ($value, $self->{id});
+        # FOUND_ROWS can report a matched row even when nothing changed.
+        # Compare text bytes so case and trailing spaces survive SQL collations.
+        if ($field eq 'auto_join') {
+            $sql .= ' AND auto_join <> ?';
+            push @bind, $value;
+        } elsif ($field =~ /\A(?:key|chanmode|description)\z/) {
+            $sql .= " AND ($column IS NULL OR HEX($column) <> HEX(?))";
+            push @bind, $value;
+        }
         # A timezone change can reset achievements. Guard both the initial
         # change and compensation against another writer, even with FOUND_ROWS.
         if ($field eq 'timezone' && defined $expected) {

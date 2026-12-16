@@ -347,6 +347,10 @@ for my $pair ([key => 'fixture'], [chanmode => '+nt'], [auto_join => 1],
                 && $read->("SELECT `$field` FROM CHANNEL WHERE id_channel=9101") eq $value;
     }
 }
+my $status;
+die "case-only channel update failed\n"
+    unless $channel->set_description('Release check', \$status) && $status eq 'changed'
+        && $read->('SELECT description FROM CHANNEL WHERE id_channel=9101') eq 'Release check';
 my $repo = Mediabot::RSS::Repository->new(dbh => $writer);
 my @feed = ('#release-rss', 'release fixture');
 die "RSS disable failed\n" unless $repo->update_feed_setting(@feed, 'enabled', 'off') == 1;
