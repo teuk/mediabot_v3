@@ -440,6 +440,8 @@ sub _eligible_pending {
 sub paced_pending_items {
     my ($self, $id_feed, $exclude) = @_;
     die "invalid RSS feed id" unless defined($id_feed) && $id_feed =~ /^\d+$/;
+    my $dbh = $self->dbh;
+    die "RSS paced selection requires AutoCommit\n" unless $dbh->{AutoCommit};
     my $rows = $self->_eligible_pending($id_feed, $exclude, sub { $self->_read_rows('latest-pending', q{
         SELECT id_rss_item, item_key, title, url, published_raw, seen_at
           FROM RSS_ITEM
@@ -448,12 +450,45 @@ sub paced_pending_items {
     }, $id_feed) });
     my $copy = $rows->[0];
     return [] unless $copy;
-    my $sth = $self->dbh->prepare(q{
-        UPDATE RSS_ITEM SET announced_at = NOW()
-         WHERE id_rss_feed = ? AND announced_at IS NULL AND id_rss_item < ?
-    }) or die "RSS discard-old-pending prepare failed";
-    $sth->execute($id_feed, $copy->{id_rss_item}) or die "RSS discard-old-pending execute failed";
-    $sth->finish;
+
+    # Exclusions have already been applied. Commit suppression only if the
+    # selected article is still pending and no older row escaped the update.
+    my ($started, $sth);
+    my $ok = eval {
+        $dbh->begin_work or die "begin failed\n";
+        $started = 1;
+        $sth = $dbh->prepare(q{
+            UPDATE RSS_ITEM SET announced_at = NOW()
+             WHERE id_rss_feed = ? AND announced_at IS NULL AND id_rss_item < ?
+        }) or die "prepare failed\n";
+        my $count = $sth->execute($id_feed, $copy->{id_rss_item});
+        die "invalid count\n" unless defined($count) && !$sth->err
+            && "$count" =~ /\A(?:0E0|[0-9]+)\z/;
+        $sth->finish or die "cleanup failed\n";
+        undef $sth;
+
+        # A newer linkless entry is not a delivery candidate. Older rows
+        # must all be suppressed, including those with no usable URL.
+        my $remaining = $self->_read_rows('paced verification', q{
+            SELECT id_rss_item, item_key FROM RSS_ITEM
+             WHERE id_rss_feed = ? AND announced_at IS NULL
+               AND (id_rss_item < ? OR url <> '')
+             ORDER BY id_rss_item DESC LIMIT 2 FOR UPDATE
+        }, $id_feed, $copy->{id_rss_item});
+        die "pending set changed\n" unless @$remaining == 1
+            && $remaining->[0]{id_rss_item} eq $copy->{id_rss_item}
+            && ($remaining->[0]{item_key} // '') eq ($copy->{item_key} // '');
+        $dbh->commit or die "commit unconfirmed\n";
+        1;
+    };
+    unless ($ok) {
+        eval { $sth->finish } if $sth;
+        if ($started) {
+            my $rolled_back = eval { $dbh->rollback };
+            die "RSS paced rollback unconfirmed\n" unless $rolled_back;
+        }
+        die "RSS paced suppression unconfirmed\n";
+    }
     return [$copy];
 }
 

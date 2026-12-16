@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1734
+# MariaDB connection review • MB1735
 
 ## Implementation status • 2026-12-16
 
@@ -73,6 +73,12 @@ After immediate IRC output acceptance, [the runtime](../Mediabot/RSS/Runtime.pm)
 The [repository](../Mediabot/RSS/Repository.pm) requires AutoCommit, successful statement cleanup and one updated feed. A zero count triggers one read on the same connection. The poll and outcome timestamps must match the current database second, and the requested values must match exactly. A new response clears absent validators. A 304 preserves omitted fields. If the second changes before verification, the result stays unconfirmed.
 
 The [poller](../Mediabot/RSS/Poller.pm) withholds pending output on unconfirmed success. A failed error write permits the existing parent fallback. The parent logs an unconfirmed fallback without retrying again. [Case 902](../t/cases/902_mb693_rss_repository_polling.t) covers ignored updates and same-second repeats in both DBI error modes. MariaDB acceptance remains pending.
+
+### MB1735 • Paced RSS suppression
+
+After exclusion filtering, [paced_pending_items](../Mediabot/RSS/Repository.pm) marks older entries in its own transaction. A locking read must find the same pending candidate, no older pending row and no newer linked item. A clean feed can legitimately update zero rows. An unconfirmed result withholds the candidate. A later poll can select it again. IRC delivery remains outside the transaction.
+
+[Case 902](../t/cases/902_mb693_rss_repository_polling.t) covers partial suppression, commit refusal, an intervening arrival, retry and feed isolation in both DBI error modes. SQLite omits FOR UPDATE. Concurrent MariaDB locking still needs development-host acceptance.
 
 ### Development acceptance for MB1719–MB1722
 

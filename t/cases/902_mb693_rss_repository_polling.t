@@ -26,6 +26,17 @@ use Time::Local ();
     our @ISA=('DBI');
     package MB1080::DBI::db;
     our @ISA=('DBI::db');
+    sub begin_work {
+        my $db=shift;
+        my $hook=delete $db->{private_before_purge};
+        $hook->() if $hook;
+        return $db->SUPER::begin_work(@_);
+    }
+    sub commit {
+        my $db=shift;
+        return $db->set_err(1735,'private commit refusal') if $db->{private_refuse_commit};
+        return $db->SUPER::commit(@_);
+    }
     sub prepare {
         my ($db,$sql,@rest)=@_;
         if ($sql =~ /\bSELECT id_rss_exclusion, pattern FROM RSS_EXCLUSION\b/) {
@@ -559,6 +570,46 @@ return sub {
         }
         $assert->is($json902->encode(\@observed),$json902->encode(\@expected),
             'MB1111: record a fetch failure once, retry a refused child write and keep driver details out of the fallback');
+    }
+
+    for my $raise (0,1) {
+        my ($r,$db)=_fixture1080($raise);
+        my $label="MB1735 RaiseError=$raise";
+        my $poller=Mediabot::RSS::Poller->new(repo=>$r,pacing=>bless({},'Pacing1080'),
+            fetcher=>sub {{ok=>1,not_modified=>1}});
+        my $feed={id_rss_feed=>1,url=>'https://one.example/rss',channel=>'#one',last_success_at=>'old'};
+        $db->do(q{CREATE TRIGGER partial BEFORE UPDATE ON RSS_ITEM
+            WHEN OLD.id_rss_item=2 BEGIN SELECT RAISE(IGNORE); END}) or die 'RSS suppression trigger';
+        my $result=$poller->poll_feed($feed);
+        $assert->ok(!$result->{ok} && $result->{error} eq 'repository_error'
+            && !exists($result->{pending}),"$label partial purge blocks delivery");
+        $assert->is(_pending1080($db),'1,2,3',"$label partial purge rolled back");
+        $db->do('DROP TRIGGER partial');
+
+        $db->{private_refuse_commit}=1;
+        my $value=eval { $r->paced_pending_items(1) };
+        my $error=$@;
+        $assert->ok(!defined($value) && $error eq "RSS paced suppression unconfirmed\n"
+            && $db->{AutoCommit} && _pending1080($db) eq '1,2,3',"$label commit refusal keeps pending state");
+        delete $db->{private_refuse_commit};
+        $db->begin_work;
+        $assert->ok(!eval { $r->paced_pending_items(1) } && !$db->{AutoCommit}
+            && _pending1080($db) eq '1,2,3',"$label caller transaction untouched");
+        $db->rollback;
+
+        $db->{private_before_purge}=sub {
+            $db->do(q{INSERT INTO RSS_ITEM (id_rss_item,id_rss_feed,title,url)
+                VALUES (6,1,'New arrival','https://one.example/6')}) or die 'arrival fixture';
+        };
+        $value=eval { $r->paced_pending_items(1) };
+        $assert->ok(!defined($value) && _pending1080($db) eq '1,2,3,6',
+            "$label stale candidate withheld after newer arrival");
+        my $latest=$r->paced_pending_items(1);
+        $assert->ok(@$latest==1 && $latest->[0]{id_rss_item}==6 && _pending1080($db) eq '6',
+            "$label retry retains only the latest item");
+        $assert->is($r->paced_pending_items(1)->[0]{id_rss_item},6,"$label already clean feed");
+        $assert->is($r->pending_items(2,1)->[0]{id_rss_item},4,"$label other feed untouched");
+        $db->disconnect;
     }
 
     for my $raise (0,1) {
