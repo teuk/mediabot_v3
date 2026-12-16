@@ -595,6 +595,17 @@ sub run_ctx_async {
                 "CommandAsync: '$label' result discarded (delivery context changed)") };
             return;
         }
+        # A complete JSON frame can precede a crash. Only a clean wait
+        # status authorizes replay of worker logs and IRC output.
+        my $status = $state->{wait_status};
+        unless (defined($status) && $status == 0) {
+            my $detail = defined($status) ? "status=$status" : 'status=unknown';
+            eval { $self->{logger}->log(1,
+                "CommandAsync: '$label' abnormal worker exit pid=$pid $detail") };
+            eval { Mediabot::Helpers::botNotice($self, $nick, "$label: worker exited abnormally.") }
+                if _delivery_current($self, $delivery);
+            return;
+        }
         my $res = $state->{oversized} ? undef : _decode_worker_result($state->{buffer});
         unless ($res) {
             my $reason = $state->{oversized} ? 'oversized' : 'invalid';
@@ -632,6 +643,8 @@ sub run_ctx_async {
     my $watching = 0;
     my $watch_ok = eval {
         $loop->watch_process($pid, sub {
+            return if $state->{process_done} || $state->{finalized};
+            $state->{wait_status} = $_[1];
             $state->{process_done} = 1;
             $completion_barrier->();
         });

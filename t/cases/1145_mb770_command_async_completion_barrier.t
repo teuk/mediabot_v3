@@ -80,8 +80,8 @@ return sub {
         qr/on_read_eof\s*=>\s*sub\s*\{\s*\$state->\{pipe_eof\}\s*=\s*1;\s*\$completion_barrier->\(\)/s,
         'runtime marks pipe EOF before consulting the barrier');
     $assert->like($source,
-        qr/watch_process\(\$pid,\s*sub\s*\{\s*\$state->\{process_done\}\s*=\s*1;\s*\$completion_barrier->\(\)/s,
-        'runtime marks process completion before consulting the barrier');
+        qr/watch_process\(\$pid,\s*sub\s*\{.*?\$state->\{wait_status\}\s*=\s*\$_\[1\];\s*\$state->\{process_done\}\s*=\s*1;\s*\$completion_barrier->\(\)/s,
+        'runtime records wait status and process completion before consulting the barrier');
     $assert->ok($source !~ /watch_process\(\$pid,\s*sub\s*\{\s*\$finalize->\(\)/s,
         'watch_process no longer bypasses unread pipe data');
 };

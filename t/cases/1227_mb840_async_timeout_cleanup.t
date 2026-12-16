@@ -272,4 +272,60 @@ for my $mode (qw(live reaped replaced)) {
         ok(!grep(/partial log/,@{$bot->{logger}{lines}}),"$name: no partial logs");
     }
 }
+
+# Hold both notifications until the real child has written a valid result
+# and exited. Exercise both orders without relying on scheduler timing.
+{
+    require POSIX;
+    require IO::Async::Stream;
+    my $parent=$$;
+    my $exit=\&POSIX::_exit;
+    my $new=IO::Async::Stream->can('new');
+    my $watch=IO::Async::Loop->can('watch_process');
+    for my $mode (qw(clean nonzero signal replaced)) {
+        for my $order (qw(eof_first reap_first)) {
+            my ($bot,$ctx,$loop)=fixture();
+            my ($eof,$reap,$status);
+            my $case="$mode $order";
+            {
+                local *POSIX::_exit=sub {
+                    return $exit->(@_) if $$ == $parent;
+                    CORE::kill('KILL',$$) if $mode eq 'signal';
+                    $exit->($mode eq 'clean' ? 0 : 7);
+                };
+                local *IO::Async::Stream::new=sub {
+                    my ($class,%args)=@_;
+                    my $cb=$args{on_read_eof};
+                    $args{on_read_eof}=sub { $eof=$cb };
+                    return $new->($class,%args);
+                };
+                local *IO::Async::Loop::watch_process=sub {
+                    my ($l,$pid,$cb)=@_;
+                    return $watch->($l,$pid,sub {
+                        $status=$_[1];
+                        $reap=sub { $cb->($pid,$status) };
+                    });
+                };
+                Mediabot::CommandAsync::run_ctx_async($bot,$ctx,'stats',sub {
+                    $bot->{logger}->log(3,'worker marker');
+                    Mediabot::Helpers::botPrivmsg($bot,'#test','result');
+                });
+            }
+            ok(pump($loop,sub {$eof && $reap}),"$case: both notifications received") or next;
+            is($status,$mode eq 'clean'?0:$mode eq 'signal'?9:7<<8,"$case: raw wait status");
+            my ($first,$last)=$order eq 'eof_first'?($eof,$reap):($reap,$eof);
+            $first->();
+            is(scalar @{$bot->{out}},0,"$case: first event cannot publish");
+            $bot->{irc}=bless({connected=>1},'MB840AsyncFixture::IRC') if $mode eq 'replaced';
+            $last->();
+            $first->(); $last->();
+            my $clean=$mode eq 'clean';
+            is_deeply($bot->{out},$clean ? [['#test','result']] : $mode eq 'replaced' ? [] :
+                [['Caller','stats: worker exited abnormally.']],"$case: exactly one outcome on original connection");
+            is(scalar(grep {/worker marker/} @{$bot->{logger}{lines}}),$clean?1:0,"$case: logs require clean exit");
+            is(Mediabot::CommandAsync::async_stats_snapshot($bot)->{completed},$clean?1:0,"$case: completion accounting");
+            is(scalar keys %{$bot->{_cmd_async_jobs}},0,"$case: channel released");
+        }
+    }
+}
 done_testing;
