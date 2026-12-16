@@ -121,6 +121,9 @@ sub wants_web {
     return $s =~ /[\p{L}\p{N}]/ ? 1:0;
 }
 
+# A standalone announcement may carry discourse markers before, inside
+# or after it. Never discard arbitrary words or the rest of the line.
+my $announcement_marker=qr/(?:maintenant|enfin|[aà]\s+pr[eé]sent|l[aà]|vraiment|bel\s+et\s+bien|donc|bien|justement|pour\s+de\s+bon)/;
 sub _addressed_chat {
     my ($prompt)=@_;
     my $s=_instruction($prompt);
@@ -139,8 +142,10 @@ sub _addressed_chat {
     return 0 if _external_facts($prompt) || research_kind($prompt) =~ /\A(?:cve|software|documentation)\z/;
     # Standalone announcements before a test are conversational. Keep the
     # whole-line boundary: a title, an explanation or a query can follow.
-    return 1 if $s =~ /\A(?:(?:bon|allez|alors|voil[aà])[\s,!:]+)?
-        (?:(?:c'est|voici|voil[aà])\s+(?:enfin\s+)?(?:le\s+moment|l'heure)\s+de\s+v[eé]rit[eé]
+    return 1 if $s =~ /\A(?:(?:bon|allez|alors|voil[aà]|$announcement_marker)[\s,!:]+){0,3}
+        (?:(?:c'est|voici|voil[aà])\s+(?:$announcement_marker,?\s+){0,3}
+            (?:le\s+moment|l'heure)\s+de\s+v[eé]rit[eé]
+            (?:,?\s+$announcement_marker){0,2}
           |c'est\s+(?:parti|le\s+grand\s+jour)|on\s+va\s+voir\s+(?:[çc]a|ce\s+que\s+tu\s+vaux)
           |(?:it'?s|this\s+is)\s+the\s+moment\s+of\s+truth|here\s+we\s+go)
         \s*[.!?…]*\z/x;

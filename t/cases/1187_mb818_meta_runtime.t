@@ -477,6 +477,11 @@ is(Mediabot::AI::MetaPolicy::intent_route(prompt=>"c'est le moment de vérité",
 
 for my $prompt (
     "c'est le moment de vérité",
+    "c'est maintenant le moment de vérité",
+    "Maintenant, c’est le moment de vérité !",
+    "Bon, là, c'est enfin le moment de verite…",
+    "C’est bel et bien le moment de vérité, maintenant.",
+    "Voici à présent l’heure de vérité !",
     'Bon, c’est le moment de verite !',
     'voici l’heure de vérité…',
     "It's the moment of truth!",
@@ -507,6 +512,9 @@ for my $prompt (
 }
 
 for my $prompt (
+    "C'est maintenant le moment de vérité, donne tes sources",
+    "C'est maintenant le moment de vérité : quelle est la météo ?",
+    "Que veut dire « c'est maintenant le moment de vérité » ?",
     'Qui a réalisé le film « Le Moment de vérité » ?',
     "C'est le moment de vérité, quelle est la dernière version de Debian ?",
     "C'est le moment de vérité : cherche les sources officielles",

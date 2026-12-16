@@ -136,6 +136,19 @@ unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extra
         $s->{client}{calls}[$i]{done}->({ok=>1,answer=>encode_json({
             task_type=>'conversation',needs_web=>0,answer=>"draft-$i"})});
     };
+    # MB1751: no previous chat or nick match needed to skip the web.
+    {
+        my $turn=$trial->("c'est maintenant le moment de vérité");
+        for my $i (0,1) {
+            $turn->{client}{calls}[$i]{done}->({ok=>1,answer=>encode_json({
+                answer=>'draft',task_type=>'factual',needs_web=>1})});
+        }
+        is(scalar @{$turn->{arms}},1,'announcement qualifies for early chat despite web votes');
+        $turn->{arms}[0][1]->() if @{$turn->{arms}};
+        $draft->($turn,2);
+        is($turn->{web}//0,0,'no search even after the late provider responds');
+        like($turn->{client}{calls}[3]{request}{system},qr/CHAT INTENT/,'announcement uses conversation synthesis');
+    }
     my $s=$trial->('Et toi ?',recent=>1);
     $draft->($s,1);$draft->($s,1);
     is(scalar @{$s->{arms}},0,'duplicate callback cannot supply quorum');
