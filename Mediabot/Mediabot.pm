@@ -2390,6 +2390,10 @@ sub _builtin_public_command_handlers {
 sub mbCommandPublic {
     my ($self, $message, $sChannel, $sNick, $botNickTriggered, $sCommand, @tArgs) = @_;
 
+    # Keep the original first word for conversation if no command claims it.
+    my $first_word = $sCommand;
+    $sCommand =~ tr/A-Z/a-z/ if $botNickTriggered && defined $sCommand;
+
     # Preserve the IRC receipt time; direct dispatch callers start here.
     local $self->{_privmsg_received_at} = $self->{_privmsg_received_at}
         // Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC());
@@ -2512,6 +2516,10 @@ sub mbCommandPublic {
 
     # Bot nick triggered - natural language / Hailo fallback
     if ($botNickTriggered) {
+        require Mediabot::AI::MetaRuntime;
+        return if Mediabot::AI::MetaRuntime::handle_bare(
+            $self, $message, $sNick, $sChannel, $first_word, @tArgs
+        );
         mbHandleNickTriggered($ctx, join(" ", $sCommand, @tArgs));
     } else {
         $self->{logger}->log(4, "Public command '$sCommand' not found");

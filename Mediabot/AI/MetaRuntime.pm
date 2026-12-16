@@ -589,12 +589,27 @@ sub _local {
     },$sender);
     return 1;
 }
-sub handle {
-    my ($bot,$message,$nick,$channel,@words)=@_;
+sub handle { return _handle_address(0,@_) }
+
+# Bare addresses must leave ordinary channel/Hailo behaviour intact when
+# MetaAI is off. Never promote them to the historical chatGPT fallback.
+sub handle_bare {
+    my ($bot)=@_;
+    my $handled=eval { _handle_address(1,@_) };
+    if ($@) {
+        $bot->{logger}->log(1,'META_AI request rejected safely') if $bot->{logger};
+        return 1;
+    }
+    return $handled;
+}
+
+sub _handle_address {
+    my ($bare,$bot,$message,$nick,$channel,@words)=@_;
     my $cfg=settings($bot->{conf});
     my $runtime=$bot->{_meta_ai_runtime}||=__PACKAGE__->new(bot=>$bot);
     my $raw=join(' ',@words);my $prompt=clean($raw,4001);
     my $policy=channel_policy($bot,$cfg,$channel);
+    return 0 if $bare && !$policy->{enabled};
     # Once +MetaAI is registered, addressed questions belong to that policy.
     # A disabled/unavailable gate must not silently fall back to legacy GPT.
     return $policy->{mode} eq 'legacy' ? 0:1

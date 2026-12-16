@@ -8,6 +8,7 @@ use File::Temp qw(tempdir);
 BEGIN { *CORE::GLOBAL::time = sub { 1_900_000_000 } }
 use Mediabot::Mediabot;
 use Mediabot::Context;
+use Mediabot::AI::MetaRuntime ();
 use Mediabot::Partyline::Commands ();
 use Mediabot::DCC ();
 use Mediabot::IRC::Target ();
@@ -430,6 +431,45 @@ for my $entry ('Mediabot::Karma') {
     $irc->{test_mapping}='ascii';
     $say->('Reader','#test','{BOT}: distinct nickname');
     is(scalar @meta,7,'ASCII mapping preserves distinct bracket nicknames');
+
+    $irc->{test_nick}='Mediabot';
+    @meta=();
+    local *Mediabot::AI::MetaRuntime::handle_bare=sub {push @meta, [@_[2..$#_]];1};
+    local $MB1126::Ingress::bNickTriggerCommand=0;
+    for my $prefix ('mediabot','MEDIABOT,','MediaBot:') {
+        $say->('Reader','#test',"$prefix  Bonjour Toi ?");
+    }
+    is_deeply(\@meta,[map {['Reader','#test','Bonjour','Toi','?']} 1..3],
+        'all three addresses pass the same original words exactly once');
+    for my $text ('mediabot','mediabot,','mediabot:','mediabotX Bonjour','salut mediabot Bonjour') {
+        $say->('Reader','#test',$text);
+    }
+    $say->('Relay','#test','mediabot Bonjour');
+    is(scalar @meta,3,'no empty, partial, mid-line or automated turn');
+
+    local $MB1126::Ingress::bNickTriggerCommand=1;
+    local *MB1126::Bot::mbCommandPublic=\&Mediabot::mbCommandPublic;
+    local *Mediabot::checkChanFlood=sub {0};
+    local *Mediabot::checkNickFlood=sub {0};
+    local *Mediabot::checkCmdCooldown=sub {0};
+    local *Mediabot::emit_event_report=sub {};
+    local $bot->{metrics};
+    my @commands;
+    local *MB1126::Bot::commands=sub {bless {},'MB1743::Commands'};
+    local *MB1743::Commands::command_for=sub {
+        return unless $_[1] eq 'help';
+        return {metadata=>{},handler=>sub {push @commands,'help'}};
+    };
+    local *Mediabot::mbDbCommand=sub {
+        return 0 unless $_[4] eq 'custom';
+        push @commands,'custom'; return 1;
+    };
+    $say->('Reader','#test','mediabot HELP');
+    $say->('Reader','#test','mediabot Custom');
+    $say->('Reader','#test','mediabot Bonjour Toi ?');
+    is_deeply(\@commands,['help','custom'],'registered and dynamic commands keep precedence');
+    is_deeply([@meta[3..$#meta]],[['Reader','#test','Bonjour','Toi','?']],
+        'nick command fallback preserves the original first word for MetaAI');
 }
 # MB1338: keep channel reports scoped; retain the private global view.
 {

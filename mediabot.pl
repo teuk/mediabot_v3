@@ -4342,20 +4342,22 @@ sub _on_message_PRIVMSG_body {
             my $keyword = lc($1);
             $mediabot->mbCommandPublic($message,$where,$who,$BOTNICK_WASNOT_TRIGGERED,'whatis','__quiet__',$keyword);
         }
+        elsif ($sFoldedCommand eq $self->nick_folded && @tArgs && !$bNickTriggerCommand
+               && !$from_conversation_bot
+               && Mediabot::AI::MetaRuntime::handle_bare($mediabot,$message,$who,$where,@tArgs)) {
+            return undef;
+        }
         elsif ((($sFoldedCommand eq $self->nick_folded) && $bNickTriggerCommand) || (($sFoldedCommand eq substr($self->nick_folded, 0, 1)) && (defined($mediabot->{conf}->get('main.MAIN_PROG_INITIAL_TRIGGER')) && $mediabot->{conf}->get('main.MAIN_PROG_INITIAL_TRIGGER')))) {
             my $botNickTriggered = (($sFoldedCommand eq $self->nick_folded) ? 1 : 0);
-            $what =~ s/^\S+\s*//;
-            ($sCommand,@tArgs) = split(/\s+/,$what);
+            return undef if $botNickTriggered && $from_conversation_bot;
+            $sCommand = shift @tArgs;
             if (defined($sCommand) && ($sCommand ne "")) {
-                $sCommand =~ tr/A-Z/a-z/;
+                $sCommand =~ tr/A-Z/a-z/ unless $botNickTriggered;
                 $mediabot->mbCommandPublic($message,$where,$who,$botNickTriggered,$sCommand,@tArgs);
             }
         }
         elsif (($sFoldedCommand eq $self->nick_folded . ":") || ($sFoldedCommand eq $self->nick_folded . ",")) {
-            $what =~ s/^\S+\s*//;
-            @tArgs = split(/\s+/,$what);
-            if (defined($sCommand) && ($sCommand ne "")) {
-                $sCommand =~ tr/A-Z/a-z/;
+            if (@tArgs) {
                 return undef if $from_conversation_bot;
                 my $meta_handled = eval {
                     Mediabot::AI::MetaRuntime::handle($mediabot,$message,$who,$where,@tArgs)
