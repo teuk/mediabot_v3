@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1733
+# MariaDB connection review • MB1734
 
 ## Implementation status • 2026-12-16
 
@@ -67,6 +67,12 @@ After immediate IRC output acceptance, [the runtime](../Mediabot/RSS/Runtime.pm)
 [insert_item](../Mediabot/RSS/Repository.pm) requires AutoCommit and one inserted row for a new item. A zero-row INSERT IGNORE triggers an indexed lookup of the normalized item key in the same feed on the same connection. An absent row, uncertain count or failed verification stops the poll before it records success and HTTP validators. Previously committed items remain available for deduplication on the next poll.
 
 [Case 902](../t/cases/902_mb693_rss_repository_polling.t) covers duplicate keys, cross-feed isolation, ignored writes, retry and cursor failures in both DBI error modes. Verify MariaDB behavior with a disposable feed on dev.
+
+### MB1734 • RSS poll tracking
+
+The [repository](../Mediabot/RSS/Repository.pm) requires AutoCommit, successful statement cleanup and one updated feed. A zero count triggers one read on the same connection. The poll and outcome timestamps must match the current database second, and the requested values must match exactly. A new response clears absent validators. A 304 preserves omitted fields. If the second changes before verification, the result stays unconfirmed.
+
+The [poller](../Mediabot/RSS/Poller.pm) withholds pending output on unconfirmed success. A failed error write permits the existing parent fallback. The parent logs an unconfirmed fallback without retrying again. [Case 902](../t/cases/902_mb693_rss_repository_polling.t) covers ignored updates and same-second repeats in both DBI error modes. MariaDB acceptance remains pending.
 
 ### Development acceptance for MB1719–MB1722
 

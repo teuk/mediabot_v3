@@ -507,6 +507,37 @@ sub mark_announced {
     return scalar @keys;
 }
 
+# A repeated poll within the same database second can legitimately change
+# zero rows. Confirm the requested fields exactly, including NULL and case.
+sub _verify_poll_state {
+    my ($dbh, $id_feed, $expected) = @_;
+    my $sth;
+    my $ok = eval {
+        $sth = $dbh->prepare(q{
+            SELECT last_poll_at, last_success_at, last_error_at, last_error,
+                   etag, last_modified
+              FROM RSS_FEED
+             WHERE id_rss_feed = ? AND last_poll_at = NOW()
+        }) or die "prepare failed\n";
+        $sth->execute($id_feed) or die "read failed\n";
+        my $row = $sth->fetchrow_hashref;
+        die "missing poll\n" unless $row && !$sth->err;
+        my $stamp = exists($expected->{last_error}) && defined($expected->{last_error})
+            ? 'last_error_at' : 'last_success_at';
+        die "timestamp mismatch\n" unless defined($row->{$stamp})
+            && $row->{$stamp} eq $row->{last_poll_at};
+        for my $field (keys %$expected) {
+            my ($want, $got) = ($expected->{$field}, $row->{$field});
+            die "field mismatch\n" unless defined($want)
+                ? defined($got) && $got eq $want : !defined($got);
+        }
+        1;
+    };
+    my $finished = $sth && eval { $sth->finish };
+    die "RSS poll state unconfirmed\n" unless $ok && $finished;
+    return 1;
+}
+
 sub record_poll_success {
     my ($self, $id_feed, %meta) = @_;
     return $self->_record_poll_success($id_feed, 0, %meta);
@@ -523,16 +554,19 @@ sub _record_poll_success {
     my $validators = $preserve_missing
         ? 'etag = COALESCE(?, etag), last_modified = COALESCE(?, last_modified)'
         : 'etag = ?, last_modified = ?';
-    my $sth = $self->dbh->prepare(qq{
+    my $dbh = $self->dbh;
+    die "RSS poll success requires AutoCommit\n" unless $dbh->{AutoCommit};
+    return 1 if _feed_write($dbh, 'poll success', qq{
         UPDATE RSS_FEED
            SET last_poll_at = NOW(), last_success_at = NOW(),
                last_error_at = NULL, last_error = NULL,
                $validators
          WHERE id_rss_feed = ?
-    }) or die "RSS poll-success prepare failed";
-    $sth->execute($etag, $modified, $id_feed) or die "RSS poll-success execute failed";
-    $sth->finish;
-    return 1;
+    }, $etag, $modified, $id_feed);
+    my %expected = (last_error_at => undef, last_error => undef);
+    $expected{etag} = $etag unless $preserve_missing && !defined($etag);
+    $expected{last_modified} = $modified unless $preserve_missing && !defined($modified);
+    return _verify_poll_state($dbh, $id_feed, \%expected);
 }
 
 sub record_not_modified {
@@ -546,14 +580,14 @@ sub record_poll_error {
     $error = 'unknown RSS poll error' unless defined($error) && !ref($error) && length($error);
     $error =~ s/[\r\n\0]+/ /g;
     $error = substr($error, 0, 255);
-    my $sth = $self->dbh->prepare(q{
+    my $dbh = $self->dbh;
+    die "RSS poll error requires AutoCommit\n" unless $dbh->{AutoCommit};
+    return 1 if _feed_write($dbh, 'poll error', q{
         UPDATE RSS_FEED
            SET last_poll_at = NOW(), last_error_at = NOW(), last_error = ?
          WHERE id_rss_feed = ?
-    }) or die "RSS poll-error prepare failed";
-    $sth->execute($error, $id_feed) or die "RSS poll-error execute failed";
-    $sth->finish;
-    return 1;
+    }, $error, $id_feed);
+    return _verify_poll_state($dbh, $id_feed, { last_error => $error });
 }
 
 1;

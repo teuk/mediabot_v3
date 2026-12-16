@@ -255,8 +255,13 @@ sub _record_parent_error {
     my ($self, $feed_id, $text) = @_;
     $text = 'RSS worker failure' unless defined($text) && length($text);
     $text =~ s/[\r\n\0]+/ /g;
-    my $repo = eval { $self->_parent_repo } or return 0;
-    return eval { $repo->record_poll_error($feed_id, substr($text, 0, 255)); 1 } ? 1 : 0;
+    my $recorded = eval {
+        my $repo = $self->_parent_repo or die "RSS database unavailable\n";
+        $repo->record_poll_error($feed_id, substr($text, 0, 255));
+    };
+    return 1 if defined($recorded) && "$recorded" eq '1';
+    $self->_log(1, "rss_poll_dispatch: error tracking unconfirmed feed=$feed_id");
+    return 0;
 }
 
 sub _worker_done {

@@ -61,7 +61,7 @@ sub poll_feed {
         my $detail = $@ || 'fetcher returned no result';
         my $err = { error => 'fetch_exception', detail => $detail };
         my $recorded = eval { $self->repo->record_poll_error($id, _clean_error($err)) };
-        return { ok => 0, %$err, error_recorded => $recorded ? 1 : 0 };
+        return { ok => 0, %$err, error_recorded => (defined($recorded) && "$recorded" eq '1' ? 1 : 0) };
     }
 
     # Only a complete feed body can establish the silent baseline.
@@ -72,7 +72,7 @@ sub poll_feed {
     if (!$res->{ok}) {
         my $error = _clean_error($res);
         my $recorded = eval { $self->repo->record_poll_error($id, $error) };
-        return { %$res, ok => 0, error_recorded => $recorded ? 1 : 0 };
+        return { %$res, ok => 0, error_recorded => (defined($recorded) && "$recorded" eq '1' ? 1 : 0) };
     }
 
     my ($exclude, %exclusions);
@@ -93,11 +93,12 @@ sub poll_feed {
 
     if ($res->{not_modified}) {
         my $ok = eval {
-            $self->repo->record_not_modified(
+            my $recorded = $self->repo->record_not_modified(
                 $id,
                 etag          => $res->{etag},
                 last_modified => $res->{last_modified},
             );
+            die "RSS poll write unconfirmed\n" unless defined($recorded) && "$recorded" eq '1';
             1;
         };
         return { ok => 0, error => 'repository_error', detail => $@ } unless $ok;
@@ -144,11 +145,12 @@ sub poll_feed {
             $stored++;
             $new++ unless $suppress;
         }
-        $self->repo->record_poll_success(
+        my $recorded = $self->repo->record_poll_success(
             $id,
             etag          => $res->{etag},
             last_modified => $res->{last_modified},
         );
+        die "RSS poll write unconfirmed\n" unless defined($recorded) && "$recorded" eq '1';
         1;
     };
     return { ok => 0, error => 'repository_error', detail => $@ }

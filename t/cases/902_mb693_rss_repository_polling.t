@@ -563,6 +563,51 @@ return sub {
 
     for my $raise (0,1) {
         my ($r,$db)=_fixture1080($raise);
+        my $label="MB1734 RaiseError=$raise";
+        my $feed=$r->get_feed('#one','Alpha');
+        my $runtime=_runtime1111($db);
+        my $response;
+        my $poller=Mediabot::RSS::Poller->new(repo=>$r,fetcher=>sub { $response });
+        my $ignore=sub {
+            $db->do('CREATE TRIGGER refused BEFORE UPDATE ON RSS_FEED BEGIN SELECT RAISE(IGNORE); END')
+                or die 'RSS poll trigger';
+        };
+        $ignore->();
+        for my $res ({ok=>1,feed=>{items=>[]}}, {ok=>1,not_modified=>1}) {
+            $response=$res;
+            my $result=$poller->poll_feed($feed);
+            $assert->ok(!$result->{ok} && $result->{error} eq 'repository_error'
+                && !exists($result->{pending}),"$label stale success clock blocks delivery");
+        }
+        $response={ok=>0,error=>'http_status',detail=>'503'};
+        my $failure=$poller->poll_feed($feed);
+        $assert->is($failure->{error_recorded},0,"$label ignored error allows parent fallback");
+        $assert->is($runtime->_record_parent_error(1,'fallback'),0,"$label ignored parent write fails");
+        $db->do('DROP TRIGGER refused');
+        $assert->is($runtime->_record_parent_error(1,'fallback'),1,"$label parent recovery");
+        $ignore->();
+        $assert->is($r->record_poll_error(1,'fallback'),1,"$label same-second error confirmed");
+        $assert->ok(!eval { $r->record_poll_error(1,'FALLBACK') },"$label error case must match");
+        $assert->ok(!eval { $r->record_not_modified(1) },"$label old failure cannot confirm 304");
+        $db->do('DROP TRIGGER refused');
+        $r->record_poll_success(1,etag=>'Tag',last_modified=>'yesterday');
+        $ignore->();
+        $assert->is($r->record_poll_success(1,etag=>'Tag',last_modified=>'yesterday'),1,
+            "$label exact same-second success confirmed");
+        $assert->is($r->record_not_modified(1,etag=>'Tag'),1,"$label 304 retains omitted date");
+        $assert->ok(!eval { $r->record_not_modified(1,etag=>'tag') },"$label ETag case must match");
+        $assert->ok(!eval { $r->record_poll_success(1,etag=>'Tag') },"$label full response must clear date");
+        $assert->ok(!eval { $r->record_poll_success(999) },"$label missing feed never succeeds");
+        $db->do('DROP TRIGGER refused');
+        $db->begin_work;
+        $assert->ok(!eval { $r->record_poll_error(1,'outer') } && !$db->{AutoCommit},
+            "$label caller transaction untouched");
+        $db->rollback;
+        $db->disconnect;
+    }
+
+    for my $raise (0,1) {
+        my ($r,$db)=_fixture1080($raise);
         my $label="MB1733 RaiseError=$raise";
         $db->do('DELETE FROM RSS_ITEM');
         $db->do('CREATE UNIQUE INDEX rss_identity ON RSS_ITEM(id_rss_feed,item_key)');
