@@ -39,6 +39,21 @@ The maintainer's 2026-12-16 reports used [MB1759](https://github.com/teuk/mediab
   also covers a disabled first batch and failure during a later read.
   This measurement does not bound latency when many batches are ineligible.
 
+## RSS endurance · MB1769
+
+Run `perl t/test_commands.pl --filter '1172_'` without progress capture
+to see the Linux memory series. The same runtime and event loop complete
+12 cycles with 1,000 queued items per mode. Each cycle checks timer and
+queue release through weak references, retries a failed acknowledgement
+without sending again, then replays both rejected items from the simulated
+repository. The test requires empty queues and receipt indexes and the
+original notifier count after recovery.
+
+The `MB1769` line reports process VmRSS in KiB before the cycles, at
+saturation and after each recovery, plus the slowest paced drain in ms.
+The process includes test fixtures and Perl may keep freed memory for reuse.
+Compare recovered samples after warm-up. Measure live IRC latency separately.
+
 ## P0 · Remaining release checks
 
 1. **Instance and recovery.** On a disposable instance of the selected build,

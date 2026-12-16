@@ -4,6 +4,7 @@ use utf8;
 use File::Temp qw(tempdir);
 use IO::Async::Loop;
 use Time::HiRes ();
+use Scalar::Util ();
 use Encode qw(encode);
 use Mediabot::RSS qw(format_rss_announcement);
 use Mediabot::RSS::Exclusions qw(exclusion_signature);
@@ -266,14 +267,27 @@ return sub {
             my ($channel,$id,@items)=@_;
             return $r->_enqueue_announcements(channel=>$channel,feed_id=>$id,items=>\@items);
         };
-        for my $cycle (1..10) {
+        # MB1769: use object lifetime for the leak check. Linux resident
+        # memory is diagnostic only, since Perl can retain freed arenas.
+        my $resident = sub {
+            open my $fh, '<', '/proc/self/status' or return undef;
+            while (<$fh>) { return 0+$1 if /^VmRSS:\s+(\d+)\s+kB/ }
+            return undef;
+        };
+        my $before = $resident->();
+        my (@loaded, @recovered, @drain_ms);
+        my $cycles = 12;
+        for my $cycle (1..$cycles) {
             my $label = "MB1763 cycle $cycle";
             $clock += 600;
             $policy->configure('#slow',gap=>5,daily=>0);
             $policy->configure('#plain',gap=>0,daily=>0);
             $db = MB809::Repo->new;
             @lines=();
-            my @items = map {+{item_key=>sprintf('%064x',$cycle*10000+$_),line=>"c$cycle-$_"}} 1..2002;
+            my @items = map {+{item_key=>sprintf('%064x',$cycle*10000+$_),line=>"c$cycle-$_"}} 1..2003;
+            $policy->configure('#retry',gap=>5,daily=>0);
+            $db->insert_item(1001,$items[1000],announced=>0);
+            $db->insert_item(2001,$items[2002],announced=>0);
             my $fill_paced = sub {
                 local $r->{dispatching}=1;
                 my $count=0;
@@ -282,19 +296,27 @@ return sub {
                     $count += $enqueue->('#slow',$id,$items[$id-1]);
                 }
                 $a->is($count,1000,"$label paced capacity");
-                $a->is($enqueue->('#slow',1001,$items[1000]),0,"$label paced overflow");
+                $a->is($enqueue->('#retry',1001,$items[1000]),0,"$label paced overflow");
             };
             my $fill_plain = sub {
                 $a->is($enqueue->('#plain',2000,@items[1001..2000]),1000,"$label ordinary capacity");
                 $a->is($enqueue->('#plain',2000,$items[2001]),1,"$label refill after first send");
-                $a->is($enqueue->('#plain',2001,$items[1000]),0,"$label ordinary overflow");
+                $a->is($enqueue->('#plain',2001,$items[2002]),0,"$label ordinary overflow");
             };
             if ($cycle % 2) { $fill_paced->(); $fill_plain->() }
             else { $fill_plain->(); $fill_paced->() }
             $a->is($r->queued_count,2000,"$label independent budgets");
             $a->ok($r->{outq}{'#plain'}{timer},"$label ordinary timer armed");
+            my @watch = ($r->{outq}{'#plain'}, $r->{outq}{'#slow'},
+                $r->{outq}{'#plain'}{timer}, $r->{outq}{'#plain'}{items}[-1],
+                $r->{outq}{'#slow'}{items}[-1]);
+            $a->is(scalar(grep { defined } @watch),5,"$label tracked queues, timer and tails");
+            Scalar::Util::weaken($_) for @watch;
+            push @loaded, $resident->();
             $db->{fail_mark}=1;
+            my $start = Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC());
             $r->_drain_channel('#slow');
+            push @drain_ms, 1000*(Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC())-$start);
             $a->is($r->diagnostic_status('#slow')->{unconfirmed_acks},1,"$label failed receipt retained");
             $a->is(join(',',@lines),"c$cycle-1002,c$cycle-$cycle","$label rotation and independent delivery");
 
@@ -322,6 +344,29 @@ return sub {
             $a->is($r->diagnostic_status('#slow')->{unconfirmed_acks},0,"$label receipt recovered");
             $a->ok(!@{$r->{ack_order}} && !$r->queued_count && !keys %{$r->{outq}},
                 "$label clean runtime for next cycle");
+            $a->is(scalar(grep { defined } @watch),0,"$label no retired objects retained");
+
+            # Re-poll the exact overflow rows. Use a separate paced channel
+            # so its rotation cursor cannot change the next cycle's winner.
+            $policy->configure('#plain',gap=>0,daily=>0);
+            for my $pair (['#retry',1001], ['#plain',2001]) {
+                my ($channel,$feed) = @$pair;
+                my $pending = $db->pending_items($feed,1);
+                $a->is($enqueue->($channel,$feed,@$pending),1,"$label overflow readmitted $channel");
+                $a->is(scalar @{$db->pending_items($feed,1)},0,"$label overflow acknowledged $channel");
+            }
+            $a->is(join(',',@lines[2..$#lines]),"c$cycle-1001,c$cycle-2003","$label both feeds delivered");
+            $a->ok(!$r->queued_count && !keys %{$r->{outq}} && !keys %{$r->{unconfirmed}}
+                && !@{$r->{ack_order}} && scalar($loop->notifiers)==$initial,
+                "$label initial state restored after overflow replay");
+            @items=(); @lines=(); $db=MB809::Repo->new;
+            push @recovered, $resident->();
+        }
+        if (defined($before) && !grep { !defined } (@loaded,@recovered)) {
+            my $max = 0;
+            for (@drain_ms) { $max = $_ if $_ > $max }
+            printf "MB1769 cycles=%d queue=2000 VmRSS_KiB before=%d loaded=%s recovered=%s paced_drain_ms_max=%.3f\n",
+                $cycles,$before,join(',',@loaded),join(',',@recovered),$max;
         }
     }
     # MB1764: swap transports with an armed timer, paced work, a live
