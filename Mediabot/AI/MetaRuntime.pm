@@ -133,7 +133,7 @@ sub _decision {
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
-        empty_answer source_format_failed web_attempt
+        empty_answer source_format_failed web_attempt chat_quorum
     );
     return unless defined($code) && !ref($code) && $allowed{$code};
     eval {$self->{bot}{logger}->log(0,'META_AI decision='.$code)};
@@ -374,6 +374,7 @@ sub _send_previews {
 sub _log_event {
     my ($self,$event)=@_;
     return unless ref($event) eq 'HASH';
+    return $self->_decision('chat_quorum') if ($event->{kind}//'') eq 'chat_quorum';
     my $line;
     if (($event->{kind}//'') eq 'provider') {
         my $provider=defined($event->{provider}) && !ref($event->{provider})
@@ -560,6 +561,13 @@ sub _ask {
     };
     my $engine=Mediabot::AI::MetaChat->new(conf=>$bot->{conf},settings=>$cfg,
         client=>$client,web=>$web,clock=>$self->{clock},
+        schedule_grace=>sub {
+            my ($delay,$advance)=@_;
+            my $loop=Mediabot::AI::Transport::usable_loop($bot) or return;
+            # One shot. A third reply before expiry wins immediately and
+            # the guarded callback then expires without starting more work.
+            $loop->watch_time(after=>$delay,code=>$advance);
+        },
         web_start=>sub {$self->_decision('web_attempt');return $web_start->(@_)},
         on_event=>sub {$self->_log_event($_[0])},evidence_mode=>'passage_ids');
     my $ok=eval {$engine->submit(messages=>$ticket->{messages},prompt=>$prompt,room_nicks=>$room_nicks,

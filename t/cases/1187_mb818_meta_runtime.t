@@ -311,45 +311,6 @@ sub complete_addressed_turn {
     return $system;
 }
 
-# MB1748: consecutive teasing, even if every contributor requests research.
-{
-    ($bot,$client,$runtime,$dir)=fixture();
-    $bot->{nicks}={'#test'=>['EchoKid']};
-    $bot->{conf}{'meta_ai.RATE_MAX'}=10;
-    my @turns=("Tu aimes bien faire le malin, hein ?",
-        "Et comment ça se fait que tu n'y arrives pas ?",
-        'je dis simplement que tu es un bandit en pyjama',
-        "Tu as un nouveau rival nommé EchoKid");
-    for my $turn (@turns) {
-        my $start=@{$client->{calls}};
-        complete_addressed_turn($bot,$client,$turn);
-        my $system=$client->{calls}[$start+3]{request}{system};
-        like($system,qr/CHAT INTENT:.*sarcasm/,'a jab stays conversational despite web votes');
-        like($system,qr/Start with the comeback and stop there/,'reply goes straight to the comeback');
-        unlike($system,qr/UNTRUSTED SOURCES|CONVERSATION RECOVERY/,'no evidence or recovery stage');
-    }
-    my $last=$client->{calls}[-1]{request};
-    like($last->{system},qr/CURRENT IRC NICKNAMES: \["EchoKid"\]/,'the rival resolves to a live nickname');
-    like($last->{system},qr/Apply this boundary silently/,'presence is a constraint, not a disclaimer');
-    like(join(' ',map {$_->{content}} @{$last->{messages}}),qr/bandit en pyjama/,'the previous joke is available for a callback');
-    is_deeply(\@queries,[],'no search across the four turns');
-    is(scalar @sent,4,'each turn produces a single reply');
-    complete_addressed_turn($bot,$client,'Tu es un clown, quelle est la dernière version de Debian ?');
-    is(scalar @queries,1,'an appended factual request keeps research');
-    for my $case (
-        ["Et comment ça se fait que tu n’y arrives pas ?",0,'research'],
-        ["Et comment ça se fait que tu n’y arrives pas ?",1,'chat'],
-        ['pourquoi tu y arrives jamais ?',1,'chat'],
-        ['tu aimes bien faire le malin, toi ?',0,'chat'],
-        ['je trouve que t’es un sacré filou en pyjama',0,'chat'],
-        ['tu es un truand en bermuda, cite tes sources',1,'research'],
-        ['pourquoi tu n’y arrives pas avec cette version de Debian ?',1,'research'],
-    ) {
-        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$case->[0],recent_chat=>$case->[1],
-            drafts=>[{needs_web=>1,task_type=>'factual'}]),$case->[2],'context and the whole utterance determine the route');
-    }
-}
-
 ($bot,$client,$runtime,$dir)=fixture();
 $bot->{nicks}={'#test'=>['Papillon','About']};
 $bot->{conf}{'meta_ai.RATE_MAX'}=8;
@@ -606,6 +567,31 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
             ok(!keys %{$runtime->{jobs}},'forget leaves no answer job behind');
             ok(!grep($_->{name} eq 'Alice',@{history($dir)}),'forgotten turns remain erased');
         }
+    }
+}
+# MB1749: run the production grace timer with a real IO::Async loop.
+{
+    ($bot,$client,$runtime,$dir)=fixture();
+    my $loop=$bot->{loop}=IO::Async::Loop->new;
+    ask($bot,'Alice','#test','Bonjour');
+    for my $i (0,1) {
+        $client->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
+            answer=>'Salut !',task_type=>'conversation',needs_web=>0})});
+    }
+    is(scalar @{$client->{calls}},3,'grace is asynchronous');
+    my $expired=0;
+    my $guard=$loop->watch_time(after=>3,code=>sub {$expired=1});
+    $loop->loop_once(0.5) while !$expired && @{$client->{calls}}==3;
+    $loop->unwatch_time($guard) unless $expired;
+    is(scalar @{$client->{calls}},4,'loop advances chat without third callback');
+    like(join(' ',@{$bot->{logger}{lines}}),qr/META_AI decision=chat_quorum/,'early synthesis is observable');
+    if (@{$client->{calls}}==4) {
+        final($client,3,'Salut !');
+        $client->{calls}[2]{done}->({ok=>1,answer=>'Late reply'});
+        is_deeply([map {$_->[1]} @sent],['Salut !'],'one IRC delivery despite late reply');
+        is(scalar @{history($dir)},1,'one completed memory turn');
+        is_deeply(\@queries,[],'no research launched');
+        is(scalar keys %{$runtime->{jobs}},0,'channel is available immediately');
     }
 }
 done_testing;

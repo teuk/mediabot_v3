@@ -116,6 +116,69 @@ is($research->{sources}[0]{kind},'page_excerpt','successful page extraction is d
 is($research->{sources}[1]{kind},'search_excerpt','failed extraction retains its honest evidence type');
 unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extractor cannot substitute an unrequested page');
 
+# MB1749: control completion order and timer expiry without wall-clock sleeps.
+{
+    my $trial=sub {
+        my ($prompt,%opt)=@_;
+        my $state={client=>MB818ChatClient->new,current=>1,arms=>[],done=>[],events=>[]};
+        my $engine=Mediabot::AI::MetaChat->new(client=>$state->{client},conf=>$conf,
+            settings=>{%$cfg,min_providers=>$opt{minimum}//2,web=>$opt{mode}//'auto'},
+            on_event=>sub {push @{$state->{events}},$_[0]{kind}},
+            web_start=>sub {$state->{web}++;1},
+            schedule_grace=>sub {die 'no timer' if $opt{fail};push @{$state->{arms}},[@_]});
+        $engine->submit(prompt=>$prompt,messages=>[{role=>'user',content=>"speaker1: $prompt"}],
+            language=>'fr',recent_chat=>$opt{recent},is_current=>sub {$state->{current}},
+            on_done=>sub {push @{$state->{done}},shift});
+        return $state;
+    };
+    my $draft=sub {
+        my ($s,$i)=@_;
+        $s->{client}{calls}[$i]{done}->({ok=>1,answer=>encode_json({
+            task_type=>'conversation',needs_web=>0,answer=>"draft-$i"})});
+    };
+    my $s=$trial->('Et toi ?',recent=>1);
+    $draft->($s,1);$draft->($s,1);
+    is(scalar @{$s->{arms}},0,'duplicate callback cannot supply quorum');
+    $draft->($s,0);
+    is_deeply([map {$_->[0]} @{$s->{arms}}],[0.4],'two useful drafts arm one short grace period');
+    is(scalar @{$s->{client}{calls}},3,'third provider has a chance to join');
+    $s->{arms}[0][1]->();
+    is(scalar @{$s->{client}{calls}},4,'grace expiry starts synthesis without the slow provider');
+    $draft->($s,2);$s->{arms}[0][1]->();
+    is(scalar @{$s->{client}{calls}},4,'late provider and replayed timer cannot restart synthesis');
+    $s->{client}{calls}[3]{done}->({ok=>1,answer=>encode_json({answer=>'Moi aussi.',source_ids=>[]})});
+    $draft->($s,2);
+    is(scalar @{$s->{done}},1,'only one reply is delivered');
+    is_deeply($s->{done}[0]{contributors},[qw(openai anthropic)],'contributors frozen in provider order');
+    is(scalar(grep {$_ eq 'chat_quorum'} @{$s->{events}}),1,'early decision recorded once');
+    $s=$trial->('Bonjour');
+    $draft->($s,$_) for 0..2;
+    is(scalar @{$s->{client}{calls}},4,'fast third contributor bypasses remaining grace');
+    $s->{arms}[0][1]->();
+    like($s->{client}{calls}[3]{request}{system},qr/draft-2/,'third draft retained');
+    ok(!grep($_ eq 'chat_quorum',@{$s->{events}}),'no early event for full barrier');
+    $s=$trial->('Bonjour');
+    $draft->($s,0);$draft->($s,1);
+    $s->{current}=0;$s->{arms}[0][1]->();$draft->($s,2);
+    is_deeply([scalar @{$s->{client}{calls}},scalar @{$s->{done}},$s->{done}[0]{error}],
+        [3,1,'cancelled'],'revoked context cannot start synthesis');
+    for my $case (['Latest Debian version?'],['un café'],['calcule 2+2'],
+                  ['Bonjour',mode=>'always'],['Bonjour',minimum=>3],['Bonjour',fail=>1]) {
+        $s=$trial->(@$case);
+        $draft->($s,0);$draft->($s,1);
+        is_deeply([scalar @{$s->{arms}},scalar @{$s->{client}{calls}},$s->{web}//0],
+            [0,3,0],'uncertain, factual, forced, strict or unscheduled requests keep waiting');
+        $draft->($s,2);
+        ok($s->{web} || @{$s->{client}{calls}}==4,'third reply advances the normal pipeline');
+    }
+    $s=$trial->('Bonjour');
+    $s->{client}{calls}[0]{done}->({ok=>0});
+    $draft->($s,1);
+    is(scalar @{$s->{arms}},0,'one failure and one draft do not count as two answers');
+    $draft->($s,2);
+    is(scalar @{$s->{client}{calls}},4,'failure does not block ordinary completion');
+}
+
 # MB1747: a failed chat synthesis should not let a research draft
 # displace a usable conversational answer, even if it arrived first.
 {

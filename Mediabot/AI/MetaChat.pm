@@ -28,6 +28,7 @@ sub new {
     my ($class,%args)=@_;
     return bless {client=>$args{client},conf=>$args{conf},settings=>$args{settings},
         web=>$args{web},web_start=>$args{web_start},on_event=>$args{on_event},
+        schedule_grace=>$args{schedule_grace},
         evidence_mode=>($args{evidence_mode}//'') eq 'passage_ids'?'passage_ids':'quotes',
         clock=>$args{clock}||sub {time}},$class;
 }
@@ -110,9 +111,17 @@ sub submit {
         $finish->({ok=>0,error=>'cancelled'});
         return 0;
     };
-    my $after=sub {
-        return if $finished || $launching || keys %pending;
+    my ($started_stage,$grace_armed)=(0,0);
+    my $advance=sub {
+        return if $finished || $started_stage;
         return unless $continue->();
+        $started_stage=1;
+        if (keys %pending) {
+            # Freeze contributors before calling any asynchronous stage.
+            # Outstanding transports still own their normal cleanup.
+            %pending=();
+            $self->_event({kind=>'chat_quorum'});
+        }
         unless (@drafts) {$finish->({ok=>0,error=>'all_providers_failed'});return}
         my %rank;@rank{@providers}=(0..$#providers);
         @drafts=sort {$rank{$a->{provider}}<=>$rank{$b->{provider}}} @drafts;
@@ -143,6 +152,24 @@ sub submit {
             $self->_native_web(\%args,\@drafts,\@failures,$date,$finish,$continue) unless $started || $web_completed;
         }
         else {$self->_synthesize(\%args,\@drafts,\@failures,[],$date,$finish,\$repair_attempted,$continue)}
+    };
+    my $after=sub {
+        return if $finished || $launching || $started_stage;
+        return $advance->() unless keys %pending;
+        return if $grace_armed || !$self->{schedule_grace}
+            || @drafts<2 || @drafts<$cfg->{min_providers};
+        # No draft votes here: an outstanding provider could change a
+        # vote-based decision. Only an independently known chat qualifies.
+        return unless intent_route(prompt=>$args{prompt},mode=>$cfg->{web},
+            recent_chat=>$args{recent_chat},room_nicks=>$nicks) eq 'chat';
+        $grace_armed=1;
+        # Missing or failed scheduling leaves the full barrier in place.
+        eval {
+            $self->{schedule_grace}->(0.400,sub {
+                my $ok=eval { $advance->(); 1 };
+                $finish->({ok=>0,error=>'failed'}) unless $ok || $finished;
+            });
+        };
     };
     for my $provider (@providers) {
         last unless $continue->();
