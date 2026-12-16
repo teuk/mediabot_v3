@@ -476,7 +476,12 @@ sub active_ban_for_mask {
     my $fetch_error = $sth->can('err') && $sth->err
         ? ($sth->errstr // 'unknown fetch error') : undef;
     my $finished = $sth->finish;
-    die "join ban lookup incomplete\n" if $joining && !$finished;
+    unless ($finished) {
+        $self->_log(1, "active_ban_for_mask() SQL finish failed");
+        die "join ban lookup incomplete\n" if $joining;
+        die "active ban lookup incomplete\n" if $require_complete;
+        return undef;
+    }
     if (defined $fetch_error) {
         $self->_log(1, "active_ban_for_mask() SQL fetch error: $fetch_error");
         die "active ban fetch failed\n" if $require_complete;
@@ -728,8 +733,13 @@ sub mark_removed {
 
     my $rows = $sth->rows;
     my $failed = $sth->err;
-    $sth->finish;
-    return (0, "database update unconfirmed") if $failed;
+    my $finished = $sth->finish;
+    # A failed finish does not imply a rollback. Never retry this UPDATE
+    # here or report an unknown count as a successful removal.
+    if ($failed || !$finished || !defined($rows) || "$rows" !~ /\A[0-9]+\z/) {
+        $self->_log(1, "mark_removed() database update unconfirmed");
+        return (0, "database update unconfirmed");
+    }
 
     return ($rows, undef);
 }

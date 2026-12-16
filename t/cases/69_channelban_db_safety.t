@@ -182,6 +182,32 @@ return sub {
         'active_ban_for_mask validates hostmask input'
     );
 
+    # MB1766: a driver can signal failure without throwing or setting err.
+    {
+        package MB1766::Statement;
+        sub prepare { $_[0] }
+        sub execute { 1 }
+        sub err { undef }
+        sub finish { $_[0]{finish} }
+        sub rows { $_[0]{count} }
+    }
+    require Mediabot::ChannelBan;
+    my $handle = bless {}, 'MB1766::Statement';
+    my $bans = Mediabot::ChannelBan->new(dbh => $handle);
+    for my $case ([0,1], [1,undef], [1,-1], [1,0], [1,1], [1,2]) {
+        my ($finish, $count) = @$case;
+        @$handle{qw(finish count)} = @$case;
+        my ($rows, $error) = $bans->mark_removed(id_channel => 1, selector => '*!*@example.org');
+        my $label = "finish=$finish count=" . ($count // 'undef');
+        if ($finish && defined($count) && $count >= 0) {
+            $assert->ok(defined($rows) && $rows == $count && !defined($error),
+                "confirmed removal preserves affected rows ($label)");
+        } else {
+            $assert->ok(defined($rows) && $rows == 0 && ($error // '') eq 'database update unconfirmed',
+                "uncertain removal reported ($label)");
+        }
+    }
+
     # MB922: real DBI handles, the real connection-owner policy and the real
     # expiry pipeline. Keep reconnection and standalone API behaviour together.
     require JSON::PP;
@@ -263,6 +289,7 @@ use MockMessage;
         }
         if ($p && $p->{sql} =~ /FROM CHANNEL_BAN\b.*ORDER BY id_channel_ban DESC/s) {
             $self->set_err(undef, undef);
+            return 0 if ($p->{state}{ban_fault} // '') eq 'finish_false';
             die 'active ban finish interrupted' if ($p->{state}{ban_fault} // '') eq 'finish';
         }
         return $self->SUPER::finish;
@@ -485,7 +512,7 @@ for my $raise (0, 1) {
 }
 # MB1369: duplicate prevention must never convert a read error into an INSERT.
 for my $raise (0, 1) {
-    for my $fault (qw(prepare execute fetch fetch_late finish)) {
+    for my $fault (qw(prepare execute fetch fetch_late finish finish_false)) {
         for my $existing (0, 1) {
             my ($b, $cb, $trace, $dir) = fixture();
             my $h = $b->{dbh}; $h->{RaiseError} = $raise;
