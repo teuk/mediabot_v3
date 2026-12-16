@@ -459,6 +459,8 @@ is(scalar @queries,1,'the latest unsourced reply does not trigger a search witho
 for my $case (
     ['fr',"j'espère que maintenant tu vas comprendre mes vannes",'Promis, je vais suivre.'],
     ['en',"I hope you'll finally get my jokes now",'I got that one.'],
+    ['fr','tu vas me faire rêver maintenant ?', 'Ton lundi vient de poser sa démission.'],
+    ['en','Are you going to make me dream now?', 'Monday just handed in its resignation.'],
 ) {
     ($bot,$client,$runtime,$dir)=fixture();
     my ($language,$prompt,$reply)=@$case;
@@ -473,7 +475,7 @@ for my $case (
     my $system=$client->{calls}[3]{request}{system};
     like($system,qr/CHAT INTENT/,"$lang: feedback gets the chat writer");
     like($system,qr/Reply in \Q$lang\E\./,"$lang: preserve room language");
-    final($client,3,$reply,[]);
+    $client->{calls}[3]{done}->({ok=>1,answer=>JSON::PP->new->encode({answer=>$reply,source_ids=>[]})});
     is_deeply([map {$_->[1]} @sent],[$reply],"$lang: one reply without a source line");
     ok(!exists(history($dir)->[0]{source_urls}),"$lang: no unrelated references saved");
     complete_addressed_turn($bot,$client,$lang eq 'fr'

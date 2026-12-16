@@ -116,6 +116,35 @@ is($research->{sources}[0]{kind},'page_excerpt','successful page extraction is d
 is($research->{sources}[1]{kind},'search_excerpt','failed extraction retains its honest evidence type');
 unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extractor cannot substitute an unrequested page');
 
+# MB1755: a challenge can be a question without a research subject.
+{
+    my @web=map {{task_type=>'factual',needs_web=>1}} 1..2;
+    for my $prompt ('tu vas me faire rêver maintenant ?', 'Alors, tu vas enfin nous faire rire ?',
+        'Peux-tu me faire voyager ?', 'Fais-moi sourire !', 'Tu vas m’épater cette fois ?',
+        'Will you make me dream now?', 'Are you going to impress me?', 'Can you make us laugh?',
+        'So, can you surprise me for once?', 'Blow my mind!') {
+        ok(!wants_web($prompt),'challenge has no lookup subject');
+        for my $votes ([],\@web) {
+            is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,drafts=>$votes),'chat',
+                'personal challenge stays in chat even with two lookup votes');
+        }
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,mode=>'always'),'research',
+            'forced research is still available');
+    }
+    for my $prompt ('Pourquoi on rêve ?', 'Tu vas me faire rêver ? Vérifie la météo à Rome',
+        'Fais-moi rêver avec les dernières photos de Mars', 'Tu peux me faire un résumé de https://example.org ?',
+        'What causes dreams?', 'Make me laugh, then check the latest Debian version',
+        'Can you make me dream with sources?', 'Can you explain how dreams work?') {
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,drafts=>\@web),'research',
+            'independent question, fact or citation request retains research');
+    }
+    my @chat=map {{task_type=>'conversation',needs_web=>0}} 1..2;
+    for my $prompt ('tu peux me dire pourquoi on rêve ?', 'Can you tell me why we dream?') {
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,drafts=>\@chat),'research',
+            'explicit question still requests information despite social votes');
+    }
+}
+
 # MB1754: classify the speaker's intent before contributor voting.
 {
     my @web=map {{task_type=>'factual',needs_web=>1}} 1..2;

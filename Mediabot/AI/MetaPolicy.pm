@@ -126,9 +126,39 @@ sub research_kind {
     return 'lookup' if $s =~ m{https?://}i;
     return 'general';
 }
+# A request for an effect on the speaker ("tu vas me faire ... ?",
+# "can you make me ...?") has no external subject when it ends with
+# the action. Keep complements, mixed requests and facts on the normal
+# path. Do not rely on a list of punchlines or on a provider quorum.
+sub _personal_challenge {
+    my ($s)=@_;
+    return 0 if !defined($s) || length($s)>160;
+    $s=lc $s;
+    $s =~ tr/’/'/;
+    return 0 if _external_facts($s);
+    $s =~ s/\A(?:alors|allez|bon|well|so|come\s+on)[,\s]+//;
+    $s =~ s/\s*[?!.…]+\z//;
+    return 0 if $s =~ /[?!.,:;0-9]/;
+    my $when=qr/(?:maintenant|enfin|encore|un\s+peu|cette\s+fois(?:-ci)?|vraiment|now|finally|again|this\s+time|for\s+once|really|please)/;
+    $s =~ s/(?:\s+$when){1,2}\z//;
+    return 1 if $s =~ /\A(?:
+        (?:(?:tu\s+(?:vas|peux|pourrais|veux)|(?:vas|peux|pourrais|veux)-tu)
+          \s+(?:$when\s+)?(?:me|nous)\s+faire
+          |fais-(?:moi|nous))
+        \s+(?:$when\s+)?[\p{L}-]+(?:er|ir|re)
+    )\z/x;
+    return 1 if $s =~ /\A(?:tu\s+(?:vas|peux|pourrais|veux)|(?:vas|peux|pourrais|veux)-tu)
+        \s+(?:$when\s+)?(?:me\s+|m'|nous\s+)
+        (?:surprendre|impressionner|[eé]pater|bluffer|amuser|divertir|[eé]blouir|faire\s+rire)\z/x;
+    return $s =~ /\A(?:(?:can|could|will|would|are)\s+you\s+(?:going\s+to\s+|gonna\s+)?|you(?:'ll|'re\s+going\s+to)\s+)?
+        (?:$when\s+)?(?:make\s+(?:me|us)\s+(?:$when\s+)?(?:laugh|smile|dream|blush|giggle|grin|chuckle|swoon|cry|gasp|happy|proud|daydream)
+        |(?:impress|surprise|amaze|entertain|amuse|wow|dazzle|astonish)\s+(?:me|us)
+        |blow\s+(?:my|our)\s+mind[s]?)\z/x ? 1:0;
+}
+
 sub wants_web {
     my $s=lc clean($_[0],2000);
-    return 0 if _personal_context($s) || (_conversation_only($s) && !_external_facts($s));
+    return 0 if _personal_challenge($s) || _personal_context($s) || (_conversation_only($s) && !_external_facts($s));
     # Addressed informational requests are researched by default, including
     # fragments and informal wording. Topic profiles tune research, not access
     # to it. Contributors may additionally request verification for local tasks.
@@ -205,7 +235,7 @@ sub _addressed_chat {
     my ($prompt)=@_;
     my $s=_instruction($prompt);
     $s =~ tr/’/'/;
-    return 1 if _search_feedback($s) || _conversation_feedback($s);
+    return 1 if _personal_challenge($s) || _search_feedback($s) || _conversation_feedback($s);
     # A time word can qualify a greeting or a tease. Match the entire
     # utterance so a second question still goes through the factual guards.
     return 1 if $s =~ /\A(?:
@@ -314,7 +344,13 @@ sub _social_majority {
 sub research_needed {
     my (%args)=@_;my $prompt=$args{prompt};
     return 1 if ($args{mode}//'auto') eq 'always';
-    return 0 if _chat_followup(\%args) || _addressed_chat($prompt) || _room_chat($prompt,$args{room_nicks});
+    return 0 if _chat_followup(\%args) || _addressed_chat($prompt);
+    # An explicit request for an explanation survives even unanimous social votes.
+    return 1 if !_personal_context(lc clean($prompt)) && clean($prompt) =~ /\A(?:
+        (?:tu\s+(?:peux|pourrais|vas)|(?:peux|pourrais|vas)-tu)\s+(?:me\s+dire|m['’]expliquer|nous\s+(?:dire|expliquer))
+        |(?:can|could|will|would)\s+you\s+(?:tell\s+(?:me|us)|explain)
+    )\s+(?:pourquoi|comment|quand|qui|combien|o[uù]|what|where|why|how|when|who)\b/ix;
+    return 0 if _room_chat($prompt,$args{room_nicks});
     return 0 if !wants_web($prompt) || _social_majority(\%args);
     my $kind=research_kind($prompt);
     my $drafts=ref($args{drafts}) eq 'ARRAY'?$args{drafts}:[];
