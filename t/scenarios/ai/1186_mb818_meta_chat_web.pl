@@ -131,7 +131,7 @@ unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extra
     my $engine=Mediabot::AI::MetaChat->new(client=>$client,conf=>$conf,settings=>$cfg);
     my @done;
     for my $bad (q{Je n'ai pas de réponse sûre à te donner.},'Je n’ai pas de réponse sûre à te donner.',undef) {
-        $engine->_conversation_recovery({language=>'fr',messages=>[],prompt=>'Question'},sub {push @done,shift},sub {1},1);
+        $engine->_conversation_recovery({language=>'fr',messages=>[{role=>'user',content=>'speaker1: Question'}],prompt=>'Question'},sub {push @done,shift},sub {1},1);
         $client->{calls}[-1]{done}->(defined($bad) ? {ok=>1,answer=>JSON::PP->new->encode({answer=>$bad,source_ids=>[]})} : {ok=>0});
         like($done[-1]{answer},qr/extrait ou un lien/,'unusable recovery offers a concrete next step');
         is_deeply($done[-1]{sources},[],'no invented sources');
