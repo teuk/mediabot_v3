@@ -18,7 +18,7 @@ use Mediabot::RSS::Runtime;
     sub paced_delivery_keys {
         my ($s,$channel,$ids)=@_;
         push @{$s->{batches}}, [sort {$a<=>$b} @$ids];
-        die "batch unavailable\n" if $s->{fail_batch};
+        die "batch unavailable\n" if $s->{fail_batch} || ($s->{fail_at} && @{$s->{batches}}==$s->{fail_at});
         return {map {$_=>$s->{pending}{$_}[0]{item_key}}
             grep {$s->{enabled}{$_} && @{$s->{pending}{$_} || []}==1} @$ids};
     }
@@ -175,6 +175,44 @@ return sub {
     $a->is($sent[-1],'legacy two','mb816: ordinary output timer still delivers the next legacy article');
     $a->is(scalar @sent,$n+2,'mb816: legacy timer delivers exactly one additional article');
     $a->ok(!exists $legacy->{outq}{'#legacy'},'mb816: completed legacy timer leaves no queued output');
+    # MB1762: the rotation wraps inside a batch; later batches stay untouched.
+    {
+        my $pool=MB816::Repo->new;
+        local *Mediabot::RSS::Runtime::_parent_repo=sub {$pool};
+        my $rt=$new_r->();
+        $p->configure('#batch',gap=>5,daily=>0);
+        $p->reserve('#batch',feed_id=>190);
+        $now+=301;
+        {
+            local $rt->{dispatching}=1;
+            for my $id (reverse 1..205) {
+                my $key=sprintf('%064x',$id);
+                $pool->{enabled}{$id}=1;
+                $pool->{pending}{$id}=[{item_key=>$key}];
+                $rt->_enqueue_announcements(channel=>'#batch',feed_id=>$id,
+                    items=>[{item_key=>$key,line=>"Batch $id"}]);
+            }
+        }
+        $rt->_drain_channel('#batch');
+        $a->is($sent[-1],'Batch 191','MB1762: persisted rotation determines winner');
+        $a->is(scalar @{$pool->{batches}},1,'MB1762: stop at first eligible batch');
+        $a->is(scalar @{$pool->{batches}[0]},100,'MB1762: batch bound');
+        $a->is($rt->queued_count,204,'MB1762: unexamined tail stays queued');
+        $now+=301;
+        $pool->{enabled}{$_}=0 for (192..205,1..86);
+        $pool->{batches}=[];
+        $pool->{fail_at}=2;
+        $rt->_drain_channel('#batch');
+        $a->is($rt->queued_count,204,'MB1762: failed later read preserves queue index');
+        $a->is(scalar @{$rt->{outq}{'#batch'}{items}},204,'MB1762: queue remains intact');
+        $a->is($sent[-1],'Batch 191','MB1762: no send on failed second batch');
+        delete $pool->{fail_at};
+        $pool->{batches}=[];
+        $rt->_drain_channel('#batch');
+        $a->is($sent[-1],'Batch 87','MB1762: revalidate stale tail after wrap');
+        $a->is(scalar @{$pool->{batches}},2,'MB1762: skip one disabled batch');
+        $a->is($rt->queued_count,103,'MB1762: stale entries retired after successful read');
+    }
     my $before=do {open my $fh,'<',$path or die $!;local $/;<$fh>};
     $a->ok(!$p->reserve('#other',feed_id=>4)->{allowed},'mb816: cursor cannot advance while slot denied');
     my $after=do {open my $fh,'<',$path or die $!;local $/;<$fh>};

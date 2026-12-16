@@ -550,33 +550,39 @@ sub _drain_channel {
     if ($paced) {
         return 0 if $policy->{wait} || $self->_channel_busy($ckey);
         return 0 unless eval { $self->{bot}{irc}->is_connected };
-        my $keys = eval {
-            $repo->paced_delivery_keys($q->{channel}, [map { $_->{feed_id} } @{$q->{items}}])
-        };
-        unless (ref($keys) eq 'HASH') {
-            $self->_log(1, 'rss_poll_dispatch: paced candidate lookup failed; output held');
-            return 0;
-        }
-        my (@ready, @drop);
-        for my $candidate (@{$q->{items}}) {
-            my $key = $keys->{$candidate->{feed_id}};
-            if (defined($key) && $key eq $candidate->{item_key}
-                && _utf8_text_bytes($candidate->{line}) <= 400) {
-                push @ready, $candidate;
-            }
-            else {
-                push @drop, $candidate->{qid};
-                $self->_log(3, "rss_poll_dispatch: dropped queued item for deleted/disabled feed=$candidate->{feed_id} or superseded article");
-            }
-        }
-        delete $self->{queued}{$_} for @drop;
-        $q->{items} = \@ready;
-        $q->{paced} = 1;
+        # Rotation is a numeric order around last_feed. Filtering after
+        # rotation preserves the winner. Only one candidate can use this slot.
         my $order = eval { $self->{pacing}->rotation_order($q->{channel},
-            [map {$_->{feed_id}} @ready]) };
-        return 0 unless $order;
-        my %rank; @rank{@$order} = (0 .. $#$order);
-        $q->{items} = [sort {$rank{$a->{feed_id}} <=> $rank{$b->{feed_id}}} @ready];
+            [map { $_->{feed_id} } @{$q->{items}}]) };
+        return 0 unless ref($order) eq 'ARRAY' && @$order == @{$q->{items}};
+        # Paced admission keeps one candidate per feed. Leave unexamined
+        # candidates queued for a fresh SQL check on their own turn.
+        my %by_feed = map { $_->{feed_id} => $_ } @{$q->{items}};
+        my @pending = @$order;
+        my (@ready, @drop);
+        while (@pending && !@ready) {
+            my @batch = splice @pending, 0, 100;
+            my $keys = eval { $repo->paced_delivery_keys($q->{channel}, \@batch) };
+            unless (ref($keys) eq 'HASH') {
+                $self->_log(1, 'rss_poll_dispatch: paced candidate lookup failed; output held');
+                return 0;
+            }
+            for my $id (@batch) {
+                my $candidate = $by_feed{$id};
+                if (defined($keys->{$id}) && $keys->{$id} eq $candidate->{item_key}
+                    && _utf8_text_bytes($candidate->{line}) <= 400) {
+                    push @ready, $candidate;
+                } else {
+                    push @drop, $candidate;
+                }
+            }
+        }
+        # A failed later read must leave both indexes intact for retry.
+        for my $candidate (@drop) {
+            delete $self->{queued}{$candidate->{qid}};
+            $self->_log(3, "rss_poll_dispatch: dropped queued item for deleted/disabled feed=$candidate->{feed_id} or superseded article");
+        }
+        $q->{items} = [@ready, @by_feed{@pending}];
     }
     my $item = shift @{ $q->{items} || [] };
     unless ($item) {
