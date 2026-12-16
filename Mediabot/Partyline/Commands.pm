@@ -3706,6 +3706,7 @@ sub ban_whois_reply {
     my $channel_id = $row->{id_channel};
     my ($id, $err) = eval {
         $cb->add_ban(id_channel => $channel_id, mask => $mask, ban_level => 75,
+            channel_name => $chan, actor_level => $req->{level},
             created_by => $req->{uid}, created_by_nick => $actor, reason => $req->{reason},
             expires_seconds => ($duration > 0 ? $duration : undef), source => 'partyline');
     };

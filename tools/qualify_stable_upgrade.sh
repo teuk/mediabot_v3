@@ -403,6 +403,51 @@ for my $case (['User',1,0],['Administrator',0,0],['Administrator',1,1],
     $peer->do('UPDATE USER SET auth=0 WHERE id_user=97811');
 }
 print "MB1782_DEFERRED_AUTH=OK\n";
+# Change state from the peer after the duplicate scan, before the real INSERT.
+require Mediabot::ChannelBan;
+{
+    package MB1783::Bans;
+    our @ISA = ('Mediabot::ChannelBan');
+    sub active_ban_for_mask {
+        my $self = shift;
+        my $found = $self->SUPER::active_ban_for_mask(@_);
+        my $change = delete $self->{after_scan};
+        $change->() if $change;
+        return $found;
+    }
+}
+my $bans = MB1783::Bans->new(dbh=>$writer);
+my %ban = (id_channel=>9101, channel_name=>'#release-rss', mask=>'*!uid97812@*',
+    created_by=>97812, created_by_nick=>'mb1781_other', actor_level=>1,
+    expires_seconds=>600, reason=>'MB1783', source=>'partyline');
+my $count_bans = sub {
+    $read->('SELECT COUNT(*) FROM CHANNEL_BAN WHERE id_channel=9101 AND mask=? AND active=1',$ban{mask});
+};
+my $set_role = sub {
+    $peer->do(q{UPDATE USER SET id_user_level=(SELECT id_user_level FROM USER_LEVEL WHERE description=?)
+        WHERE id_user=97812},undef,shift);
+};
+$set_role->('Master');
+$bans->{after_scan}=sub { $set_role->('Administrator') };
+my ($denied,$denial)=$bans->add_ban(%ban);
+die "demoted operator inserted ban\n" unless !$denied && $denial && $count_bans->()==0;
+$set_role->('Master');
+$writer->begin_work;
+my ($nested_id,$nested_error)=$bans->add_ban(%ban);
+die "partyline joined caller transaction\n" if $nested_id || !$nested_error || $writer->{AutoCommit};
+$writer->rollback;
+$bans->{after_scan}=sub {
+    my ($other_id,$error)=Mediabot::ChannelBan->new(dbh=>$peer)->add_ban(%ban);
+    die "independent insert failed\n" unless $other_id && !$error;
+};
+my ($duplicate,$dup_error)=$bans->add_ban(%ban);
+die "duplicate after stale scan\n" unless !$duplicate && $dup_error && !$bans->{after_scan} && $count_bans->()==1;
+my $fresh=DBI->connect("DBI:MariaDB:database=$db;mariadb_socket=$socket",'root','',
+    {RaiseError=>1,PrintError=>0,AutoCommit=>1});
+my ($retry,$retry_error)=Mediabot::ChannelBan->new(dbh=>$fresh)->add_ban(%ban);
+die "duplicate after reconnect\n" unless !$retry && $retry_error && $count_bans->()==1;
+$fresh->disconnect;
+print "MB1783_PARTYLINE_BAN=OK\n";
 $_->disconnect for $peer, $writer;
 print "MB1768_NATIVE_WRITES=OK\n";
 MB1768_PERL

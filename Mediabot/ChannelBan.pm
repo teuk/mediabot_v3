@@ -552,8 +552,33 @@ sub add_ban {
                 active,
                 source
             )
-        VALUES (?, ?, ?, ?, ?, ?, (NOW() + INTERVAL ? SECOND), 1, ?)
     };
+    my $values = q{?, ?, ?, ?, ?, ?, (NOW() + INTERVAL ? SECOND), 1, ?};
+    my @guard;
+    if (($args{source} // '') eq 'partyline') {
+        # The WHOIS lookup and duplicate scan may precede a change of DB
+        # connection, account, channel or ban state. Check again at INSERT.
+        return (undef, 'Partyline authority unavailable')
+            unless $self->{dbh}{AutoCommit}
+                && ($args{actor_level} // '') =~ /\A[01]\z/
+                && ($args{created_by} // '') =~ /\A[1-9][0-9]*\z/
+                && length($args{created_by_nick} // '') && length($args{channel_name} // '');
+        $sql .= qq{
+            SELECT $values
+            FROM USER u
+            JOIN USER_LEVEL ul ON ul.id_user_level=u.id_user_level
+            JOIN CHANNEL c ON c.id_channel=?
+            WHERE c.name=? AND u.id_user=? AND u.nickname=? AND ul.level=?
+              AND NOT EXISTS (
+                  SELECT 1 FROM CHANNEL_BAN prior_ban
+                  WHERE prior_ban.id_channel=c.id_channel AND prior_ban.mask=? AND prior_ban.active=1
+              )
+        };
+        @guard = ($id_channel, @args{qw(channel_name created_by created_by_nick actor_level)}, $mask);
+    }
+    else {
+        $sql .= " VALUES ($values)";
+    }
 
     my $sth = $self->{dbh}->prepare($sql);
 
@@ -575,6 +600,7 @@ sub add_ban {
         $args{created_by_nick},
         $expires_seconds,
         $args{source} || 'irc',
+        @guard,
     )) {
         $self->_log(1, "add_ban() SQL execute error: $DBI::errstr Query: $sql");
         $sth->finish;

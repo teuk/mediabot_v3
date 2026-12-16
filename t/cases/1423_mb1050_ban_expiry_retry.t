@@ -356,10 +356,11 @@ for my $case (qw(missing ambiguous interrupted low disconnected throw false fail
         return ('0E0',undef) if $self->{invalid_id};
         $self->{dbh}->do('INSERT INTO CHANNEL_BAN(id_channel_ban,id_channel,mask,active) VALUES(9,?,?,1)',
             undef,@args{qw(id_channel mask)});
+        die "lost insert acknowledgement\n" if $self->{lost_ack};
         return (9,undef);
     }
 }
-for my $case (qw(uid stale wrong_link wrong_nick wrong_recipient replaced token revoked
+for my $case (qw(uid lost_ack stale wrong_link wrong_nick wrong_recipient replaced token revoked
                  no_uid missing end disconnect failed_whois bad_id pending failed_mode
                  correction_error closed_stream)) {
     my ($b,$party,$out) = party_1699();
@@ -381,6 +382,7 @@ for my $case (qw(uid stale wrong_link wrong_nick wrong_recipient replaced token 
     $args[1] = 'SomeoneElse' if $case eq 'wrong_nick';
     $args[2] = 'other' if $case eq 'no_uid';
     $cb->{invalid_id} = 1 if $case eq 'bad_id';
+    $cb->{lost_ack} = 1 if $case eq 'lost_ack';
     $cb->{write_error} = 1 if $case eq 'correction_error';
     $reply->($irc,401,@args) if $case eq 'missing';
     $reply->($irc,318,@args) if $case eq 'end';
@@ -405,10 +407,16 @@ for my $case (qw(uid stale wrong_link wrong_nick wrong_recipient replaced token 
     my $sent = $case eq 'uid' || $async;
     my @modes = grep { $_->[0] eq 'MODE' } @{$irc->{sent}};
     is_deeply(\@modes,$sent ? [['MODE',undef,'#one','+b','*!uid987@*']] : [],"$case one scoped MODE or none");
-    is_deeply(active_1423($b), $case =~ /^(uid|pending|correction_error)$/ ?
+    is_deeply(active_1423($b), $case =~ /^(uid|lost_ack|pending|correction_error)$/ ?
         [1,2,3,4,9] : [1,2,3,4],"$case correct durable result");
     is_deeply($b->{WHOIS_VARS},{nick=>'Other',sub=>'mbWhereis'},"$case independent WHOIS untouched");
+    if ($case eq 'lost_ack') {
+        is(scalar @{$cb->{inserted}},1,'duplicate 311 after lost acknowledgement never retries INSERT');
+        like($out->{lines}[-1],qr/storage unconfirmed/,'ambiguous commit prompts a check, not a success notice');
+    }
     if ($sent) {
+        is_deeply([@{$cb->{inserted}[0]}{qw(actor_level channel_name)}],[1,'#one'],
+            "$case passes the original role and channel for write-time validation");
         is_deeply([@{$cb->{inserted}[0]}{qw(id_channel mask created_by expires_seconds)}],
             [10,'*!uid987@*',7,600],"$case uses exact UID, actor and SQL duration");
     }
