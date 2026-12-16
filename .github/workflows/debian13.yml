@@ -651,6 +651,16 @@ jobs:
             --repo "$GITHUB_WORKSPACE" \
             --candidate "$MEDIABOT_CANDIDATE_ROOT"
 
+      - name: Exercise stable 3.9 to 3.11 candidate database upgrade
+        if: env.MEDIABOT_CANDIDATE_VERSION == '3.11'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PERL5LIB="$GITHUB_WORKSPACE/local/lib/perl5:$GITHUB_WORKSPACE${PERL5LIB:+:$PERL5LIB}"
+          bash "$MEDIABOT_CANDIDATE_ROOT/tools/qualify_stable_upgrade.sh" 3.11 \
+            --repo "$GITHUB_WORKSPACE" \
+            --candidate "$MEDIABOT_CANDIDATE_ROOT"
+
       - name: Run Debian 13 fresh-install contracts
         shell: bash
         run: |

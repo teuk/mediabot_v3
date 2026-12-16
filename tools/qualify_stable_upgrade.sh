@@ -5,7 +5,7 @@ umask 077
 
 usage() {
   cat <<'USAGE'
-Usage: tools/qualify_stable_upgrade.sh {3.7|3.9} --repo ROOT --candidate ROOT [--lineage-only]
+Usage: tools/qualify_stable_upgrade.sh {3.7|3.9|3.11} --repo ROOT --candidate ROOT [--lineage-only]
 
 Use an unpacked rehearsal from the preceding development line or a final
 archive with the selected VERSION. The tool does not publish or tag a release.
@@ -18,6 +18,7 @@ TARGET_VERSION="${1:-}"
 case "$TARGET_VERSION" in
   3.7) STABLE_VERSION=3.5; DEV_LINE=3.6dev; PROOF=MB787; UPGRADE_DB=mediabot_rc37_upgrade ;;
   3.9) STABLE_VERSION=3.7; DEV_LINE=3.8dev; PROOF=MB1519; UPGRADE_DB=mediabot_rc39_upgrade ;;
+  3.11) STABLE_VERSION=3.9; DEV_LINE=3.10dev; PROOF=MB1742; UPGRADE_DB=mediabot_rc311_upgrade ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -94,9 +95,10 @@ find "$STABLE_ROOT/install/migrations" -maxdepth 1 -type f -name '*.sql' -printf
 find "$CANDIDATE/install/migrations" -maxdepth 1 -type f -name '*.sql' -printf '%f\n' \
   | LC_ALL=C sort >"$WORK/candidate-files"
 test -s "$WORK/stable-files"
-if [ -s <(comm -23 "$WORK/stable-files" "$WORK/candidate-files") ]; then
+LC_ALL=C comm -23 "$WORK/stable-files" "$WORK/candidate-files" >"$WORK/missing"
+if [ -s "$WORK/missing" ]; then
   echo "ERROR: a released $STABLE_VERSION migration is missing" >&2
-  comm -23 "$WORK/stable-files" "$WORK/candidate-files" >&2
+  cat "$WORK/missing" >&2
   exit 1
 fi
 while IFS= read -r name; do
@@ -109,27 +111,45 @@ done <"$WORK/stable-files"
 
 # The fenced public order is an exact permutation of the candidate SQL files.
 # The diff rejects missing entries, duplicates, phantom names and extra SQL.
-awk '
-  /^## Current migration order$/ { section=1; next }
-  section && /^```text$/ { fenced=1; next }
-  fenced && /^```$/ { exit }
-  fenced && /^[A-Za-z0-9_]+\.sql$/ { print }
-' "$CANDIDATE/install/migrations/README.md" >"$WORK/ordered-all"
+migration_order() {
+  awk '
+    /^## Current migration order$/ { section=1; next }
+    section && /^```text$/ { fenced=1; next }
+    fenced && /^```$/ { closed=1; exit }
+    fenced && /^[A-Za-z0-9_]+\.sql$/ { print; next }
+    fenced && NF { exit 1 }
+    END { if (!closed) exit 1 }
+  ' "$1"
+}
+migration_order "$CANDIDATE/install/migrations/README.md" >"$WORK/ordered-all"
 test -s "$WORK/ordered-all" || { echo 'ERROR: no public migration order' >&2; exit 1; }
 LC_ALL=C sort "$WORK/ordered-all" >"$WORK/ordered-sorted"
 cmp --silent "$WORK/ordered-sorted" "$WORK/candidate-files" || {
   echo 'ERROR: published migration order is not the exact SQL inventory' >&2
   exit 1
 }
-comm -13 "$WORK/stable-files" "$WORK/candidate-files" >"$WORK/new-files"
+LC_ALL=C comm -13 "$WORK/stable-files" "$WORK/candidate-files" >"$WORK/new-files"
 while IFS= read -r name; do
   if grep -Fxq "$name" "$WORK/new-files"; then printf '%s\n' "$name"; fi
 done <"$WORK/ordered-all" >"$WORK/ordered-new"
-test -s "$WORK/ordered-new" || {
+if [ "$TARGET_VERSION" = 3.11 ]; then
+  # This rehearsal explicitly qualifies a release with unchanged SQL.
+  migration_order "$STABLE_ROOT/install/migrations/README.md" >"$WORK/stable-order"
+  cmp "$WORK/stable-order" "$WORK/ordered-all" || {
+    echo 'ERROR: 3.11 requires the unchanged 3.9 migration order' >&2; exit 1;
+  }
+  cmp "$STABLE_ROOT/install/mediabot.sql" "$CANDIDATE/install/mediabot.sql" || {
+    echo 'ERROR: 3.11 requires the unchanged 3.9 schema' >&2; exit 1;
+  }
+  test ! -s "$WORK/ordered-new"
+  find "$CANDIDATE/install/migrations" -iname '*.sql' -printf '%P\n' \
+    | LC_ALL=C sort >"$WORK/all-sql"
+  cmp "$WORK/stable-files" "$WORK/all-sql"
+elif [ ! -s "$WORK/ordered-new" ]; then
   echo "ERROR: no migration after stable $STABLE_VERSION; upgrade proof would be empty" >&2
   exit 1
-}
-if [ "$TARGET_VERSION" = 3.9 ]; then
+fi
+if [ "$TARGET_VERSION" != 3.7 ]; then
   mkdir "$WORK/committed"
   git -C "$REPO" archive --format=tar HEAD -- install/mediabot.sql install/migrations \
     | tar -xf - -C "$WORK/committed"
@@ -222,6 +242,10 @@ apply_new() {
   done <"$WORK/ordered-new"
 }
 assert_expected_drift() {
+  if [ "$TARGET_VERSION" = 3.11 ]; then
+    drift
+    return
+  fi
   local rc
   if drift --quiet; then rc=0; else rc=$?; fi
   [ "$rc" -eq 1 ] || {
@@ -241,7 +265,7 @@ SQL
 recreate_db
 db "$UPGRADE_DB" <"$STABLE_ROOT/install/mediabot.sql"
 assert_expected_drift
-if [ "$TARGET_VERSION" = 3.9 ]; then
+if [ "$TARGET_VERSION" != 3.7 ]; then
   db "$UPGRADE_DB" <<'SQL'
 INSERT INTO CHANNEL (id_channel, name) VALUES (9101, '#release-rss');
 INSERT INTO RSS_FEED (id_rss_feed, id_channel, label, url, url_hash, etag, last_poll_at)
@@ -251,6 +275,11 @@ INSERT INTO RSS_ITEM (id_rss_feed, item_key, title, announced_at) VALUES
 (9201, SHA2('announced', 256), 'Announced before upgrade', '2026-01-01 09:00:00'),
 (9201, SHA2('pending', 256), 'Pending before upgrade', NULL);
 SQL
+  if [ "$TARGET_VERSION" = 3.11 ]; then
+    db "$UPGRADE_DB" --execute="INSERT INTO RSS_EXCLUSION (id_channel, pattern) VALUES (9101, '^Excluded');"
+    test "$(db --batch --skip-column-names "$UPGRADE_DB" \
+      --execute="SELECT COUNT(*) FROM RSS_EXCLUSION WHERE id_channel=9101 AND pattern='^Excluded'")" = 1
+  fi
   rss_state >"$WORK/rss-before"
   test "$(wc -l <"$WORK/rss-before")" -eq 2
 fi
@@ -264,6 +293,10 @@ if [ "$TARGET_VERSION" = 3.9 ]; then
   echo 'MB1519_RSS_STATE=OK'
 fi
 dump_db "$WORK/migrated.sql"
+if [ "$TARGET_VERSION" = 3.11 ]; then
+  cmp "$WORK/pre.sql" "$WORK/migrated.sql"
+  echo 'MB1742_RSS_STATE=OK'
+fi
 
 recreate_db
 db "$UPGRADE_DB" <"$WORK/pre.sql"

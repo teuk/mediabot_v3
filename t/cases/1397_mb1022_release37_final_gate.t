@@ -172,4 +172,38 @@ ok(!$stable->[0] && $stable->[1] =~ /MB787_LINEAGE=OK stable=3\.5 candidate=3\.7
     ok($outside->[0] && $outside->[1] =~ /database trial is restricted to disposable GitHub Actions CI/,
         '3.9 SQL runs only in its disposable CI job');
 }
+{
+    git_1397('-c','tag.gpgsign=false','tag','-am','isolated stable 3.9 fixture','3.9');
+    for my $root ($repo, $candidate) {
+        write_1397("$root/VERSION", "3.10dev-20261216_030000\n");
+    }
+    commit_1397();
+    my @trial = ('bash',abs_path('tools/qualify_stable_upgrade.sh'),'3.11','--repo',$repo,'--candidate',$candidate);
+    my $clean = run_1397(@trial,'--lineage-only');
+    ok(!$clean->[0] && $clean->[1] =~ /MB1742_LINEAGE=OK stable=3\.9 .* migrations=0/,
+        '3.11 accepts the unchanged 3.9 SQL baseline') or diag $clean->[1];
+    like(run_1397(@trial)->[1], qr/database trial is restricted/, '3.11 keeps the disposable CI guard');
+    like($workflow, qr/if: env\.MEDIABOT_CANDIDATE_VERSION == '3\.11'\s+shell: bash.*?qualify_stable_upgrade\.sh" 3\.11\s+\\\s+--repo "\$GITHUB_WORKSPACE"\s+\\\s+--candidate "\$MEDIABOT_CANDIDATE_ROOT"/s,
+        'Debian checks the extracted rehearsal against 3.9');
+    my $dir = "$candidate/install/migrations";
+    my $order39 = read_1397("$dir/README.md");
+    for my $case (
+        ["$dir/rss.sql", "SELECT 4;\n", qr/migration changed/],
+        ["$dir/README.md", $order39 =~ s/base.sql\nnext.sql/next.sql\nbase.sql/r, qr/unchanged 3.9 migration order/],
+        ["$candidate/install/mediabot.sql", "SELECT 5;\n", qr/unchanged 3.9 schema/],
+        ["$dir/README.md", $order39 . "\nextra text\n", qr/differ from committed HEAD/],
+    ) {
+        my ($path, $value, $error) = @$case;
+        my $original = read_1397($path);
+        write_1397($path, $value);
+        my $bad = run_1397(@trial,'--lineage-only');
+        ok($bad->[0] && $bad->[1] =~ $error, "3.11 rejects $error") or diag $bad->[1];
+        write_1397($path, $original);
+    }
+    write_1397("$dir/extra.sql", "SELECT 6;\n");
+    like(run_1397(@trial,'--lineage-only')->[1], qr/not the exact SQL inventory/, 'unlisted SQL fails');
+    unlink "$dir/extra.sql" or die $!;
+    unlink "$dir/rss.sql" or die $!;
+    like(run_1397(@trial,'--lineage-only')->[1], qr/migration is missing/, 'missing released SQL fails');
+}
 done_testing;
