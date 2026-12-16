@@ -6,7 +6,15 @@ use Scalar::Util qw(weaken refaddr);
 use lib '.', 't/lib';
 our @SIGNALS;
 our %OWNED;
+use Errno qw(EINTR EPIPE);
+our $worker_write;
 BEGIN {
+    *CORE::GLOBAL::syswrite=sub (*$;$$) {
+        return $worker_write->(@_) if $worker_write && caller eq 'Mediabot::CommandAsync';
+        return CORE::syswrite($_[0],$_[1],$_[2],$_[3]) if @_ == 4;
+        return CORE::syswrite($_[0],$_[1],$_[2]) if @_ == 3;
+        return CORE::syswrite($_[0],$_[1]);
+    };
     *CORE::GLOBAL::kill=sub {
         if ($_[0] eq 'TERM' || $_[0] eq 'KILL') {
             push @main::SIGNALS, [@_];
@@ -327,5 +335,43 @@ for my $mode (qw(live reaped replaced)) {
             is(scalar keys %{$bot->{_cmd_async_jobs}},0,"$case: channel released");
         }
     }
+}
+
+# Exercise the real child write loop, including a failure after a short write.
+for my $mode (qw(interrupted short zero broken partial closed)) {
+    my ($bot,$ctx,$loop)=fixture();
+    my $watch=IO::Async::Loop->can('watch_process');
+    my $status;
+    local *IO::Async::Loop::watch_process=sub {
+        my ($l,$pid,$cb)=@_;
+        return $watch->($l,$pid,sub { $status=$_[1]; $cb->(@_) });
+    };
+    my $calls=0;
+    local $worker_write=sub {
+        my ($fh,$payload,$length,$offset)=@_;
+        ++$calls;
+        if ($mode eq 'interrupted' && $calls==1) { $!=EINTR; return undef }
+        return 0 if $mode eq 'zero' && $calls==1;
+        if (($mode eq 'broken' && $calls==1) || ($mode eq 'partial' && $calls==2)) {
+            $!=EPIPE;
+            return undef;
+        }
+        $length=7 if ($mode eq 'short' || $mode eq 'partial') && $length>7;
+        my $written=CORE::syswrite($fh,$payload,$length,$offset);
+        close $fh if $mode eq 'closed';
+        return $written;
+    };
+    Mediabot::CommandAsync::run_ctx_async($bot,$ctx,'stats',sub {
+        Mediabot::Helpers::botPrivmsg($bot,'#test','complete message');
+    });
+    ok(pump($loop,sub {defined($status) && !keys %{$bot->{_cmd_async_jobs}}}),
+        "$mode: child reaped and slot released");
+    my $sent=$mode eq 'interrupted' || $mode eq 'short';
+    is($status,$sent?0:1<<8,"$mode: child reports transmission outcome");
+    is_deeply($bot->{out},$sent ? [['#test','complete message']] :
+        [['Caller','stats: worker exited abnormally.']],"$mode: one outcome with no partial output");
+    my $stats=Mediabot::CommandAsync::async_stats_snapshot($bot);
+    is($stats->{completed},$sent?1:0,"$mode: only complete writes count");
+    is($stats->{timeouts},0,"$mode: no timeout");
 }
 done_testing;

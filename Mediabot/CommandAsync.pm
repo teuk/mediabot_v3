@@ -537,7 +537,10 @@ sub run_ctx_async {
             last unless defined($written) && $written > 0;
             $offset += $written;
         }
-        eval { close $child_write };
+        # A failed or incomplete transfer must not look like a clean exit,
+        # even if the bytes already sent happen to form valid JSON.
+        my $closed = eval { close $child_write };
+        POSIX::_exit(1) unless $closed && $offset == length($payload);
         POSIX::_exit(0);
     }
 
