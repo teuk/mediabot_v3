@@ -174,11 +174,11 @@ return sub {
         local $/; <$fh>;
     };
     my $fallbacks = () = $async_src =~ /\{fallback_sync\}\+\+/g;
-    $assert->is($fallbacks, 4,
-        'mb597-780: les quatre replis synchrones sont comptes');
-    $assert->like($async_src,
-        qr/unless \(\$watch_ok\) \{\s*\$self->\{_cmd_async_stats\}\{fallback_sync\}\+\+/s,
-        'mb597-780: le repli watch_process incremente le compteur');
+    $assert->is($fallbacks, 3,
+        'mb597-780: les trois replis synchrones avant lancement sont comptes');
+    my ($parent) = $async_src =~ /my \$watch_ok = eval(.*?)\n    return 1;\n\}/s;
+    $assert->ok(defined($parent) && $parent !~ /_run_sync|fallback_sync|waitpid\(\$pid,\s*0\)/,
+        'mb1774-780: aucun rejeu synchrone ni attente bloquante apres lancement');
 
     my $party_src = do {
         open my $fh, '<:encoding(UTF-8)', 'Mediabot/Partyline.pm' or die $!;

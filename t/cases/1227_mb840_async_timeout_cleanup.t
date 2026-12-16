@@ -120,7 +120,7 @@ for my $mode (qw(current replaced)) {
 for my $mode (qw(current replaced)) {
     my ($bot,$ctx,$loop)=fixture();
     my ($pid,$late,$ran);
-    my $parent=$;
+    my $parent=$$;
     my $replays=0;
     pipe(my $reader,my $writer) or die $!;
     local *IO::Async::Loop::watch_process=sub {
@@ -131,7 +131,7 @@ for my $mode (qw(current replaced)) {
         die "watch registration failed\n";
     };
     ok(Mediabot::CommandAsync::run_ctx_async($bot,$ctx,'stats',sub {
-        if ($==$parent) { ++$replays; return }
+        if ($$==$parent) { ++$replays; return }
         syswrite($writer,'x');
         select undef,undef,undef,0.5;
     }),"$mode: failed registration is handled");
