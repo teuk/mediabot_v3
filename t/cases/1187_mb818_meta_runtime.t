@@ -455,6 +455,40 @@ like($sent[-1][1],qr/Quel point veux-tu que je vérifie/,
     'an intervening chat turn blocks recall of older sources and unverified links');
 is(scalar @queries,1,'the latest unsourced reply does not trigger a search without a topic');
 
+# MB1770: quota failure, reaction, supplied text, then a real lookup.
+for my $language (qw(fr en)) {
+    ($bot,$client,$runtime,$dir)=fixture();
+    $lang=$language;
+    my @turns=$lang eq 'fr'
+        ? (["Tu m'as bien fait rire aujourd'hui !",'Je garde le micro.'],
+           ['Peux-tu traduire « météo du jour » en anglais ?', "Today's weather."])
+        : (['You made my day today!', 'I will take a bow.'],
+           ['Could you translate "the latest news" into French?', 'Les nouvelles du jour.']);
+    for my $i (0,1) {
+        my ($prompt,$reply)=@{$turns[$i]};
+        my $start=@{$client->{calls}};
+        ok(ask($bot,'Alice','#test',$prompt),"$lang admitted turn $i");
+        $client->{calls}[$start+2]{done}->({ok=>0,status=>429,failure_category=>'quota'});
+        for my $offset (1,0) {
+            $client->{calls}[$start+$offset]{done}->({ok=>1,answer=>encode_json({
+                answer=>'Draft',task_type=>$i?'translation':'conversation',
+                speech_act=>$i?'request':'reaction',external_fact=>'',needs_web=>0,query=>''})});
+        }
+        my $system=$client->{calls}[$start+3]{request}{system};
+        like($system,$i ? qr/requested output language/ : qr/CHAT INTENT/,"$lang correct writer");
+        final($client,$start+3,$reply,[]);
+        while (my $timer=shift @timers) {$timer->[1]->()}
+        is_deeply(\@queries,[],"$lang no web attempt");
+        is_deeply([map {$_->[1]} @sent],[map {$_->[1]} @turns[0..$i]],"$lang one direct line per turn");
+        ok(!exists(history($dir)->[-1]{source_urls}),"$lang no sources stored");
+        $now+=19;
+    }
+    complete_addressed_turn($bot,$client,$lang eq 'fr'
+        ? 'Vérifie la météo à Lyon aujourd’hui avec tes sources'
+        : 'Check the weather in Lyon today with sources');
+    is(scalar @queries,1,"$lang explicit lookup still reaches web after local turns");
+}
+
 # MB1759: replay a first-turn availability check, a clarification and a
 # factual change of subject. No prompt or classification text goes to logs.
 {

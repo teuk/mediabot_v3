@@ -116,6 +116,33 @@ is($research->{sources}[0]{kind},'page_excerpt','successful page extraction is d
 is($research->{sources}[1]{kind},'search_excerpt','failed extraction retains its honest evidence type');
 unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extractor cannot substitute an unrequested page');
 
+# MB1770: the same words can be part of a reaction, supplied text or a lookup.
+{
+    my $social={task_type=>'conversation',speech_act=>'reaction',needs_web=>0,external_fact=>''};
+    my $fact={task_type=>'factual',needs_web=>1,external_fact=>'Weather forecast'};
+    my $task={task_type=>'translation',needs_web=>0,external_fact=>''};
+    my $route=sub {Mediabot::AI::MetaPolicy::intent_route(prompt=>shift,drafts=>shift,@_)};
+    for my $s ("Tu m'as bien fait rire aujourd'hui !", 'Aujourd’hui, tu as sauvé ma pause café !',
+               'You made my day today!', 'Today, you really outdid yourself.') {
+        is($route->($s,[$social,$social,$fact]),'chat','reaction majority with incidental date');
+        is($route->($s,[$social,$fact]),'research','split vote keeps temporal guard');
+        is($route->($s,[$social,$social],minimum=>3),'research','honour strict minimum');
+        is($route->($s,[$social,$social],mode=>'always'),'research','forced research preserved');
+    }
+    for my $s ('Peux-tu traduire « météo du jour » en anglais ?',
+               'Could you please translate "the latest weather" into French?',
+               'Tu peux reformuler : quelles sont les dernières nouvelles ?',
+               'Can you rewrite: check the latest release?') {
+        is($route->($s,[$task,$task]),'task','external words inside supplied material');
+    }
+    for my $s ('Today?', 'Weather today?', 'You made my day today! Check https://example.org',
+               'Tu as sauvé ma journée, vérifie les prix aujourd’hui',
+               'Can you translate "note: hi" and check the latest release?',
+               'Tu peux traduire https://example.org ?', 'Peux-tu résumer : https://example.org') {
+        is($route->($s,[$social,$social]),'research','independent external request remains protected');
+    }
+}
+
 # MB1759: exercise the same utterance with different contextual classifications.
 {
     my $dialogue={task_type=>'conversation',needs_web=>0,external_fact=>''};

@@ -43,14 +43,20 @@ sub is_acknowledgement {
     my $social=qr/(?:salut|bonjour|bonsoir|hello|hi|hey|coucou|merci(?: beaucoup| pour (?:ta|votre|la) réponse)?|thanks(?: a lot| for (?:your|the) answer)?|thank you|ça va|comment vas.tu|tu vas bien|how are you|how.s it going|tu es là|are you there|ok(?:ay)?|oui|non|yes|no|parfait|super|très bien|tres bien|bien reçu|bien recu|d.accord|got it|great|nice|c.est (?:parfait|clair|bien)|ça (?:marche|roule)|je te remercie|j.ai compris|hallo|guten (?:tag|morgen|abend)|wie geht(?:[’']?s| es (?:dir|euch|ihnen))|gut(?: und (?:du|dir))?|danke|hola|buenos días|buenas noches|qu[eé] tal|c[oó]mo est[aá]s|ciao|buongiorno|come stai)/;
     return $s =~ /\A$social(?:[\s!?.,:;]+$social)*\s*[!?.,:;)]*\z/ ? 1:0;
 }
+# A polite lead-in changes neither the task nor which words are its payload.
+my $transform_request = qr/\A(?:
+    traduis|traduire|translate|corrige|correct|reformule|rewrite|résume|resume|summari[sz]e
+    |(?:peux[- ]tu|pourrais[- ]tu|tu\s+peux|tu\s+pourrais|(?:can|could|would)\s+you)\s+(?:please\s+)?
+        (?:(?:me|m[’'])\s*)?(?:traduire|corriger|reformuler|résumer|resumer|translate|rewrite|summari[sz]e)
+)\b/x;
 sub _instruction {
     my $s=lc clean($_[0],2000);
     # A supplied transformation payload is data. Words such as "today" or
     # "sources" inside the text to translate must not become a web request.
-    if ($s =~ /\A(?:traduis|traduire|translate|corrige|correct|reformule|rewrite|résume|resume|summari[sz]e)\b/) {
-        if ($s =~ /\A(.+?):\s+(.+)\z/s && $2 !~ m{\Ahttps?://\S+\z}) {return $1}
+    if ($s =~ $transform_request) {
         $s =~ s/["«“][^"»”]+["»”]//g;
         $s =~ s/(?:\A|\s)'[^']+'(?=\s|[?!.,;:]|\z)/ /g;
+        if ($s =~ /\A(.+?):\s+(.+)\z/s && $2 !~ m{\Ahttps?://\S+\z}) {return $1}
     }
     return $s;
 }
@@ -125,8 +131,9 @@ sub _conversation_only {
     my ($s)=@_;
     return 1 if _rewrite_followup($s);
     return 1 if !length($s) || is_acknowledgement($s) || _personal_context($s);
-    return 1 if $s =~ /\A(?:écris|ecris|rédige|redige|invente|raconte|traduis|traduire|corrige|reformule|résume|resume|write|compose|invent|translate|rewrite|summari[sz]e)\b/;
-    return 1 if $s =~ /\A(?:peux.tu|tu peux|tu pourrais|can you|could you|would you)\s+(?:(?:me|m[’'])\s*)?(?:écrire|ecrire|rédiger|rediger|inventer|raconter|traduire|corriger|reformuler|résumer|resumer|write|compose|invent|translate|rewrite|summari[sz]e)\b/;
+    return 1 if $s =~ $transform_request;
+    return 1 if $s =~ /\A(?:écris|ecris|rédige|redige|invente|raconte|write|compose|invent)\b/;
+    return 1 if $s =~ /\A(?:peux.tu|tu peux|tu pourrais|can you|could you|would you)\s+(?:(?:me|m[’'])\s*)?(?:écrire|ecrire|rédiger|rediger|inventer|raconter|write|compose|invent)\b/;
     return 1 if $s =~ /\A[\d\s.,+*\/()^%=-]+[?]?\z/;
     return 1 if $s =~ /\A(?:calcule|calculer|calculate|compute|combien font)\s+[\d\s.,+*\/()^%=-]+[?]?\z/;
     # A numeric word problem can describe weights or money without asking for
@@ -398,6 +405,14 @@ sub _reaction_votes {
     my $drafts=$args->{drafts};
     return 0 unless ref($drafts) eq 'ARRAY' && @$drafts>=2;
     my $s=lc clean($args->{prompt});
+    # A time adjunct can date a personal reaction. Require a complete
+    # statement without it and still require independent reaction votes.
+    # A bare date, another question or any remaining fact stays protected.
+    my $statement = $s;
+    if ($statement =~ s/\b(?:today|aujourd['’]hui)\b/ /g) {
+        $statement =~ s/\A[\s,]+//;
+        $s = clean($statement) if !_external_request($s) && _statement_without_request($statement);
+    }
     return 0 if $s =~ /[?;:]|\d/ || length($s)>120 || _external_facts($s)
         || research_kind($s) ne 'general' || !_possible_reaction($s);
     my $votes=grep {($_->{speech_act}//'') eq 'reaction' && !$_->{needs_web}
