@@ -116,6 +116,37 @@ is($research->{sources}[0]{kind},'page_excerpt','successful page extraction is d
 is($research->{sources}[1]{kind},'search_excerpt','failed extraction retains its honest evidence type');
 unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extractor cannot substitute an unrequested page');
 
+# MB1758: a statement is not a request just because drafts propose a query.
+{
+    my @web=map {{task_type=>'factual',needs_web=>1,query=>'unrelated article'}} 1..2;
+    my @split=($web[0],{task_type=>'conversation',needs_web=>0});
+    for my $prompt ("j'espère que cette fois c'est la bonne", 'J’espère que ça va marcher !',
+        'I hope this time is the charm', 'I really hope this works',
+        'Bon, je croise les doigts', 'On va finir par y arriver', 'Ça commence à prendre forme',
+        'Cette fois je le sens bien', 'We are getting somewhere', 'Well, that was close!',
+        'My alarm clock has betrayed me again', 'Mon café est enfin prêt') {
+        ok(!wants_web($prompt),'a statement alone has no research target');
+        for my $drafts ([],\@split,\@web) {
+            is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,drafts=>$drafts),
+                'chat','no memory or provider consensus required for a statement');
+        }
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,mode=>'always'),'research','forced mode');
+    }
+    for my $prompt ('Je cherche la capitale du Pérou', 'Je voudrais connaître la distance Terre Lune',
+        'Je croise les doigts, vérifie les résultats', 'I hope so, look up the results',
+        'We need a source for that', 'I hope you can tell me who won', 'I wonder why ice floats',
+        'I hope this works. Check https://example.org', 'Je pense que oui, quelle heure est-il à Tokyo ?',
+        'La capitale du Pérou', 'Debian', 'Latest weather in London') {
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,drafts=>\@split),
+            'research','retain real questions, requests and standalone topics');
+    }
+    my @social=map {{speech_act=>'reaction',task_type=>'conversation',needs_web=>0}} 1..2;
+    is(Mediabot::AI::MetaPolicy::intent_route(prompt=>'Fingers crossed',drafts=>[@social,$web[0]]),
+        'chat','independent social classifications can identify a first-turn reaction');
+    is(Mediabot::AI::MetaPolicy::intent_route(prompt=>'Fingers crossed',drafts=>[@social,$web[0]],minimum=>3),
+        'research','strict voting threshold still applies to ambiguous fragments');
+}
+
 # MB1757: checking the bot's understanding needs no previous turn.
 {
     my @web=map {{task_type=>'factual',needs_web=>1}} 1..2;
@@ -260,9 +291,9 @@ unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extra
         is($route->($s,\@web,mode=>'always'),'research','explicit always mode is preserved');
     }
     for my $s ('tu me fatigues avec ton air de ministre','je rigole encore de ta réponse','you crack me up') {
-        is($route->($s,\@mixed),'chat','social majority on a personal statement');
-        is($route->($s,\@mixed,minimum=>3),'research','strict minimum preserved');
-        is($route->($s,[$web[0],$mixed[0]]),'research','a split vote is insufficient');
+        is($route->($s,\@mixed),'chat','personal statement requires no search');
+        is($route->($s,\@mixed,minimum=>3),'chat','no lookup subject even with strict voting');
+        is($route->($s,[$web[0],$mixed[0]]),'chat','provider disagreement cannot turn a statement into a query');
     }
     for my $s ('seuf','tu sens du seuf ?','que signifie seuf ?', 'tu sens du seuf, vérifie les sources',
         "c'était une remarque, quelle est la météo ?",'tu connais la définition de seuf',
@@ -447,9 +478,9 @@ for my $prompt ('salut, quelle est la météo ?', 'je prends un café, avec tes 
 }
 is(Mediabot::AI::MetaPolicy::intent_route(prompt=>'je vais prendre un café',mode=>'auto',
     drafts=>[{task_type=>'conversation',needs_web=>0},{task_type=>'factual',needs_web=>1}],minimum=>2),
-    'research','mixed or uncertain intent retains research');
+    'chat','mixed votes do not turn an anecdote into a query');
 is(Mediabot::AI::MetaPolicy::intent_route(prompt=>'je vais prendre un café',mode=>'auto',drafts=>[$social->[0]],minimum=>2),
-    'research','one social contributor cannot bypass research');
+    'chat','personal anecdote stays local independent of vote count');
 is(Mediabot::AI::MetaPolicy::intent_route(prompt=>'calcule 2+2',mode=>'auto',
     drafts=>[{task_type=>'calculation',needs_web=>0}],minimum=>2),'task','calculation does not acquire sarcastic chat persona');
 is(Mediabot::AI::MetaPolicy::intent_route(prompt=>'comment vas-tu ?',mode=>'always',drafts=>$social,minimum=>2),
