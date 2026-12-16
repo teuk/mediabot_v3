@@ -549,39 +549,58 @@ sub reset_channel_hourbands {
 
     my ($unlock_rows, $progress_rows) = (0, 0);
     if (($self->{storage} // '') eq 'db') {
-        return { unlocks => 0, progress => 0 }
+        die "invalid hour-band channel id\n"
             unless defined($id_channel) && "$id_channel" =~ /\A[1-9]\d*\z/;
         $self->_with_db_transaction(sub {
             my ($dbh) = @_;
-            my $sth_u = $dbh->prepare(q{
-                DELETE au
-                FROM ACHIEVEMENT_UNLOCK au
-                JOIN ACHIEVEMENT_PROFILE p
-                  ON p.id_achievement_profile = au.id_achievement_profile
-                WHERE p.id_channel = ?
-                  AND au.achievement_id IN
-                      ('night_owl', 'midnight_regular', 'creature_night',
-                       'witching_hour', 'early_bird')
-            });
-            die 'could not prepare hour-band unlock reset' unless $sth_u;
-            die 'could not reset hour-band unlocks'
-                unless $sth_u->execute($id_channel);
-            $unlock_rows = 0 + ($sth_u->rows // 0);
-            $sth_u->finish;
+            my $guard = $dbh->prepare(
+                'SELECT id_channel FROM CHANNEL WHERE id_channel = ? AND name = ? FOR UPDATE')
+                or die "could not prepare hour-band channel check\n";
+            $guard->execute($id_channel, $channel) or die "hour-band channel check failed\n";
+            my $channel_row = $guard->fetchrow_arrayref;
+            die "hour-band channel mismatch\n" unless $channel_row && !$guard->err;
+            $guard->finish or die "hour-band channel cleanup failed\n";
 
-            my $sth_p = $dbh->prepare(q{
-                DELETE ap
-                FROM ACHIEVEMENT_PROGRESS ap
-                JOIN ACHIEVEMENT_PROFILE p
-                  ON p.id_achievement_profile = ap.id_achievement_profile
-                WHERE p.id_channel = ?
-                  AND ap.progress_kind IN ('night_messages', 'morning_messages')
-            });
-            die 'could not prepare hour-band progress reset' unless $sth_p;
-            die 'could not reset hour-band progress'
-                unless $sth_p->execute($id_channel);
-            $progress_rows = 0 + ($sth_p->rows // 0);
-            $sth_p->finish;
+            # Use identical predicates for both deletes and their postconditions.
+            my @targets = (
+                ['au', \$unlock_rows, q{
+                    FROM ACHIEVEMENT_UNLOCK au
+                    JOIN ACHIEVEMENT_PROFILE p
+                      ON p.id_achievement_profile = au.id_achievement_profile
+                    WHERE p.id_channel = ?
+                      AND au.achievement_id IN
+                          ('night_owl', 'midnight_regular', 'creature_night',
+                           'witching_hour', 'early_bird')
+                }],
+                ['ap', \$progress_rows, q{
+                    FROM ACHIEVEMENT_PROGRESS ap
+                    JOIN ACHIEVEMENT_PROFILE p
+                      ON p.id_achievement_profile = ap.id_achievement_profile
+                    WHERE p.id_channel = ?
+                      AND ap.progress_kind IN ('night_messages', 'morning_messages')
+                }],
+            );
+            for my $target (@targets) {
+                my ($alias, $counter, $scope) = @$target;
+                my $sth = $dbh->prepare("DELETE $alias $scope")
+                    or die "could not prepare hour-band reset\n";
+                my $count = $sth->execute($id_channel);
+                die "unconfirmed hour-band delete\n" unless defined($count)
+                    && !$sth->err && "$count" =~ /\A(?:0E0|[0-9]+)\z/;
+                $sth->finish or die "hour-band delete cleanup failed\n";
+                $$counter = 0 + $count;
+            }
+            # Zero rows is legitimate only when the target is already empty.
+            for my $target (@targets) {
+                my $scope = $target->[2];
+                my $sth = $dbh->prepare("SELECT 1 $scope LIMIT 1")
+                    or die "could not prepare hour-band verification\n";
+                $sth->execute($id_channel) or die "hour-band verification failed\n";
+                my $remaining = $sth->fetchrow_arrayref;
+                die "hour-band verification interrupted\n" if $sth->err;
+                $sth->finish or die "hour-band verification cleanup failed\n";
+                die "hour-band rows remain\n" if $remaining;
+            }
         });
 
         # Drop parent-side mirrors so a deleted DB row cannot survive in cache.

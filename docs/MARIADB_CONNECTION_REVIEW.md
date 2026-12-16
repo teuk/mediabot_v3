@@ -1,4 +1,4 @@
-# MariaDB connection review • MB1730
+# MariaDB connection review • MB1731
 
 ## Implementation status • 2026-12-16
 
@@ -47,6 +47,12 @@ All seven [channel setters](../Mediabot/Channel.pm) now use the same confirmed u
 [create_in_db](../Mediabot/Channel.pm) requires AutoCommit on entry and uses one transaction on the current handle. It requires one inserted row and verifies the generated ID against the exact channel name before commit. An unconfirmed result returns undef without replacing the cached ID. Check the stored row before retrying an uncertain commit. The separate addchan registration path is unchanged.
 
 [Case 65](../t/cases/65_channel_object_db_safety.t) checks visibility on a second connection, stale and missing IDs, ignored inserts, duplicate names, statement and commit failures, and caller-owned transactions. Dev acceptance should verify identity and rollback on MariaDB with a disposable channel.
+
+### MB1731 • Hour-band achievement reset
+
+[reset_channel_hourbands](../Mediabot/Achievements.pm) locks the channel by ID and name inside the existing reset transaction. Both deletes must return known counts and finish successfully. Before committing, the reset checks for surviving rows using the same scope. An empty scope is valid. Cache and pending work are cleared only after commit.
+
+[Case 826](../t/cases/826_mb646_achievements_db_identity.t) uses SQLite to exercise ignored deletes, a renamed channel, unknown counts and cleanup failure. MariaDB locking and concurrent writes still require dev acceptance. The timezone update and this reset remain separate transactions.
 
 ### Development acceptance for MB1719–MB1722
 

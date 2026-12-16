@@ -29,6 +29,8 @@ use Mediabot::Achievements;
     sub rollback { my $s=shift; $s->{private_mb932_rollback}++; $s->SUPER::rollback(@_) }
     sub prepare {
         my ($s,$sql,@rest)=@_;
+        # SQLite has no FOR UPDATE. Preserve both channel predicates.
+        $sql =~ s/ FOR UPDATE\z// if $sql =~ /^SELECT id_channel FROM CHANNEL WHERE id_channel = /;
         if ($sql =~ /DELETE a[up]\s+FROM (ACHIEVEMENT_\w+) a[up].*?WHERE p.id_channel = \?\s+AND a[up]\.(.*)/s) {
             $sql = "DELETE FROM $1 WHERE id_achievement_profile IN "
                  . '(SELECT id_achievement_profile FROM ACHIEVEMENT_PROFILE WHERE id_channel = ?) AND ' . $2;
@@ -55,13 +57,18 @@ use Mediabot::Achievements;
         my ($sth,@bind) = @_;
         my $table = $sth->{private_touch_table};
         $sth->{Database}{private_touch_bind}{$table} = \@bind if $table;
-        return $sth->SUPER::execute(@bind);
+        my $result = $sth->SUPER::execute(@bind);
+        return -1 if $sth->{Database}{private_reset_unknown}
+            && $sth->{Statement} =~ /^DELETE FROM ACHIEVEMENT_PROGRESS/;
+        return $result;
     }
     sub finish {
         my ($sth) = @_;
         my $table = $sth->{private_touch_table};
         $sth->{Database}{private_touch_finish}{$table}++ if $table;
         my $rv = $sth->SUPER::finish;
+        return 0 if $sth->{Database}{private_reset_finish}
+            && $sth->{Statement} =~ /^DELETE FROM ACHIEVEMENT_PROGRESS/;
         die "fixture touch cleanup failure\n"
             if $table && $sth->{Database}{private_touch_cleanup_failure};
         return $rv;
@@ -223,6 +230,28 @@ sub run_checks {
             trigger($db,'ACHIEVEMENT_PROGRESS','DELETE','OLD.id_achievement_profile=2',"SELECT RAISE(ABORT,'reset rejected')");
             check(failed($a,'reset'),'failed reset did not throw');
             check(dump_db($db) eq $before && dump_cache($a) eq $cache,'failed reset changed merit/cache');
+        }
+    });
+    $group->('MB1731: refused or uncertain hour-band resets preserve committed rows and caches',sub {
+        for my $raise (0,1) {
+            for my $mode (qw(unlock progress mismatch unknown finish)) {
+                my ($a,$db,$dir)=setup($raise);
+                if ($mode eq 'mismatch') {
+                    $db->do("UPDATE CHANNEL SET name='#renamed' WHERE id_channel=1");
+                } elsif ($mode eq 'unlock' || $mode eq 'progress') {
+                    trigger($db,'ACHIEVEMENT_'.uc($mode),'DELETE','OLD.id_achievement_profile=2',
+                        'SELECT RAISE(IGNORE)');
+                } else {
+                    $db->{"private_reset_$mode"}=1;
+                }
+                my $before=dump_db($db);
+                my $cache=dump_cache($a);
+                my $label="$mode RaiseError=$raise";
+                check(failed($a,'reset'),"reset accepted $label");
+                check(($db->{private_mb932_rollback}//0)==1 && $db->{AutoCommit},"rollback $label");
+                check(committed_db($dir) eq $before && dump_cache($a) eq $cache,"publication $label");
+                check($db->{RaiseError}==$raise,"error mode $label");
+            }
         }
     });
     $group->('import archives JSON only after committed merit, retaining oldest and maximum',sub {
