@@ -180,6 +180,13 @@ sub workshop_process_1322 {
         require Mediabot::Mediabot;
         require IO::Async::Loop;
         require Mediabot::Scheduler;
+        # Share compiled CLI dependencies across forks. Keep the first exec
+        # cold and defer the ZIP stack until the archive scenarios begin.
+        require Getopt::Long;
+        require FindBin;
+        require Mediabot::Plugin::WorkshopChat if $args[0] eq '--chat';
+        require Mediabot::Plugin::WorkshopGuide if $args[0] =~ /\A--(?:start|ready|unpack)\z/;
+        require Mediabot::Plugin::WorkshopBundle if $args[0] =~ /\A--(?:pack|unpack|check-bundle)\z/;
     }
     my $pid = open my $child, '-|';
     die "cannot fork workshop validator: $!" unless defined $pid;
@@ -192,7 +199,6 @@ sub workshop_process_1322 {
 
         local $0 = File::Spec->rel2abs('tools/plugin_v3_workshop.pl');
         local @ARGV = @args;
-        require FindBin;
         FindBin::again();
         local $! = 0;
         my $result = do $0;
