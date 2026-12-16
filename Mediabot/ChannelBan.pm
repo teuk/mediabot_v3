@@ -414,6 +414,11 @@ sub active_ban_for_mask {
         $uid_mask = _uid_ban_mask($ident);
         return undef if !defined($uid_mask) && _irccloud_gateway($host);
     }
+    # A canonical UID being added is a mask, not a joining identity.
+    # Legacy globs ignored on JOIN cannot stand in for an exact ban.
+    elsif ($hostmask =~ /\A\*!~?uid[0-9]+\@\*\z/i) {
+        $uid_mask = $hostmask;
+    }
     my $sql = qq{
         SELECT
             id_channel_ban,
@@ -452,12 +457,12 @@ sub active_ban_for_mask {
     my $best;
 
     while (my $row = $sth->fetchrow_hashref) {
+        next if defined($uid_mask) && lc($row->{mask} // '') ne lc($uid_mask);
         if ($joining) {
             my $mask = $row->{mask} // '';
             next unless $mask =~ /\A[^\x00-\x20\x7f]{1,255}\z/;
             # Never revive an old shared gateway ban or synthesize an
             # untracked UID mask. A newer unsafe row cannot hide a safe one.
-            next if defined($uid_mask) && lc($mask) ne lc($uid_mask);
             next if $self->validate_mask($mask);
         }
         if ($self->_mask_matches_irc($row->{mask}, $hostmask)) {

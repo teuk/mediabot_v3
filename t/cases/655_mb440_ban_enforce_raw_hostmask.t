@@ -139,6 +139,31 @@ ok($join =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/
     && $join =~ /active_ban_for_join\(\$id_channel, \$raw_hostmask\)/
     && $join =~ /if \(\$@\).*?\$join_is_banned = 1;.*?enforce_join_ban\(.*?\$ban\).*?!\$join_is_banned/s
     && $join !~ /mask_from_hostmask/, 'JOIN checks raw identity and suppresses automatic op on failure or match');
+# MB1765: older wildcard bans must not prevent an enforceable UID ban.
+{
+    my $insert = $db->prepare(q{INSERT INTO CHANNEL_BAN
+        (id_channel_ban,id_channel,mask,expires_at,active) VALUES(?,65,?,?,1)});
+    $insert->execute(101,'*!UID123@*',undef);
+    $insert->execute(102,'*!uid456@*',$now);
+    $insert->execute(103,'*!uid*@*',undef);
+    $insert->execute(104,'*!*@pool.irccloud.com',undef);
+    is($bans->active_ban_for_mask(65,'*!uid1234@*',1),undef,
+        'legacy wildcard is not an exact duplicate');
+    is($bans->active_ban_for_mask(65,'*!~uid123@*',1),undef,
+        'unverified ident is distinct');
+    is($bans->active_ban_for_mask(65,'*!uid123@*',1)->{id_channel_ban},101,
+        'exact duplicate survives newer globs and case changes');
+    is($bans->active_ban_for_mask(65,'*!uid456@*',1)->{id_channel_ban},102,
+        'exact duplicate still reserved until expiry cleanup');
+    my $live = $bans->live_op_masks(65);
+    for my $ident (qw(uid123 uid1234 ~uid123 uid456)) {
+        my $match = $bans->active_ban_for_join(65,"Alice!$ident\@pool.irccloud.com");
+        is($match && $match->{id_channel_ban},$ident eq 'uid123' ? 101 : undef,
+            "shared gateway JOIN isolates $ident");
+        is($bans->permits_auto_op($live,'Alice',$ident,'pool.irccloud.com'),
+            $ident eq 'uid123' ? 0 : 1,"same auto-op decision for $ident");
+    }
+}
 is_deeply(\@warnings,[],'no warnings from JOIN lookup and transport cases');
 $db->disconnect;
 done_testing;
