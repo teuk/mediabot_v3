@@ -1,8 +1,8 @@
-# MariaDB connection review • MB1729
+# MariaDB connection review • MB1730
 
-## Implementation status • 2026-12-15
+## Implementation status • 2026-12-16
 
-**Next up is development-host acceptance.** MB1724–MB1727 address the four priorities from the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md).
+**Development host** — MB1729 started with a successful DBI connection, IRC login and seven channel joins. MariaDB write acceptance remains pending. MB1724–MB1727 address the four priorities from the [MB1723 source review](https://github.com/teuk/mediabot_v3/blob/401a5ade05213e1dfcb15ab60fe19df8ff63776b/docs/MARIADB_CONNECTION_REVIEW.md).
 
 ### MB1724 • Channel membership changes
 
@@ -41,6 +41,12 @@ The timezone command now checks the cached previous timezone in the UPDATE. When
 ### MB1729 • Channel topic persistence
 
 All seven [channel setters](../Mediabot/Channel.pm) now use the same confirmed update path. A zero-row topic write refreshes the cache only when the stored value matches exactly. [Case 65](../t/cases/65_channel_object_db_safety.t) checks refused writes, case differences, unchanged values, clearing a topic, missing rows and prepare failures with both DBI error modes. The IRC topic command still sends TOPIC directly. It does not call this persistence method.
+
+### MB1730 • Channel object creation
+
+[create_in_db](../Mediabot/Channel.pm) requires AutoCommit on entry and uses one transaction on the current handle. It requires one inserted row and verifies the generated ID against the exact channel name before commit. An unconfirmed result returns undef without replacing the cached ID. Check the stored row before retrying an uncertain commit. The separate addchan registration path is unchanged.
+
+[Case 65](../t/cases/65_channel_object_db_safety.t) checks visibility on a second connection, stale and missing IDs, ignored inserts, duplicate names, statement and commit failures, and caller-owned transactions. Dev acceptance should verify identity and rollback on MariaDB with a disposable channel.
 
 ### Development acceptance for MB1719–MB1722
 

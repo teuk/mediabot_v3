@@ -360,28 +360,45 @@ sub create_in_db {
     my ($self) = @_;
 
     my $dbh = $self->_current_dbh or return undef;
-    return undef unless defined($self->{name}) && $self->{name} ne '';
+    my $name = $self->{name};
+    return undef unless defined($name) && length($name) && $dbh->{AutoCommit};
 
-    my $sql = "INSERT INTO CHANNEL (name, description, auto_join) VALUES (?, ?, ?)";
-    my $sth = $dbh->prepare($sql);
+    # Own the transaction. Never publish a previous connection or object ID.
+    my ($started, $sth, $id);
+    my $finish = sub {
+        my $cursor = $sth;
+        undef $sth;
+        $cursor->finish or die "cleanup failed\n";
+    };
+    my $ok = eval {
+        $dbh->begin_work or die "begin failed\n";
+        $started = 1;
+        $sth = $dbh->prepare("INSERT INTO CHANNEL (name, description, auto_join) VALUES (?, ?, ?)")
+            or die "prepare failed\n";
+        my $count = $sth->execute($name, $self->{description} || $name, 1);
+        die "insert unconfirmed\n" unless defined($count) && "$count" eq '1' && !$sth->err;
+        $finish->();
 
-    unless ($sth) {
-        $self->_log(1, "create_in_db() SQL prepare error: $DBI::errstr Query: $sql");
+        $id = $dbh->last_insert_id(undef, undef, undef, undef);
+        die "invalid identity\n" unless defined($id) && $id =~ /\A[1-9][0-9]*\z/ && !$dbh->err;
+        $sth = $dbh->prepare("SELECT name FROM CHANNEL WHERE id_channel = ?")
+            or die "lookup prepare failed\n";
+        $sth->execute($id) or die "lookup failed\n";
+        my $row = $sth->fetchrow_arrayref;
+        die "identity mismatch\n" unless !$sth->err && $row && defined($row->[0]) && $row->[0] eq $name;
+        $finish->();
+        $dbh->commit or die "commit unconfirmed\n";
+        1;
+    };
+    unless ($ok) {
+        eval { $sth->finish } if $sth;
+        my $clean = !$started || eval { $dbh->{AutoCommit} || $dbh->rollback };
+        $self->_log(1, $clean ? "create_in_db() channel creation unconfirmed"
+                              : "create_in_db() rollback unconfirmed");
         return undef;
     }
-
-    unless ($sth->execute($self->{name}, $self->{description} || $self->{name}, 1)) {
-        $self->_log(1, "create_in_db() SQL execute error: $DBI::errstr Query: $sql");
-        $sth->finish;
-        return undef;
-    }
-
-    $sth->finish;
-
-    my $id = $dbh->last_insert_id(undef, undef, undef, undef);
-    $self->{id} = $id if defined $id;
-
-    return $self->{id};
+    $self->{id} = $id;
+    return $id;
 }
 
 
@@ -589,7 +606,10 @@ Vérifie si le canal existe dans la base (par nom). Retourne l’ID s’il exist
 
     my $id = $channel->create_in_db;
 
-Crée le canal dans la base si nécessaire. Retourne l’ID du canal nouvellement inséré.
+Crée le canal dans sa propre transaction avec AutoCommit initialement actif.
+Retourne le nouvel identifiant après vérification et validation de la transaction.
+En cas de résultat incertain, retourne C<undef> et conserve l’identifiant précédent en cache.
+Vérifier la base avant toute nouvelle tentative.
 
 =head1 AUTEUR
 

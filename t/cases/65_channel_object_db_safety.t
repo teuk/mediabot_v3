@@ -123,7 +123,7 @@ return sub {
         );
     }
 
-    for my $getter (qw(get_user_level get_user_info exists_in_db create_in_db)) {
+    for my $getter (qw(get_user_level get_user_info exists_in_db)) {
         my $func = _extract_sub_channel_object_safety($src, $getter);
 
         $assert->ok(
@@ -147,11 +147,6 @@ return sub {
         );
     }
 
-    my $create = _extract_sub_channel_object_safety($src, 'create_in_db');
-    $assert->ok(
-        $create =~ /\$self->\{dbh\}->last_insert_id/,
-        'create_in_db uses dbh last_insert_id after statement finish'
-    );
     # MB918: real cached channels, factory paths and native DBI/SQLite handles.
     # A private file DB substitutes the server; only reconnect establishment,
     # registration/IRC/log sinks and Context authorization are controlled.
@@ -175,6 +170,8 @@ use Mediabot::ChannelCommands;
  sub last_insert_id {
   my $db=shift;
   return undef if ($db->{private_fault}//'') eq 'id';
+  return 1 if ($db->{private_fault}//'') eq 'stale_id';
+  return 0 if ($db->{private_fault}//'') eq 'zero_id';
   return $db->SUPER::last_insert_id(@_);
  }
  sub commit {
@@ -262,6 +259,47 @@ sub reconnect {
  die 'fixture reconnect failed' unless $b->{dbh};
 }
 my %out;
+# Confirm creation on a second connection, even with a prior object ID.
+for my $raise (0,1) {
+ for my $mode (qw(success duplicate ignored id stale_id zero_id verify commit outer prepare)) {
+  my ($b,$dir)=fixture();
+  my $peer=$b->{dbh};
+  my $db=DBI->connect('dbi:SQLite:dbname='.$b->{db}{path},'','',
+      {RootClass=>'MB1719::DBI',RaiseError=>$raise,PrintError=>0,AutoCommit=>1});
+  my $label="create_in_db $mode RaiseError=$raise";
+  $db->{private_fault}=$mode;
+  if ($mode eq 'ignored') {
+   $db->do("INSERT INTO CHANNEL(name) VALUES('#prior')") or die $label;
+   $db->do('CREATE TRIGGER ignored BEFORE INSERT ON CHANNEL BEGIN SELECT RAISE(IGNORE); END')
+       or die $label;
+  }
+  $db->do('ALTER TABLE CHANNEL RENAME TO saved_channel') if $mode eq 'prepare';
+  if ($mode eq 'outer') {
+   $db->begin_work or die $label;
+   $db->do("INSERT INTO CHANNEL(name) VALUES('#caller')") or die $label;
+  }
+  my $name=$mode eq 'duplicate' ? '#test' : '#created';
+  my $c=Mediabot::Channel->new({id=>77,name=>$name,dbh=>$db,logger=>$b->{logger}});
+  my $id=$c->create_in_db;
+  if ($mode eq 'outer') {
+   die "caller transaction $label" if $db->{AutoCommit};
+   my ($own)=$db->selectrow_array("SELECT COUNT(*) FROM CHANNEL WHERE name='#caller'");
+   die "caller write $label" unless $own==1;
+   $db->rollback or die $label;
+  }
+  die "transaction left open $label" unless $db->{AutoCommit};
+  $db->do('ALTER TABLE saved_channel RENAME TO CHANNEL') if $mode eq 'prepare';
+  my ($stored)=$peer->selectrow_array("SELECT id_channel FROM CHANNEL WHERE name='#created'");
+  if ($mode eq 'success') {
+   die $label unless defined($stored) && defined($id) && $id==2 && $stored==$id && $c->get_id==$id;
+  } else {
+   die $label if defined($id) || defined($stored) || $c->get_id!=77;
+  }
+  $out{creation_checks}++;
+  $db->disconnect;
+  $peer->disconnect;
+ }
+}
 {
  local *Mediabot::ChannelCommands::checkUserChannelLevel=sub {0};
  local *Mediabot::ChannelCommands::logBot=sub {push @{$_[0]{audit}},[@_[3..$#_]]};
@@ -527,6 +565,7 @@ MB918_NATIVE
     close $native;
     $assert->is($? >> 8, 0, 'native channel reconnect probe completes');
     my $result = JSON::PP::decode_json($output);
+    $assert->is($result->{creation_checks},20,'MB1730: publish only a verified channel ID after commit in both DBI error modes');
     $assert->is($result->{topics},12,'MB1729: topic changes require a confirmed value in both DBI error modes');
     $assert->is($result->{timezone},14,'MB1728: only confirmed timezone changes reset achievements and rollback preserves concurrent edits');
     $assert->is($result->{settings},60,'MB1721/MB1727: notices, cache, audit and key redaction follow confirmed settings');
