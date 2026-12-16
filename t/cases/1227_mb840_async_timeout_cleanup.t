@@ -185,4 +185,42 @@ for my $mode (qw(current replaced)) {
     is(scalar @{$bot->{out}},1,'late watcher does not repeat the error notice');
     is(scalar keys %{$bot->{_cmd_async_jobs}},0,'stream failure releases the slot');
 }
+# A read error is terminal even when the bytes already look like valid JSON.
+for my $mode (qw(live reaped replaced)) {
+    my ($bot,$ctx,$loop)=fixture();
+    my $reaped=0;
+    my $watch=IO::Async::Loop->can('watch_process');
+    local *IO::Async::Loop::watch_process=sub {
+        my ($l,$pid,$cb)=@_;
+        return $watch->($l,$pid,sub {$reaped=1;delete $OWNED{$pid};$cb->(@_)});
+    };
+    @SIGNALS=();
+    Mediabot::CommandAsync::run_ctx_async($bot,$ctx,'stats',sub {
+        select undef,undef,undef,1 if $mode eq 'live';
+    });
+    my ($pid)=map {$_->{pid}} values %{$bot->{_cmd_async_jobs}};
+    $OWNED{$pid}=1;
+    my ($stream)=grep {$_->isa('IO::Async::Stream')} $loop->notifiers;
+    my ($deadline)=grep {$_->isa('IO::Async::Timer::Countdown')} $loop->notifiers;
+    if ($mode ne 'live') {
+        $loop->remove($stream);
+        ok(pump($loop,sub {$reaped}),"$mode: withhold result until after reap");
+    }
+    $bot->{irc}=bless({connected=>1},'MB840AsyncFixture::IRC') if $mode eq 'replaced';
+    my $data='{"ok":1,"intents":[["privmsg","#test","discard me"]]}';
+    $stream->invoke_event('on_read',\$data,0);
+    $stream->invoke_event('on_read_error',5);
+    is(scalar keys %{$bot->{_cmd_async_jobs}},0,"$mode: read error frees slot immediately");
+    $stream->invoke_event('on_read_error',5);
+    $stream->invoke_event('on_read_eof');
+    $deadline->invoke_event('on_expire');
+    ok(pump($loop,sub {$reaped}),"$mode: process watcher owns reap");
+    is_deeply([map {$_->[0]} grep {$_->[1]==$pid} @SIGNALS],
+        $mode eq 'live'?['KILL']:[],"$mode: signal only a live worker once");
+    is_deeply($bot->{out},$mode eq 'replaced'?[]:[['Caller','stats: could not read worker result.']],
+        "$mode: one private failure notice only on original connection");
+    my $stats=Mediabot::CommandAsync::async_stats_snapshot($bot);
+    is($stats->{completed},0,"$mode: corrupt result never delivered");
+    is($stats->{timeouts},0,"$mode: read failure is not a timeout");
+}
 done_testing;

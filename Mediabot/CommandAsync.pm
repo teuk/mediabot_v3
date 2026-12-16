@@ -550,6 +550,14 @@ sub run_ctx_async {
                 if _delivery_current($self, $delivery);
             return;
         }
+        if ($state->{read_failed}) {
+            eval { $self->{logger}->log(1,
+                "CommandAsync: '$label' worker result read failed pid=$pid") };
+            eval { Mediabot::Helpers::botNotice($self, $nick,
+                "$label: could not read worker result.") }
+                if _delivery_current($self, $delivery);
+            return;
+        }
         unless (_delivery_current($self, $delivery)) {
             eval { $self->{logger}->log(2,
                 "CommandAsync: '$label' result discarded (delivery context changed)") };
@@ -601,6 +609,14 @@ sub run_ctx_async {
                 $state->{buffer} = substr($state->{buffer}, 0, $MAX_PAYLOAD + 1024)
                     if length($state->{buffer}) > $MAX_PAYLOAD + 1024;
                 return 0;
+            },
+            on_read_error => sub {
+                return if $state->{finalized};
+                # No trustworthy EOF can follow. Never decode a buffered prefix.
+                $state->{read_failed} = 1;
+                $state->{buffer} = '';
+                kill 'KILL', $pid unless $state->{process_done};
+                $finalize->(); # watch_process still owns the reap
             },
             on_read_eof => sub {
                 $state->{pipe_eof} = 1;
