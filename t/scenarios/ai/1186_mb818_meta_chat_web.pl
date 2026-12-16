@@ -116,6 +116,34 @@ is($research->{sources}[0]{kind},'page_excerpt','successful page extraction is d
 is($research->{sources}[1]{kind},'search_excerpt','failed extraction retains its honest evidence type');
 unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extractor cannot substitute an unrequested page');
 
+# MB1756: a delivered chat turn can be followed by a personal reaction.
+{
+    my @web=map {{task_type=>'factual',needs_web=>1}} 1..2;
+    my @split=(({task_type=>'conversation',speech_act=>'reaction',needs_web=>0}) x 2,$web[0]);
+    for my $prompt ('je sens que tu as enfin compris', 'I think you finally got it',
+        'Je trouve que tu progresses', 'You nailed that one') {
+        for my $drafts ([],\@web) {
+            is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,recent_chat=>1,drafts=>$drafts),
+                'chat','personal feedback stays with the previous chat');
+        }
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,recent_chat=>1,mode=>'always'),
+            'research','forced lookup still wins');
+    }
+    for my $prompt ('Belle répartie', 'Brilliant comeback') {
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,recent_chat=>1,drafts=>\@split),
+            'chat','two independent reaction votes outweigh a stray lookup');
+    }
+    for my $prompt ('Je cherche la dernière version de Debian', 'I need the current weather in Paris',
+        'Vérifie https://example.org', 'Check the latest release with sources') {
+        is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$prompt,recent_chat=>1,drafts=>\@split),
+            'research','new external information overrides recent conversation');
+    }
+    for my $answer ("Content d'avoir enfin saisi ! 😄", 'Glad I finally got it!', 'Merci !') {
+        ok(Mediabot::AI::MetaChat::_ack_only_reply($answer),'no citation on a pure acknowledgement');
+    }
+    ok(!Mediabot::AI::MetaChat::_ack_only_reply('Thanks! Debian 13 is stable.'),'retain factual citations');
+}
+
 # MB1755: a challenge can be a question without a research subject.
 {
     my @web=map {{task_type=>'factual',needs_web=>1}} 1..2;

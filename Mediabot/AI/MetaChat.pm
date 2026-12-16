@@ -7,7 +7,7 @@ use POSIX qw(strftime);
 use Mediabot::AI qw(provider_configured normalize_provider);
 use Mediabot::AI::Client;
 use Mediabot::AI::Request qw(build_request);
-use Mediabot::AI::MetaPolicy qw(clean parse_object intent_route safe_url);
+use Mediabot::AI::MetaPolicy qw(clean parse_object intent_route safe_url is_acknowledgement);
 use Mediabot::AI::MetaAnswer qw(editorial_contract);
 use Mediabot::AI::MetaReply qw(clean_answer);
 use Mediabot::AI::MetaKnowledge qw(runtime_facts);
@@ -92,7 +92,8 @@ sub submit {
         'For French cybersecurity advisories prefer ANSSI (cyber.gouv.fr) and cybermalveillance.gouv.fr; ANSI is a different organization. Resolve an apparent acronym typo explicitly rather than silently attributing a report.',
         'Never claim to have browsed. Your draft is not a verified source. Do not invent URLs or references.',
         'Address every explicit part of the question and retain essential constraints such as location, time, platform, budget and exclusions in the standalone search query. If essential context is missing, ask one precise clarification instead of inventing it.',
-        'Return only JSON: {"answer":"brief draft, at most 900 characters","task_type":"conversation|calculation|translation|transformation|factual","needs_web":true or false,"query":"standalone search query resolving references using the conversation"}.';
+        'Classify the last speech act in French or English. A reaction evaluates this exchange, acknowledges a reply or continues a joke. For a reaction use speech_act=reaction, task_type=conversation, needs_web=false and an empty query. A shared phrase is never a reason to search. For information, identify the specific external fact needed before proposing a search. A new question or a request for evidence overrides earlier banter.',
+        'Return only JSON: {"answer":"brief draft, at most 900 characters","speech_act":"reaction|request|other","task_type":"conversation|calculation|translation|transformation|factual","needs_web":true or false,"query":"standalone search query resolving references using the conversation"}.';
     my %pending=map {$_=>1} @providers;my @drafts;my @failures;my $launching=1;my $finished=0;
     my $web_attempted=0;my $repair_attempted=0;my $route='research';
     my $finish=sub {
@@ -104,6 +105,15 @@ sub submit {
         $result{web_attempted}=$web_attempted;
         $result{intent_route}=$route;
         $result{citation_repair}=$repair_attempted unless exists $result{citation_repair};
+        # A purely social acknowledgement establishes no factual claim.
+        # Apply this to both native search and passage-backed synthesis.
+        if ($result{ok} && ref($result{sources}) eq 'ARRAY' && @{$result{sources}}
+            && _ack_only_reply($result{answer})) {
+            $result{sources}=[];
+            $result{evidence_anchors}=0;
+            $result{evidence_method}='none';
+            $self->_event({kind=>'uncited_ack'});
+        }
         if ($result{ok} && _dead_end($result{answer})) {
             $result{answer}=_next_step(\%args);
             $result{sources}=[];
@@ -139,6 +149,9 @@ sub submit {
             drafts=>\@drafts,minimum=>$cfg->{min_providers},room_nicks=>$nicks);
         $args{intent_route}=$route;
         $self->_event({kind=>'intent',route=>$route});
+        if ($args{recent_chat} && $route eq 'chat') {
+            $self->_event({kind=>'chat_continuation'});
+        }
         my $needs=$route eq 'research';
         if ($cfg->{web} eq 'off' && $needs) {
             $finish->({ok=>0,error=>'web_disabled_for_current_question'});return;
@@ -194,6 +207,7 @@ sub submit {
                 if (length $draft) {
                     $outcome='usable';
                     push @drafts,{provider=>$provider,answer=>$draft,
+                        speech_act=>$parsed && ($parsed->{speech_act}//'') eq 'reaction'?'reaction':'other',
                         task_type=>$parsed && exists($parsed->{needs_web}) ? clean($parsed->{task_type},30):'',
                         needs_web=>$parsed && $parsed->{needs_web} ? 1:0,
                         query=>$parsed ? clean($parsed->{query},500):''};
@@ -220,6 +234,16 @@ sub _plain_reply {
     my $text=clean_answer($result->{answer},900);
     return '' if $text =~ m{[{}\[\]\x60]|https?://|www\.|(?:source_ids|task_type|needs_web|passage_id)|\A["<]|(?:^|\s)sources?\s*:}i;
     return $text =~ /\p{L}.*\s.*\p{L}/ ? $text : '';
+}
+
+sub _ack_only_reply {
+    my $s=lc clean($_[0],2000);
+    $s =~ s/[\s.!?,\p{So}\x{FE0F}]+\z//;
+    return 1 if is_acknowledgement($s);
+    return $s =~ /\A(?:
+        (?:content[e]?|ravi[e]?)\s+d['’]avoir\s+(?:enfin\s+)?(?:compris|saisi)
+        |(?:i['’]m\s+)?glad\s+i\s+(?:finally\s+)?(?:got\s+it|understood)
+    )\z/x ? 1:0;
 }
 
 sub _dead_end {

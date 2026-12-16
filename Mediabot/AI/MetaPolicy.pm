@@ -312,6 +312,7 @@ sub _room_chat {
 sub _chat_followup {
     my ($args)=@_;
     return 0 unless $args->{recent_chat};
+    return 1 if _personal_statement($args->{prompt});
     my $s=lc clean($args->{prompt});
     $s =~ tr/’/'/;
     # A complete reaction only. Extra words, URLs or a second question
@@ -325,19 +326,50 @@ sub _chat_followup {
     )\s*[.!?]*\z/x ? 1:0;
 }
 
-# For casual personal statements only, let two independent social drafts
-# outweigh a third lookup vote. Never use majority voting on questions,
-# bare topics, explicit requests or factual risk signals.
-sub _social_majority {
-    my ($args)=@_;
-    my $drafts=$args->{drafts};
-    return 0 unless ref($drafts) eq 'ARRAY' && @$drafts>=3;
-    my $s=lc clean($args->{prompt});
+# Personal statements have no external subject by default in a live
+# exchange. Share the same exclusions with the provider voting path.
+sub _personal_statement {
+    my ($prompt)=@_;
+    my $s=lc clean($prompt);
     return 0 if length($s)>160 || $s =~ /[?;:]|[.!]\s+\p{L}/;
     return 0 unless $s =~ /\A(?:(?:tu|je|you|i)\s+|[tj]['’]|you['’]|i['’])/;
     return 0 if _external_facts($s) || research_kind($s) ne 'general';
-    return 0 if $s =~ /\b(?:peux|pourrais|sais|connais|voudrais|veux|besoin|cherche|explique|donne|dis|signifie|sources?|traduis|d[eé]finition|v[eé]rifie|comment|pourquoi|quand|combien|quel\w*|know|tell|explain|find|need|want|can|could|should|would|what|how|why|verify|check)\b/;
+    return _possible_reaction($s);
+}
+
+sub _possible_reaction {
+    my ($s)=@_;
+    return 0 if _conversation_only($s) || $s =~ /\b(?:
+        peux|pourrais|sais|connais|voudrais|veux|besoin|cherche\w*|dis|signifie|sources?|traduis
+        |d[eé]finition|v[eé]rifie\w*|comment|pourquoi|quand|combien|quel\w*|lequel|o[uù]|qui|qu['’]est
+        |demande\w*|demandais|aimerais|souhaite|renseigne\w*|montre\w*|donne\w*|expliqu\w*|confirm\w*
+        |citation\w*|r[eé]f[eé]rence\w*|conseil\w*|recommand\w*|origine|know|tell|find|need|want|can
+        |could|should|what|how|why|check|wonder\w*|curious|looking\s+for|would|please|show|give
+        |explain|lookup|look\s+up|search|cite|verify|who|where|when|which|whether|recommend\w*
+        |advice|advis\w*|mean\w*|define|translate
+    )\b/x;
+    return 1;
+}
+
+sub _social_majority {
+    my ($args)=@_;
+    my $drafts=$args->{drafts};
+    return 0 unless ref($drafts) eq 'ARRAY' && @$drafts>=3 && _personal_statement($args->{prompt});
     my $votes=grep {($_->{task_type}//'') eq 'conversation' && !$_->{needs_web}} @$drafts;
+    return $votes>=($args->{minimum}//2) && $votes*2>@$drafts;
+}
+
+# A pair of independently classified reactions also covers short replies
+# without personal pronouns. Missing fields are not a social vote.
+sub _reaction_votes {
+    my ($args)=@_;
+    my $drafts=$args->{drafts};
+    return 0 unless $args->{recent_chat} && ref($drafts) eq 'ARRAY' && @$drafts>=2;
+    my $s=lc clean($args->{prompt});
+    return 0 if $s =~ /[?;:]|\d/ || length($s)>120 || _external_facts($s)
+        || research_kind($s) ne 'general' || !_possible_reaction($s);
+    my $votes=grep {($_->{speech_act}//'') eq 'reaction' && !$_->{needs_web}
+        && ($_->{task_type}//'') eq 'conversation'} @$drafts;
     return $votes>=($args->{minimum}//2) && $votes*2>@$drafts;
 }
 
@@ -351,7 +383,7 @@ sub research_needed {
         |(?:can|could|will|would)\s+you\s+(?:tell\s+(?:me|us)|explain)
     )\s+(?:pourquoi|comment|quand|qui|combien|o[uù]|what|where|why|how|when|who)\b/ix;
     return 0 if _room_chat($prompt,$args{room_nicks});
-    return 0 if !wants_web($prompt) || _social_majority(\%args);
+    return 0 if !wants_web($prompt) || _social_majority(\%args) || _reaction_votes(\%args);
     my $kind=research_kind($prompt);
     my $drafts=ref($args{drafts}) eq 'ARRAY'?$args{drafts}:[];
     # A previous technical topic is context, not the type of this new task.
@@ -376,7 +408,7 @@ sub intent_route {
     return 'research' if research_needed(%args);
     my $prompt=lc clean($args{prompt},2000);
     return 'task' if _rewrite_followup($prompt);
-    return 'chat' if _social_majority(\%args) || _chat_followup(\%args) || is_acknowledgement($prompt) || _personal_context($prompt) || _addressed_chat($prompt)
+    return 'chat' if _reaction_votes(\%args) || _social_majority(\%args) || _chat_followup(\%args) || is_acknowledgement($prompt) || _personal_context($prompt) || _addressed_chat($prompt)
         || _room_chat($args{prompt},$args{room_nicks});
     my $drafts=ref($args{drafts}) eq 'ARRAY' ? $args{drafts} : [];
     my $minimum=$args{minimum}//2; $minimum=2 if $minimum<2;

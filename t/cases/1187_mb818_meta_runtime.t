@@ -455,6 +455,19 @@ like($sent[-1][1],qr/Quel point veux-tu que je vérifie/,
     'an intervening chat turn blocks recall of older sources and unverified links');
 is(scalar @queries,1,'the latest unsourced reply does not trigger a search without a topic');
 
+# MB1756: even a valid passage ID cannot support a social acknowledgement.
+{
+    ($bot,$client,$runtime,$dir)=fixture();
+    $lang='en';
+    ask($bot,'Alice','#test','latest update?');
+    drafts($client,0,1);
+    final($client,3,'Glad I finally got it!',[1]);
+    while (my $timer=shift @timers) {$timer->[1]->()}
+    is_deeply([map {$_->[1]} @sent],['Glad I finally got it!'],'no source appended to acknowledgement');
+    like(join(' ',@{$bot->{logger}{lines}}),qr/META_AI decision=uncited_ack/,'discarded citation logged');
+    ok(!exists(history($dir)->[0]{source_urls}),'discarded citation never reaches memory');
+}
+
 # MB1754: replay the two-provider case with the third provider out of quota.
 for my $case (
     ['fr',"j'espère que maintenant tu vas comprendre mes vannes",'Promis, je vais suivre.'],
@@ -478,6 +491,21 @@ for my $case (
     $client->{calls}[3]{done}->({ok=>1,answer=>JSON::PP->new->encode({answer=>$reply,source_ids=>[]})});
     is_deeply([map {$_->[1]} @sent],[$reply],"$lang: one reply without a source line");
     ok(!exists(history($dir)->[0]{source_urls}),"$lang: no unrelated references saved");
+    # MB1756: replay the same speaker's reaction 18 seconds after delivery.
+    my $start=@{$client->{calls}};
+    $now+=18;
+    ask($bot,'Alice','#test',$lang eq 'fr'?'je sens que tu as enfin compris':'I think you finally got it');
+    $client->{calls}[$start+2]{done}->({ok=>0,status=>429,failure_category=>'quota'});
+    for my $i ($start,$start+1) {
+        $client->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
+            task_type=>'factual',needs_web=>1,answer=>'Lookup draft',query=>'irrelevant'})});
+    }
+    like($client->{calls}[$start+3]{request}{system},qr/CHAT INTENT/,"$lang: reaction gets chat writer");
+    final($client,$start+3,'Nice comeback.',[]);
+    is_deeply(\@queries,[],"$lang: no search for a reaction despite both votes");
+    is_deeply([map {$_->[1]} @sent],[$reply,'Nice comeback.'],"$lang: no extra source line");
+    like(join(' ',@{$bot->{logger}{lines}}),qr/META_AI decision=chat_continuation/,"$lang: continuation logged");
+    ok(!exists(history($dir)->[-1]{source_urls}),"$lang: no sources on follow-up in memory");
     complete_addressed_turn($bot,$client,$lang eq 'fr'
         ? 'Vérifie la dernière version de Debian avec tes sources'
         : 'Check the latest Debian version with sources');
