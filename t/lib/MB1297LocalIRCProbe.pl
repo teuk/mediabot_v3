@@ -13,6 +13,7 @@ use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Mediabot::Mediabot ();
 use Mediabot::IRC::Transport;
 use Mediabot::IRC::Timer ();
+use Mediabot::IRC::PacedOutput ();
 use MB881OutputFixture;
 
 
@@ -110,6 +111,53 @@ END {
         my %args=@_; push @expiry,$args{on_expire}; return $countdown->(%args);
     };
     MB881OutputFixture::with_policy(sub {
+        # MB1796: reuse the same channel and nick across four transport changes.
+        # Replay every retired callback while the successor owns live queues.
+        {
+            my ($irc,$peer,$lines) = $pair->();
+            $bot->setIrc($irc);
+            local $bot->{policy}{AntiFlood} = 1;
+            local $bot->{blocked} = 0;
+            my @late;
+            for my $cycle (1 .. 4) {
+                my $start = scalar @$lines;
+                @expiry = ();
+                Mediabot::IRC::PacedOutput::queue_privmsg_chunks(
+                    $bot,'#qualification',["head-$cycle","stale-tail-$cycle"],30_000_000);
+                $pump->(sub { @$lines > $start });
+                $bot->{blocked} = 1;
+                Mediabot::Helpers::botPrivmsg($bot,'#qualification',"stale-flood-$cycle");
+                $bot->{blocked} = 0;
+                Mediabot::IRC::PacedOutput::queue_notices($bot,'Alice',"stale-private-$cycle");
+                is(scalar @expiry,3,"cycle $cycle arms pacing, AntiFlood and private NOTICE");
+                push @late, @expiry;
+                my ($next,$server,$wire) = $pair->();
+                $bot->setIrc($next);
+                ok($irc->{_control_retired} && !$bot->{_flood_outq}
+                    && !$bot->{_external_ai_output_queues} && !$bot->{_notice_queue_timers},
+                    "cycle $cycle retires the transport and all three queues");
+                Mediabot::IRC::PacedOutput::queue_privmsg_chunks(
+                    $bot,'#qualification',["fresh-$cycle","end-$cycle"],10_000);
+                Mediabot::IRC::PacedOutput::queue_notices($bot,'Alice',"private-$cycle");
+                $_->() for @late;
+                $pump->(sub { (grep { /end-$cycle$/ } @$wire) && (grep { $_ eq "NOTICE Alice private-$cycle" } @$wire) });
+                $next->do_NOTICE(target=>'qualifier',text=>"flush-$cycle");
+                $pump->(sub { grep { $_ eq "NOTICE qualifier flush-$cycle" } @$wire });
+                is_deeply([@$lines[$start .. $#$lines]],["PRIVMSG #qualification head-$cycle"],
+                    "cycle $cycle sends only the first chunk to the old peer");
+                is_deeply([grep { /^PRIVMSG / } @$wire],
+                    ["PRIVMSG #qualification fresh-$cycle","PRIVMSG #qualification end-$cycle"],
+                    "cycle $cycle sends fresh chunks once and in order");
+                is_deeply([grep { /^NOTICE / } @$wire],
+                    ["NOTICE Alice private-$cycle","NOTICE qualifier flush-$cycle"],
+                    "cycle $cycle isolates private output for a reused nick");
+                $peer->close_now;
+                ($irc,$peer,$lines) = ($next,$server,$wire);
+            }
+            $bot->setIrc(undef);
+            $peer->close_now;
+            @expiry = ();
+        }
         my ($old,$server,$wire)=$pair->();
         $bot->setIrc($old);
         $server->write(":Alice!test\@local PRIVMSG #qualification :!spike\r\n");
