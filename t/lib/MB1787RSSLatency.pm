@@ -13,6 +13,15 @@ use Mediabot::RSS::Runtime;
 use Mediabot::RSS::Pacing;
 use Mediabot::RSS::Repository;
 
+# A socketpair bypasses the TCP login handshake. Tell the RSS runtime
+# whether the local stream has a peer, leaving actual PING/PONG I/O intact.
+{
+    package MB1787RSSLatency::Transport;
+    use mro 'c3';
+    our @ISA = ('Mediabot::IRC::Transport');
+    sub is_connected { defined getpeername($_[0]->read_handle) }
+}
+
 sub now { clock_gettime(CLOCK_MONOTONIC) }
 
 sub resources {
@@ -58,9 +67,10 @@ sub run {
         while ($$buffer =~ s/^(.*?)\r\n//) { push @wire, $1 }
         return 0;
     });
-    my $irc = Mediabot::IRC::Transport->new(handle=>$client,nick=>'qualifier');
+    my $irc = MB1787RSSLatency::Transport->new(handle=>$client,nick=>'qualifier');
     $loop->add($peer);
     $loop->add($irc);
+    die "missing local IRC peer" unless $irc->is_connected;
     my $dir = tempdir(CLEANUP=>1);
     my $path = "$dir/pacing.json";
     my $pacing = Mediabot::RSS::Pacing->new(path=>$path);
