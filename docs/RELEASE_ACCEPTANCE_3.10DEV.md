@@ -41,6 +41,22 @@ not exercise the full login path.
 | MB1780–MB1781 · IRC recovery | Offline cases cover stale JOIN and WHO timers and session cleanup. Debian reported `MB1781_SESSION_REVOCATION=OK`. |
 | MB1782–MB1783 · Deferred privileges | Debian reported `MB1782_DEFERRED_AUTH=OK` and `MB1783_PARTYLINE_BAN=OK` for authority checks after WHOIS. The duplicate check at insertion does not establish uniqueness across simultaneous writers. |
 
+## Application restart rehearsal · MB1786
+
+After the dump comparisons, the Debian job starts three fresh foreground
+processes in sequence. It pairs the unpacked candidate with the migrated
+dump, the 3.9 tag with the restored dump, then the candidate with the
+reapplied dump. Each process runs as the unprivileged CI account with a
+private configuration and a database copy. Only the fixture copy enables
+the console channel and disables RSS polling for this check.
+
+The [loopback peer](../t/lib/MB1786Restart.pl) requires registration, a JOIN
+for the restored channel, a matching PONG and a clean SIGTERM exit. The
+job compares the RSS rows before and after each run. Look for three
+`MB1786_IRC=OK` lines and the final `MB1786_SERVICE_ROLLBACK=OK` marker.
+The exercise leaves systemd unit switching and recovery on the target
+host open.
+
 ## Earlier measurements
 
 The maintainer's 2026-12-16 reports used [MB1759](https://github.com/teuk/mediabot_v3/commit/e9bede2dac145035eb1f188cd188c2787f34363d)

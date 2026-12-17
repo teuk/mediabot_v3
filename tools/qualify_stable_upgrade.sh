@@ -72,6 +72,7 @@ if [ "$CANDIDATE_KIND" = stable ]; then
   }
 fi
 WORK="$(mktemp -d /tmp/mediabot-stable-upgrade.XXXXXX)"
+RESTART_ROOT=''
 DB_PID=''
 DB_LOG=''
 cleanup() {
@@ -79,6 +80,7 @@ cleanup() {
     kill "$DB_PID" 2>/dev/null || true
     wait "$DB_PID" 2>/dev/null || true
   fi
+  [ -z "$RESTART_ROOT" ] || rm -rf "$RESTART_ROOT"
   rm -rf "$WORK"
   [ -z "$DB_LOG" ] || rm -f "$DB_LOG"
 }
@@ -254,7 +256,7 @@ assert_expected_drift() {
 }
 
 rss_state() {
-  db --batch --skip-column-names "$UPGRADE_DB" <<'SQL'
+  db --batch --skip-column-names "${1:-$UPGRADE_DB}" <<'SQL'
 SELECT f.id_rss_feed, c.name, f.label, f.enabled, f.etag, f.last_poll_at,
        i.item_key, i.title, i.announced_at
 FROM RSS_FEED f JOIN CHANNEL c USING (id_channel) JOIN RSS_ITEM i USING (id_rss_feed)
@@ -314,6 +316,49 @@ cmp --silent "$WORK/migrated.sql" "$WORK/reapplied.sql" || {
   echo "ERROR: post-$STABLE_VERSION reapplication is not deterministic" >&2; exit 1;
 }
 echo "${PROOF}_REAPPLY=OK"
+
+# Start each release in a separate process with its own restored database.
+# Never give the application the gate's root credentials or checkout modules.
+if [ "$TARGET_VERSION" = 3.11 ]; then
+  RESTART_ROOT="$(mktemp -d /tmp/mb1786.XXXXXXXX)"
+  chmod 0711 "$RESTART_ROOT"
+  git -C "$REPO" archive --format=tar refs/tags/3.9 | tar -xf - -C "$STABLE_ROOT"
+  restart_pass="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  db <<SQL
+CREATE USER 'mb1786'@'localhost' IDENTIFIED BY '$restart_pass';
+GRANT ALL ON mb1786.* TO 'mb1786'@'localhost';
+SQL
+  for phase in candidate rollback reapply; do
+    case "$phase" in
+      candidate) tree="$CANDIDATE"; snapshot=migrated; expected="$SOURCE_VERSION" ;;
+      rollback) tree="$STABLE_ROOT"; snapshot=rollback; expected=3.9 ;;
+      reapply) tree="$CANDIDATE"; snapshot=reapplied; expected="$SOURCE_VERSION" ;;
+    esac
+    db --execute='CREATE DATABASE mb1786 CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+    db mb1786 <"$WORK/$snapshot.sql"
+    # Use a known channel from the restored dump and prevent external polling.
+    db mb1786 <<'SQL'
+UPDATE CHANNEL SET description='console', auto_join=1 WHERE id_channel=9101;
+UPDATE RSS_FEED SET enabled=0;
+SQL
+    rss_state mb1786 >"$WORK/$phase-before"
+    mkdir "$RESTART_ROOT/app"
+    cp -a "$tree/." "$RESTART_ROOT/app/"
+    chown -R mediabot:mediabot "$RESTART_ROOT/app"
+    (
+      cd "$RESTART_ROOT/app"
+      sudo -u mediabot env -i HOME="$PWD" PATH=/usr/bin:/bin \
+        PERL5LIB="$REPO/local/lib/perl5" \
+        perl "$REPO/t/lib/MB1786Restart.pl" "$phase" "$expected" <<<"$restart_pass"
+    )
+    rss_state mb1786 >"$WORK/$phase-after"
+    cmp "$WORK/$phase-before" "$WORK/$phase-after"
+    db --execute='DROP DATABASE mb1786'
+    rm -rf "$RESTART_ROOT/app"
+  done
+  db --execute="DROP USER 'mb1786'@'localhost'"
+  echo 'MB1786_SERVICE_ROLLBACK=OK'
+fi
 
 # Only after dump comparisons, on the disposable CI database. Check actual
 # repository writes from an independent connection using the unpacked code.
