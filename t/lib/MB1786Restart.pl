@@ -154,6 +154,12 @@ use IO::Async::Loop ();
 use Scalar::Util qw(weaken);
 my $add = IO::Async::Loop->can('add') or die "missing loop add";
 my @timers;
+# Include process watching in every baseline. The first periodic cache
+# worker otherwise initializes it only after the 60-second tick.
+sub pipe_count {
+    my @pipes = grep { (readlink($_) // '') =~ /^pipe:/ } glob('/proc/self/fd/*');
+    return scalar @pipes;
+}
 no warnings 'redefine';
 *IO::Async::Loop::add = sub {
     my ($loop,$item) = @_;
@@ -168,6 +174,24 @@ no warnings 'redefine';
             open my $out, '>>', 'run/timers' or die $!;
             print {$out} "$ticks $delays\n" or die $!;
             close $out or die $!;
+            $loop->later(sub {
+                require Mediabot::AsyncWorker;
+                my $before = pipe_count();
+                Mediabot::AsyncWorker->start(
+                    loop => $loop, label => 'reconnect_probe', timeout => 5,
+                    child => sub { return 1 },
+                    on_done => sub {
+                        my ($result) = @_;
+                        my $ok = $result->{ok} && $result->{value} ? 1 : 0;
+                        $loop->later(sub {
+                            my $after = pipe_count();
+                            open my $fh, '>>', 'run/workers' or die $!;
+                            print {$fh} "$ok $before $after\n" or die $!;
+                            close $fh or die $!;
+                        });
+                    },
+                );
+            });
         }
     }
     goto &$add;
@@ -175,6 +199,7 @@ no warnings 'redefine';
 1;
 PROBE
     close $probe or die $!;
+    unlink 'run/workers' or die $! if -e 'run/workers';
     unlink 'run/timers' or die $! if -e 'run/timers';
 }
 my $pid = fork();
@@ -288,6 +313,18 @@ my $sample = sub {
     my @trace = <$trace>;
     die "unexpected transport count at round $round\n" unless @trace == $round;
     chomp(my $timers = $trace[-1]);
+    my @workers;
+    for (1..200) {
+        if (open my $fh, '<', 'run/workers') {
+            @workers = <$fh>;
+            close $fh;
+            last if @workers >= $round;
+        }
+        select undef, undef, undef, 0.01;
+    }
+    die "missing or failed worker at round $round\n"
+        unless @workers == $round && $workers[-1] =~ /^1 (\d+) (\d+)$/;
+    print "MB1805_WORKER round=$round pipes_before=$1 pipes_after=$2\n";
     open my $status, '<', "/proc/$pid/status" or die $!;
     my ($kb) = map { /^VmRSS:\s+(\d+)/ } <$status>;
     die "missing VmRSS\n" unless $kb;
