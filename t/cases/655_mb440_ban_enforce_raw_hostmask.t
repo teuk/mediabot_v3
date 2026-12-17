@@ -164,6 +164,94 @@ ok($join =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/
             $ident eq 'uid123' ? 0 : 1,"same auto-op decision for $ident");
     }
 }
+# MB1789: exercise JOIN dispatch, SQLite lookup and native IRC serialization
+# together. A marker after the JOINs bounds the negative wire assertions.
+{
+    package MB1789::IRC;
+    use mro 'c3';
+    our @ISA = ('Mediabot::IRC::Transport');
+    sub is_connected { defined getpeername($_[0]->read_handle) }
+
+    package MB1789::Fixture;
+    sub get { 0 }
+    sub get_id { 89 }
+    sub gethChannelNicks { $_[0]{names} }
+    sub sethChannelNicks { $_[0]{names} = $_[1] }
+    sub getMessageNickIdentHost { Mediabot::getMessageNickIdentHost(@_) }
+    sub handle_join { push @{$_[0]{eligible}}, $_[2] }
+    sub logBotAction { push @{$_[0]{joined}}, $_[3] }
+    sub observe_channel_event {}
+    sub userOnJoin {}
+    sub updateUserSeen {}
+
+    package MB1789::Hooks;
+    our $mediabot;
+    sub log_debug_args {}
+}
+{
+    require Mediabot::Mediabot;
+    require Mediabot::IRC::Transport;
+    require IO::Async::Loop;
+    require IO::Async::Stream;
+    require Socket;
+    require Time::HiRes;
+    my $handler = eval "package MB1789::Hooks; our \$mediabot;\n" . $join . q{ \&on_message_JOIN };
+    die $@ unless $handler;
+    no warnings qw(once redefine);
+    local *Mediabot::UserCommands::deliverReminders = sub {};
+    my $loop = IO::Async::Loop->new;
+    socketpair(my $client,my $server,Socket::AF_UNIX(),Socket::SOCK_STREAM(),Socket::PF_UNSPEC()) or die $!;
+    my @wire;
+    my $peer = IO::Async::Stream->new(handle=>$server,on_read=>sub {
+        my ($stream,$buffer)=@_;
+        while ($$buffer =~ s/^(.*?)\r\n//) { push @wire,$1 }
+        return 0;
+    });
+    my $irc = MB1789::IRC->new(handle=>$client,nick=>'Guard',on_message_JOIN=>$handler);
+    $irc->_set_nick('Guard');
+    $loop->add($peer);
+    $loop->add($irc);
+    my $observer = bless {eligible=>[]}, 'MB1789::Fixture';
+    my $bot = bless {irc=>$irc, channel_ban=>$bans, fullop=>$observer,
+        conf=>$observer, channels=>{'#room'=>$observer}, joined=>[], names=>{},
+        logger=>bless({},'MB1704::Logger')}, 'MB1789::Fixture';
+    local $MB1789::Hooks::mediabot = $bot;
+    my $pump = sub {
+        my ($ready)=@_;
+        my $until=Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC())+5;
+        until ($ready->()) {
+            die "JOIN wire timeout\n" if Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) >= $until;
+            $loop->loop_once(0.01);
+        }
+    };
+    my $host='pool.irccloud.com';
+    my $mask=$bans->mask_from_hostmask("Original!uid123\@$host");
+    is($mask,'*!uid123@*','shared gateway produces an exact ident ban');
+    my $insert=$db->prepare(q{INSERT INTO CHANNEL_BAN
+        (id_channel_ban,id_channel,mask,expires_at,active) VALUES(?,89,?,?,1)});
+    $insert->execute(201,$mask,'2026-12-15 12:02:00');
+    $insert->execute(202,'*!*@pool.irccloud.com',undef);
+    $insert->execute(203,'*!uid*@*',undef);
+    $peer->write(":Neighbor!uid1234\@$host JOIN :#room\r\n"
+        . ":Renamed!uid123\@$host JOIN :#room\r\n"
+        . ":Other!~uid123\@$host JOIN :#room\r\n");
+    $pump->(sub { @{$bot->{joined}} == 3 && @wire >= 2 });
+    is_deeply(\@wire,['MODE #room +b *!uid123@*','KICK #room Renamed Banned'],
+        'only the exact UID receives MODE then KICK, even under a new nick');
+    is_deeply($observer->{eligible},[qw(Neighbor Other)],
+        'neighboring and tilde idents alone reach Fullop');
+    $now='2026-12-15 12:02:00';
+    $peer->write(":Returned!uid123\@$host JOIN :#room\r\n");
+    $pump->(sub { @{$bot->{joined}} == 4 });
+    $irc->send_message('NOTICE',undef,'Guard','finished');
+    $pump->(sub { grep { /^NOTICE Guard finished$/ } @wire });
+    is_deeply($bot->{joined},[qw(Neighbor Renamed Other Returned)],'all four JOINs handled');
+    is_deeply($observer->{eligible},[qw(Neighbor Other Returned)],'expiry restores Fullop eligibility');
+    is_deeply([splice @wire,2],['NOTICE Guard finished'],'no gateway fallback after expiry');
+    $irc->close_now;
+    $peer->close_now;
+    $loop->loop_once(0) for 1..3;
+}
 is_deeply(\@warnings,[],'no warnings from JOIN lookup and transport cases');
 $db->disconnect;
 done_testing;
