@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1806 (2026-12-17) moves daily birthday reads off the IRC loop and
+refreshes reminder handles after IRC output. The [MariaDB review](MARIADB_CONNECTION_REVIEW.md)
+records the retry limits and remaining live acceptance work.
+
 MB1805 (2026-12-17) isolates the periodic channel cache read and protects
 newer local edits. See the [MariaDB review](MARIADB_CONNECTION_REVIEW.md)
 for the publication rules and limits of offline validation.

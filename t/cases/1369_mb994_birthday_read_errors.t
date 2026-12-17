@@ -60,8 +60,6 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
         die "private logger detail\n" if $_[0]{fail};
         return 1;
     }
-    package MB994::Channel;
-    sub auto_join { $_[0]{auto_join} }
 }
 $INC{'MB994/DBI.pm'} = __FILE__;
 my (@wire, @audit, @warnings);
@@ -172,8 +170,8 @@ for my $raise (0,1) {
     my @announcements;
     local *Mediabot::Helpers::botPrivmsg = sub { push @announcements, [@_[1,2]]; 1 };
     $bot->{channels} = {
-        '#test' => bless({auto_join=>1}, 'MB994::Channel'),
-        '#other' => bless({auto_join=>0}, 'MB994::Channel'),
+        '#test' => Mediabot::Channel->new({auto_join=>1}),
+        '#other' => Mediabot::Channel->new({auto_join=>0}),
     };
     $bot->check_birthdays_today();
     is_deeply(
@@ -188,7 +186,7 @@ for my $raise (0,1) {
     for my $raise (0, 1) {
         my ($bot, $db) = setup_1369($raise);
         $db->do('INSERT INTO USER VALUES(?,?,?)', undef, 6, 'Diana', '10-28');
-        $bot->{channels} = { '#test' => bless({auto_join=>1}, 'MB994::Channel') };
+        $bot->{channels} = { '#test' => Mediabot::Channel->new({auto_join=>1}) };
         my $before = rows_1369($db);
         for my $fault (qw(prepare execute fetch_first fetch_after_one)) {
             @announcements = ();

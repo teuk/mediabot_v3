@@ -1390,11 +1390,16 @@ sub hailo_chatter_ctx {
 
 # ---------------------------------------------------------------------------
 # check_birthdays_today()
-# Called daily by the Scheduler. Posts birthday greetings on all auto-join
-# channels where the setting birthday_greetings = 1.
+# The scheduler collects nicknames in an isolated reader. Direct callers
+# retain the synchronous announcement interface.
 # ---------------------------------------------------------------------------
+sub _birthday_message {
+    my ($nick) = @_;
+    return "Happy Birthday, $nick! \x034\x02<3\x0f";
+}
+
 sub check_birthdays_today {
-    my ($self) = @_;
+    my ($self, $collect_only) = @_;
 
     my $dbh = Mediabot::Helpers::current_dbh($self);
     return unless $dbh;
@@ -1442,17 +1447,18 @@ sub check_birthdays_today {
         return;
     }
 
+    return \@bdays if $collect_only;
     return unless @bdays;
 
     # Announce on all auto-join channels
     for my $chan_name (keys %{ $self->{channels} || {} }) {
         my $chan = $self->{channels}{lc $chan_name};
-        next unless $chan && $chan->auto_join;
+        next unless $chan && $chan->get_auto_join;
 
         for my $nick (@bdays) {
             $self->{logger}->log(2, "Birthday: $nick on $chan_name");
             Mediabot::Helpers::botPrivmsg($self, $chan_name,
-                "Happy Birthday, $nick! 4<3");
+                _birthday_message($nick));
         }
     }
 }

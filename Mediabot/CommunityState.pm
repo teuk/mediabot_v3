@@ -513,7 +513,14 @@ sub deliverReminders {
     }
     return unless @pending;
 
+    my $first = 1;
     for my $pending (@pending) {
+        # Sender policy lookups can reconnect the owner during botPrivmsg.
+        # Resolve the current handle before each subsequent claim.
+        unless ($first) {
+            $dbh = Mediabot::Helpers::current_dbh($self) or last;
+        }
+        $first = 0;
         my ($r, $message) = @$pending;
         my $stored_message = $r->{message};
         # Claim BEFORE offering output: a transport exception may follow a partial
@@ -531,8 +538,9 @@ sub deliverReminders {
             "$nick: reminder from $r->{from_nick} ($r->{created_at}$ago_str)$recur_tag: $display_msg");
         unless ($accepted) {
             # MB1100: filtering/full queues refuse before any wire attempt.
-            my $pending = Mediabot::Reminder::Repository::release_claim(
-                $dbh, $r->{id_reminder}, $id_channel, $nick, $r->{from_nick}, $stored_message);
+            my $live = Mediabot::Helpers::current_dbh($self);
+            my $pending = $live && Mediabot::Reminder::Repository::release_claim(
+                $live, $r->{id_reminder}, $id_channel, $nick, $r->{from_nick}, $stored_message);
             eval { $self->{logger}->log($pending ? 3 : 1,
                 "deliverReminders: output refused; "
                 . ($pending ? "reminder kept pending" : "claim release not confirmed")
@@ -543,7 +551,8 @@ sub deliverReminders {
         # Only recurring reminders need the post-send state check.
         next unless defined $schedule;
 
-        my $delivered = Mediabot::Reminder::Repository::was_delivered($dbh, $r->{id_reminder});
+        $dbh = Mediabot::Helpers::current_dbh($self);
+        my $delivered = $dbh && Mediabot::Reminder::Repository::was_delivered($dbh, $r->{id_reminder});
         unless (defined $delivered) {
             eval { $self->{logger}->log(1,
                 "deliverReminders: recurrence state unavailable id=$r->{id_reminder}") }

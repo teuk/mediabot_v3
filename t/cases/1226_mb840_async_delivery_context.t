@@ -273,7 +273,8 @@ for my $kind (qw(failure truncated)) {
 }
 # Hold each kind of SQL worker across an actual IRC round trip.
 require Mediabot::Mediabot;
-for my $kind (qw(report purge cache)) {
+require Mediabot::BirthdayCheck;
+for my $kind (qw(report purge cache birthday)) {
     require Mediabot::Retention;
     local *Mediabot::Helpers::getConsoleChan = sub { (1,'#test') };
     local *Mediabot::Helpers::noticeConsoleChan = sub { record_output($_[0],'#test',$_[1]) };
@@ -299,6 +300,10 @@ for my $kind (qw(report purge cache)) {
     local *MB840AsyncFixture::Handle::execute=sub {1};
     local *MB840AsyncFixture::Handle::fetchrow_hashref=sub {
         return if $_[0]{fetched}++;
+        if ($kind eq 'birthday') {
+            my @now=localtime;
+            return {nickname=>'Alice',birthday=>sprintf('%02d-%02d',$now[4]+1,$now[3])};
+        }
         return {id_channel=>1,name=>'#TeSt',topic=>'fresh',tmdb_lang=>'fr',
             timezone=>'Europe/Paris',key=>undef,description=>'updated'};
     };
@@ -318,6 +323,10 @@ for my $kind (qw(report purge cache)) {
     if ($kind eq 'cache') {
         $bot->{channels}{'#test'}={id=>1,topic=>'old'};
         $run=sub { Mediabot::refresh_channel_hashes($bot) };
+    }
+    if ($kind eq 'birthday') {
+        $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>1,auto_join=>1});
+        $run=sub { Mediabot::BirthdayCheck::run($bot) };
     }
     my $starts=0;
     my $start=\&Mediabot::AsyncWorker::start;
@@ -348,7 +357,10 @@ for my $kind (qw(report purge cache)) {
     syswrite($resume,'x');
     ok(pump($loop,sub {$done && $done->{ok}},3),'worker released');
     my $expected=$kind eq 'report' ? 'ranking' : 'deleted';
-    if ($kind eq 'cache') {
+    if ($kind eq 'birthday') {
+        is(scalar @{$bot->{out}},1,'one birthday announcement');
+        like($bot->{out}[0][1],qr/^Happy Birthday, Alice!/, 'birthday announced by parent');
+    } elsif ($kind eq 'cache') {
         is($bot->{channels}{'#test'}{topic},'fresh','mixed-case snapshot applied in parent');
     } else {
         is_deeply($bot->{out},[['#test',$expected]],"one $kind delivery in parent");
@@ -485,5 +497,47 @@ for my $kind (qw(report purge cache)) {
     $bot->{quit}=1;
     $jobs[-1]{on_done}->({ok=>1,value=>$snapshot});
     is($edited->{topic},'old','shutdown discards pending read');
+}
+{
+    package MB1806::Loop;
+    sub watch_time { my ($self,%args)=@_; push @{$self->{retry}},$args{code}; 1 }
+}
+{
+    my ($bot)=fixture();
+    my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
+    $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>1,auto_join=>1});
+    my (@jobs,@offers);
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        push @jobs,$args{on_done};
+        return 1;
+    };
+    local *Mediabot::Helpers::botPrivmsg=sub {
+        my ($who)=$_[2]=~/Birthday, (.+)!/;
+        push @offers,$who;
+        die "unknown outcome\n" if $who eq 'Carol';
+        return $who ne 'Bob';
+    };
+    my $result={ok=>1,value=>[qw(Alice Bob Carol Alice)]};
+    Mediabot::BirthdayCheck::run($bot);
+    $jobs[0]->({ok=>0,error=>'timeout'});
+    $jobs[0]->($result);
+    is_deeply(\@offers,[],'no late output after timeout');
+    (shift @{$loop->{retry}})->();
+    $jobs[1]->($result);
+    (shift @{$loop->{retry}})->();
+    $jobs[2]->($result);
+    Mediabot::BirthdayCheck::run($bot);
+    is_deeply(\@offers,[qw(Alice Bob Carol Bob)],'only explicit refusal is offered again');
+    is_deeply([scalar @jobs,scalar @{$loop->{retry}}],[3,0],'bounded retries and daily deduplication');
+    delete $bot->{_birthday_run};
+    Mediabot::BirthdayCheck::run($bot);
+    $bot->{wit_runtime_state}->mark_left('#test');
+    $bot->{wit_runtime_state}->mark_joined('#test');
+    $jobs[-1]->($result);
+    is(scalar @offers,4,'stale generation receives no birthday greetings');
+    $bot->{quit}=1;
+    (shift @{$loop->{retry}})->();
+    is(scalar @jobs,4,'shutdown suppresses pending retry');
 }
 done_testing;

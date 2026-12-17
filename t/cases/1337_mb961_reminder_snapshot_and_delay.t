@@ -635,4 +635,25 @@ for my $tag ('[daily:09:00]', '[weekly:0:09:00]') {
         'an out-of-range weekday creates no recurrence');
     is_deeply(\@warnings, [], 'an out-of-range weekday emits no warnings');
 }
+# MB1806: a sender-side database lookup can replace the handle mid-delivery.
+for my $accept (0,1) {
+    my ($bot,$db,undef,$peer)=setup_1337('[daily:09:00] [at:100] First');
+    $peer->do(q{INSERT INTO REMINDERS(id_channel,from_nick,to_nick,message)
+        VALUES(7,'sender','friend','Second')});
+    $bot->{db}=bless {state=>'up',live=>$db},'MB1653::Owner';
+    my $offers=0;
+    local *Mediabot::UserCommands::botPrivmsg=sub {
+        if (++$offers == 1) {
+            $bot->{db}{live}=$peer;
+            $db->disconnect;
+            return $accept;
+        }
+        return 1;
+    };
+    deliver_1337($bot,'Mediabot::CommunityState');
+    is($offers,2,"accept=$accept: next claim follows the replacement handle");
+    is_deeply($peer->selectcol_arrayref('SELECT delivered FROM REMINDERS ORDER BY id_reminder'),
+        $accept ? [1,1,0] : [0,1],
+        "accept=$accept: release or schedule exactly once on the current handle");
+}
 done_testing;

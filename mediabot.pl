@@ -24,6 +24,7 @@ use Mediabot::Metrics;
 use Mediabot::AsyncWorker ();
 use Mediabot::ChannelReport ();
 use Mediabot::Retention ();
+use Mediabot::BirthdayCheck ();
 use Mediabot::Achievements;
 use Mediabot::AI::ConversationObserver ();
 use Mediabot::AI::ConversationExclusion ();
@@ -2817,7 +2818,7 @@ $scheduler->add(
 $scheduler->add(
     name      => 'birthday_check',
     interval  => 86400,   # once per day
-    cb        => sub { $mediabot->check_birthdays_today() },
+    cb        => sub { Mediabot::BirthdayCheck::run($mediabot) },
     autostart => 1,
 );
 

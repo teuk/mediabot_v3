@@ -1,5 +1,24 @@
 # MariaDB connection review • MB1767
 
+## MB1806 • Birthdays and reminder handoff
+
+At `9adf1d3ea6dd86ccdd9c54f7660764d8637d6850` the daily birthday task
+read USER on the IRC loop and called a nonexistent auto-join accessor.
+The scheduler now uses one isolated reader with a 30-second deadline.
+The parent checks the local date, channel identity, get_auto_join flag
+and IRC delivery context. Failed reads, stale contexts and explicit
+refusals can trigger up to two fresh lookups at one-minute intervals.
+Accepted or ambiguous sends are suppressed by channel and nickname for
+that local date in the running process. This does not survive restart or
+prove wire delivery. The original 24-hour schedule is unchanged.
+
+Reminder delivery runs on JOIN or speech. It remains synchronous. An
+output policy lookup can replace the database connection after a claim.
+The next claim, conditional release after refusal and recurrence check now
+resolve the current owner again. Unknown writes are never replayed. A
+database outage that persists after a claim can still prevent release
+or recurrence. Cases 1226, 1337 and 1369 cover the offline boundaries.
+
 ## MB1805 • Periodic channel cache
 
 At `ebad48592e4cb683af4158cb9e3295693009702b` the 60-second callback
