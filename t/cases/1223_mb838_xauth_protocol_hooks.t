@@ -7,6 +7,7 @@ use Mediabot::IRC::Transport;
 use Protocol::IRC::Message;
 use Mediabot::Mediabot;
 use Mediabot::Context;
+use Mediabot::Auth ();
 use Mediabot::AI::ConversationRuntimeState;
 use Mediabot::Update;
 use Mediabot::XAuth;
@@ -34,7 +35,7 @@ sub extract {
  sub log_debug_args{1}
  sub _partyline_whois_write{push @{$mediabot->{partyline_lines}},[@_];1}
 }
-my @hooks=qw(_irc_message_args _irc_target_is_channel on_login on_message_NOTICE on_message_RPL_WHOISUSER on_message_RPL_WHOISACCOUNT on_message_RPL_ENDOFWHOIS on_message_ERR_NOSUCHNICK on_message_221);
+my @hooks=qw(_current_whois_transport on_message_ERROR _irc_message_args _irc_target_is_channel on_login on_message_NOTICE on_message_RPL_WHOISCHANNELS on_message_RPL_WHOISSERVER on_message_RPL_WHOISIDLE on_message_RPL_WHOISUSER on_message_RPL_WHOISACCOUNT on_message_RPL_ENDOFWHOIS on_message_ERR_NOSUCHNICK on_message_221);
 my $compiled=eval 'package XH838Hooks; use strict; use warnings; our ($mediabot,$loop); '.join("\n",map{extract($_)}@hooks).';1;';
 ok($compiled,'actual startup, notice and WHOIS/mode callbacks compile') or diag $@;
 die $@ unless $compiled;
@@ -42,7 +43,7 @@ no warnings qw(redefine once);
 local *Mediabot::Update::update_completion_on_login=sub{1};
 my $loop=IO::Async::Loop->new;
 my %bind;
-for my $name (qw(on_message_RPL_WHOISUSER on_message_RPL_WHOISACCOUNT on_message_RPL_ENDOFWHOIS on_message_ERR_NOSUCHNICK on_message_221 on_message_NOTICE)) {
+for my $name (qw(on_message_RPL_WHOISCHANNELS on_message_RPL_WHOISSERVER on_message_RPL_WHOISIDLE on_message_RPL_WHOISUSER on_message_RPL_WHOISACCOUNT on_message_RPL_ENDOFWHOIS on_message_ERR_NOSUCHNICK on_message_221 on_message_NOTICE)) {
  like($source,qr/\Q$name\E\s*=>\s*\\&\Q$name\E/,"$name registered on the real IRC constructor");
  $bind{$name}=XH838Hooks->can($name);
 }
@@ -219,4 +220,61 @@ is_deeply($bot->{console},['#console'],'Libera keeps its existing console join')
 feed(':NickServ!service@services.libera.chat NOTICE Bot :This nickname is registered');
 is_deeply($bot->{legacy}[-1],['NickServ','identify YOUR_LIBERA_TEST_PASSWORD'],'existing Libera NickServ handler remains intact');
 is($bot->{joined},1,'Libera joins still follow its own service flow');
+
+# MB1785: carry the same bot through ERROR, a failed revocation, retry and
+# login. Replace only server selection and the physical connection.
+{
+    package XH1785DB;
+    sub do { my ($db,$sql,undef,@ids)=@_; push @{$db->{writes}}, [@ids]; return 1 }
+    sub selectrow_array { return $_[0]{remaining} }
+    sub err { return 0 }
+}
+{
+    my ($gate) = $source =~ /(^sub reconnect \{.*?)(?=    \$mediabot->pickServer\(\);)/ms;
+    die 'missing reconnect boundary' unless $gate;
+    my $retry = eval 'package XH838Hooks; our ($mediabot,$loop); ' . $gate
+        . 'return 1; } \&reconnect';
+    die $@ unless $retry;
+
+    my $db = bless { AutoCommit=>1, remaining=>1, writes=>[] }, 'XH1785DB';
+    local $bot->{db};
+    local $bot->{auth} = Mediabot::Auth->new(bot=>$bot, dbh=>$db);
+    $bot->{auth}->set_session_user('operator', {id_user=>42});
+    $bot->{WHOIS_VARS} = {caller=>'operator', nick=>'Live', sub=>'userAuthNick'};
+    XH838Hooks::on_message_ERROR($irc, Protocol::IRC::Message->new_from_line('ERROR :closed'), {});
+    is($bot->{auth}->session_count, 0, 'disconnect retires the operator');
+    is_deeply($bot->{WHOIS_VARS}, {}, 'disconnect cancels deferred authentication');
+    ok(!$retry->(), 'unconfirmed revocation blocks the next connection');
+    $db->{remaining} = 0;
+    ok($retry->(), 'confirmed retry reaches server selection');
+    is_deeply($db->{writes}, [[42],[42]], 'only the retired account is retried');
+
+    my $next = XH838IRC->new(%bind);
+    $next->_set_nick('Bot');
+    $bot->{irc} = $next;
+    $bot->{console} = [];
+    XH838Hooks::on_login($next,undef,{});
+    is_deeply($bot->{console}, ['#console'], 'successor rejoins console exactly once');
+    is($bot->{auth}->session_count, 0, 'login does not restore operator privileges');
+
+    local $bot->{_partyline_whois_nick} = 'Live';
+    local $bot->{partyline_lines} = [];
+    my @notices;
+    local *XH838Bot::botNotice = sub { push @notices, [@_[1,2]] };
+    my $ctx = Mediabot::Context->new(bot=>$bot, nick=>'operator', args=>['Live']);
+    Mediabot::Helpers::userVerifyNick_ctx($ctx);
+    is($bot->{WHOIS_VARS}{nick}, 'Live', 'successor owns a new lookup for the same nick');
+    my @late = ('311 Bot Live ident old.example * :Live', '312 Bot Live irc.example :server',
+                '317 Bot Live 42 100 :idle', '319 Bot Live :#old', '330 Bot Live account :logged in',
+                '318 Bot Live :End of WHOIS', '401 Bot Live :No such nick');
+    feed(":server.example $_") for @late; # feed still targets the first transport
+    is_deeply($bot->{partyline_lines}, [], 'no old numeric reaches the replacement Partyline request');
+    is_deeply(\@notices, [], 'old replies cannot notify the new caller');
+    is($bot->{WHOIS_VARS}{nick}, 'Live', 'late replies leave successor lookup intact');
+    $next->incoming_message(Protocol::IRC::Message->new_from_line(":server.example $late[-1]"));
+    is_deeply(\@notices, [['operator','verify: Live is not online.']], 'current transport completes verify once');
+    is_deeply($bot->{partyline_lines}, [['Live','[401] Live :No such nick',clear=>1]],
+        'only the current reply closes the Partyline request');
+    is_deeply($db->{writes}, [[42],[42]], 'late numerics do not restore authentication');
+}
 done_testing;

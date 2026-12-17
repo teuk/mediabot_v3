@@ -5084,10 +5084,19 @@ sub on_motd {
     }
 }
     
+# A nick can be reused immediately after reconnect. Reject replies from
+# the previous socket before any Partyline, XAuth or user lookup dispatch.
+sub _current_whois_transport {
+    my ($source) = @_;
+    return ref($source) && ref($mediabot->{irc})
+        && Scalar::Util::refaddr($source) == Scalar::Util::refaddr($mediabot->{irc});
+}
+
 # MB838: explicit numeric hooks also work through Net::Async::IRC's named
 # Protocol::IRC dispatch. Keep all account proof parsing in the controller.
 sub on_message_RPL_WHOISACCOUNT {
     my ($self,$message,$hints)=@_;
+    return unless _current_whois_transport($self);
     eval { $mediabot->xauth->numeric($self,'330',$message->prefix,[_irc_message_args($message)]); };
 }
 sub on_message_221 {
@@ -5097,6 +5106,7 @@ sub on_message_221 {
 
 sub on_message_RPL_WHOISUSER {
     my ($self,$message,$hints) = @_;
+    return unless _current_whois_transport($self);
     log_debug_args('on_message_RPL_WHOISUSER', $message);
     my $xauth_reply=eval { $mediabot->xauth->numeric($self,'311',$message->prefix,[_irc_message_args($message)]); };
     my $whois_ref = $mediabot->getWhoisVar();
@@ -5383,6 +5393,7 @@ sub _partyline_whois_write {
 
 sub on_message_RPL_WHOISCHANNELS {
     my ($self, $message, $hints) = @_;
+    return unless _current_whois_transport($self);
 
     my @args = _irc_message_args($message);
     my $nick  = $args[1] // '<undef>';
@@ -5396,6 +5407,7 @@ sub on_message_RPL_WHOISCHANNELS {
 
 sub on_message_RPL_WHOISSERVER {
     my ($self, $message, $hints) = @_;
+    return unless _current_whois_transport($self);
 
     my @args   = _irc_message_args($message);
     my $nick   = $args[1] // '';
@@ -5407,6 +5419,7 @@ sub on_message_RPL_WHOISSERVER {
 
 sub on_message_RPL_WHOISIDLE {
     my ($self, $message, $hints) = @_;
+    return unless _current_whois_transport($self);
 
     my @args   = _irc_message_args($message);
     my $nick   = $args[1] // '';
@@ -5418,6 +5431,7 @@ sub on_message_RPL_WHOISIDLE {
 
 sub on_message_RPL_ENDOFWHOIS {
     my ($self, $message, $hints) = @_;
+    return unless _current_whois_transport($self);
     my @args = _irc_message_args($message);
     my $xauth_reply = eval { $mediabot->xauth->numeric($self, '318', $message->prefix, \@args) };
     my $nick = $args[1] // '';
@@ -5433,6 +5447,7 @@ sub on_message_RPL_ENDOFWHOIS {
 
 sub on_message_ERR_NOSUCHNICK {
     my ($self, $message, $hints) = @_;
+    return unless _current_whois_transport($self);
 
     log_debug_args('on_message_ERR_NOSUCHNICK', $message);
 
