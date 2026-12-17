@@ -6,6 +6,7 @@ package Mediabot::UserCommands;
 
 use strict;
 use warnings;
+use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 use Mediabot::IRC::TextBudget qw(_utf8_text_bytes);
 use utf8;   # mb621-B1: les litteraux de ce fichier sont des CARACTERES.
             # Sans cela ils sont des OCTETS, et interpoler une variable
@@ -1862,12 +1863,14 @@ sub mbDefine_ctx {
     my $lang = eval { $self->{conf}->get('main.DEFINE_LANG') } // 'en';
     $lang = 'en' unless $lang =~ /\A[a-z]{2,5}\z/;
 
+    my $binding = capture_delivery_context($self, scalar eval { $ctx->channel });
     return _define_lookup_async(
         $self,
         $word,
         $lang,
         sub {
             my ($message) = @_;
+            return unless delivery_context_current($self, $binding);
             $message = "define: could not fetch definition for '$word'."
                 unless defined($message) && !ref($message) && $message ne '';
             $ctx->reply($message);

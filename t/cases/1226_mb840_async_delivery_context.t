@@ -213,4 +213,62 @@ for my $kind (qw(failure truncated)) {
                 warnings=>\@warnings,output_lines=>scalar(@{$bot->{out}})}));
     }
 }
+# MB1798: exercise command callbacks with a successful late HTTP result.
+# Only the network boundary is held back. Retry the identical target after
+# cleanup so that a leaked pending key cannot masquerade as safe delivery.
+{
+    require Mediabot::External;
+    require Mediabot::UserCommands;
+    { package MB1798::Conf; sub get { $_[1] eq 'openai.API_KEY' ? 'fixture' : undef } }
+    { package MB1798::Context;
+      sub bot { $_[0]{bot} } sub channel {'#test'} sub args {['window']}
+      sub reply {push @{$_[0]{bot}{out}},['#test',$_[1]]}
+    }
+    my @pending;
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%opts)=@_;
+        push @pending,$opts{on_done};
+        return bless {},'MB1798::Worker';
+    };
+    local *Mediabot::UserCommands::_define_lookup_async=sub {push @pending,$_[3];1};
+    local *Mediabot::External::getIdChansetList=sub {1};
+    local *Mediabot::External::getIdChannelSet=sub {1};
+    local *Mediabot::AI::Client::submit=sub {
+        my ($client,$request,%opts)=@_;
+        push @pending,$opts{on_done};1;
+    };
+    for my $case (
+        ['spotify',sub {Mediabot::External::_handle_spotify($_[0],undef,'Alice','#test',
+            'https://open.spotify.com/track/AbCdEfGhIjKlMnOpQrSt01')},
+            {ok=>1,value=>{title=>'Window',artist=>'Studio'}}],
+        ['instagram',sub {Mediabot::External::_handle_instagram($_[0],undef,'Alice','#test',
+            'https://www.instagram.com/p/AbC123/')},
+            {ok=>1,value=>{ok=>1,status=>200,meta=>{'og:title'=>'Window'}}}],
+        ['define',sub {Mediabot::UserCommands::mbDefine_ctx(bless {bot=>$_[0]},'MB1798::Context')},
+            'A definition'],
+        ['tellme',sub {Mediabot::External::Claude::chatGPT($_[0],undef,'Alice','#test','Hello')},
+            {ok=>1,provider=>'openai',answer=>'Welcome'}],
+    ) {
+        my ($name,$start,$result)=@$case;
+        for my $change (qw(reconnect rejoin)) {
+            my ($bot)=fixture();
+            $bot->{conf}=bless {},'MB1798::Conf';
+            @pending=();
+            $start->($bot);
+            is(scalar @pending,1,"$name $change: first request pending");
+            if ($change eq 'reconnect') {
+                $bot->{irc}=bless({connected=>1},'MB840AsyncFixture::IRC');
+            } else {
+                $bot->{wit_runtime_state}->mark_left('#test');
+                $bot->{wit_runtime_state}->mark_joined('#test');
+            }
+            $pending[0]->($result) if $pending[0];
+            is_deeply($bot->{out},[],"$name $change: stale response suppressed");
+            $start->($bot);
+            is(scalar @pending,2,"$name $change: retry admitted");
+            $pending[1]->($result) if $pending[1];
+            is(scalar @{$bot->{out}},1,"$name $change: fresh response delivered once");
+        }
+    }
+}
 done_testing;

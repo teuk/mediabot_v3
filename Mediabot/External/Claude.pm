@@ -12,6 +12,7 @@ package Mediabot::External::Claude;
 
 use strict;
 use warnings;
+use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 use utf8;   # mb621-B1: les litteraux de ce fichier sont des CARACTERES.
             # Sans cela ils sont des OCTETS, et interpoler une variable
             # venue d'IRC (mediabot.pl decode les messages entrants) fait
@@ -356,10 +357,12 @@ sub chatGPT {
     # IO::Async loop retain a synchronous compatibility path through the same
     # provider-neutral client rather than through separate HTTP code.
     if (_chatgpt_can_async($self)) {
+        my $binding = capture_delivery_context($self, $chan);
         my $submitted = eval {
             $client->submit(
                 $request,
                 on_done => sub {
+                    return unless delivery_context_current($self, $binding);
                     _chatgpt_accept_client_result($self, $state, shift);
                 },
             )
@@ -1614,6 +1617,7 @@ sub claudeAI {
         # MB1047: an identity, rather than a timestamp, owns this conversation.
         # reset/forget can retire it and admit a new request in the same second.
         # An obsolete completion must never release that replacement's lock.
+        my $binding = capture_delivery_context($self, $chan);
         my $owner = {};
         $self->{_claude_inflight}{$hist_key} = $owner;
         my $is_current = sub {
@@ -1627,7 +1631,7 @@ sub claudeAI {
             delete $self->{_claude_inflight}{$hist_key};
 
             $state //= 'failure';
-            if ($state eq 'failure') {
+            if ($state eq 'failure' || $state eq 'discarded') {
                 $rollback_orphan->();
                 return;
             }
@@ -1641,7 +1645,9 @@ sub claudeAI {
             $self,
             $request,
             $completion,
-            $is_current,
+            # Acceptance can cache or emit. Keep ownership separate so a
+            # discarded response still releases its own lock and orphan.
+            sub { $is_current->() && delivery_context_current($self, $binding) },
         );
 
         # The async adapter is required to complete every launch attempt, but

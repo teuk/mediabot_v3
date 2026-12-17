@@ -14,6 +14,7 @@ package Mediabot::External::Spotify;
 
 use strict;
 use warnings;
+use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 use Exporter 'import';
 use JSON::MaybeXS;
 use Mediabot::JSON qw(decode_json_payload);
@@ -451,11 +452,16 @@ sub _handle_spotify {
 
         $self->{_spotify_pending}{$pending_key} = time();
 
+        my $binding = capture_delivery_context($self, $channel);
         my $adapter_done = 0;
 
         my $done = sub {
             my ($result) = @_;
             return if $adapter_done++;
+            unless (delivery_context_current($self, $binding)) {
+                delete $self->{_spotify_pending}{$pending_key};
+                return;
+            }
 
             my $info = {};
             my $worker_status = 'failed';

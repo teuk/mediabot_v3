@@ -10,6 +10,7 @@
 BEGIN {push @INC, '.';}
 use strict;
 use warnings;
+use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 use diagnostics;
 use POSIX qw/setsid strftime mktime/;
 use Getopt::Long;
@@ -5148,10 +5149,12 @@ sub on_message_RPL_WHOISUSER {
                     : $whereis_caller;
 
                 if (defined($reply_target) && $reply_target ne '') {
+                    my $binding = capture_delivery_context($mediabot, $reply_target);
                     $mediabot->whereis_async(
                         $sHostname,
                         sub {
                             my ($country) = @_;
+                            return unless delivery_context_current($mediabot, $binding);
                             $country = 'N/A'
                                 unless defined($country)
                                     && !ref($country)

@@ -2,6 +2,7 @@ package Mediabot::External::Instagram;
 
 use strict;
 use warnings;
+use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 use utf8;
 use Exporter 'import';
 use Encode qw(decode);
@@ -331,10 +332,15 @@ sub _handle_instagram {
         }
         $self->{_instagram_pending}{$cache_key} = time();
 
+        my $binding = capture_delivery_context($self, $channel);
         my $adapter_done = 0;
         my $done = sub {
             my ($result) = @_;
             return if $adapter_done++;
+            unless (delivery_context_current($self, $binding)) {
+                delete $self->{_instagram_pending}{$cache_key};
+                return;
+            }
 
             my $fetch = {};
             my $worker_status = 'failed';

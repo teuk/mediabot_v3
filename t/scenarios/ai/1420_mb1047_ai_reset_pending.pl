@@ -60,6 +60,20 @@ sub finish_1420 {
     $complete->($result) if ref($complete) eq 'CODE';
 }
 my $key="Alice\0#room";
+{ package MB1798::IRC; sub is_connected {1} }
+for my $result ({ok=>1,provider=>'anthropic',answer=>'late'}, {ok=>0,status=>503}) {
+    my $bot=bot_1420();
+    $bot->{irc}=bless {},'MB1798::IRC';
+    ask_1420($bot,'old prompt','Alice','#room');
+    $bot->{irc}=bless {},'MB1798::IRC';
+    finish_1420($bot,0,$result);
+    is_deeply($bot->{wire},[],'retired Claude result emits neither answer nor error');
+    ok(!$bot->{_claude_inflight}{$key},'stale completion releases its own lock');
+    is_deeply($bot->{_claude_history}{$key} // [],[],'no stale answer or orphan prompt');
+    ask_1420($bot,'new prompt','Alice','#room');
+    finish_1420($bot,1);
+    is(scalar @{$bot->{wire}},1,'new conversation succeeds after transport replacement');
+}
 {
     my $bot=bot_1420();ask_1420($bot,'old prompt','Alice','#room');
     my $old_history=$bot->{_claude_history}{$key};
