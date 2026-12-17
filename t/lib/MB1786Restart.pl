@@ -4,6 +4,8 @@ use strict;
 use warnings;
 use Cwd qw(getcwd);
 use IO::Socket::INET;
+use IO::Select;
+use Socket qw(AF_UNIX SOCK_STREAM PF_UNSPEC);
 use POSIX qw(WNOHANG);
 
 my ($phase, $expected) = @ARGV;
@@ -32,6 +34,67 @@ my $connect_db = sub {
     return DBI->connect('DBI:MariaDB:database=mb1786;mariadb_socket=/run/mysqld/mysqld.sock',
         'mb1786', $password, {RaiseError=>1, PrintError=>0, AutoCommit=>1});
 };
+# Interrupt the bot's DB path only. The observer keeps its own Unix socket.
+# No protocol parsing or buffering of database traffic outside this process.
+sub run_db_link {
+    my ($listener,$control) = @_;
+    local $SIG{PIPE} = 'IGNORE';
+    my $reads = IO::Select->new($listener,$control);
+    my (%other,$offline,$rejected);
+    my $drop = sub {
+        my ($fh) = @_;
+        my $mate = delete $other{$fh} or return;
+        delete $other{$mate};
+        $reads->remove($fh,$mate);
+        close $fh;
+        close $mate;
+    };
+    while (1) {
+        for my $fh ($reads->can_read) {
+            next unless defined fileno($fh);
+            if ($fh == $control) {
+                my $n = sysread($control,my $command,1);
+                return unless $n;
+                $offline = $command eq 'D';
+                if ($offline) {
+                    my @active = values %other;
+                    $drop->($_) for @active;
+                }
+                syswrite($control, $offline ? 'D' : $rejected ? 'U' : 'E', 1) or die $!;
+            } elsif ($fh == $listener) {
+                my $client = $listener->accept or die $!;
+                if ($offline) {
+                    ++$rejected;
+                    close $client;
+                    next;
+                }
+                my $db = IO::Socket::INET->new(PeerAddr=>'127.0.0.1',PeerPort=>3306,
+                    Proto=>'tcp',Timeout=>5) or die "fixture database unavailable";
+                $reads->add($client,$db);
+                $other{$client} = $db;
+                $other{$db} = $client;
+            } else {
+                my $n = sysread($fh,my $bytes,16384);
+                unless ($n) { $drop->($fh); next }
+                for (my $offset=0; $offset<$n;) {
+                    my $w = syswrite($other{$fh},$bytes,$n-$offset,$offset);
+                    unless ($w) { $drop->($fh); last }
+                    $offset += $w;
+                }
+            }
+        }
+    }
+}
+
+my ($control,$link_pid);
+sub switch_db_link {
+    my ($command) = @_;
+    syswrite($control,$command,1) == 1 or die "DB link control failed\n";
+    my $ack;
+    sysread($control,$ack,1) == 1 && $ack eq $command
+        or die "DB link transition unconfirmed or no rejected reconnect\n";
+}
+
 my $identity = 'ProbeOp!operator@fixture.invalid';
 my $reconnect;
 if ($phase eq 'candidate') {
@@ -48,6 +111,21 @@ if ($phase eq 'candidate') {
         FROM USER_LEVEL WHERE description='Administrator'}) == 1 or die "missing test role\n";
     $dbh->do('INSERT INTO USER_HOSTMASK (id_user,hostmask) VALUES (91793,?)',undef,$identity);
     $dbh->disconnect;
+    my $front = IO::Socket::INET->new(LocalAddr=>'127.0.0.1',LocalPort=>0,
+        Proto=>'tcp',Listen=>8) or die $!;
+    $settings{MAIN_PROG_DBPORT} = $front->sockport;
+    $settings{MAIN_PROG_DEBUG} = 1;
+    socketpair($control,my $child,AF_UNIX,SOCK_STREAM,PF_UNSPEC) or die $!;
+    $link_pid = fork();
+    die "DB link fork failed" unless defined $link_pid;
+    if (!$link_pid) {
+        close $control;
+        close $reconnect;
+        run_db_link($front,$child);
+        POSIX::_exit(0);
+    }
+    close $front;
+    close $child;
 }
 open my $in, '<', 'mediabot.sample.conf' or die $!;
 open my $out, '>', 'restart.conf' or die $!;
@@ -69,6 +147,7 @@ die "fork: $!" unless defined $pid;
 if (!$pid) {
     close $listener;
     close $reconnect if $reconnect;
+    close $control if $control;
     open STDOUT, '>', 'run/console' or die $!;
     open STDERR, '>&', \*STDOUT or die $!;
     exec $^X, '-I.', 'mediabot.pl', '--conf', "$root/restart.conf", '--server', $endpoint;
@@ -169,12 +248,32 @@ my $ok = eval {
     $observer = $connect_db->() if $reconnect;
     my $peer = $exchange->($listener, 1);
     if ($reconnect) {
+        $stage = 'DB interruption';
+        switch_db_link('D');
         close $peer or die "drop first connection: $!";
         close $listener or die "close initial listener: $!";
         $stage = 'revoke';
         $observer->do(q{UPDATE USER SET username=NULL,
             id_user_level=(SELECT id_user_level FROM USER_LEVEL WHERE description='User')
             WHERE id_user=91793 AND username='#AUTOLOGIN#'}) == 1 or die "demotion failed\n";
+        $stage = 'waiting for blocked revocation';
+        alarm 55;
+        my $pending = IO::Select->new($reconnect);
+        open my $log, '<', 'run/bot.log' or die "missing bot log: $!";
+        my ($lost,$blocked);
+        until ($lost && $blocked) {
+            die "premature IRC connection during DB outage\n" if $pending->can_read(0.1);
+            die "bot exited during DB outage\n" unless waitpid($pid,WNOHANG) == 0;
+            seek($log,0,1) or die $!; # clear EOF as the foreground process logs
+            while (my $line=<$log>) {
+                $lost = 1 if $line =~ /DBI connect failed/;
+                $blocked = 1 if $lost && $line =~ /session revocation unconfirmed, retry scheduled/;
+            }
+        }
+        close $log;
+        $check_account->(1,'User');
+        die "IRC resumed before DB restoration\n" if $pending->can_read(0);
+        switch_db_link('U');
         $stage = 'reconnect';
         # Allow the normal 15-second grace period, timer tick and 5-second delay.
         alarm 50;
@@ -191,6 +290,12 @@ my $ok = eval {
 };
 my $error = $@;
 alarm 0;
+if ($link_pid) {
+    close $control;
+    kill 'TERM',$link_pid unless $ok;
+    waitpid($link_pid,0) == $link_pid or die "DB link wait failed";
+    die "DB link failed" if $ok && $?;
+}
 unless ($ok) {
     if (!$reaped && waitpid($pid, WNOHANG) == 0) {
         kill 'KILL', $pid;
@@ -209,3 +314,4 @@ my $rounds = $reconnect ? 2 : 1;
 print "MB1786_IRC=OK phase=$phase version=$actual join=$rounds pong=$rounds shutdown=clean\n";
 print "MB1792_IRC_RECONNECT=OK version=$actual pid=$pid logins=2 joins=2 pongs=2\n" if $reconnect;
 print "MB1793_PRIVILEGE_REVOCATION=OK pid=$pid allowed=1 denied=1 actions=1\n" if $reconnect;
+print "MB1794_DB_RECOVERY=OK pid=$pid blocked=1 retry=1 revoked=1\n" if $reconnect;
