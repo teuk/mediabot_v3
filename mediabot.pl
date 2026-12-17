@@ -3228,7 +3228,10 @@ sub on_timer_tick {
                     delay => $delay,
                     on_expire => sub {
                         $mediabot->{logger}->log(0, "reconnect countdown expired");
-                        $mediabot->{irc_reconnect_timer} = undef;
+                        # Detach before reconnect(), including when DB revocation
+                        # fails and the next tick must schedule another attempt.
+                        my $expired = delete $mediabot->{irc_reconnect_timer};
+                        $loop->remove($expired) if $expired;
                         reconnect();
                     },
                 );
