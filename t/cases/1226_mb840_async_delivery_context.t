@@ -613,7 +613,11 @@ for my $kind (qw(report purge cache birthday reminder)) {
     my $say=sub { Mediabot::UserCommands::deliverReminders($bot,$_[0],'#test',$_[1]) };
     my $tick=sub { (shift @{$loop->{retry}})->() };
     my $empty={ok=>1,value=>[{id=>7,rows=>[]}]};
-    $say->('Alice'); $tick->(); $jobs[-1]->($empty);
+    $say->('Alice'); $tick->();
+    $say->('Alice');
+    $jobs[-1]->($empty);
+    $tick->();
+    is(scalar @jobs,1,'queued speech reuses a completed miss');
     $now+=1.9;
     $say->('ALICE');
     is(scalar @{$loop->{retry}},0,'confirmed miss suppresses a case-folded repeat');
@@ -643,6 +647,11 @@ for my $kind (qw(report purge cache birthday reminder)) {
     $jobs[-1]->($empty);
     $say->('Alice'); $tick->();
     is(scalar @jobs,8,'a slow read cannot publish an expired miss');
+    $jobs[-1]->($empty);
+    $say->('Bob'); $tick->();
+    $say->('Bob','join'); $say->('Bob');
+    $jobs[-1]->($empty); $tick->();
+    is(scalar @jobs,10,'queued JOIN stays fresh despite later speech');
     $jobs[-1]->($empty);
     for my $i (1..260) {
         $say->("Guest$i"); $tick->(); $jobs[-1]->($empty);

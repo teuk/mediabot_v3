@@ -35,6 +35,17 @@ sub _remember_empty {
     weaken($hit->{object});
 }
 
+sub _cached {
+    my ($bot, $key) = @_;
+    my $cache = $bot->{_reminder_empty} or return;
+    my $hit = $cache->{$key} or return;
+    return 1 if $hit->{object} && $hit->{binding}{irc}
+        && (!$hit->{binding}{generation} || $hit->{binding}{runtime})
+        && _current($bot, $hit);
+    delete $cache->{$key};
+    return;
+}
+
 # Coalesce bursts of JOIN and speech. Only read in the child. No claim
 # exists until the parent has validated both the snapshot and its destination.
 sub enqueue {
@@ -44,15 +55,9 @@ sub enqueue {
     my $binding = capture_delivery_context($bot, $channel);
     return unless delivery_context_current($bot, $binding);
     my $key = lc($channel) . "\0" . lc($nick);
-    if (my $cache = $bot->{_reminder_empty}) {
-        if (my $hit = $cache->{$key}) {
-            return if ($trigger // '') ne 'join' && $hit->{object}
-                && $hit->{binding}{irc}
-                && (!$hit->{binding}{generation} || $hit->{binding}{runtime})
-                && _current($bot, $hit);
-            delete $cache->{$key};
-        }
-    }
+    my $fresh = ($trigger // '') eq 'join';
+    return if !$fresh && _cached($bot, $key);
+    delete $bot->{_reminder_empty}{$key} if $fresh && $bot->{_reminder_empty};
     my $queue = $bot->{_reminder_reads} //= { order => [], waiting => {} };
     unless (exists $queue->{waiting}{$key}) {
         if (@{$queue->{order}} >= 256) {
@@ -60,9 +65,11 @@ sub enqueue {
             return;
         }
         push @{$queue->{order}}, $key;
+    } else {
+        $fresh ||= $queue->{waiting}{$key}{fresh};
     }
     $queue->{waiting}{$key} = {
-        key => $key, nick => $nick, channel => $channel, binding => $binding,
+        fresh => $fresh, key => $key, nick => $nick, channel => $channel, binding => $binding,
         object => $bot->{channels}{lc $channel}, deliver => $deliver,
         expires => _now() + 30,
     };
@@ -103,6 +110,10 @@ sub _drain {
     while (@{$queue->{order}} && @batch < 16) {
         my $key = shift @{$queue->{order}};
         my $item = delete $queue->{waiting}{$key};
+        # A read may have completed after this speech event was queued.
+        # Preserve a JOIN even if more speech coalesced behind it.
+        next if !$item->{fresh} && _cached($bot, $key);
+        delete $bot->{_reminder_empty}{$key} if $item->{fresh} && $bot->{_reminder_empty};
         push @batch, $item if _current($bot, $item);
     }
     return _arm($bot, $queue) unless @batch;
@@ -122,8 +133,7 @@ sub _drain {
                 next unless _current($bot, $item);
                 next if $item->{object} && $item->{object}->get_id ne $entry->{id};
                 unless (@{$entry->{rows}}) {
-                    _remember_empty($cache, $item, $until)
-                        unless exists $queue->{waiting}{$item->{key}};
+                    _remember_empty($cache, $item, $until);
                     next;
                 }
                 eval {
