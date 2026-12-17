@@ -271,8 +271,11 @@ for my $kind (qw(failure truncated)) {
         }
     }
 }
-# MB1803: hold the report worker across an actual IRC round trip.
-{
+# Hold each kind of SQL worker across an actual IRC round trip.
+for my $kind (qw(report purge)) {
+    require Mediabot::Retention;
+    local *Mediabot::Helpers::getConsoleChan = sub { (1,'#test') };
+    local *Mediabot::Helpers::noticeConsoleChan = sub { record_output($_[0],'#test',$_[1]) };
     require Mediabot::ChannelReport;
     require Mediabot::IRC::Transport;
     require IO::Async::Stream;
@@ -286,14 +289,17 @@ for my $kind (qw(failure truncated)) {
     pipe(my $ready,my $signal) or die $!;
     pipe(my $release,my $resume) or die $!;
     my $select=IO::Select->new($ready);
-    my $run=Mediabot::ChannelReport::callback($bot,'daily',sub {
+    my $hold=sub {
         my ($child,$publish)=@_;
         die if $$ == $parent || $child->{db}
             || refaddr(Mediabot::Helpers::current_dbh($child)) == $inherited;
         syswrite($signal,'x');
         sysread($release,my $byte,1) == 1 or die;
-        $publish->('#test','ranking');
-    });
+        $kind eq 'report' ? $publish->('#test','ranking') : $publish->('deleted');
+    };
+    my $run=$kind eq 'report'
+        ? Mediabot::ChannelReport::callback($bot,'daily',$hold)
+        : Mediabot::Retention::callback($bot,'channel_log_purge',$hold);
     my $starts=0;
     my $start=\&Mediabot::AsyncWorker::start;
     my $done;
@@ -305,8 +311,8 @@ for my $kind (qw(failure truncated)) {
     };
     $run->();
     $run->();
-    is($starts,1,'daily report does not overlap');
-    ok(pump($loop,sub {my @r=$select->can_read(0); scalar @r},3),'isolated report waiting');
+    is($starts,1,"$kind does not overlap");
+    ok(pump($loop,sub {my @r=$select->can_read(0); scalar @r},3),"isolated $kind waiting");
     socketpair(my $client,my $server,Socket::AF_UNIX(),Socket::SOCK_STREAM(),Socket::PF_UNSPEC()) or die $!;
     my @wire;
     my $peer=IO::Async::Stream->new(handle=>$server,on_read=>sub {
@@ -318,11 +324,12 @@ for my $kind (qw(failure truncated)) {
     $loop->add($peer);
     $loop->add($irc);
     $peer->write("PING :sql-held\r\n");
-    ok(pump($loop,sub {grep {$_ eq 'PONG sql-held'} @wire},3),'PONG before report release');
-    is_deeply($bot->{out},[],'no early ranking');
+    ok(pump($loop,sub {grep {$_ eq 'PONG sql-held'} @wire},3),"PONG before $kind release");
+    is_deeply($bot->{out},[],"no early $kind output");
     syswrite($resume,'x');
     ok(pump($loop,sub {$done && $done->{ok}},3),'worker released');
-    is_deeply($bot->{out},[['#test','ranking']],'one public ranking');
+    my $expected=$kind eq 'report' ? 'ranking' : 'deleted';
+    is_deeply($bot->{out},[['#test',$expected]],"one $kind delivery in parent");
     $irc->close_now;
     $peer->close_now;
 }
@@ -359,5 +366,41 @@ for my $kind (qw(failure truncated)) {
     $job{on_progress}->($line);
     $job{on_done}->({ok=>1});
     is_deeply($bot->{out},[['#test','weekly']],'new run after timeout delivers');
+}
+{
+    my ($bot)=fixture();
+    my (@jobs,@started);
+    local *Mediabot::Helpers::getConsoleChan=sub { (1,'#test') };
+    local *Mediabot::Helpers::noticeConsoleChan=sub { record_output($_[0],'#test',$_[1]) };
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        push @started,$args{label};
+        return if $args{label} eq 'karma_log_purge';
+        push @jobs,\%args;
+        return 1;
+    };
+    my $sync=0;
+    my @names=qw(channel_log_purge karma_log_purge reminder_purge user_seen_purge);
+    my @tasks=map { Mediabot::Retention::callback($bot,$_,sub {++$sync}) } @names;
+    $_->() for @tasks,@tasks;
+    is_deeply(\@started,[$names[0]],'four timers share one active slot');
+    my $late=$jobs[0]{on_done};
+    $late->({ok=>0,error=>'timeout'});
+    is_deeply(\@started,[@names[0..2]],'timeout and refusal advance queued work once');
+    $late->({ok=>1,value=>{notice=>'late'}});
+    is(scalar @started,3,'duplicate completion cannot release another job');
+    $jobs[1]{on_done}->({ok=>1,value=>{notice=>undef}});
+    is_deeply(\@started,\@names,'queued duplicates coalesced');
+    $bot->{irc}=bless({connected=>1},'MB840AsyncFixture::IRC');
+    $jobs[2]{on_done}->({ok=>1,value=>{notice=>'old'}});
+    is_deeply($bot->{out},[],'no stale or unconfirmed notices');
+    is($sync,0,'no parent fallback or retry');
+    ok(!exists $bot->{_retention},'idle queue released');
+    $tasks[0]->();
+    local *MB840AsyncFixture::DB::connect_isolated_handle=sub {return};
+    my $ok=eval { $jobs[-1]{child}->(); 1 };
+    ok(!$ok && !$sync,'connection failure cannot use the inherited handle');
+    $jobs[-1]{on_done}->({ok=>0,error=>'worker_exception'});
+    ok(!exists $bot->{_retention},'connection failure releases queue');
 }
 done_testing;

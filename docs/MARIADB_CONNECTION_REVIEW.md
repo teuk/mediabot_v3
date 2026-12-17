@@ -1,5 +1,22 @@
 # MariaDB connection review • MB1767
 
+## MB1804 • Scheduled retention
+
+At `502d5beeac90356f9be0e80830e7f1955d29df39`, four daily timers ran
+their deletes on the IRC loop. They now share one FIFO per bot, with at
+most one entry per task including the active job. Each job uses an ordinary
+AsyncWorker and a fresh isolated database handle. A refusal skips that run.
+A timeout after 60 seconds does not prove rollback. Check the database
+before any manual intervention. The queue never retries an uncertain write.
+
+The archive exclusion and configurable CHANNEL_LOG and USER_SEEN retention
+remain in their existing methods. KARMA_LOG keeps 90 days and REMINDERS
+still requires delivered > 0 and creation more than seven days ago.
+Only the parent relays console notices after successful worker completion.
+Case 1226 exercises an IRC round trip during a held purge, queue ordering,
+duplicate suppression, refusal, timeout and connection failure. It does
+not measure real lock contention. Each delete remains a single statement.
+
 ## MB1803 • Scheduled rankings
 
 At `9ccbf0cb1a6e9807952e6d56783c85fa802ff114`, the public stats, top,
@@ -13,7 +30,7 @@ the original transport and channel generation before normal IRC delivery.
 Case 1226 holds a collector behind a pipe while the same loop answers an
 IRC PING. This isolates scheduling from database speed. It does not measure
 MariaDB latency or cover synchronous sender policy lookups, channel cache
-refresh or retention deletes. Those remain separate audit targets.
+refresh or retention deletes. MB1804 covers the scheduled deletes.
 
 ## Qualification evidence
 

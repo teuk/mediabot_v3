@@ -3945,7 +3945,7 @@ sub archive_channel_log {
 }
 
 sub purge_channel_log {
-    my ($self) = @_;
+    my ($self, $notify) = @_;
     my $days = int(eval { $self->{conf}->get('main.CHANNEL_LOG_RETENTION_DAYS') } // 90);
     return if $days <= 0;
 
@@ -3980,7 +3980,8 @@ sub purge_channel_log {
     if ($rows) {
         my $msg = "purge_channel_log: $rows row(s) deleted (>${days}d)";
         $self->{logger}->log(2, $msg);
-        noticeConsoleChan($self, $msg);
+        if ($notify) { $notify->($msg) }
+        else { noticeConsoleChan($self, $msg) }
     }
 
     return $rows;
@@ -4040,7 +4041,7 @@ sub post_onthisday_digest {
 }
 # ---------------------------------------------------------------------------
 sub purge_user_seen {
-    my ($self) = @_;
+    my ($self, $notify) = @_;
     my $days = int(eval { $self->{conf}->get('main.USER_SEEN_RETENTION_DAYS') } // 180);
     return if $days <= 0;
     my $dbh = Mediabot::Helpers::current_dbh($self) or return;
@@ -4063,7 +4064,8 @@ sub purge_user_seen {
     if ($rows) {
         my $msg = "purge_user_seen: $rows stale nick(s) purged (>${days}d)";
         $self->{logger}->log(2, $msg);
-        noticeConsoleChan($self, $msg);
+        if ($notify) { $notify->($msg) }
+        else { noticeConsoleChan($self, $msg) }
     }
 
     return $rows;

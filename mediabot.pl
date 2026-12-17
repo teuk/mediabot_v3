@@ -23,6 +23,7 @@ use Mediabot::Log;
 use Mediabot::Metrics;
 use Mediabot::AsyncWorker ();
 use Mediabot::ChannelReport ();
+use Mediabot::Retention ();
 use Mediabot::Achievements;
 use Mediabot::AI::ConversationObserver ();
 use Mediabot::AI::ConversationExclusion ();
@@ -2505,7 +2506,10 @@ $scheduler->add(
 $scheduler->add(
     name      => 'channel_log_purge',
     interval  => 86400,
-    cb        => sub { $mediabot->purge_channel_log() },
+    cb        => Mediabot::Retention::callback($mediabot, 'channel_log_purge', sub {
+        my ($bot, $notify) = @_;
+        $bot->purge_channel_log($notify);
+    }),
     autostart => 1,
 );
 
@@ -2539,7 +2543,8 @@ $scheduler->add(
 $scheduler->add(
     name      => 'karma_log_purge',
     interval  => 86400,  # V6: daily purge of KARMA_LOG older than 90 days
-    cb        => sub {
+    cb        => Mediabot::Retention::callback($mediabot, 'karma_log_purge', sub {
+        my ($mediabot) = @_;
         my $dbh = Mediabot::Helpers::current_dbh($mediabot);
         return unless $dbh;
         eval {
@@ -2552,7 +2557,7 @@ $scheduler->add(
             $mediabot->{logger}->log(3, 'karma_log_purge: old KARMA_LOG entries removed')
                 if $mediabot->{logger};
         };  # graceful: table may not exist
-    },
+    }),
     autostart => 1,
 );
 
@@ -2819,7 +2824,8 @@ $scheduler->add(
 $scheduler->add(
     name      => 'reminder_purge',
     interval  => 86400,   # S6: once per day — delete delivered/cancelled reminders older than 7 days
-    cb        => sub {
+    cb        => Mediabot::Retention::callback($mediabot, 'reminder_purge', sub {
+        my ($mediabot) = @_;
         my $dbh = Mediabot::Helpers::current_dbh($mediabot);
         return unless $dbh;
         my $sth = $dbh->prepare(q{
@@ -2831,7 +2837,7 @@ $scheduler->add(
             my $n = $sth->rows; $sth->finish;
             $mediabot->{logger}->log(2, "reminder_purge: deleted $n reminder(s) older than 7 days");
         }
-    },
+    }),
     autostart => 1,
 );
 
@@ -2849,7 +2855,10 @@ $scheduler->add(
 $scheduler->add(
     name      => 'user_seen_purge',
     interval  => 86400,
-    cb        => sub { $mediabot->purge_user_seen() },
+    cb        => Mediabot::Retention::callback($mediabot, 'user_seen_purge', sub {
+        my ($bot, $notify) = @_;
+        $bot->purge_user_seen($notify);
+    }),
     autostart => 1,
 );
 
