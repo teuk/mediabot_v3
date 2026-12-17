@@ -1,5 +1,23 @@
 # MariaDB connection review • MB1767
 
+## MB1805 • Periodic channel cache
+
+At `ebad48592e4cb683af4158cb9e3295693009702b` the 60-second callback
+read CHANNEL synchronously. It now admits one ordinary AsyncWorker at a
+time with an isolated connection, a 30-second timeout and a 2 MiB output
+limit. Refusal, incomplete reads, oversized results and worker failures
+leave the cache intact. The next scheduled tick can try again.
+
+The parent updates existing objects in place only when their identity,
+database ID, confirmed write revision and original field values still match.
+Missing, replaced and locally edited channels keep their current state.
+This refresh does not create or remove channels. External writes after the
+SELECT may become visible on the next tick. Startup loading is unchanged.
+
+Case 1226 holds the read across a local IRC PING and exercises concurrent
+edits, partial fetch failure, shutdown and worker refusal. Live database
+latency remains unmeasured.
+
 ## MB1804 • Scheduled retention
 
 At `502d5beeac90356f9be0e80830e7f1955d29df39`, four daily timers ran

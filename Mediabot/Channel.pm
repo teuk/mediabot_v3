@@ -108,7 +108,10 @@ sub _execute_update_confirmed {
         return 0;
     }
     $$status = $result if ref($status) eq 'SCALAR';
-    return $result eq 'changed' || $result eq 'unchanged';
+    my $confirmed = $result eq 'changed' || $result eq 'unchanged';
+    # A pending snapshot may predate even an unchanged, confirmed value.
+    ++$self->{_cache_revision} if $confirmed;
+    return $confirmed;
 }
 
 

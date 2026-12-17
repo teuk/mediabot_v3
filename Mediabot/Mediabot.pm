@@ -1732,56 +1732,94 @@ sub getLoop {
 # Refresh channel information from the database and update the Channel objects
 sub refresh_channel_hashes {
     my ($self) = @_;
-
-    $self->{logger}->log(4, "Refreshing channel information from database");
-
-    my $sQuery = "SELECT name, description, topic, tmdb_lang, timezone, `key` FROM CHANNEL";
-    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
-    my $sth = $dbh->prepare($sQuery);
-    unless ($sth && $sth->execute()) {
-        $self->{logger}->log(1, "SQL Error: " . $DBI::errstr . " Query: $sQuery");
-        $sth->finish if $sth;
-        return;
+    return if $self->getQuit || $self->{_channel_refresh_pending};
+    my @fields = qw(description topic tmdb_lang timezone key);
+    my %before;
+    for my $name (keys %{ $self->{channels} // {} }) {
+        my $obj = $self->{channels}{lc $name} or next;
+        $before{lc $name} = {
+            object => $obj, revision => $obj->{_cache_revision} // 0,
+            values => { map { $_ => $obj->{$_} } @fields },
+        };
     }
+    return unless keys %before;
 
-    my %db_info;
-    while (my $ref = $sth->fetchrow_hashref()) {
-        next unless defined $ref->{name};
-        # mb482-B1: {channels} is keyed by lc(channel) since mb407.  Refresh
-        # must case-fold the DB side as well, otherwise a row stored as
-        # "#Glamour" is loaded at boot but reported every minute as missing
-        # when the in-memory key is "#glamour".
-        $db_info{ lc($ref->{name}) } = $ref;
-    }
-    my $fetch_error = $sth->can('err') && $sth->err;
-    $sth->finish;
-    if ($fetch_error) {
-        $self->{logger}->log(1, "refresh_channel_hashes: incomplete database read");
-        return;
-    }
+    my $read = sub {
+        my $owner = $self->{db};
+        $self->{dbh}{InactiveDestroy} = 1 if $self->{dbh};
+        $owner->{dbh}{InactiveDestroy} = 1 if $owner->{dbh};
+        my ($dbh) = $owner->connect_isolated_handle;
+        die "channel cache connection unavailable\n" unless $dbh;
+        my ($sth, %db_info);
+        my $ok = eval {
+            $sth = $dbh->prepare(q{
+                SELECT id_channel, name, description, topic, tmdb_lang, timezone, `key`
+                FROM CHANNEL
+            }) or die;
+            $sth->execute or die;
+            while (my $ref = $sth->fetchrow_hashref) {
+                die unless defined $ref->{name} && defined $ref->{id_channel};
+                next unless exists $before{lc $ref->{name}};
+                die if exists $db_info{lc $ref->{name}};
+                die if grep { !exists $ref->{$_} || ref($ref->{$_}) } @fields;
+                $db_info{ lc($ref->{name}) } = $ref;
+            }
+            die if $sth->err;
+            1;
+        };
+        eval { $sth->finish } if $sth;
+        eval { $dbh->disconnect };
+        die "incomplete channel cache read\n" unless $ok;
+        return \%db_info;
+    };
 
-    foreach my $chan_name (keys %{ $self->{channels} }) {
-        my $chan_key = lc($chan_name);
-        # mb407 guard: keep lc() visible inside the {channels} lookup itself.
-        # $chan_name comes from keys (already canonical), so lc is a no-op here,
-        # but the convention forbids a bare {channels}{$var} lookup.
-        my $chan_obj = $self->{channels}{lc $chan_name};
-
-        if (exists $db_info{$chan_key}) {
-            my $ref = $db_info{$chan_key};
-
-            # fields to update
-            $chan_obj->{description} = $ref->{description};
-            $chan_obj->{topic}       = $ref->{topic};
-            $chan_obj->{tmdb_lang}   = $ref->{tmdb_lang};
-            $chan_obj->{timezone}    = $ref->{timezone} || 'UTC';
-            $chan_obj->{key}         = $ref->{key};
-
-            $self->{logger}->log(4, "Refreshed data for $chan_name");
-        } else {
-            $self->{logger}->log(1, "Channel $chan_name not found in DB during refresh");
+    my $token = $self->{_channel_refresh_pending} = {};
+    my $finish = sub {
+        my ($result) = @_;
+        return unless $self->{_channel_refresh_pending}
+            && $self->{_channel_refresh_pending} == $token;
+        delete $self->{_channel_refresh_pending};
+        return if $self->getQuit;
+        unless ($result->{ok} && ref($result->{value}) eq 'HASH') {
+            $self->{logger}->log(1, 'refresh_channel_hashes: cache retained (' .
+                ($result->{error} // 'worker unavailable') . ')');
+            return;
         }
-    }
+        my %db_info = %{ $result->{value} };
+        CHANNEL: for my $chan_name (keys %before) {
+            my $chan_key = lc($chan_name);
+            my $chan_obj = $self->{channels}{lc $chan_name} or next;
+            my $old = $before{$chan_key};
+            next unless refaddr($chan_obj) == refaddr($old->{object});
+            next unless ($chan_obj->{_cache_revision} // 0) == $old->{revision};
+            unless (exists $db_info{$chan_key}) {
+                $self->{logger}->log(1, "Channel $chan_name not found in DB during refresh");
+                next;
+            }
+            my $ref = $db_info{$chan_key};
+            next unless ref($ref) eq 'HASH' && defined $chan_obj->{id}
+                && defined $ref->{id_channel} && $chan_obj->{id} eq $ref->{id_channel};
+            # Also protect direct changes outside the confirmed setters.
+            for my $field (@fields) {
+                my ($then, $now) = ($old->{values}{$field}, $chan_obj->{$field});
+                next CHANNEL if defined($then) != defined($now)
+                    || (defined($then) && $then ne $now);
+                next CHANNEL unless exists $ref->{$field} && !ref($ref->{$field});
+            }
+            $ref->{timezone} ||= 'UTC';
+            @{$chan_obj}{@fields} = @{$ref}{@fields};
+        }
+    };
+    my $worker = eval {
+        require Mediabot::AsyncWorker;
+        Mediabot::AsyncWorker->start(
+            loop => $self->getLoop, label => 'channel_cache_refresh',
+            timeout => 30, max_output => 2 * 1024 * 1024,
+            child => $read, on_done => $finish,
+        );
+    };
+    $finish->({ok => 0}) unless $worker;
+    return;
 }
 
 # Set IRC object

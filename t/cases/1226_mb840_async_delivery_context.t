@@ -272,7 +272,8 @@ for my $kind (qw(failure truncated)) {
     }
 }
 # Hold each kind of SQL worker across an actual IRC round trip.
-for my $kind (qw(report purge)) {
+require Mediabot::Mediabot;
+for my $kind (qw(report purge cache)) {
     require Mediabot::Retention;
     local *Mediabot::Helpers::getConsoleChan = sub { (1,'#test') };
     local *Mediabot::Helpers::noticeConsoleChan = sub { record_output($_[0],'#test',$_[1]) };
@@ -289,6 +290,20 @@ for my $kind (qw(report purge)) {
     pipe(my $ready,my $signal) or die $!;
     pipe(my $release,my $resume) or die $!;
     my $select=IO::Select->new($ready);
+    local *MB840AsyncFixture::Handle::prepare=sub {
+        die if $ == $parent || refaddr($_[0]) == $inherited;
+        syswrite($signal,'x');
+        sysread($release,my $byte,1) == 1 or die;
+        return $_[0];
+    };
+    local *MB840AsyncFixture::Handle::execute=sub {1};
+    local *MB840AsyncFixture::Handle::fetchrow_hashref=sub {
+        return if $_[0]{fetched}++;
+        return {id_channel=>1,name=>'#TeSt',topic=>'fresh',tmdb_lang=>'fr',
+            timezone=>'Europe/Paris',key=>undef,description=>'updated'};
+    };
+    local *MB840AsyncFixture::Handle::err=sub {0};
+    local *MB840AsyncFixture::Handle::finish=sub {1};
     my $hold=sub {
         my ($child,$publish)=@_;
         die if $$ == $parent || $child->{db}
@@ -300,6 +315,10 @@ for my $kind (qw(report purge)) {
     my $run=$kind eq 'report'
         ? Mediabot::ChannelReport::callback($bot,'daily',$hold)
         : Mediabot::Retention::callback($bot,'channel_log_purge',$hold);
+    if ($kind eq 'cache') {
+        $bot->{channels}{'#test'}={id=>1,topic=>'old'};
+        $run=sub { Mediabot::refresh_channel_hashes($bot) };
+    }
     my $starts=0;
     my $start=\&Mediabot::AsyncWorker::start;
     my $done;
@@ -329,7 +348,11 @@ for my $kind (qw(report purge)) {
     syswrite($resume,'x');
     ok(pump($loop,sub {$done && $done->{ok}},3),'worker released');
     my $expected=$kind eq 'report' ? 'ranking' : 'deleted';
-    is_deeply($bot->{out},[['#test',$expected]],"one $kind delivery in parent");
+    if ($kind eq 'cache') {
+        is($bot->{channels}{'#test'}{topic},'fresh','mixed-case snapshot applied in parent');
+    } else {
+        is_deeply($bot->{out},[['#test',$expected]],"one $kind delivery in parent");
+    }
     $irc->close_now;
     $peer->close_now;
 }
@@ -402,5 +425,65 @@ for my $kind (qw(report purge)) {
     ok(!$ok && !$sync,'connection failure cannot use the inherited handle');
     $jobs[-1]{on_done}->({ok=>0,error=>'worker_exception'});
     ok(!exists $bot->{_retention},'connection failure releases queue');
+}
+# MB1805: a late read must never undo a confirmed edit or a replacement.
+{
+    my ($bot)=fixture();
+    my $handle=bless {AutoCommit=>1},'MB840AsyncFixture::Handle';
+    my $make=sub { Mediabot::Channel->new({id=>$_[0],name=>$_[1],topic=>'old',dbh=>$handle}) };
+    my @names=map { '#'.$_ } qw(test edited replaced direct missing changedid);
+    my $id=0;
+    $bot->{channels}={ map { $_ => $make->(++$id,$_) } @names };
+    my $channels=$bot->{channels};
+    my $snapshot={map {
+        $_ => {name=>uc($_),id_channel=>$channels->{$_}{id},topic=>'fresh',
+            tmdb_lang=>'en',timezone=>undef,key=>undef,description=>'new'}
+    } @names};
+    delete $snapshot->{'#missing'};
+    $snapshot->{'#changedid'}{id_channel}=99;
+    my @jobs;
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        push @jobs,\%args;
+        return scalar(@jobs)>1 ? 1 : undef;
+    };
+    local *MB840AsyncFixture::Handle::prepare=sub { $_[0] };
+    local *MB840AsyncFixture::Handle::execute=sub {1};
+    local *MB840AsyncFixture::Handle::finish=sub {1};
+    local *MB840AsyncFixture::Handle::err=sub {0};
+    my $run=sub { Mediabot::refresh_channel_hashes($bot) };
+    $run->();
+    ok(!$bot->{_channel_refresh_pending},'refusal permits a later refresh');
+    $run->();
+    $jobs[-1]{on_done}->({ok=>0,error=>'timeout',value=>$snapshot});
+    is($channels->{'#test'}{topic},'old','timeout keeps last good cache');
+    $run->();
+    {
+        local *MB840AsyncFixture::Handle::err=sub {1};
+        local *MB840AsyncFixture::Handle::fetchrow_hashref=sub {
+            return if $_[0]{fetched}++;
+            return $snapshot->{'#test'};
+        };
+        my $ok=eval { $jobs[-1]{child}->(); 1 };
+        ok(!$ok,'fetch error after a valid row rejects the entire read');
+        $jobs[-1]{on_done}->({ok=>0,error=>'worker_exception'});
+        is($channels->{'#test'}{topic},'old','partial read leaves cache untouched');
+    }
+    $run->();
+    my $edited=$channels->{'#edited'};
+    ok($edited->set_topic('new') && $edited->set_topic('old'),'two confirmed writes');
+    $channels->{'#replaced'}=$make->(3,'#replaced');
+    $channels->{'#direct'}{key}='local';
+    $jobs[-1]{on_done}->({ok=>1,value=>$snapshot});
+    is($channels->{'#test'}{topic},'fresh','unmodified channel refreshed');
+    is($channels->{'#test'}{timezone},'UTC','default timezone retained');
+    is($channels->{'#direct'}{key},'local','direct edit retained');
+    for my $name (@names[1..$#names]) {
+        is($channels->{lc $name}{topic},'old',"$name keeps its existing cache");
+    }
+    $run->();
+    $bot->{quit}=1;
+    $jobs[-1]{on_done}->({ok=>1,value=>$snapshot});
+    is($edited->{topic},'old','shutdown discards pending read');
 }
 done_testing;

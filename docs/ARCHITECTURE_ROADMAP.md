@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1805 (2026-12-17) isolates the periodic channel cache read and protects
+newer local edits. See the [MariaDB review](MARIADB_CONNECTION_REVIEW.md)
+for the publication rules and limits of offline validation.
+
 MB1804 (2026-12-17) serializes four scheduled retention tasks outside
 the IRC loop. The [MariaDB review](MARIADB_CONNECTION_REVIEW.md) records
 the failure policy and the scope of offline verification.
