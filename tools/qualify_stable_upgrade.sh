@@ -363,7 +363,7 @@ fi
 # Only after dump comparisons, on the disposable CI database. Check actual
 # repository writes from an independent connection using the unpacked code.
 if [ "$TARGET_VERSION" = 3.11 ]; then
-  perl -I"$CANDIDATE" - "$UPGRADE_DB" "$SOCKET" <<'MB1768_PERL'
+  perl -I"$CANDIDATE" - "$UPGRADE_DB" "$SOCKET" "$REPO/t/lib/MB1787RSSLatency.pm" <<'MB1768_PERL'
 use strict;
 use warnings;
 use DBI;
@@ -493,6 +493,8 @@ my ($retry,$retry_error)=Mediabot::ChannelBan->new(dbh=>$fresh)->add_ban(%ban);
 die "duplicate after reconnect\n" unless !$retry && $retry_error && $count_bans->()==1;
 $fresh->disconnect;
 print "MB1783_PARTYLINE_BAN=OK\n";
+require $ARGV[2];
+MB1787RSSLatency::run($writer);
 $_->disconnect for $peer, $writer;
 print "MB1768_NATIVE_WRITES=OK\n";
 MB1768_PERL

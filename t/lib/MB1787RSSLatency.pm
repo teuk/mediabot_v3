@@ -1,0 +1,145 @@
+package MB1787RSSLatency;
+
+use strict;
+use warnings;
+use File::Copy qw(copy);
+use File::Temp qw(tempdir);
+use IO::Async::Loop;
+use IO::Async::Stream;
+use Socket qw(AF_UNIX SOCK_STREAM PF_UNSPEC);
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+use Mediabot::IRC::Transport;
+use Mediabot::RSS::Runtime;
+use Mediabot::RSS::Pacing;
+use Mediabot::RSS::Repository;
+
+sub now { clock_gettime(CLOCK_MONOTONIC) }
+
+sub resources {
+    open my $fh, '<', '/proc/self/status' or die $!;
+    my ($kb) = map { /^VmRSS:\s+(\d+)/ } <$fh>;
+    die "missing VmRSS" unless $kb;
+    opendir my $fd, '/proc/self/fd' or die $!;
+    return ($kb, scalar grep { /^\d+$/ } readdir $fd);
+}
+
+sub summary {
+    my @ms = sort {$a <=> $b} @_;
+    die "incomplete sample series" unless @ms == 100;
+    return join ',', map { sprintf '%.3f', $_ } @ms[49,94,98,99];
+}
+
+sub run {
+    my ($dbh) = @_;
+    die "disposable database required" unless $ENV{GITHUB_ACTIONS} && $ENV{CI}
+        && $dbh->selectrow_array('SELECT DATABASE()') eq 'mediabot_rc311_upgrade';
+    my $channel = '#mb1787';
+    $dbh->do('INSERT INTO CHANNEL (id_channel,name) VALUES (17870,?)',undef,$channel);
+    $dbh->do(q{
+        INSERT INTO RSS_FEED (id_rss_feed,id_channel,label,url,url_hash,enabled)
+        SELECT 20000+seq,17870,CONCAT('feed-',seq),CONCAT('https://example.invalid/',seq),
+               SHA2(CONCAT('https://example.invalid/',seq),256),1 FROM seq_1_to_1000
+    });
+    $dbh->do(q{
+        INSERT INTO RSS_ITEM (id_rss_feed,item_key,title,url)
+        SELECT id_rss_feed,SHA2(label,256),label,url FROM RSS_FEED WHERE id_channel=17870
+    });
+    my $rows = $dbh->selectall_arrayref(q{
+        SELECT id_rss_feed,item_key FROM RSS_ITEM WHERE id_rss_feed BETWEEN 20001 AND 21000
+        ORDER BY id_rss_feed
+    });
+    die "missing feed fixtures" unless @$rows == 1000;
+
+    my $loop = IO::Async::Loop->new;
+    socketpair(my $client,my $server,AF_UNIX,SOCK_STREAM,PF_UNSPEC) or die $!;
+    my @wire;
+    my $peer = IO::Async::Stream->new(handle=>$server,on_read=>sub {
+        my ($stream,$buffer) = @_;
+        while ($$buffer =~ s/^(.*?)\r\n//) { push @wire, $1 }
+        return 0;
+    });
+    my $irc = Mediabot::IRC::Transport->new(handle=>$client,nick=>'qualifier');
+    $loop->add($peer);
+    $loop->add($irc);
+    my $dir = tempdir(CLEANUP=>1);
+    my $path = "$dir/pacing.json";
+    my $pacing = Mediabot::RSS::Pacing->new(path=>$path);
+    $pacing->configure($channel,gap=>180,daily=>6);
+    copy($path,"$dir/initial") or die $!;
+    my $rt = Mediabot::RSS::Runtime->new(bot=>{irc=>$irc},loop=>$loop,pacing=>$pacing);
+    my $repo = Mediabot::RSS::Repository->new(dbh=>$dbh);
+    my ($batches,@sent);
+    my $lookup = $repo->can('paced_delivery_keys');
+    no warnings qw(redefine once);
+    local *Mediabot::RSS::Runtime::_parent_repo = sub { $repo };
+    local *Mediabot::RSS::Repository::paced_delivery_keys = sub { ++$batches; goto &$lookup };
+    local *Mediabot::Helpers::botPrivmsg = sub { push @sent,$_[2]; return 1 };
+
+    # Prepare each workload once through admission. Only the selected feed
+    # still has the queued key. All others have a newer pending SQL article.
+    my @plans = ([idle=>0,0],[first=>20001,1],[last=>21000,10],[none=>0,10],[recovery=>0,0]);
+    my $notifiers = scalar($loop->notifiers);
+    my $baseline_fd;
+    for my $plan (@plans) {
+        my ($phase,$winner,$reads) = @$plan;
+        my (@pong,@drain,@memory);
+        my ($items,$index);
+        if ($reads) {
+            local $rt->{dispatching} = 1;
+            for my $row (@$rows) {
+                my ($id,$key) = @$row;
+                $rt->_enqueue_announcements(channel=>$channel,feed_id=>$id,
+                    items=>[{item_key=>($id == $winner ? $key : '0' x 64),line=>"Feed $id"}]);
+            }
+            die "queue admission" unless $rt->queued_count == 1000;
+            $items = $rt->{outq}{$channel}{items};
+            $index = $rt->{queued};
+            $rt->retire_irc_output;
+        }
+        for my $iteration (1..100) {
+            if ($reads) {
+                # Reset only the private quota file and volatile queue between trials.
+                copy("$dir/initial",$path) or die $!;
+                $rt->{outq}{$channel} = {channel=>$channel,paced=>1,items=>[@$items]};
+                $rt->{queued} = {%$index};
+            }
+            $batches = 0;
+            @sent = ();
+            my $token = "$phase-$iteration";
+            my $start = now();
+            $peer->write("PING :$token\r\n");
+            my $begin_drain = now();
+            $rt->_drain_channel($channel) if $reads;
+            push @drain, 1000*(now()-$begin_drain);
+            while (!@wire) {
+                die "PONG timeout $token" if now()-$start > 5;
+                $loop->loop_once(0.01);
+            }
+            push @pong, 1000*(now()-$start);
+            die "unexpected PONG $token" unless @wire == 1 && shift(@wire) eq "PONG $token";
+            die "batch count $token: $batches" unless $batches == $reads;
+            die "wrong delivery $token" unless $winner
+                ? (@sent == 1 && $sent[0] eq "Feed $winner") : !@sent;
+            my $left = $phase eq 'first' ? 900 : 0;
+            die "queue depth $token" unless $rt->queued_count == $left;
+            if ($winner) {
+                my $reset = $dbh->do('UPDATE RSS_ITEM SET announced_at=NULL WHERE id_rss_feed=? AND announced_at IS NOT NULL',undef,$winner);
+                die "acknowledgement $token" unless $reset == 1;
+            }
+            $rt->retire_irc_output;
+            die "retained state $token" if $rt->queued_count || keys %{$rt->{outq}}
+                || keys %{$rt->{unconfirmed}} || scalar($loop->notifiers) != $notifiers;
+            if ($iteration % 25 == 0) {
+                my ($kb,$fd) = resources();
+                $baseline_fd //= $fd;
+                die "descriptor drift $token: $fd vs $baseline_fd" unless $fd == $baseline_fd;
+                push @memory,$kb;
+            }
+        }
+        print "MB1787 phase=$phase batches=$reads n=100 pong_ms=",summary(@pong),
+            " drain_ms=",summary(@drain)," VmRSS_KiB=",join(',',@memory)," fd=$baseline_fd\n";
+    }
+    print "MB1787_RSS_LATENCY=OK samples=500\n";
+}
+
+1;

@@ -92,6 +92,27 @@ At MB1783, CI reported 175,396 KiB before load and 177,976 to
 178,028 KiB across the 12 recovered samples. Maximum paced drain time
 was 4.799 ms. This measures the test process and leaves PONG latency open.
 
+## RSS rotation and PONG latency · MB1787
+
+The [Debian probe](../t/lib/MB1787RSSLatency.pm) runs on the disposable
+MariaDB database after the upgrade checks. It submits a PING before each
+synchronous drain and waits for the matching PONG on a local socket pair.
+The IRC transport, pacing, SQL reads and acknowledgements run normally.
+An in-memory collector accepts the announcement instead of publishing it.
+
+Each phase has 100 samples. Idle and recovery bracket three workloads of
+1,000 enabled feeds. Only the first, last or no queued key matches SQL.
+The probe checks one, ten and ten batch reads respectively, verifies the
+winner and remaining queue depth, then retires the queue between samples.
+The first workload leaves 900 candidates for future turns.
+
+Read `pong_ms` and `drain_ms` as p50, p95, p99 and maximum in each
+`MB1787 phase=` line. The four resident memory readings follow every 25
+samples. Descriptor and notifier counts must return to baseline. Compare
+timings within a run. Runner load and allocator retention affect these
+measurements. This bounded probe does not establish hours-long stability
+or remote network latency.
+
 ## P0 · Remaining release checks
 
 Work in the following order. Keep publication on hold until the selected
