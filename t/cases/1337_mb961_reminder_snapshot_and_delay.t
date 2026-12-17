@@ -656,4 +656,15 @@ for my $accept (0,1) {
         $accept ? [1,1,0] : [0,1],
         "accept=$accept: release or schedule exactly once on the current handle");
 }
+# MB1807: a second connection changes the target between lookup and claim.
+for my $change ("message='[at:9000] hello'", "id_channel=8", "to_nick='other'",
+                "from_nick='other'", "delivered=2") {
+    my ($bot,$db,undef,$peer)=setup_1337('hello');
+    my $rows=Mediabot::Reminder::Repository::pending_candidates($db,7,'Friend');
+    $peer->do("UPDATE REMINDERS SET $change WHERE id_reminder=1");
+    Mediabot::CommunityState::_deliver_candidates($bot,'Friend','#test',7,$rows);
+    is_deeply(\@wire,[],"no stale offer after $change");
+    is($peer->selectrow_array('SELECT delivered FROM REMINDERS'),$change eq 'delivered=2' ? 2 : 0,
+        "concurrent change preserved after $change");
+}
 done_testing;

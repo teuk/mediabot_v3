@@ -1,5 +1,28 @@
 # MariaDB connection review • MB1767
 
+## MB1807 • Reminder candidate reads
+
+At `389be90b3034c2073be448b5741f1b8a53266ea2`, every public message
+and JOIN could synchronously scan REMINDERS. With the IRC loop attached,
+both now share a 200 ms collection window and one reader at a time.
+Each batch handles up to 16 distinct channel/nickname pairs on one isolated
+connection. Each pair retains the ordered 20-row scan and three-offer limit.
+A later event during a read can queue a new check. Direct callers without
+a loop keep the synchronous path.
+
+Only the parent claims rows. It rechecks the channel object and delivery
+context, then matches the pending ID, exact message bytes, channel ID,
+recipient and sender. Conditional release and recurrence remain synchronous.
+No claim is attempted for empty, future-only, failed or stale reads.
+A failed batch can retry once before any claim. The worker has a ten-second
+timeout and 1 MiB output limit. The queue holds 256 waiting pairs, with a
+30-second lifetime per trigger. Overflow, expiry or exhausted read retries
+leave rows pending for a subsequent message or JOIN.
+
+Cases 1226 and 1337 exercise a held read across PING, coalescing, stale
+results and concurrent changes. Live fork and connection costs under
+sustained traffic have not been measured. This is not a wire receipt.
+
 ## MB1806 • Birthdays and reminder handoff
 
 At `9adf1d3ea6dd86ccdd9c54f7660764d8637d6850` the daily birthday task

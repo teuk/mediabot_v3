@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1807 (2026-12-17) batches JOIN and speech reminder lookups on an
+isolated connection. Parent-side claims remain conditional. The
+[MariaDB review](MARIADB_CONNECTION_REVIEW.md) documents queue limits,
+retry policy and outstanding load measurements.
+
 MB1806 (2026-12-17) moves daily birthday reads off the IRC loop and
 refreshes reminder handles after IRC output. The [MariaDB review](MARIADB_CONNECTION_REVIEW.md)
 records the retry limits and remaining live acceptance work.

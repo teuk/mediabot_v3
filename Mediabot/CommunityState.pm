@@ -20,6 +20,8 @@ use Exporter 'import';
 use Time::Local ();
 use Mediabot::Helpers ();
 use Mediabot::Reminder::Repository ();
+use Mediabot::Reminder::Dispatch ();
+use Mediabot::IRC::DeliveryContext qw(delivery_context_current);
 
 our @EXPORT_OK = qw(
     mbRemind_ctx
@@ -489,7 +491,10 @@ sub mbRemind_ctx {
 sub deliverReminders {
     my ($self, $nick, $channel) = @_;
 
-    $self->{logger}->log(4, "deliverReminders() nick=$nick chan=$channel");
+    if ($self->{loop}) {
+        return Mediabot::Reminder::Dispatch::enqueue($self, $nick, $channel, \&_deliver_candidates);
+    }
+    # Direct callers without an event loop retain synchronous delivery.
 
     my $dbh = Mediabot::Helpers::current_dbh($self);
     return unless $dbh;
@@ -503,6 +508,11 @@ sub deliverReminders {
         return;
     }
 
+    return _deliver_candidates($self, $nick, $channel, $id_channel, $candidates);
+}
+
+sub _deliver_candidates {
+    my ($self, $nick, $channel, $id_channel, $candidates, $binding) = @_;
     # Later due rows can follow scheduled rows within the 20-row scan.
     my @pending;
     for my $row (@$candidates) {
@@ -513,20 +523,15 @@ sub deliverReminders {
     }
     return unless @pending;
 
-    my $first = 1;
     for my $pending (@pending) {
-        # Sender policy lookups can reconnect the owner during botPrivmsg.
-        # Resolve the current handle before each subsequent claim.
-        unless ($first) {
-            $dbh = Mediabot::Helpers::current_dbh($self) or last;
-        }
-        $first = 0;
+        last if $binding && !delivery_context_current($self, $binding);
+        my $dbh = Mediabot::Helpers::current_dbh($self) or last;
         my ($r, $message) = @$pending;
         my $stored_message = $r->{message};
         # Claim BEFORE offering output: a transport exception may follow a partial
         # send. Only an explicit refusal below permits a conditional release.
         my ($claimed, $error) = Mediabot::Reminder::Repository::claim_pending(
-            $dbh, $r->{id_reminder}, $stored_message);
+            $dbh, $r->{id_reminder}, $stored_message, $id_channel, $nick, $r->{from_nick});
         if (defined $error) {
             $self->{logger}->log(1, "deliverReminders: UPDATE failed for id=$r->{id_reminder}: $error");
         }
@@ -535,7 +540,8 @@ sub deliverReminders {
         my ($display_msg, $recur_tag, $schedule, $hhmm, $weekday) =
             _reminder_read_recurrence($message);
         my $accepted = botPrivmsg($self, $channel,
-            "$nick: reminder from $r->{from_nick} ($r->{created_at}$ago_str)$recur_tag: $display_msg");
+            "$nick: reminder from $r->{from_nick} ($r->{created_at}$ago_str)$recur_tag: $display_msg",
+            ($binding ? ({delivery_context => $binding}) : ()));
         unless ($accepted) {
             # MB1100: filtering/full queues refuse before any wire attempt.
             my $live = Mediabot::Helpers::current_dbh($self);
@@ -577,7 +583,7 @@ sub deliverReminders {
                 "deliverReminders: $schedule recurrence insert not confirmed id=$r->{id_reminder}") };
         }
     }  # end for @pending
-}  # end sub deliverReminders
+}  # end sub _deliver_candidates
 
 # ---------------------------------------------------------------------------
 # mbRemindList_ctx --- !remindlist

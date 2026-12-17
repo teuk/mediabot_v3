@@ -274,7 +274,7 @@ for my $kind (qw(failure truncated)) {
 # Hold each kind of SQL worker across an actual IRC round trip.
 require Mediabot::Mediabot;
 require Mediabot::BirthdayCheck;
-for my $kind (qw(report purge cache birthday)) {
+for my $kind (qw(report purge cache birthday reminder)) {
     require Mediabot::Retention;
     local *Mediabot::Helpers::getConsoleChan = sub { (1,'#test') };
     local *Mediabot::Helpers::noticeConsoleChan = sub { record_output($_[0],'#test',$_[1]) };
@@ -300,6 +300,8 @@ for my $kind (qw(report purge cache birthday)) {
     local *MB840AsyncFixture::Handle::execute=sub {1};
     local *MB840AsyncFixture::Handle::fetchrow_hashref=sub {
         return if $_[0]{fetched}++;
+        return {id_reminder=>4,from_nick=>'Sender',message=>'hello',created_at=>'stored'}
+            if $kind eq 'reminder';
         if ($kind eq 'birthday') {
             my @now=localtime;
             return {nickname=>'Alice',birthday=>sprintf('%02d-%02d',$now[4]+1,$now[3])};
@@ -328,6 +330,18 @@ for my $kind (qw(report purge cache birthday)) {
         $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>1,auto_join=>1});
         $run=sub { Mediabot::BirthdayCheck::run($bot) };
     }
+    my $claims=0;
+    local *MB840AsyncFixture::DB::ensure_connected=sub { $bot->{dbh} };
+    local *Mediabot::Reminder::Repository::claim_pending=sub {
+        die if $$ != $parent;
+        ++$claims;
+        return 1;
+    };
+    local *Mediabot::UserCommands::botPrivmsg=\&record_output;
+    if ($kind eq 'reminder') {
+        $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>7});
+        $run=sub { Mediabot::UserCommands::deliverReminders($bot,'Friend','#test') };
+    }
     my $starts=0;
     my $start=\&Mediabot::AsyncWorker::start;
     my $done;
@@ -339,8 +353,8 @@ for my $kind (qw(report purge cache birthday)) {
     };
     $run->();
     $run->();
-    is($starts,1,"$kind does not overlap");
     ok(pump($loop,sub {my @r=$select->can_read(0); scalar @r},3),"isolated $kind waiting");
+    is($starts,1,"$kind does not overlap");
     socketpair(my $client,my $server,Socket::AF_UNIX(),Socket::SOCK_STREAM(),Socket::PF_UNSPEC()) or die $!;
     my @wire;
     my $peer=IO::Async::Stream->new(handle=>$server,on_read=>sub {
@@ -357,7 +371,11 @@ for my $kind (qw(report purge cache birthday)) {
     syswrite($resume,'x');
     ok(pump($loop,sub {$done && $done->{ok}},3),'worker released');
     my $expected=$kind eq 'report' ? 'ranking' : 'deleted';
-    if ($kind eq 'birthday') {
+    if ($kind eq 'reminder') {
+        is($claims,1,'JOIN and speech coalesced before a single parent claim');
+        is_deeply($bot->{out},[['#test','Friend: reminder from Sender (stored): hello']],
+            'one reminder after worker completion');
+    } elsif ($kind eq 'birthday') {
         is(scalar @{$bot->{out}},1,'one birthday announcement');
         like($bot->{out}[0][1],qr/^Happy Birthday, Alice!/, 'birthday announced by parent');
     } elsif ($kind eq 'cache') {
@@ -539,5 +557,45 @@ for my $kind (qw(report purge cache birthday)) {
     $bot->{quit}=1;
     (shift @{$loop->{retry}})->();
     is(scalar @jobs,4,'shutdown suppresses pending retry');
+}
+{
+    my ($bot)=fixture();
+    my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
+    $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>7});
+    my (@jobs,@offers);
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        push @jobs,$args{on_done};
+        return 1;
+    };
+    my $trigger=sub {
+        Mediabot::Reminder::Dispatch::enqueue($bot,$_[0],'#test',sub {push @offers,$_[1]});
+    };
+    my $tick=sub { (shift @{$loop->{retry}})->() };
+    my $entry={id=>7,rows=>[{message=>'hello'}]};
+    my $one={ok=>1,value=>[$entry]};
+    $trigger->('Alice');
+    $trigger->('ALICE');
+    $trigger->('Bob');
+    is(scalar @{$loop->{retry}},1,'one timer per burst');
+    $tick->();
+    $trigger->('Carol');
+    is(scalar @{$loop->{retry}},0,'no overlap while a lookup runs');
+    $jobs[0]->({ok=>1,value=>[$entry,$entry]});
+    $jobs[0]->({ok=>1,value=>[$entry,$entry]});
+    is_deeply(\@offers,[qw(ALICE Bob)],'one result per folded pair, no duplicate completion');
+    $tick->();
+    $bot->{wit_runtime_state}->mark_left('#test');
+    $bot->{wit_runtime_state}->mark_joined('#test');
+    $jobs[1]->($one);
+    is(scalar @offers,2,'stale generation cannot claim a reminder');
+    $trigger->('Dave');
+    $tick->();
+    $jobs[2]->({ok=>0,error=>'timeout'});
+    $tick->();
+    $jobs[3]->({ok=>0,error=>'worker_busy'});
+    is(scalar @jobs,4,'one read-only retry');
+    ok(!$bot->{_reminder_reads},'queue drained after refusal');
+    is(scalar @offers,2,'failed reads never reach the claim path');
 }
 done_testing;

@@ -131,14 +131,15 @@ sub pending_candidates {
 # A confirmed zero-row update is an ordinary lost race. Keep the claim
 # outcome separate from cleanup, which can fail after an autocommitted write.
 sub claim_pending {
-    my ($dbh, $id, $stored_message) = @_;
+    my ($dbh, $id, $stored_message, $channel, $recipient, $sender) = @_;
     my ($sth, $affected);
     my $ok = eval {
         $sth = $dbh->prepare(q{
             UPDATE REMINDERS SET delivered = 1 WHERE id_reminder = ? AND delivered = 0
               AND HEX(message) = HEX(?)
+              AND id_channel = ? AND to_nick = ? AND from_nick = ?
         }) or die "prepare failed";
-        $sth->execute($id, $stored_message) or die "execute failed";
+        $sth->execute($id, $stored_message, $channel, lc($recipient), $sender) or die "execute failed";
         $affected = $sth->rows;
         die "unknown affected row count" unless defined($affected) && $affected >= 0;
         1;
