@@ -107,6 +107,22 @@ et délais dépassés compris. Les refus sans lancement sont exclus. Un p95
 vide peut indiquer un manque de mesures. Le cache de cinq secondes peut
 masquer un pic bref sur les jauges. Le compteur de refus permet de le repérer.
 
+## Files des rappels (MB1811)
+
+La file principale et la réserve comptent chacune jusqu’à 256 couples salon
+et pseudo en attente, hors lot en cours. Une rafale peut passer entre deux
+collectes. Les sorties de réserve indiquent les retours en file principale.
+Les nouvelles tentatives comptent les couples remis en file après un échec.
+Un refus indique que les deux files étaient pleines. Une expiration indique
+que le délai de 30 secondes était atteint. Le rappel reste en base dans
+les deux cas. Un prochain JOIN ou message peut relancer la lecture.
+
+Les débits par minute et le p95 portent sur cinq minutes. Chaque tentative
+terminée concerne au plus 16 couples, échecs compris. La durée exclut
+l’attente en file. L’histogramme apparaît au premier résultat. Les versions
+antérieures ne publient pas ces séries. Les métriques ne contiennent ni
+pseudo, ni nom de salon, ni texte du rappel.
+
 ## Lire le tableau
 
 Les cartes et les courbes affichent une **moyenne par minute sur cinq

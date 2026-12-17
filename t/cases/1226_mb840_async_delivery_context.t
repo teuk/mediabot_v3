@@ -663,6 +663,11 @@ for my $kind (qw(report purge cache birthday reminder)) {
     my ($bot)=fixture();
     my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
     $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>7});
+    require Mediabot::Metrics;
+    my $metrics=$bot->{metrics}=Mediabot::Metrics->new(enabled=>1);
+    my $depth=sub { [map { $metrics->get('mediabot_reminder_queue_depth',{tier=>$_}) }
+        qw(primary overflow)] };
+    is_deeply($depth->(),[0,0],'MB1811 starts with two empty queues');
     my ($now,$starts,@done,@offers)=(100,0);
     local *Mediabot::Reminder::Dispatch::_now=sub { $now };
     local *Mediabot::AsyncWorker::start=sub {
@@ -687,9 +692,12 @@ for my $kind (qw(report purge cache birthday reminder)) {
     $add->('GUEST320');
     my $q=$bot->{_reminder_reads};
     is_deeply([map {scalar @$_} @$q{qw(order overflow)}],[256,64],'bounded primary and overflow');
+    is_deeply($depth->(),[256,64],'coalescing does not increase either gauge');
     ok($q->{waiting}{"#test\0guest320"}{fresh},'coalesced overflow keeps JOIN priority');
     $tick->();
     is_deeply([map {scalar @$_} @$q{qw(order overflow)}],[256,48],'promotion before completion');
+    is_deeply($depth->(),[256,48],'in-flight pairs excluded from gauges');
+    $now+=0.125;
     $add->('Late');
     $finish->(16);
     for (2..20) { $tick->(); $finish->(16) }
@@ -697,6 +705,8 @@ for my $kind (qw(report purge cache birthday reminder)) {
     $tick->(); $finish->(1);
     is_deeply([$starts,scalar @offers,$offers[-1],scalar @{$loop->{retry}}],[21,321,'late',0],
         'no extra worker, duplicate or retained timer');
+    is_deeply($depth->(),[0,0],'drained gauges return to zero');
+    is($metrics->get('mediabot_reminder_promotions_total'),65,'64 promotions plus the late arrival');
     $add->("Burst$_") for 1..514;
     $q=$bot->{_reminder_reads};
     is_deeply([scalar(keys %{$q->{waiting}}),scalar @{$bot->{logger}{lines}}],[512,1],
@@ -704,14 +714,27 @@ for my $kind (qw(report purge cache birthday reminder)) {
     $tick->();
     (shift @done)->({ok=>0,error=>'timeout'});
     is(scalar @{$q->{overflow}},256,'failed batch retries through the same bounded overflow');
+    is($metrics->get('mediabot_reminder_rejections_total'),2,'count both refusals despite one warning');
+    is($metrics->get('mediabot_reminder_retries_total'),16,'count requeued pairs');
     $now+=31;
     $tick->(); $tick->();
     ok(!$bot->{_reminder_reads} && !@done && !@{$loop->{retry}},
         'expired primary and overflow drain without new reads');
+    is($metrics->get('mediabot_reminder_expirations_total'),512,'both tiers reach the deadline');
     $add->("Stale$_") for 1..270;
     $bot->{wit_runtime_state}->mark_left('#test');
     $bot->{wit_runtime_state}->mark_joined('#test');
     $tick->(); $tick->();
     is_deeply([$starts,scalar @offers],[22,321],'rejoin retires both tiers before claim');
+    is($metrics->get('mediabot_reminder_expirations_total'),512,'stale IRC context is not expiry');
+    my $miss={expires=>$now-1};
+    ok(!Mediabot::Reminder::Dispatch::_current($bot,$miss),'expired cache entry rejected');
+    is($metrics->get('mediabot_reminder_expirations_total'),512,'cache TTL excluded');
+    my $out=$metrics->render_prometheus;
+    like($out,qr/^mediabot_reminder_batch_duration_seconds_count 22$/m,
+        'one sample per attempt, including failure but ignoring duplicate callbacks');
+    like($out,qr/^mediabot_reminder_batch_duration_seconds_sum 0\.125$/m,'monotonic batch time');
+    like($out,qr/^mediabot_reminder_queue_depth\{tier="overflow"\} 0$/m,'export drained reserve');
+    unlike($out,qr/^mediabot_reminder_.*(?:guest|#test|burst\d)/mi,'no recipient labels');
 }
 done_testing;

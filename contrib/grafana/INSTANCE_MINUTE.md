@@ -109,6 +109,20 @@ timeouts. Refusals without a child contribute no duration. A missing p95
 can mean there are too few samples. Scrapes share a five-second cache,
 so short peaks may only appear in the rejection counter.
 
+## Reminder queues (MB1811)
+
+The primary and overflow gauges each count up to 256 waiting channel/nickname
+pairs, excluding the current batch. A short burst can drain between scrapes.
+Check promotions to see pairs returning from overflow and retries to see
+pairs requeued after a failed read. A refusal means both queues were full.
+An expiration means a lookup reached its 30-second deadline. Neither deletes
+a stored reminder. A later JOIN or message can trigger another lookup.
+
+Rates per minute and p95 use five minutes of data. Each completed attempt
+covers up to 16 pairs, including failures. Duration excludes queue time.
+The histogram starts with the first result. Older builds lack these series.
+No nickname, channel or reminder content appears in these metrics.
+
 ## Read the numbers
 
 - **Collecte des statistiques**, **Connexion IRC**, **Base du bot**, and

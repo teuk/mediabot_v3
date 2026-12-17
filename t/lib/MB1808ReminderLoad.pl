@@ -10,6 +10,7 @@ use Socket qw(AF_UNIX SOCK_STREAM PF_UNSPEC);
 use MB1787RSSLatency ();
 use Mediabot::AsyncWorker ();
 use Mediabot::Channel ();
+use Mediabot::Metrics ();
 use Mediabot::CommunityState ();
 
 sub now { MB1787RSSLatency::now() }
@@ -62,7 +63,7 @@ my $owner = bless {dsn=>$dsn,dbh=>$db,parent=>$$}, 'MB1808::Owner';
 my $bot = bless {loop=>$loop,db=>$owner,dbh=>$db,logger=>bless({},'MB1808::Log'),
     channels=>{$channel=>Mediabot::Channel->new({id=>18080,name=>$channel})}},'MB1808::Bot';
 socketpair(my $client,my $server,AF_UNIX,SOCK_STREAM,PF_UNSPEC) or die $!;
-my (@wire,%sent,$received,$bad,$workers,$depth,$overflow,$baseline_fd);
+my ($phase_name,@wire,%sent,$received,$bad,$workers,$depth,$overflow,$baseline_fd);
 my $peer = IO::Async::Stream->new(handle=>$server,on_read=>sub {
     my ($stream,$buffer)=@_;
     push @wire,$1 while $$buffer =~ s/^(.*?)\r\n//;
@@ -78,6 +79,11 @@ my $irc = MB1787RSSLatency::Transport->new(handle=>$client,nick=>'qualifier',
             $depth=$size if $size>$depth;
             my $extra=scalar @{$q->{overflow}};
             $overflow=$extra if $extra>$overflow;
+            if ($phase_name eq 'overflow' && $received == 320) {
+                die "incorrect reminder gauges" unless
+                    $bot->{metrics}->get('mediabot_reminder_queue_depth',{tier=>'primary'}) == 256
+                    && $bot->{metrics}->get('mediabot_reminder_queue_depth',{tier=>'overflow'}) == 64;
+            }
         }
     });
 $bot->{irc}=$irc;
@@ -104,6 +110,8 @@ local *Mediabot::CommunityState::botPrivmsg = sub {
 
 my %sessions = ($parent_id=>1);
 for my $phase (qw(idle sync repeated spaced overflow redelivery recovery)) {
+    $phase_name=$phase;
+    my $metrics=$bot->{metrics}=Mediabot::Metrics->new(enabled=>1);
     # Compare against the retained direct API with the same stream and SQL.
     local $bot->{loop} = $phase eq 'sync' ? undef : $loop;
     $owner->{trace}="$dir/$phase";
@@ -178,6 +186,18 @@ for my $phase (qw(idle sync repeated spaced overflow redelivery recovery)) {
     die "no coalescing" if $phase eq 'repeated' && (!$workers || $workers >= $inputs);
     die "wrong batch count" if ($phase eq 'overflow' && $workers!=20)
         || ($phase eq 'redelivery' && $workers!=4);
+    if ($phase eq 'overflow') {
+        my $export=$metrics->render_prometheus;
+        for my $tier (qw(primary overflow)) {
+            die "nonzero final depth" unless $export =~ /^mediabot_reminder_queue_depth\{tier="$tier"\} 0$/m;
+        }
+        die "missing promotions" unless $export =~ /^mediabot_reminder_promotions_total 64$/m;
+        die "incorrect batch count" unless $export =~ /^mediabot_reminder_batch_duration_seconds_count 20$/m;
+        for my $event (qw(rejections expirations retries)) {
+            die "unexpected $event" unless $export =~ /^mediabot_reminder_${event}_total 0$/m;
+        }
+        print "MB1811_REMINDER_METRICS=OK promotions=64 batches=20\n";
+    }
     $baseline_fd=$fd if $phase eq 'repeated';
     die "descriptor drift $phase" if defined $baseline_fd && $fd!=$baseline_fd;
 }
