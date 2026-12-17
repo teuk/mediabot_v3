@@ -580,46 +580,92 @@ sub add_ban {
         $sql .= " VALUES ($values)";
     }
 
-    my $sth = $self->{dbh}->prepare($sql);
+    return $self->_insert_under_channel_lock($id_channel, $mask, sub {
+        my $sth = $self->{dbh}->prepare($sql);
 
-    unless ($sth) {
-        $self->_log(1, "add_ban() SQL prepare error: $DBI::errstr Query: $sql");
-        return (undef, "database prepare error");
-    }
+        unless ($sth) {
+            $self->_log(1, "add_ban() SQL prepare error: $DBI::errstr Query: $sql");
+            return (undef, "database prepare error");
+        }
 
-    # Rétro-compat : si un appelant fournit encore expires_seconds non défini mais
-    # un ancien expires_at, on retombe sur "permanent" (NULL) — les deux appelants
-    # internes passent désormais expires_seconds.
+        # Rétro-compat : si un appelant fournit encore expires_seconds non défini mais
+        # un ancien expires_at, on retombe sur "permanent" (NULL) — les deux appelants
+        # internes passent désormais expires_seconds.
 
-    unless ($sth && $sth->execute(
-        $id_channel,
-        $mask,
-        $ban_level,
-        $args{reason},
-        $args{created_by},
-        $args{created_by_nick},
-        $expires_seconds,
-        $args{source} || 'irc',
-        @guard,
-    )) {
-        $self->_log(1, "add_ban() SQL execute error: $DBI::errstr Query: $sql");
-        $sth->finish;
-        return (undef, "database execute error");
-    }
+        unless ($sth && $sth->execute(
+            $id_channel,
+            $mask,
+            $ban_level,
+            $args{reason},
+            $args{created_by},
+            $args{created_by_nick},
+            $expires_seconds,
+            $args{source} || 'irc',
+            @guard,
+        )) {
+            $self->_log(1, "add_ban() SQL execute error: $DBI::errstr Query: $sql");
+            $sth->finish;
+            return (undef, "database execute error");
+        }
 
-    my $rows = $sth->rows;
-    my $failed = $sth->err;
-    my $finished = $sth->finish;
-    return (undef, "Ban insert unconfirmed. Check active bans before retrying.")
-        if $failed || !$finished || !defined($rows) || "$rows" ne '1';
+        my $rows = $sth->rows;
+        my $failed = $sth->err;
+        my $finished = $sth->finish;
+        return (undef, "Ban insert unconfirmed. Check active bans before retrying.")
+            if $failed || !$finished || !defined($rows) || "$rows" ne '1';
 
-    my $id = $self->{dbh}->last_insert_id(undef, undef, undef, undef);
-    $id //= $self->{dbh}->{mysql_insertid};
-    return (undef, "Ban ID unavailable. Check active bans before retrying.")
-        unless ($id // '') =~ /\A[1-9][0-9]*\z/;
+        my $id = $self->{dbh}->last_insert_id(undef, undef, undef, undef);
+        $id //= $self->{dbh}->{mysql_insertid};
+        return (undef, "Ban ID unavailable. Check active bans before retrying.")
+            unless ($id // '') =~ /\A[1-9][0-9]*\z/;
 
-    return ($id, undef);
+        return ($id, undef);
+    });
 }
+
+# All native writers (IRC, Fullop and Partyline) serialize on the same
+# existing channel row. NOWAIT keeps a contended ban off the IRC event loop.
+sub _insert_under_channel_lock {
+    my ($self, $channel, $mask, $insert) = @_;
+    my $dbh = $self->{dbh};
+    my $driver = $dbh->{Driver} && $dbh->{Driver}{Name};
+    return $insert->() unless ($driver // '') =~ /\A(?:MariaDB|mysql)\z/i;
+    return (undef, 'Ban requires an independent transaction.') unless $dbh->{AutoCommit};
+
+    my ($owned, $id, $error);
+    my $ok = eval {
+        $dbh->begin_work or die "begin failed\n";
+        $owned = 1;
+        my ($locked) = $dbh->selectrow_array(
+            'SELECT id_channel FROM CHANNEL WHERE id_channel=? FOR UPDATE NOWAIT',
+            undef, $channel);
+        die "channel lock unavailable\n" unless defined($locked) && $locked == $channel && !$dbh->err;
+
+        # The preflight scan can be stale. Use the locked handle directly,
+        # without calling the bot's reconnect helper inside this transaction.
+        my $reader = Mediabot::ChannelBan->new(dbh=>$dbh);
+        my $existing = $reader->active_ban_for_mask($channel, $mask, 1);
+        if ($existing) {
+            $error = "an active ban already exists for $mask (id $existing->{id_channel_ban})";
+        } else {
+            ($id, $error) = $insert->();
+        }
+        if ($id && !$error) {
+            $dbh->commit or die "commit failed\n";
+        } else {
+            $dbh->rollback or die "rollback failed\n";
+        }
+        $owned = 0;
+        1;
+    };
+    unless ($ok) {
+        eval { $dbh->rollback if $owned && !$dbh->{AutoCommit} };
+        $self->_log(1, 'add_ban() channel transaction unconfirmed');
+        return (undef, 'Ban not confirmed. Check active bans before retrying.');
+    }
+    return ($id, $error);
+}
+
 
 
 # -----------------------------------------------------------------------------

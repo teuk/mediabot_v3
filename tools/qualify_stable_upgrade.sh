@@ -493,6 +493,63 @@ my ($retry,$retry_error)=Mediabot::ChannelBan->new(dbh=>$fresh)->add_ban(%ban);
 die "duplicate after reconnect\n" unless !$retry && $retry_error && $count_bans->()==1;
 $fresh->disconnect;
 print "MB1783_PARTYLINE_BAN=OK\n";
+# Reproduce the old IRC check/insert race, then overlap real writers on two
+# native sessions. The hook runs after the locked scan, before the INSERT.
+{
+    package MB1790::Bans;
+    our @ISA = ('Mediabot::ChannelBan');
+    sub _insert_under_channel_lock {
+        my ($self,$channel,$mask,$insert)=@_;
+        return $self->SUPER::_insert_under_channel_lock($channel,$mask,sub {
+            my $race=delete $self->{during_insert};
+            $race->() if $race;
+            return $insert->();
+        });
+    }
+}
+my $racer=MB1790::Bans->new(dbh=>$writer);
+my $competitor=Mediabot::ChannelBan->new(dbh=>$peer);
+my %irc_ban=(%ban, source=>'irc', created_by=>97811, created_by_nick=>'mb1781_session');
+my $check_one=sub {
+    my ($mask,$owner)=@_;
+    my ($count,$actual)=$peer->selectrow_array(
+        'SELECT COUNT(*),MIN(created_by) FROM CHANNEL_BAN WHERE id_channel=9101 AND mask=? AND active=1',
+        undef,$mask);
+    die "duplicate or wrong ban owner\n" unless $count==1 && $actual==$owner;
+};
+my $stale_mask='*!uid17901@*';
+$bans->{after_scan}=sub {
+    my ($id,$err)=$competitor->add_ban(%ban,mask=>$stale_mask);
+    die "peer insert failed\n" unless $id && !$err;
+};
+my ($stale_id,$stale_err)=$bans->add_ban(%irc_ban,mask=>$stale_mask);
+die "stale IRC scan accepted\n" unless !$stale_id && $stale_err =~ /active ban already exists/;
+$check_one->($stale_mask,97812);
+
+$peer->do('SET SESSION innodb_lock_wait_timeout=2');
+for my $source (qw(irc fullop partyline)) {
+    my $mask='*!uid17902@*';
+    $racer->{during_insert}=sub {
+        my ($id,$err)=$competitor->add_ban(%ban,source=>$source,mask=>$mask);
+        die "contending writer succeeded\n" unless !$id && $err && $peer->{AutoCommit};
+    };
+    my ($id,$err)=$racer->add_ban(%irc_ban,mask=>$mask);
+    die "owner failed under contention\n" unless $id && !$err && !$racer->{during_insert}
+        && $writer->{AutoCommit};
+    $check_one->($mask,97811);
+    $peer->do('UPDATE CHANNEL_BAN SET active=0 WHERE id_channel_ban=?',undef,$id);
+}
+$writer->begin_work;
+my ($borrowed,$borrow_error)=$racer->add_ban(%irc_ban,mask=>'*!uid17903@*');
+die "caller transaction disturbed\n" unless !$borrowed && $borrow_error && !$writer->{AutoCommit};
+$writer->rollback;
+$racer->{during_insert}=sub { die "injected insert interruption\n" };
+my ($aborted,$abort_error)=$racer->add_ban(%irc_ban,mask=>'*!uid17903@*');
+die "interrupted insert survived\n" unless !$aborted && $abort_error && $writer->{AutoCommit};
+my ($recovered,$recover_error)=$competitor->add_ban(%ban,mask=>'*!uid17903@*');
+die "peer cannot acquire released lock\n" unless $recovered && !$recover_error;
+$check_one->('*!uid17903@*',97812);
+print "MB1790_BAN_CONCURRENCY=OK\n";
 require $ARGV[2];
 MB1787RSSLatency::run($writer);
 $_->disconnect for $peer, $writer;
