@@ -1,5 +1,20 @@
 # MariaDB connection review • MB1767
 
+## MB1803 • Scheduled rankings
+
+At `9ccbf0cb1a6e9807952e6d56783c85fa802ff114`, the public stats, top,
+wordcount and heatmap handlers already use CommandAsync. The daily and
+weekly calendar callbacks still aggregated CHANNEL_LOG and KARMA_LOG
+inline for every channel. Each period now admits one ordinary AsyncWorker
+with its own database handle and a 60-second deadline. Refusal skips that
+run. Completed lines can arrive before a later timeout. The parent checks
+the original transport and channel generation before normal IRC delivery.
+
+Case 1226 holds a collector behind a pipe while the same loop answers an
+IRC PING. This isolates scheduling from database speed. It does not measure
+MariaDB latency or cover synchronous sender policy lookups, channel cache
+refresh or retention deletes. Those remain separate audit targets.
+
 ## Qualification evidence
 
 The 2026-12-16 reports cover [MB1759](https://github.com/teuk/mediabot_v3/commit/e9bede2dac145035eb1f188cd188c2787f34363d)

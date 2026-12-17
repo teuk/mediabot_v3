@@ -22,6 +22,7 @@ use Mediabot::Conf;
 use Mediabot::Log;
 use Mediabot::Metrics;
 use Mediabot::AsyncWorker ();
+use Mediabot::ChannelReport ();
 use Mediabot::Achievements;
 use Mediabot::AI::ConversationObserver ();
 use Mediabot::AI::ConversationExclusion ();
@@ -2632,7 +2633,8 @@ $scheduler->add(
             $report_weekly_hour, $report_weekly_minute,
         )
     },  # mb353-B1 / mb354-B1
-    cb        => sub {
+    cb        => Mediabot::ChannelReport::callback($mediabot, 'weekly', sub {
+        my ($mediabot, $publish) = @_;
         my $logger = $mediabot->{logger};
         for my $chan (sort keys %{ $mediabot->{channels} // {} }) {
             my $dbh = Mediabot::Helpers::current_dbh($mediabot);
@@ -2691,12 +2693,12 @@ $scheduler->add(
             next unless @top_msg || @top_karma;
             my $msg_str   = @top_msg   ? join(' | ', @top_msg)   : 'N/A';
             my $karma_str = @top_karma ? join(' | ', @top_karma) : 'N/A';
-            Mediabot::Helpers::botPrivmsg($mediabot, $chan,
+            $publish->($chan,
                 "\x{2728} Weekly report — Top speakers (7d): $msg_str");
-            Mediabot::Helpers::botPrivmsg($mediabot, $chan,
+            $publish->($chan,
                 "\x{2728} Weekly report — Top karma (7d): $karma_str");
         }
-    },
+    }),
     autostart => 1,
 );
 
@@ -2708,7 +2710,8 @@ $scheduler->add(
             $_[0], $report_daily_hour, $report_daily_minute,
         )
     },  # mb353-B1 / mb354-B1
-    cb        => sub {
+    cb        => Mediabot::ChannelReport::callback($mediabot, 'daily', sub {
+        my ($mediabot, $publish) = @_;
         my $dbh = Mediabot::Helpers::current_dbh($mediabot);
         return unless $dbh;
         my $logger = $mediabot->{logger};
@@ -2793,9 +2796,8 @@ $scheduler->add(
                 if (@top_msgs || @top_karma) {
                     my $msg_str   = @top_msgs  ? join(' | ', @top_msgs)  : '(no activity)';
                     my $karma_str = @top_karma ? join(' | ', @top_karma) : '(no karma change)';
-                    Mediabot::Helpers::botPrivmsg($mediabot, $chan,
+                    $publish->($chan,
                         "📊 Daily report — Top speakers (24h): $msg_str  ·  Top karma (24h): $karma_str");
-                    $logger->log(2, "daily_channel_report sent to $chan");
                 }
                 1;
             } or do {
@@ -2803,7 +2805,7 @@ $scheduler->add(
                 $logger->log(1, "daily_channel_report: channel $chan failed: $e");
             };
         }
-    },
+    }),
     autostart => 1,
 );
 

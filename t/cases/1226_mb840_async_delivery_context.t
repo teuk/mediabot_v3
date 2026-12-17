@@ -271,4 +271,93 @@ for my $kind (qw(failure truncated)) {
         }
     }
 }
+# MB1803: hold the report worker across an actual IRC round trip.
+{
+    require Mediabot::ChannelReport;
+    require Mediabot::IRC::Transport;
+    require IO::Async::Stream;
+    require IO::Select;
+    require Socket;
+    local *Mediabot::Helpers::chanset_enabled = sub { 1 };
+    my ($bot,$ctx,$loop)=fixture();
+    $bot->{channels}={'#test'=>1};
+    my $parent=$$;
+    my $inherited=refaddr($bot->{dbh});
+    pipe(my $ready,my $signal) or die $!;
+    pipe(my $release,my $resume) or die $!;
+    my $select=IO::Select->new($ready);
+    my $run=Mediabot::ChannelReport::callback($bot,'daily',sub {
+        my ($child,$publish)=@_;
+        die if $$ == $parent || $child->{db}
+            || refaddr(Mediabot::Helpers::current_dbh($child)) == $inherited;
+        syswrite($signal,'x');
+        sysread($release,my $byte,1) == 1 or die;
+        $publish->('#test','ranking');
+    });
+    my $starts=0;
+    my $start=\&Mediabot::AsyncWorker::start;
+    my $done;
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        ++$starts;
+        my $finish=$args{on_done};
+        return $start->($class,%args,on_done=>sub { $done=shift; $finish->($done) });
+    };
+    $run->();
+    $run->();
+    is($starts,1,'daily report does not overlap');
+    ok(pump($loop,sub {my @r=$select->can_read(0); scalar @r},3),'isolated report waiting');
+    socketpair(my $client,my $server,Socket::AF_UNIX(),Socket::SOCK_STREAM(),Socket::PF_UNSPEC()) or die $!;
+    my @wire;
+    my $peer=IO::Async::Stream->new(handle=>$server,on_read=>sub {
+        my ($stream,$buffer)=@_;
+        push @wire,$1 while $$buffer =~ s/^(.*?)\r\n//;
+        return 0;
+    });
+    my $irc=Mediabot::IRC::Transport->new(handle=>$client,nick=>'qualifier');
+    $loop->add($peer);
+    $loop->add($irc);
+    $peer->write("PING :sql-held\r\n");
+    ok(pump($loop,sub {grep {$_ eq 'PONG sql-held'} @wire},3),'PONG before report release');
+    is_deeply($bot->{out},[],'no early ranking');
+    syswrite($resume,'x');
+    ok(pump($loop,sub {$done && $done->{ok}},3),'worker released');
+    is_deeply($bot->{out},[['#test','ranking']],'one public ranking');
+    $irc->close_now;
+    $peer->close_now;
+}
+{
+    my ($bot)=fixture();
+    $bot->{channels}={'#test'=>1};
+    my ($calls,$sync)=(0,0);
+    my %job;
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        return if ++$calls == 1;
+        %job=%args;
+        return 1;
+    };
+    my $run=Mediabot::ChannelReport::callback($bot,'weekly',sub {++$sync; $_[1]->('#test','disabled')});
+    $run->();
+    $run->();
+    is($calls,2,'refused worker releases the period');
+    is($sync,0,'no synchronous SQL fallback');
+    my $line={channel=>'#test',text=>'weekly'};
+    $bot->{wit_runtime_state}->mark_left('#test');
+    $bot->{wit_runtime_state}->mark_joined('#test');
+    $job{on_progress}->($line);
+    $job{on_done}->({ok=>1});
+    $run->();
+    $bot->{irc}=bless({connected=>1},'MB840AsyncFixture::IRC');
+    $job{on_progress}->($line);
+    $job{on_done}->({ok=>0,error=>'timeout'});
+    is_deeply($bot->{out},[],'rejoin and reconnect retire old rankings');
+    $run->();
+    local *Mediabot::Helpers::chanset_enabled=sub {0};
+    $job{child}->($job{on_progress});
+    is_deeply($bot->{out},[],'opt-out during collection suppresses publication');
+    $job{on_progress}->($line);
+    $job{on_done}->({ok=>1});
+    is_deeply($bot->{out},[['#test','weekly']],'new run after timeout delivers');
+}
 done_testing;

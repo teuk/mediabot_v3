@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1803 (2026-12-17) moves scheduled channel rankings into bounded workers.
+See the [MariaDB review](MARIADB_CONNECTION_REVIEW.md) for the offline
+PING scenario and remaining synchronous paths. Live acceptance is pending.
+
 MB1780 (2026-12-16) shares the owned countdown lifecycle between login
 and post-authentication JOIN/WHO sequences. Case 1032 exercises cancellation,
 transport replacement and single delivery offline. Live reconnect and
