@@ -1,0 +1,51 @@
+# Optional rules for the process-wide AsyncWorker limits introduced in MB1800.
+groups:
+  - name: mediabot.workers
+    interval: 1m
+    rules:
+      - alert: MediabotWorkerSaturation
+        expr: |
+          (max by (job, instance) (
+            mediabot_async_worker_slots_available{workload="ordinary"}
+          ) == 0)
+          and on (job, instance) (up == 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'No ordinary worker slots on {{ $labels.instance }} for 5 minutes'
+          description: 'Check active workers and RSS capacity. The two availability gauges overlap.'
+      - alert: MediabotWorkerRejections
+        expr: |
+          (60 * sum by (job, instance, workload) (
+            rate(mediabot_async_worker_rejections_total[5m])
+          ) >= 1)
+          and on (job, instance) (up == 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Sustained {{ $labels.workload }} worker refusals on {{ $labels.instance }}'
+          description: 'At least one native capacity refusal per minute on average. Check demand before increasing limits.'
+      - alert: MediabotWorkerSlowCompletions
+        expr: |
+          (
+            sum by (job, instance, workload) (
+              rate(mediabot_async_worker_duration_seconds_bucket{le="30"}[10m])
+            )
+            < 0.90 * sum by (job, instance, workload) (
+              rate(mediabot_async_worker_duration_seconds_count[10m])
+            )
+          )
+          and on (job, instance, workload) (
+            sum by (job, instance, workload) (
+              increase(mediabot_async_worker_duration_seconds_count[10m])
+            ) >= 20
+          )
+          and on (job, instance) (up == 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Slow {{ $labels.workload }} workers on {{ $labels.instance }}'
+          description: 'Over 10% of completions exceed 30 seconds. Inspect upstream latency and worker timeouts.'

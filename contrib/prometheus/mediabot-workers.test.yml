@@ -1,0 +1,153 @@
+rule_files:
+  - mediabot-workers.rules.yml
+evaluation_interval: 1m
+
+tests:
+  # Ordinary capacity is exhausted even while the RSS reserve remains free.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x9'
+      - series: 'mediabot_async_worker_slots_available{job="bot",instance="demo",workload="ordinary"}'
+        values: '0x5 3x3'
+      - series: 'mediabot_async_worker_slots_available{job="bot",instance="demo",workload="rss_poll"}'
+        values: '2x9'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: MediabotWorkerSaturation
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: MediabotWorkerSaturation
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'No ordinary worker slots on demo for 5 minutes'
+              description: 'Check active workers and RSS capacity. The two availability gauges overlap.'
+      - eval_time: 6m
+        alertname: MediabotWorkerSaturation
+        exp_alerts: []
+
+  # Steady RSS refusals fire and resolve independently of ordinary demand.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x15'
+      - series: 'mediabot_async_worker_rejections_total{job="bot",instance="demo",workload="rss_poll"}'
+        values: '0+2x7 14x8'
+      - series: 'mediabot_async_worker_rejections_total{job="bot",instance="demo",workload="ordinary"}'
+        values: '0x16'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MediabotWorkerRejections
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MediabotWorkerRejections
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+              workload: rss_poll
+            exp_annotations:
+              summary: 'Sustained rss_poll worker refusals on demo'
+              description: 'At least one native capacity refusal per minute on average. Check demand before increasing limits.'
+      - eval_time: 13m
+        alertname: MediabotWorkerRejections
+        exp_alerts: []
+
+  # One in five ordinary completions exceeds the 30 second bucket.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x24'
+      - series: 'mediabot_async_worker_duration_seconds_count{job="bot",instance="demo",workload="ordinary"}'
+        values: '0+5x9 45+5x14'
+      - series: 'mediabot_async_worker_duration_seconds_bucket{job="bot",instance="demo",workload="ordinary",le="30"}'
+        values: '0+4x9 36+5x14'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: MediabotWorkerSlowCompletions
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: MediabotWorkerSlowCompletions
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+              workload: ordinary
+            exp_annotations:
+              summary: 'Slow ordinary workers on demo'
+              description: 'Over 10% of completions exceed 30 seconds. Inspect upstream latency and worker timeouts.'
+      - eval_time: 22m
+        alertname: MediabotWorkerSlowCompletions
+        exp_alerts: []
+
+  # Short spikes, a counter reset, low volume and missing telemetry stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x16'
+      - series: 'mediabot_async_worker_slots_available{job="bot",instance="demo",workload="ordinary"}'
+        values: '1 0x3 1x11'
+      - series: 'mediabot_async_worker_rejections_total{job="bot",instance="demo",workload="ordinary"}'
+        values: '10 0 25x14'
+      - series: 'mediabot_async_worker_duration_seconds_count{job="bot",instance="demo",workload="ordinary"}'
+        values: '0+1x16'
+      - series: 'mediabot_async_worker_duration_seconds_bucket{job="bot",instance="demo",workload="ordinary",le="30"}'
+        values: '0x16'
+      - series: 'up{job="legacy",instance="demo"}'
+        values: '1x16'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MediabotWorkerSaturation
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: MediabotWorkerRejections
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: MediabotWorkerSlowCompletions
+        exp_alerts: []
+
+  # A failed scrape cannot borrow a healthy target with the same instance label.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '0x15'
+      - series: 'up{job="other",instance="demo"}'
+        values: '1x15'
+      - series: 'mediabot_async_worker_slots_available{job="bot",instance="demo",workload="ordinary"}'
+        values: '0x15'
+      - series: 'mediabot_async_worker_rejections_total{job="bot",instance="demo",workload="ordinary"}'
+        values: '0+3x15'
+      - series: 'mediabot_async_worker_duration_seconds_count{job="bot",instance="demo",workload="ordinary"}'
+        values: '0+10x15'
+      - series: 'mediabot_async_worker_duration_seconds_bucket{job="bot",instance="demo",workload="ordinary",le="30"}'
+        values: '0+2x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MediabotWorkerSaturation
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: MediabotWorkerRejections
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: MediabotWorkerSlowCompletions
+        exp_alerts: []
+
+  # Exactly 10 percent slow is below the alert threshold.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x15'
+      - series: 'mediabot_async_worker_duration_seconds_count{job="bot",instance="demo",workload="ordinary"}'
+        values: '0+10x15'
+      - series: 'mediabot_async_worker_duration_seconds_bucket{job="bot",instance="demo",workload="ordinary",le="30"}'
+        values: '0+9x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MediabotWorkerSlowCompletions
+        exp_alerts: []

@@ -91,6 +91,8 @@ des noms de salons et des informations sur le fonctionnement du bot.
 
 ## Capacité des traitements asynchrones
 
+[Configurer les alertes Prometheus facultatives](../prometheus/README.md#configuration-en-français)
+
 Réimportez le tableau après la mise à jour vers MB1801 ou une version
 ultérieure. L’aperçu montre les panneaux d’origine. La nouvelle ligne
 couvre toutes les boucles du processus qui utilisent AsyncWorker.

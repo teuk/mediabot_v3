@@ -42,6 +42,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libmariadb-dev tcl tcllib
 
+      - name: Validate Prometheus worker alerts
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Extract the distribution tool without installing a server.
+          tools=$(mktemp -d)
+          trap 'rm -rf "$tools"' EXIT
+          (cd "$tools" && apt-get download prometheus && dpkg-deb -x prometheus_*.deb unpack)
+          cd contrib/prometheus
+          "$tools/unpack/usr/bin/promtool" check rules mediabot-workers.rules.yml
+          "$tools/unpack/usr/bin/promtool" test rules mediabot-workers.test.yml
+
       - name: Verify Tcl workshop dependencies
         shell: bash
         run: |

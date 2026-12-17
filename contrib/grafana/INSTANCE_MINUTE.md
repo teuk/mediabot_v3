@@ -94,6 +94,8 @@ metrics endpoint private: it can reveal channel names and operational data.
 
 ## Native worker capacity
 
+[Configure optional Prometheus alerts](../prometheus/README.md)
+
 Reimport the dashboard after updating to MB1801 or later. The preview
 shows the original panels. The new row tracks process-wide AsyncWorker
 admission across all loops. A worker occupies a slot until both its result
