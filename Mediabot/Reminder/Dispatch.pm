@@ -9,16 +9,51 @@ use Mediabot::Helpers ();
 use Mediabot::Reminder::Repository ();
 use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 
+# A write may commit even if its acknowledgement is lost. Rotate the
+# per-bot map before writing. Readers started earlier can only fill their
+# detached map, never the one a later message will consult.
+sub invalidate { delete $_[0]{_reminder_empty}; return }
+
+sub _now { clock_gettime(CLOCK_MONOTONIC) }
+
+sub _remember_empty {
+    my ($cache, $item, $until) = @_;
+    return unless $item->{object} && _now() < $until;
+    if (keys(%$cache) >= 256) {
+        my $now = _now();
+        delete $cache->{$_} for grep { $cache->{$_}{expires} <= $now } keys %$cache;
+        return if keys(%$cache) >= 256;
+    }
+    # Do not keep retired IRC transports, channel objects or bots alive.
+    my $binding = { %{$item->{binding}} };
+    weaken($binding->{irc});
+    weaken($binding->{runtime}) if $binding->{runtime};
+    my $hit = $cache->{$item->{key}} = {
+        expires => $until, binding => $binding, channel => $item->{channel},
+        object => $item->{object},
+    };
+    weaken($hit->{object});
+}
+
 # Coalesce bursts of JOIN and speech. Only read in the child. No claim
 # exists until the parent has validated both the snapshot and its destination.
 sub enqueue {
-    my ($bot, $nick, $channel, $deliver) = @_;
+    my ($bot, $nick, $channel, $deliver, $trigger) = @_;
     return unless $bot->{irc} && defined($nick) && length($nick)
         && defined($channel) && length($channel);
     my $binding = capture_delivery_context($bot, $channel);
     return unless delivery_context_current($bot, $binding);
-    my $queue = $bot->{_reminder_reads} //= { order => [], waiting => {} };
     my $key = lc($channel) . "\0" . lc($nick);
+    if (my $cache = $bot->{_reminder_empty}) {
+        if (my $hit = $cache->{$key}) {
+            return if ($trigger // '') ne 'join' && $hit->{object}
+                && $hit->{binding}{irc}
+                && (!$hit->{binding}{generation} || $hit->{binding}{runtime})
+                && _current($bot, $hit);
+            delete $cache->{$key};
+        }
+    }
+    my $queue = $bot->{_reminder_reads} //= { order => [], waiting => {} };
     unless (exists $queue->{waiting}{$key}) {
         if (@{$queue->{order}} >= 256) {
             $bot->{logger}->log(1, 'reminder lookup queue full') unless $queue->{warned}++;
@@ -29,7 +64,7 @@ sub enqueue {
     $queue->{waiting}{$key} = {
         key => $key, nick => $nick, channel => $channel, binding => $binding,
         object => $bot->{channels}{lc $channel}, deliver => $deliver,
-        expires => clock_gettime(CLOCK_MONOTONIC) + 30,
+        expires => _now() + 30,
     };
     _arm($bot, $queue) unless $queue->{busy};
     return;
@@ -56,7 +91,7 @@ sub _arm {
 
 sub _current {
     my ($bot, $item) = @_;
-    return unless clock_gettime(CLOCK_MONOTONIC) < $item->{expires}
+    return unless _now() < $item->{expires}
         && delivery_context_current($bot, $item->{binding});
     my $live = $bot->{channels}{lc $item->{channel}};
     return (refaddr($live) // 0) == (refaddr($item->{object}) // 0);
@@ -71,6 +106,8 @@ sub _drain {
         push @batch, $item if _current($bot, $item);
     }
     return _arm($bot, $queue) unless @batch;
+    my $cache = $bot->{_reminder_empty} //= {};
+    my $until = _now() + 2;
     my $finished;
     my $finish = sub {
         my ($result) = @_;
@@ -81,9 +118,14 @@ sub _drain {
                 my $item = $batch[$i];
                 my $entry = $rows->[$i];
                 next unless ref($entry) eq 'HASH' && $entry->{id}
-                    && ref($entry->{rows}) eq 'ARRAY' && @{$entry->{rows}};
+                    && ref($entry->{rows}) eq 'ARRAY';
                 next unless _current($bot, $item);
                 next if $item->{object} && $item->{object}->get_id ne $entry->{id};
+                unless (@{$entry->{rows}}) {
+                    _remember_empty($cache, $item, $until)
+                        unless exists $queue->{waiting}{$item->{key}};
+                    next;
+                }
                 eval {
                     $item->{deliver}->($bot, $item->{nick}, $item->{channel},
                         $entry->{id}, $entry->{rows}, $item->{binding});

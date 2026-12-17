@@ -1,5 +1,25 @@
 # MariaDB connection review • MB1767
 
+## MB1809 • Empty reminder lookups
+
+The [MB1808 load probe](../t/lib/MB1808ReminderLoad.pl) at
+`d2f3c54556351c4608cb69fe1cd72d8823d40f7b` observed 19 workers for
+1,000 repeated events and 13 for 13 spaced events. Run the same probe
+without changing its workload or delivery checks.
+
+For public speech, reuse a confirmed empty lookup for at most two
+monotonic seconds from reader start. Hits do not renew it. Each bot
+keeps at most 256 entries keyed by folded channel and nickname, with
+weak references to the original channel and delivery context. JOIN
+always requests a fresh read. Failures, missing channel IDs and nonempty
+results (including future deadlines) cannot create a hit.
+
+IRC and partyline creation, snooze, recurrence and claim release discard
+the map before writing. This also isolates in-flight reads if the outcome
+is uncertain. An external writer cannot invalidate this process directly.
+In that case speech inside the window may miss a new row until a later
+event. No pending row is consumed by a cache hit.
+
 ## MB1807 • Reminder candidate reads
 
 At `389be90b3034c2073be448b5741f1b8a53266ea2`, every public message

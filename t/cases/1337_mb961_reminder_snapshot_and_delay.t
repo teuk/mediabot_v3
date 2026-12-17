@@ -667,4 +667,28 @@ for my $change ("message='[at:9000] hello'", "id_channel=8", "to_nick='other'",
     is($peer->selectrow_array('SELECT delivered FROM REMINDERS'),$change eq 'delivered=2' ? 2 : 0,
         "concurrent change preserved after $change");
 }
+{
+    package MB1809::IRC;
+    sub nick_folded { 'sender' }
+    package MB1809::Stream;
+    sub write { push @{$_[0]}, $_[1] }
+}
+{
+    my ($bot,$db)=setup_1337(undef);
+    $bot->{_reminder_empty}={test=>1};
+    invoke_1337($bot,'Mediabot::CommunityState','mbRemind_ctx','Friend','hello');
+    is($db->selectrow_array('SELECT COUNT(*) FROM REMINDERS'),1,'IRC reminder created');
+    ok(!exists $bot->{_reminder_empty},'IRC creation invalidates misses');
+    $bot->{_reminder_empty}={test=>1};
+    invoke_1337($bot,'Mediabot::CommunityState','mbRemindSnooze_ctx','1','1h');
+    ok(!exists $bot->{_reminder_empty},'snooze invalidates misses');
+    require Mediabot::Partyline::Commands;
+    $bot->{irc}=bless {},'MB1809::IRC';
+    $bot->{_reminder_empty}={test=>1};
+    my $stream=bless [],'MB1809::Stream';
+    Mediabot::Partyline::Commands::_cmd_remind(
+        {bot=>$bot,users=>{1=>{login=>'sender'}}},$stream,1,'Friend hello');
+    is($db->selectrow_array('SELECT COUNT(*) FROM REMINDERS'),2,'partyline reminder created');
+    ok(!exists $bot->{_reminder_empty},'partyline creation invalidates misses');
+}
 done_testing;

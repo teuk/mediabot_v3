@@ -17,6 +17,7 @@ use Exporter 'import';
 use Encode qw(encode);
 use Mediabot::IRC::Text qw(decode_irc_text);
 use Mediabot::Helpers ();
+use Mediabot::Reminder::Dispatch ();
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Mediabot::Partyline::PluginAdmin qw(_plugin_info_text _plugin_config_display_value);
@@ -2026,6 +2027,7 @@ sub _cmd_remind {
     my $sth = $dbh->prepare(q{
         INSERT INTO REMINDERS (id_channel, from_nick, to_nick, message) VALUES (?,?,?,?)
     });
+    Mediabot::Reminder::Dispatch::invalidate($bot);
     if ($sth && $sth->execute($id_channel, $from, lc($target), $message)) {
         $sth->finish;
         $stream->write("Reminder set for $target on $chan_name.\r\n");

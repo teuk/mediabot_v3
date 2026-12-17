@@ -4938,7 +4938,7 @@ sub on_message_JOIN {
         # who rejoined and read silently never got the message. Delivery is
         # per-channel and idempotent (rows are marked delivered), so firing here
         # AND on message causes no double delivery.
-        eval { Mediabot::UserCommands::deliverReminders($mediabot, $sNick, $target_name) };
+        eval { Mediabot::UserCommands::deliverReminders($mediabot, $sNick, $target_name, 'join') };
         if ($@) { $mediabot->{logger}->log(1, "deliverReminders on JOIN error: $@"); }
 
         # Enforce active ChannelBans on JOIN: MODE +b + KICK if mask matches.

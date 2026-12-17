@@ -460,6 +460,7 @@ sub mbRemind_ctx {
         return;
     }
 
+    Mediabot::Reminder::Dispatch::invalidate($self);
     unless (Mediabot::Reminder::Repository::insert_pending($dbh, $id_channel, lc($nick), lc($target), $message)) {
         eval { $self->{logger}->log(1, 'mbRemind_ctx() reminder insert not confirmed.') };
         botNotice($self, $nick, "Database error.");
@@ -489,10 +490,10 @@ sub mbRemind_ctx {
 # Public messages and JOIN events share this delivery path.
 # ---------------------------------------------------------------------------
 sub deliverReminders {
-    my ($self, $nick, $channel) = @_;
+    my ($self, $nick, $channel, $trigger) = @_;
 
     if ($self->{loop}) {
-        return Mediabot::Reminder::Dispatch::enqueue($self, $nick, $channel, \&_deliver_candidates);
+        return Mediabot::Reminder::Dispatch::enqueue($self, $nick, $channel, \&_deliver_candidates, $trigger);
     }
     # Direct callers without an event loop retain synchronous delivery.
 
@@ -545,6 +546,7 @@ sub _deliver_candidates {
         unless ($accepted) {
             # MB1100: filtering/full queues refuse before any wire attempt.
             my $live = Mediabot::Helpers::current_dbh($self);
+            Mediabot::Reminder::Dispatch::invalidate($self);
             my $pending = $live && Mediabot::Reminder::Repository::release_claim(
                 $live, $r->{id_reminder}, $id_channel, $nick, $r->{from_nick}, $stored_message);
             eval { $self->{logger}->log($pending ? 3 : 1,
@@ -576,6 +578,7 @@ sub _deliver_candidates {
         my $when = defined($weekday) ? "dow=$weekday $hhmm" : $hhmm;
         my $tag = defined($weekday) ? "[weekly:$weekday:$hhmm]" : "[daily:$hhmm]";
         my $next_msg = "$tag [at:$next_ts] $display_msg";
+        Mediabot::Reminder::Dispatch::invalidate($self);
         if (Mediabot::Reminder::Repository::insert_pending($dbh, $id_channel, $r->{from_nick}, lc($nick), $next_msg)) {
             $self->{logger}->log(3, "$schedule remind re-scheduled for $nick at $when (next: $next_ts)");
         } else {
@@ -701,6 +704,7 @@ sub mbRemindSnooze_ctx {
         return;
     }
     my ($sth2, $rows);
+    Mediabot::Reminder::Dispatch::invalidate($self);
     my $update_ok = eval {
         $sth2 = $dbh->prepare(
             # Match the exact snapshot even under a case-insensitive SQL collation.
