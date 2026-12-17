@@ -40,10 +40,11 @@ tests:
       - series: 'mediabot_async_worker_rejections_total{job="bot",instance="demo",workload="ordinary"}'
         values: '0x16'
     alert_rule_test:
-      - eval_time: 5m
+      # With a zero baseline, the five-minute rate first clears the threshold at minute 3.
+      - eval_time: 7m
         alertname: MediabotWorkerRejections
         exp_alerts: []
-      - eval_time: 6m
+      - eval_time: 8m
         alertname: MediabotWorkerRejections
         exp_alerts:
           - exp_labels:
