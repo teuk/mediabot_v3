@@ -2,6 +2,7 @@ package Mediabot::Version::Command;
 
 use strict;
 use warnings;
+use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 
 # Command presentation and sequencing only. The facade supplies call-time
 # providers for identity, normalization, comparison, audit and remote lookup.
@@ -13,6 +14,7 @@ sub run {
     my $conf     = $self->{conf};
     my $bot_name = $conf->get('main.MAIN_PROG_NAME') // 'Mediabot';
     my $message  = $ctx->message;
+    my $binding = capture_delivery_context($self, scalar eval { $ctx->channel });
 
     # MB391: the core identity command must answer immediately from the local
     # source of truth. GitHub remains an optional asynchronous follow-up and can
@@ -31,6 +33,7 @@ sub run {
         $self,
         sub {
             my ($worker_local, $remote_version) = @_;
+            return unless delivery_context_current($self, $binding);
 
             $worker_local = $deps->{normalize}->($worker_local)
                 // $deps->{normalize}->($local_version)

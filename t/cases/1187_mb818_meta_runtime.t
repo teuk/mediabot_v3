@@ -18,6 +18,9 @@ use Mediabot::External ();
     sub casemapping {$_[0]{casemapping}//'rfc1459'}
     package MB818RuntimeLogger;
     sub log {push @{$_[0]{lines}},$_[2]}
+    package MB1797Transport;
+    sub is_connected {$_[0]{up}}
+    sub nick {'FixtureBot'}
     package MB818RuntimeBot;
     sub getMessageNickIdentHost {my ($s,$message)=@_;return @$message}
     sub gethChannelsNicksOnChan {return @{$_[0]{nicks}{lc $_[1]}||[]}}
@@ -66,6 +69,35 @@ sub final {my ($client,$index,$answer,$ids)=@_;$client->{calls}[$index]{done}->(
 sub history {my ($dir)=@_;return [] unless -e "$dir/state.json";
     open my $fh,'<:raw',"$dir/state.json" or die $!;local $/;my $state=decode_json(<$fh>);close $fh;
     return [map {@{$_->{turns}}} values %{$state->{rooms}}];}
+# MB1797: provider completions may outlive their IRC transport even when the
+# channel generation remains unchanged. Deliver only the new conversation.
+for my $phase (qw(drafts synthesis disconnected)) {
+    my ($owner,$client,$runtime,$dir)=fixture();
+    $owner->{irc}=bless({up=>1},'MB1797Transport');
+    my $ask=sub {ask($owner,'Alice','#test','traduis ce texte en anglais')};
+    ok($ask->(),"$phase: first request accepted");
+    drafts($client,0,0) unless $phase eq 'drafts';
+    if ($phase eq 'disconnected') {
+        $owner->{irc}{up}=0;
+    } else {
+        $owner->{irc}=bless({up=>1},'MB1797Transport');
+    }
+    if ($phase eq 'drafts') {
+        drafts($client,0,0);
+        is(scalar @{$client->{calls}},3,'retired drafts cannot start synthesis');
+    } else {
+        final($client,3,'Retired answer');
+    }
+    is_deeply([\@sent,\@notices,history($dir),$runtime->{jobs}],[[],[],[],{}],
+        "$phase: late response releases its slot without IRC output or history");
+    $owner->{irc}=bless({up=>1},'MB1797Transport') if $phase eq 'disconnected';
+    my $offset=scalar @{$client->{calls}};
+    ok($ask->(),"$phase: same speaker can retry immediately");
+    drafts($client,$offset,0);
+    final($client,$offset+3,'Fresh answer');
+    is_deeply(\@sent,[['#test','Fresh answer']],"$phase: replacement answers exactly once");
+    is(scalar @{history($dir)},1,"$phase: only the delivered turn enters history");
+}
 # MB1746: replay admission without exposing user data in diagnostics.
 {
     my ($probe,$client,$rt)=fixture();

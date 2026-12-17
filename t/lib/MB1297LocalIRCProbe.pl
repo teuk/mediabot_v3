@@ -45,6 +45,9 @@ END {
         die 'Unexpected HTTP fixture URL' unless $url eq 'http://qualification.invalid/VERSION';
         syswrite($self->{ready}, "$$\n") or die $!;
         close $self->{ready};
+        if ($self->{mode} eq 'replaced') {
+            sysread($self->{resume},my $byte,1)==1 or die 'Missing reconnect signal';
+        }
         if ($self->{mode} eq 'timeout') {sleep 30; die 'Watchdog did not stop HTTP fixture'}
         return $self->{mode} eq 'http_error'
             ? {success=>0,status=>503,reason=>'fixture outage',content=>''}
@@ -353,11 +356,13 @@ END {
         local *Mediabot::Helpers::logBot = sub {1};
         my $remote = \&Mediabot::Helpers::getVersion_async;
         my $launch = Mediabot::AsyncWorker->can('start');
-        for my $mode (qw(http_error timeout recovered)) {
+        for my $mode (qw(http_error timeout replaced recovered)) {
             pipe(my $ready_r, my $ready_w) or die $!;
+            my ($resume_r,$resume_w);
+            if ($mode eq 'replaced') { pipe($resume_r,$resume_w) or die $! }
             my (@completions, @launched);
             local *Mediabot::External::_make_http = sub {
-                return bless {mode=>$mode, ready=>$ready_w}, 'MB1299::HTTP';
+                return bless {mode=>$mode, ready=>$ready_w, resume=>$resume_r}, 'MB1299::HTTP';
             };
             # Capture the actual worker; do not replace its child or on_done.
             local *Mediabot::AsyncWorker::start = sub {
@@ -373,7 +378,7 @@ END {
                 return $remote->($owner,sub {
                     push @completions, [@_];
                     $callback->(@_);
-                }, timeout=>0.3);
+                }, timeout=>($mode eq 'replaced' ? 3 : 0.3));
             };
             my $start = scalar @$new_wire;
             my $before = $received;
@@ -382,6 +387,22 @@ END {
             close $ready_w;
             is(scalar @launched,1,"$mode: command launches one native worker");
             my $worker=$launched[0] or die 'No version worker';
+            if ($mode eq 'replaced') {
+                close $resume_r;
+                my $ready=IO::Select->new($ready_r);
+                $pump->(sub { $ready->can_read(0) && @$new_wire > $start });
+                is_deeply([@$new_wire[$start .. $#$new_wire]],
+                    ["PRIVMSG #qualification :Qualification version: $local_version"],
+                    'local version reaches the original peer while HTTP is blocked');
+                is(scalar @completions,0,'worker has not completed before transport replacement');
+                my $previous=$new_server;
+                ($fresh,$new_server,$new_wire)=$pair->();
+                $bot->setIrc($fresh);
+                $previous->close_now;
+                $start=0;
+                syswrite($resume_w,'x')==1 or die $!;
+                close $resume_w;
+            }
             $pump->(sub {@completions && !exists $Mediabot::AsyncWorker::CHILDREN{$worker->{task_id}}});
             ok(scalar(IO::Select->new($ready_r)->can_read(0)),"$mode: HTTP fixture reported child entry");
             my $child_pid=<$ready_r>; close $ready_r;
@@ -405,6 +426,7 @@ END {
             $fresh->do_NOTICE(target=>'qualifier',text=>$tag);
             $pump->(sub {grep {$_ eq "NOTICE qualifier $tag"} @$new_wire});
             my @expected=("PRIVMSG #qualification :Qualification version: $local_version");
+            @expected=() if $mode eq 'replaced';
             push @expected,"PRIVMSG #qualification :Qualification update available: 99.0 (local: $local_version)"
                 if $mode eq 'recovered';
             push @expected,"NOTICE qualifier $tag";

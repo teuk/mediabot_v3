@@ -1,6 +1,7 @@
 package Mediabot::AI::MetaRuntime;
 use strict;
 use warnings;
+use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 use Mediabot::IRC::TextBudget qw(_utf8_text_bytes);
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use utf8;
@@ -481,7 +482,12 @@ sub _ask {
         return ref($current) eq 'HASH' && $current==$owner;
     };
     my $release=sub {delete $self->{jobs}{$key} if $owns->()};
-    my $current=sub {$self->_alive($channel,$generation,$signature,$memory,$ticket)};
+    # A new IRC transport may reuse the same channel generation number.
+    my $transport=capture_delivery_context($bot);
+    my $current=sub {
+        delivery_context_current($bot,$transport)
+            && $self->_alive($channel,$generation,$signature,$memory,$ticket)
+    };
     my $alive=sub {$owns->() && $current->()};
     my $completed=0;
     my $done=sub {
