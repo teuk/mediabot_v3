@@ -507,7 +507,10 @@ for my $language (qw(fr en)) {
         is($sent[$before][1],$reply,"$label delivers the answer first");
         like($sent[-1][1],qr/^Sources\s*: .*\Q$url\E/,"$label displays verified URL") if $web;
         my $last=history($dir)->[-1];
-        is($last->{answer},$reply,"$label commits the delivered text");
+        # History includes the entire turn, with IRC formatting removed.
+        my $delivered=join(' ',map {$_->[1]} @sent[$before..$#sent]);
+        is($last->{answer},Mediabot::AI::MetaPolicy::clean($delivered,1600),
+            "$label commits the delivered text");
         is_deeply($last->{source_urls}//[], $web ? [$url] : [],"$label only stores current references");
         $now+=19;
     }
