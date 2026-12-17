@@ -598,4 +598,64 @@ for my $kind (qw(report purge cache birthday reminder)) {
     ok(!$bot->{_reminder_reads},'queue drained after refusal');
     is(scalar @offers,2,'failed reads never reach the claim path');
 }
+# MB1809: no real sleeps. Verify the public entry and the worker boundary.
+{
+    my ($bot)=fixture();
+    my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
+    $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>7});
+    my ($now,@jobs)=(100);
+    local *Mediabot::Reminder::Dispatch::_now=sub { $now };
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        push @jobs,$args{on_done};
+        return 1;
+    };
+    my $say=sub { Mediabot::UserCommands::deliverReminders($bot,$_[0],'#test',$_[1]) };
+    my $tick=sub { (shift @{$loop->{retry}})->() };
+    my $empty={ok=>1,value=>[{id=>7,rows=>[]}]};
+    $say->('Alice'); $tick->();
+    $say->('Alice');
+    $jobs[-1]->($empty);
+    $tick->();
+    is(scalar @jobs,1,'queued speech reuses a completed miss');
+    $now+=1.9;
+    $say->('ALICE');
+    is(scalar @{$loop->{retry}},0,'confirmed miss suppresses a case-folded repeat');
+    $now=102;
+    $say->('Alice'); $tick->();
+    is(scalar @jobs,2,'hits do not extend the two-second lifetime');
+    $jobs[-1]->($empty);
+    $say->('Alice','join'); $tick->();
+    is(scalar @jobs,3,'JOIN always asks for a fresh read');
+    Mediabot::Reminder::Dispatch::invalidate($bot);
+    $jobs[-1]->($empty);
+    $say->('Alice'); $tick->();
+    is(scalar @jobs,4,'a pre-write result cannot restore an invalidated miss');
+    $jobs[-1]->({ok=>1,value=>[{id=>7,rows=>[{message=>'[at:9999999999] future'}]}]});
+    $say->('Alice'); $tick->();
+    is(scalar @jobs,5,'future reminders are never negative hits');
+    $jobs[-1]->($empty);
+    $bot->{wit_runtime_state}->mark_left('#test');
+    $bot->{wit_runtime_state}->mark_joined('#test');
+    $say->('Alice'); $tick->();
+    is(scalar @jobs,6,'rejoining retires old misses');
+    $jobs[-1]->($empty);
+    $bot->{irc}=bless({connected=>1},'MB840AsyncFixture::IRC');
+    $say->('Alice'); $tick->();
+    is(scalar @jobs,7,'new transport cannot inherit a miss');
+    $now+=3;
+    $jobs[-1]->($empty);
+    $say->('Alice'); $tick->();
+    is(scalar @jobs,8,'a slow read cannot publish an expired miss');
+    $jobs[-1]->($empty);
+    $say->('Bob'); $tick->();
+    $say->('Bob','join'); $say->('Bob');
+    $jobs[-1]->($empty); $tick->();
+    is(scalar @jobs,10,'queued JOIN stays fresh despite later speech');
+    $jobs[-1]->($empty);
+    for my $i (1..260) {
+        $say->("Guest$i"); $tick->(); $jobs[-1]->($empty);
+    }
+    is(scalar keys %{$bot->{_reminder_empty}},256,'bounded empty-result cache');
+}
 done_testing;

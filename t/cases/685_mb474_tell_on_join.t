@@ -37,8 +37,8 @@ return sub {
     my ($join) = $main =~ /(sub on_message_JOIN \{.*?\n\}\n)/s;
     $join //= '';
     $assert->ok($join ne '', 'on_message_JOIN localisé');
-    $assert->like($join, qr/deliverReminders\s*\(\s*\$mediabot\s*,\s*\$sNick\s*,\s*\$target_name\s*\)/,
-        '[1] deliverReminders(nick, channel) appelé sur JOIN');
+    $assert->like($join, qr/deliverReminders\s*\(\s*\$mediabot\s*,\s*\$sNick\s*,\s*\$target_name\s*,\s*'join'\s*\)/,
+        '[1] JOIN requests a fresh reminder lookup');
     $assert->like($join, qr/mb474/, '[1] ajout tracé mb474');
     # L'appel doit être dans le bloc "else" (nick != bot), donc après userOnJoin.
     $assert->like($join, qr/userOnJoin.*deliverReminders/s,
