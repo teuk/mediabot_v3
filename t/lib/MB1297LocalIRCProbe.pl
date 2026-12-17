@@ -399,7 +399,12 @@ END {
                 ($fresh,$new_server,$new_wire)=$pair->();
                 $bot->setIrc($fresh);
                 $previous->close_now;
-                $start=0;
+                # A socketpair alone has not completed IRC registration. Make
+                # the successor live before releasing the old HTTP result.
+                $new_server->write(":fixture.invalid 001 qualifier :Welcome\r\nPING :registered\r\n");
+                $pump->(sub { grep { $_ eq 'PONG registered' } @$new_wire });
+                ok($fresh->is_connected,'replacement IRC transport is registered before HTTP completion');
+                $start=scalar @$new_wire;
                 syswrite($resume_w,'x')==1 or die $!;
                 close $resume_w;
             }
