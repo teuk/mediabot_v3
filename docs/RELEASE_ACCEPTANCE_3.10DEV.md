@@ -154,13 +154,15 @@ message processing and uses local Unix socket connections.
 Each phase sends 100 PINGs at least 40 ms apart. Idle and recovery
 bracket the same ten speakers repeated 100 times through the synchronous
 API and through the live dispatcher, 13 spaced events, a burst of 320
-distinct recipients and a new event for each of the 64 beyond capacity.
-The last 64 must stay pending until that new activity. The gate rejects
+distinct recipients and a new event for each of the 64 beyond the primary
+queue. Since MB1810, all 320 must already be claimed and offered exactly
+once by the end of the burst phase, in 20 serial batches. The 64 later
+events test duplicate suppression. The gate rejects
 missing PONGs, duplicate offers, incorrect recipients, failed claims,
 orphan workers, session reuse and descriptor growth after warmup.
 
 Each `MB1808 phase=` line reports PONG p50/p95/p99/max in milliseconds,
-worker starts and rate, distinct reader sessions, maximum waiting depth,
+worker starts and rate, distinct reader sessions, maximum primary and overflow depths,
 last observed busy time, cumulative claims, sampled parent RSS and child
 RSS at connection time. RSS includes shared pages and must not be summed.
 CPU milliseconds are process accounting deltas for the parent and reaped

@@ -658,4 +658,60 @@ for my $kind (qw(report purge cache birthday reminder)) {
     }
     is(scalar keys %{$bot->{_reminder_empty}},256,'bounded empty-result cache');
 }
+# MB1810: the first 256 lookups and their overflow share one serial drain.
+{
+    my ($bot)=fixture();
+    my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
+    $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>7});
+    my ($now,$starts,@done,@offers)=(100,0);
+    local *Mediabot::Reminder::Dispatch::_now=sub { $now };
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        die 'overlap' if @done;
+        push @done,$args{on_done};
+        return ++$starts;
+    };
+    my $add=sub {
+        Mediabot::Reminder::Dispatch::enqueue($bot,$_[0],'#test',
+            sub {push @offers,lc $_[1]},$_[1]);
+    };
+    my $tick=sub { (shift @{$loop->{retry}})->() };
+    my $finish=sub {
+        my ($n)=@_;
+        my $cb=shift @done;
+        my $r={ok=>1,value=>[map {+{id=>7,rows=>[{message=>'hello'}]}} 1..$n]};
+        $cb->($r);
+        $cb->($r); # retired completion cannot send or arm a second time
+    };
+    $add->("Guest$_",'join') for 1..320;
+    $add->('GUEST320');
+    my $q=$bot->{_reminder_reads};
+    is_deeply([map {scalar @$_} @$q{qw(order overflow)}],[256,64],'bounded primary and overflow');
+    ok($q->{waiting}{"#test\0guest320"}{fresh},'coalesced overflow keeps JOIN priority');
+    $tick->();
+    is_deeply([map {scalar @$_} @$q{qw(order overflow)}],[256,48],'promotion before completion');
+    $add->('Late');
+    $finish->(16);
+    for (2..20) { $tick->(); $finish->(16) }
+    is_deeply(\@offers,[map {"guest$_"} 1..320],'all original recipients precede later arrivals');
+    $tick->(); $finish->(1);
+    is_deeply([$starts,scalar @offers,$offers[-1],scalar @{$loop->{retry}}],[21,321,'late',0],
+        'no extra worker, duplicate or retained timer');
+    $add->("Burst$_") for 1..514;
+    $q=$bot->{_reminder_reads};
+    is_deeply([scalar(keys %{$q->{waiting}}),scalar @{$bot->{logger}{lines}}],[512,1],
+        'hard limit leaves further rows in SQL and warns once');
+    $tick->();
+    (shift @done)->({ok=>0,error=>'timeout'});
+    is(scalar @{$q->{overflow}},256,'failed batch retries through the same bounded overflow');
+    $now+=31;
+    $tick->(); $tick->();
+    ok(!$bot->{_reminder_reads} && !@done && !@{$loop->{retry}},
+        'expired primary and overflow drain without new reads');
+    $add->("Stale$_") for 1..270;
+    $bot->{wit_runtime_state}->mark_left('#test');
+    $bot->{wit_runtime_state}->mark_joined('#test');
+    $tick->(); $tick->();
+    is_deeply([$starts,scalar @offers],[22,321],'rejoin retires both tiers before claim');
+}
 done_testing;

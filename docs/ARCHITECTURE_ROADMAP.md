@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1810 (2026-12-17) drains reminder bursts automatically through the
+existing serial reader. See the [MariaDB review](MARIADB_CONNECTION_REVIEW.md)
+for ordering, capacity and expiry limits.
+
 MB1809 (2026-12-17) reuses brief empty reminder reads for speech while
 preserving fresh JOIN checks. The [MariaDB review](MARIADB_CONNECTION_REVIEW.md)
 records the invalidation rules and the MB1808 comparison baseline.
