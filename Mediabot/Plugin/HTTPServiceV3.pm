@@ -15,6 +15,7 @@ our $MAX_BODY_BYTES = 64 * 1024;
 our $MAX_CACHE_ENTRIES = 128;
 our $MAX_REDIRECTS = 2;
 our $MAX_INFLIGHT_PER_PLUGIN = 2;
+our $MAX_INFLIGHT_TOTAL = 8;
 our $MAX_CIRCUIT_ORIGINS = 128;
 our $CIRCUIT_FAILURES = 3;
 our $CIRCUIT_SECONDS = 60;
@@ -405,8 +406,13 @@ sub fetch {
         return { accepted => 0, error => 'circuit_open' };
     }
 
-    my $inflight = $self->{inflight}{$plugin} ||= {};
-    if (keys(%$inflight) >= $MAX_INFLIGHT_PER_PLUGIN) {
+    # Count pending launches as well as running workers. Derive capacity
+    # from the existing registry so inline completions, cancellation and
+    # setup failures cannot leak a separate counter or create empty buckets.
+    my $total = 0;
+    $total += scalar keys %$_ for values %{ $self->{inflight} };
+    if ($total >= $MAX_INFLIGHT_TOTAL
+        || $self->inflight_count($plugin) >= $MAX_INFLIGHT_PER_PLUGIN) {
         $self->_metric('mediabot_plugin_v3_http_request_total', {
             plugin => $plugin, outcome => 'busy',
         });

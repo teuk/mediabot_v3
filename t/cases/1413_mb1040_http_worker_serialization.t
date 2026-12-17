@@ -99,5 +99,103 @@ is_deeply(signature_1413(fetch_1413('small-over', max_bytes => 256)), [1,0,1,0,0
 my @active = Mediabot::AsyncWorker->active_workers($loop);
 is_deeply([scalar(@active), $service->inflight_count('serialization-v3')], [0,0],
     'all real workers and HTTP capacity slots are released after success and failure');
+{
+    my (@jobs,@results);
+    { package MB1799::Handle; sub cancel {1} }
+    my $pool = Mediabot::Plugin::HTTPServiceV3->new(worker_factory => sub {
+        my %args = @_;
+        push @jobs, $args{on_done};
+        return bless {}, 'MB1799::Handle';
+    });
+    my $request = sub {
+        my ($plugin) = @_;
+        return $pool->fetch($plugin,{url=>'https://public.example/item',cache_ttl_seconds=>60},
+            sub {push @results, $_[0]});
+    };
+    my $success = {ok=>1,value=>{ok=>1,status=>200,body=>'cached'}};
+    $request->('cached');
+    shift(@jobs)->($success);
+    $request->("plugin-$_") for 1..8;
+    is(scalar @jobs,8,'eight independent plugin requests occupy the service');
+    ok($request->('cached')->{cached} && $results[-1]->from_cache,
+        'cache hit bypasses a full worker pool');
+    is($request->('overflow')->{error},'busy','ninth plugin receives backpressure');
+    is(scalar @jobs,8,'overload launches no additional worker');
+    ok(!exists $pool->{inflight}{overflow},'refusal does not retain an empty plugin slot');
+    $pool->cancel_plugin('plugin-1');
+    ok($request->('overflow')->{accepted},'cancellation restores one admission');
+    $jobs[0]->($success);
+    is($request->('more')->{error},'busy','late completion cannot release a second slot');
+    $jobs[1]->($success);
+    ok($request->('more')->{accepted},'normal completion restores admission');
+    $_->($success) for @jobs;
+    is_deeply($pool->{inflight},{},'duplicate and retired completions leave no pending keys');
+}
+# Hold actual HTTP children at a pipe barrier, then exercise the IRC stream
+# on the same loop. No DNS, remote HTTP endpoint or public IRC is involved.
+{
+    require Mediabot::IRC::Transport;
+    require IO::Async::Stream;
+    require IO::Select;
+    require Socket;
+    pipe(my $ready_r,my $ready_w) or die $!;
+    pipe(my $release_r,my $release_w) or die $!;
+    my $pool = Mediabot::Plugin::HTTPServiceV3->new(
+        loop=>$loop, resolver=>sub { ['93.184.216.34'] },
+        requester=>sub {
+            syswrite($ready_w,'r') == 1 or die 'ready pipe';
+            sysread($release_r,my $byte,1) == 1 or die 'release pipe';
+            return {status=>200,headers=>{'content-type'=>'application/json'},content=>'{}'};
+        },
+    );
+    my (@finished,@busy);
+    my $launch = sub {
+        my ($plugin,$out)=@_;
+        return $pool->fetch($plugin,{url=>'https://public.example/item',
+            timeout_seconds=>10,cache_ttl_seconds=>0},sub {push @$out,shift});
+    };
+    my $pump = sub {
+        my ($until,$seconds)=@_;
+        my $end=Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC())+$seconds;
+        while (!$until->()) {
+            return 0 if Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) >= $end;
+            $loop->loop_once(.01);
+        }
+        return 1;
+    };
+    socketpair(my $client,my $server,Socket::AF_UNIX(),Socket::SOCK_STREAM(),Socket::PF_UNSPEC()) or die $!;
+    my @wire;
+    my $peer=IO::Async::Stream->new(handle=>$server,on_read=>sub {
+        my ($stream,$buffer)=@_;
+        push @wire,$1 while $$buffer =~ s/^(.*?)\r\n//;
+        return 0;
+    });
+    my $irc=Mediabot::IRC::Transport->new(handle=>$client,nick=>'qualifier');
+    $loop->add($peer); $loop->add($irc);
+    $launch->("load-$_",\@finished) for 1..8;
+    my $select=IO::Select->new($ready_r);
+    my $ready='';
+    ok($pump->(sub {
+        if ($select->can_read(0)) {
+            sysread($ready_r,my $chunk,8) or die 'missing worker';
+            $ready.=$chunk;
+        }
+        return length($ready)==8;
+    },4),'eight native HTTP workers reach the barrier');
+    $launch->("excess-$_",\@busy) for 1..24;
+    is_deeply([map {$_->error} @busy],[('busy') x 24],
+        'burst rejected synchronously once per excess request');
+    is(scalar Mediabot::AsyncWorker->active_workers($loop),8,'burst creates no extra children');
+    $peer->write("PING :http-full\r\n");
+    ok($pump->(sub {scalar @wire},2),'IRC answers within two seconds with HTTP saturated');
+    is_deeply(\@wire,['PONG http-full'],'exact PONG while HTTP workers are blocked');
+    is(scalar @finished,0,'no HTTP completion was needed to make IRC progress');
+    syswrite($release_w,'x' x 32)==32 or die 'worker release';
+    ok($pump->(sub { @finished==8 && !scalar Mediabot::AsyncWorker->active_workers($loop) },3),
+        'all eight native workers finish after release');
+    is(scalar(grep {$_->ok} @finished),8,'all admitted requests succeed');
+    is_deeply($pool->{inflight},{},'native HTTP service recovers all slots');
+    $irc->close_now; $peer->close_now;
+}
 is_deeply(\@warnings, [], 'HTTP/worker roundtrips produce no parent warnings');
 done_testing;
