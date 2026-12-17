@@ -65,7 +65,7 @@ sub callback {
                     my ($chan, $text) = @$line{qw(channel text)};
                     return unless defined $chan && !ref($chan) && exists $bindings{$chan};
                     return unless defined $text && !ref($text) && length $text;
-                    return unless exists $bot->{channels}{$chan}
+                    return unless exists $bot->{channels}{lc $chan}
                         && delivery_context_current($bot, $bindings{$chan});
                     eval {
                         Mediabot::Helpers::botPrivmsg($bot, $chan, $text,
