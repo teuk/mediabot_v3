@@ -92,6 +92,21 @@ metrics endpoint private: it can reveal channel names and operational data.
    **Instance** (the label shown on the target, often `127.0.0.1:9108`).
    If needed, save these selections as the dashboard defaults.
 
+## Native worker capacity
+
+Reimport the dashboard after updating to MB1801 or later. The preview
+shows the original panels. The new row tracks process-wide AsyncWorker
+admission across all loops. A worker occupies a slot until both its result
+and its child process have been handled. Ordinary and RSS availability
+overlap. With ten ordinary tasks running, ordinary capacity is zero and
+RSS capacity is two. Individual services may impose additional limits.
+
+The rejection rate counts only native capacity refusals. The five-minute
+p95 estimates elapsed time to a terminal result, including errors and
+timeouts. Refusals without a child contribute no duration. A missing p95
+can mean there are too few samples. Scrapes share a five-second cache,
+so short peaks may only appear in the rejection counter.
+
 ## Read the numbers
 
 - **Collecte des statistiques**, **Connexion IRC**, **Base du bot**, and

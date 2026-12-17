@@ -150,6 +150,17 @@ is_deeply([scalar(@active), $service->inflight_count('serialization-v3')], [0,0]
 # Hold actual HTTP children at a pipe barrier, then exercise the IRC stream
 # on the same loop. No DNS, remote HTTP endpoint or public IRC is involved.
 {
+    require Mediabot::Metrics;
+    my $metrics=Mediabot::Metrics->new(enabled=>1);
+    Mediabot::AsyncWorker->set_metrics($metrics);
+    my $scrape=sub {
+        delete $metrics->{_render_cache_at}; # advance past the five-second snapshot
+        return $metrics->render_prometheus;
+    };
+    my $idle=$scrape->();
+    like($idle,qr/^mediabot_async_workers_active 0$/m,'initial worker occupancy is zero');
+    like($idle,qr/^mediabot_async_worker_rejections_total\{workload="ordinary"\} 0$/m,
+        'refusal rate starts with a zero sample');
     require Mediabot::IRC::Transport;
     require IO::Async::Stream;
     require IO::Select;
@@ -275,6 +286,18 @@ is_deeply([scalar(@active), $service->inflight_count('serialization-v3')], [0,0]
         is_deeply([$rss->inflight_count,scalar @polls],[2,0],
             'local saturation releases the ticket without reporting a feed failure');
         is(scalar Mediabot::AsyncWorker->active_workers($loop),12,'mixed workload fills twelve slots');
+        my $full=$scrape->();
+        like($full,qr/^mediabot_async_workers_active 12$/m,'all occupied slots visible');
+        for my $kind (qw(ordinary rss_poll)) {
+            like($full,qr/^mediabot_async_worker_slots_available\{workload="$kind"\} 0$/m,
+                "$kind has no available slots at saturation");
+        }
+        like($full,qr/^mediabot_async_worker_rejections_total\{workload="ordinary"\} 9$/m,
+            'only native ordinary refusals count, excluding earlier service-level limits');
+        like($full,qr/^mediabot_async_worker_rejections_total\{workload="rss_poll"\} 1$/m,
+            'one refused RSS worker');
+        unlike($full,qr/^mediabot_async_worker_duration_seconds_count/m,
+            'refusals and running jobs contribute no durations');
         $peer->write("PING :http-full\r\n");
         ok($pump->(sub {scalar @wire},2),'IRC answers within two seconds with HTTP saturated');
         is_deeply(\@wire,['PONG http-full'],'exact PONG while HTTP workers are blocked');
@@ -291,6 +314,20 @@ is_deeply([scalar(@active), $service->inflight_count('serialization-v3')], [0,0]
     ok($pump->(sub {scalar @retry},3) && $retry[0]->ok,'ordinary HTTP admission recovers after drain');
     is(scalar(grep {$_->ok} @finished),8,'all admitted requests succeed');
     is_deeply($pool->{inflight},{},'native HTTP service recovers all slots');
+    my $drained=$scrape->();
+    like($drained,qr/^mediabot_async_workers_active 0$/m,'worker occupancy recovers');
+    for my $row (['ordinary',10,11],['rss_poll',12,2]) {
+        my ($kind,$free,$count)=@$row;
+        like($drained,qr/^mediabot_async_worker_slots_available\{workload="$kind"\} $free$/m,
+            "$kind capacity recovers");
+        like($drained,qr/^mediabot_async_worker_duration_seconds_count\{workload="$kind"\} $count$/m,
+            "$kind durations counted once per completion");
+        like($drained,qr/^mediabot_async_worker_duration_seconds_bucket\{workload="$kind",le="\+Inf"\} $count$/m,
+            "$kind cumulative histogram covers every sample");
+    }
+    unlike($drained,qr/^mediabot_async_worker.*(?:rss poll 42|public\.example|load-\d)/m,
+        'worker metrics expose no job names or request details');
+    Mediabot::AsyncWorker->set_metrics(undef);
     $irc->close_now; $peer->close_now;
 }
 is_deeply(\@warnings, [], 'HTTP/worker roundtrips produce no parent warnings');

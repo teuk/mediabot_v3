@@ -59,8 +59,17 @@ my $PROTOCOL_VERSION     = 1;
 my $MAX_WORKERS = 12;
 my $RSS_RESERVE = 2;
 
-sub _available_slots {
-    my ($rss) = @_;
+# The main process owns the exporter. Never keep it alive via a worker or
+# publish events from an inherited child copy.
+our ($exporter, $exporter_pid);
+sub set_metrics {
+    my ($class, $metrics) = @_;
+    $exporter = $metrics;
+    weaken($exporter) if ref($exporter);
+    $exporter_pid = $$;
+}
+
+sub capacity_snapshot {
     my ($total, $ordinary) = (0, 0);
     my %seen;
     for my $worker (values %CHILDREN, values %ACTIVE) {
@@ -71,7 +80,16 @@ sub _available_slots {
     }
     my $free = $MAX_WORKERS - $total;
     my $normal = $MAX_WORKERS - $RSS_RESERVE - $ordinary;
-    return $rss || $free < $normal ? $free : $normal;
+    return {
+        occupied => $total,
+        ordinary => $free < $normal ? $free : $normal,
+        rss_poll => $free,
+    };
+}
+
+sub _available_slots {
+    my ($rss) = @_;
+    return capacity_snapshot()->{$rss ? 'rss_poll' : 'ordinary'};
 }
 
 sub start {
@@ -762,6 +780,19 @@ sub _complete {
     $result = _error_result(
         'worker_failed', 'completion', 'invalid worker result',
     ) unless ref($result) eq 'HASH';
+
+    # Count once, after finalization and before a callback can submit work.
+    # Setup refusals have no child lifetime and must not skew durations.
+    if ($exporter && $exporter_pid == $$) {
+        my $labels = { workload => $self->{rss_poll} ? 'rss_poll' : 'ordinary' };
+        eval {
+            if (($result->{error} // '') eq 'worker_busy' && !$self->{pid}) {
+                $exporter->inc('mediabot_async_worker_rejections_total', $labels);
+            } elsif (($self->{owner_pid} // 0) == $$ && $self->{pid}) {
+                $exporter->observe('mediabot_async_worker_duration_seconds', $self->_elapsed_s, $labels);
+            }
+        };
+    }
 
     my $callback = delete $self->{on_done};
     if (ref($callback) eq 'CODE') {

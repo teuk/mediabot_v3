@@ -18,8 +18,9 @@ COUNTERS = {
 }
 
 
-def selector(metric):
-    return f"{metric}{{{SELECT}}}"
+def selector(metric, matcher=""):
+    suffix = f",{matcher}" if matcher else ""
+    return f"{metric}{{{SELECT}{suffix}}}"
 
 
 HEALTH = f"max({selector('up')})"
@@ -34,8 +35,8 @@ def rate(metric, window=WINDOW):
     return f"(60 * sum(rate({series}[{window}])) or on() {quiet}) and on() {HEALTHY}"
 
 
-def gauge(metric):
-    return f"max({selector(metric)}) and on() {HEALTHY}"
+def gauge(metric, matcher=""):
+    return f"max({selector(metric, matcher)}) and on() {HEALTHY}"
 
 
 def ranked(metric, label):
@@ -71,8 +72,8 @@ def note(id_, y, h, content):
                  options={"mode": "markdown", "content": content})
 
 
-def stat(id_, x, y, title, expr, description, fields):
-    return panel(id_, "stat", title, x, y, 6, 4, description=description,
+def stat(id_, x, y, title, expr, description, fields, width=6):
+    return panel(id_, "stat", title, x, y, width, 4, description=description,
                  datasource=DATASOURCE, targets=[target(expr, title, "A")],
                  fieldConfig={"defaults": fields, "overrides": []},
                  options={"colorMode": "value", "graphMode": "none", "justifyMode": "center",
@@ -155,11 +156,33 @@ def build():
                 "mediabot_channel_commands_by_name_total", "command", COLORS["commands"]),
         note(16, 32, 2, "**Comment lire le tableau :** 0,20/min correspond à environ une action toutes les cinq minutes. Un classement vide signifie qu’aucune hausse n’a été mesurée, ou que la collecte est interrompue."),
     ])
+    # Both admission gauges include shared slots. Never add them together.
+    available = "mediabot_async_worker_slots_available"
+    refused = selector("mediabot_async_worker_rejections_total")
+    buckets = selector("mediabot_async_worker_duration_seconds_bucket")
+    panels.extend([
+        note(17, 34, 2, "### Traitements asynchrones · capacité et saturation"),
+        stat(18, 0, 36, "Créneaux occupés", gauge("mediabot_async_workers_active"),
+             "Sur 12 au total, y compris les processus en cours d’arrêt.", field("#60A5FA", decimals=0), 4),
+        stat(19, 4, 36, "Libres hors RSS", gauge(available, 'workload="ordinary"'),
+             "Nouvelles tâches ordinaires possibles, dans la limite de 10.", field("#2DD4BF", decimals=0), 4),
+        stat(20, 8, 36, "Libres pour RSS", gauge(available, 'workload="rss_poll"'),
+             "Inclut les créneaux partagés. Ne pas additionner les deux disponibilités.",
+             field("#A78BFA", decimals=0), 4),
+        stat(21, 12, 36, "Refus par minute",
+             f"60 * sum(rate({refused}[5m])) and on() {HEALTHY}",
+             "Refus pour saturation du processus, en moyenne sur cinq minutes.",
+             field("#FBBF24", "suffix: /min", 2)),
+        stat(22, 18, 36, "Durée p95",
+             f"histogram_quantile(0.95, sum by (le) (rate({buckets}[5m]))) and on() {HEALTHY}",
+             "Durée estimée sous laquelle se terminent 95 % des tâches sur cinq minutes.",
+             field("#60A5FA", "s", 2)),
+    ])
     return {
         "id": None, "uid": "mediabot-instance-minute", "title": "Mediabot · En direct",
         "description": "Une seule instance Mediabot : état du bot, rythme des conversations, commandes publiques et analyses de liens.",
         "tags": ["mediabot", "irc", "instance"], "schemaVersion": 41,
-        "version": 1, "editable": True, "timezone": "browser", "style": "dark",
+        "version": 2, "editable": True, "timezone": "browser", "style": "dark",
         "time": {"from": "now-6h", "to": "now"}, "refresh": "30s",
         "timepicker": {"refresh_intervals": ["30s", "1m", "5m"],
                        "time_options": ["15m", "1h", "6h", "12h", "24h", "7d"]},

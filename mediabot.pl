@@ -21,6 +21,7 @@ use Mediabot::Helpers ();
 use Mediabot::Conf;
 use Mediabot::Log;
 use Mediabot::Metrics;
+use Mediabot::AsyncWorker ();
 use Mediabot::Achievements;
 use Mediabot::AI::ConversationObserver ();
 use Mediabot::AI::ConversationExclusion ();
@@ -2237,6 +2238,7 @@ $mediabot->{metrics} = Mediabot::Metrics->new(
     loop    => $loop,
     logger  => $mediabot->{logger},
 );
+Mediabot::AsyncWorker->set_metrics($mediabot->{metrics}) if $mediabot->{metrics}->enabled;
 # mb550-B1: give the DB layer its Prometheus projection (best-effort).
 $mediabot->{db}->set_metrics($mediabot->{metrics})
     if $mediabot->{db} && $mediabot->{db}->can('set_metrics');

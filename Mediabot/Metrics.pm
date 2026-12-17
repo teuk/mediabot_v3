@@ -3,6 +3,7 @@ package Mediabot::Metrics;
 use strict;
 use warnings;
 
+use Mediabot::AsyncWorker ();
 use IO::Socket::INET;
 use IO::Async::Listener;
 use IO::Async::Timer::Countdown;
@@ -28,6 +29,16 @@ sub new {
         metrics   => {},
         radio_status_provider => undef,
     }, $class;
+
+    $self->_declare('mediabot_async_workers_active', 'gauge',
+        'Native worker slots occupied, including draining or unreaped tasks');
+    $self->_declare('mediabot_async_worker_slots_available', 'gauge',
+        'Additional worker admissions possible for each workload (overlapping capacities)');
+    $self->_declare('mediabot_async_worker_rejections_total', 'counter',
+        'Native worker launches refused because process capacity was exhausted');
+    $self->_declare('mediabot_async_worker_duration_seconds', 'histogram',
+        'Monotonic seconds from native worker launch attempt to terminal result',
+        buckets => [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600]);
 
     # Core metrics
     $self->_declare('mediabot_up',                     'gauge',   'Whether the bot process is up');
@@ -244,6 +255,8 @@ sub new {
 
     # Defaults
     if ($self->enabled) {
+        $self->set('mediabot_async_worker_rejections_total', 0, {workload => $_})
+            for qw(ordinary rss_poll);
         $self->set('mediabot_up', 1);
         $self->set('mediabot_start_time_seconds', $self->{started});
         $self->set('mediabot_irc_connected', 0);
@@ -400,6 +413,12 @@ sub render_prometheus {
     {
         return $self->{_render_cache};
     }
+
+    # Reuse the admission calculation, including tasks awaiting OS reaping.
+    my $capacity = Mediabot::AsyncWorker->capacity_snapshot;
+    $self->set('mediabot_async_workers_active', $capacity->{occupied});
+    $self->set('mediabot_async_worker_slots_available', $capacity->{$_}, {workload => $_})
+        for qw(ordinary rss_poll);
 
     # dynamic values refreshed at render time
     $self->set('mediabot_uptime_seconds', $now - $self->{started});

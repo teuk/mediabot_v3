@@ -89,6 +89,22 @@ des noms de salons et des informations sur le fonctionnement du bot.
    Prometheus, souvent `127.0.0.1:9108`). Enregistrez ces sélections comme
    valeurs par défaut si vous le souhaitez.
 
+## Capacité des traitements asynchrones
+
+Réimportez le tableau après la mise à jour vers MB1801 ou une version
+ultérieure. L’aperçu montre les panneaux d’origine. La nouvelle ligne
+couvre toutes les boucles du processus qui utilisent AsyncWorker.
+Un créneau reste occupé jusqu’au traitement du résultat et à la récupération
+du processus enfant. Les deux disponibilités se recouvrent. Avec dix tâches
+ordinaires en cours, il reste zéro place ordinaire et deux places pour RSS.
+Chaque service peut appliquer sa propre limite.
+
+Le taux de refus compte uniquement les refus de capacité d’AsyncWorker.
+Le p95 estime la durée des traitements terminés sur cinq minutes, erreurs
+et délais dépassés compris. Les refus sans lancement sont exclus. Un p95
+vide peut indiquer un manque de mesures. Le cache de cinq secondes peut
+masquer un pic bref sur les jauges. Le compteur de refus permet de le repérer.
+
 ## Lire le tableau
 
 Les cartes et les courbes affichent une **moyenne par minute sur cinq
