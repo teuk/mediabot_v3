@@ -27,18 +27,26 @@ my %settings = (
 );
 # The reconnect timer clears --server. Keep the replacement endpoint
 # on loopback and distinct from the initial command-line override.
+my $connect_db = sub {
+    require DBI;
+    return DBI->connect('DBI:MariaDB:database=mb1786;mariadb_socket=/run/mysqld/mysqld.sock',
+        'mb1786', $password, {RaiseError=>1, PrintError=>0, AutoCommit=>1});
+};
+my $identity = 'ProbeOp!operator@fixture.invalid';
 my $reconnect;
 if ($phase eq 'candidate') {
-    require DBI;
     $reconnect = IO::Socket::INET->new(LocalAddr=>'127.0.0.1', LocalPort=>0,
         Proto=>'tcp', Listen=>1) or die $!;
-    my $dbh = DBI->connect('DBI:MariaDB:database=mb1786;mariadb_socket=/run/mysqld/mysqld.sock',
-        'mb1786', $password, {RaiseError=>1, PrintError=>0, AutoCommit=>1});
+    my $dbh = $connect_db->();
     $settings{CONN_SERVER_NETWORK} = 'mb1792-loopback';
     $settings{RECONNECT_DELAY} = 5;
     $dbh->do('INSERT INTO NETWORK (network_name) VALUES (?)', undef, $settings{CONN_SERVER_NETWORK});
     $dbh->do('INSERT INTO SERVERS (id_network,server_hostname) VALUES (LAST_INSERT_ID(),?)',
         undef, '127.0.0.1:' . $reconnect->sockport);
+    $dbh->do(q{INSERT INTO USER (id_user,nickname,username,id_user_level,auth)
+        SELECT 91793,'ProbeOp','#AUTOLOGIN#',id_user_level,0
+        FROM USER_LEVEL WHERE description='Administrator'}) == 1 or die "missing test role\n";
+    $dbh->do('INSERT INTO USER_HOSTMASK (id_user,hostmask) VALUES (91793,?)',undef,$identity);
     $dbh->disconnect;
 }
 open my $in, '<', 'mediabot.sample.conf' or die $!;
@@ -70,10 +78,51 @@ my $stage = 'connect';
 my $reaped = 0;
 local $SIG{PIPE} = 'IGNORE';
 local $SIG{ALRM} = sub { die "timeout during $stage\n" };
+# Use a fresh observer after fork. The bot must clear auth itself even
+# though the observer demotes the account and disables future autologin.
+my $observer;
+my $check_account = sub {
+    my ($expected_auth,$role) = @_;
+    my ($auth,$description) = $observer->selectrow_array(q{
+        SELECT u.auth,l.description FROM USER u JOIN USER_LEVEL l USING (id_user_level)
+        WHERE u.id_user=91793
+    });
+    die "unexpected account state during $stage\n"
+        unless defined($auth) && $auth == $expected_auth && $description eq $role;
+};
+my $exercise_access = sub {
+    my ($peer,$round) = @_;
+    $stage = $round == 1 ? 'authorized command' : 'revoked command';
+    my $token = "mb1793-$round";
+    print {$peer} ":$identity PRIVMSG FixtureBot :msg ProbeSink $token\r\n" or die $!;
+    my $confirmed;
+    while (my $line = <$peer>) {
+        $line =~ s/[\r\n]+$//;
+        die "unexpected extra JOIN\n" if $line =~ /^JOIN :?#release-rss(?: |$)/i;
+        if ($line =~ /^PRIVMSG ProbeSink :?(\S+)$/i) {
+            die "unexpected privileged delivery during $stage\n" if $round != 1 || $1 ne $token;
+            $confirmed = 1;
+            last;
+        }
+        if ($line =~ /^NOTICE ProbeOp :?You must be logged in to use this command\./i) {
+            die "first command denied\n" unless $round == 2;
+            $confirmed = 1;
+            last;
+        }
+    }
+    die "no command result during $stage\n" unless $confirmed;
+    $check_account->($round == 1 ? (1,'Administrator') : (0,'User'));
+    my ($count,$args) = $observer->selectrow_array(q{
+        SELECT COUNT(*),MIN(args) FROM ACTIONS_LOG WHERE id_user=91793 AND action='msg'
+    });
+    die "unexpected privileged action history during $stage\n"
+        unless $count == 1 && $args eq 'ProbeSink mb1793-1';
+};
 my $exchange = sub {
     my ($server, $round) = @_;
     my $peer = $server->accept or die "accept: $!";
     $peer->autoflush(1);
+    $check_account->(0,'User') if $round == 2;  # before the new welcome
     $stage = 'register';
     my ($nick, $user, $joined, $pong);
     my $token = "mb1786-$phase-$pid-$round";
@@ -112,14 +161,20 @@ my $exchange = sub {
     die "connection $round not owned by child $pid\n"
         unless grep { $sockets{readlink($_) // ''} } glob "/proc/$pid/fd/*";
     die "foreground process lost during round $round\n" unless waitpid($pid, WNOHANG) == 0;
+    $exercise_access->($peer,$round) if $reconnect;
     return $peer;
 };
 my $ok = eval {
     alarm 35;
+    $observer = $connect_db->() if $reconnect;
     my $peer = $exchange->($listener, 1);
     if ($reconnect) {
         close $peer or die "drop first connection: $!";
         close $listener or die "close initial listener: $!";
+        $stage = 'revoke';
+        $observer->do(q{UPDATE USER SET username=NULL,
+            id_user_level=(SELECT id_user_level FROM USER_LEVEL WHERE description='User')
+            WHERE id_user=91793 AND username='#AUTOLOGIN#'}) == 1 or die "demotion failed\n";
         $stage = 'reconnect';
         # Allow the normal 15-second grace period, timer tick and 5-second delay.
         alarm 50;
@@ -153,3 +208,4 @@ unless ($ok) {
 my $rounds = $reconnect ? 2 : 1;
 print "MB1786_IRC=OK phase=$phase version=$actual join=$rounds pong=$rounds shutdown=clean\n";
 print "MB1792_IRC_RECONNECT=OK version=$actual pid=$pid logins=2 joins=2 pongs=2\n" if $reconnect;
+print "MB1793_PRIVILEGE_REVOCATION=OK pid=$pid allowed=1 denied=1 actions=1\n" if $reconnect;
