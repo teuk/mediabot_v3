@@ -291,7 +291,7 @@ for my $kind (qw(report purge cache)) {
     pipe(my $release,my $resume) or die $!;
     my $select=IO::Select->new($ready);
     local *MB840AsyncFixture::Handle::prepare=sub {
-        die if $ == $parent || refaddr($_[0]) == $inherited;
+        die if $$ == $parent || refaddr($_[0]) == $inherited;
         syswrite($signal,'x');
         sysread($release,my $byte,1) == 1 or die;
         return $_[0];
