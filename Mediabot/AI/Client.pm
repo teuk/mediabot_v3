@@ -666,10 +666,10 @@ sub _log_worker_failure {
         my $logger = $self->{loop_owner}{logger} or return;
         my ($code, $stage) = ('invalid_result', 'unknown');
         if (ref($result) eq 'HASH' && !$result->{ok}) {
-            my %codes = map { $_ => 1 } qw(worker_setup worker_timeout
+            my %codes = map { $_ => 1 } qw(worker_busy worker_setup worker_timeout
                 worker_cancelled worker_liveness worker_signal worker_exit
                 worker_output_limit worker_decode worker_empty worker_exception worker_encode worker_failed);
-            my %stages = map { $_ => 1 } qw(child event_loop dependencies pipe fork
+            my %stages = map { $_ => 1 } qw(admission child event_loop dependencies pipe fork
                 watch_process stream timeout_timer timeout cancel process_exit
                 payload_limit child_payload record_protocol payload completion encode);
             my $raw_code = $result->{error};

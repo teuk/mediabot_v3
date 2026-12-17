@@ -308,6 +308,7 @@ sub inspect_queue {
         on_done=>sub {
             my ($result)=@_;
             delete $bot->{_radio_queue_pending};
+            return if ($result->{error}//'') eq 'worker_busy'; # launcher reports refusal once
             return unless enabled($ctx) && present($ctx) && $bot->{irc}==$irc
                 && defined($generation) && $generation == (eval { $bot->{wit_runtime_state}->capture_generation($ctx->channel) } // -1);
             my $lines=queue_lines($result->{value},$command);
@@ -363,6 +364,7 @@ sub next_song {
         on_done=>sub {
             my ($result)=@_;
             delete $bot->{_radio_next_pending};
+            return if ($result->{error}//'') eq 'worker_busy'; # launcher reports refusal once
             return unless enabled($ctx) && present($ctx) && $bot->{irc}==$irc
                 && defined($generation) && $generation == (eval { $bot->{wit_runtime_state}->capture_generation($ctx->channel) } // -1);
             # Resolve the current identity again before publishing admin feedback.
@@ -430,6 +432,7 @@ sub delete_track {
         on_done=>sub {
             my ($result)=@_;
             delete $bot->{_radio_delete_pending};
+            return if ($result->{error}//'') eq 'worker_busy'; # launcher reports refusal once
             return unless enabled($ctx) && present($ctx) && $bot->{irc}==$irc
                 && defined($generation) && $generation == (eval { $bot->{wit_runtime_state}->capture_generation($ctx->channel) } // -1);
             my $user=eval { $bot->get_user_from_message($ctx->message) };
@@ -520,6 +523,11 @@ sub submit {
             my ($result)=@_;
             delete $pending->{$caller};
             return unless $valid->();
+            if (($result->{error}//'') eq 'worker_busy') {
+                notice($ctx,'Radio : service occupé, demande non envoyée.',
+                            'Radio: service busy, request not sent.');
+                return;
+            }
             my $r=ref($result->{value}) eq 'HASH' ? $result->{value} : {};
             if (($r->{state}//'') eq 'queued') {
                 delete $bot->{_radio_queue_cache};

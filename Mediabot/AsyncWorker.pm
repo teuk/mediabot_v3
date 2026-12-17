@@ -53,6 +53,27 @@ my $MAX_MAX_OUTPUT       = 16 * 1024 * 1024;
 my $MAX_DETAIL           = 512;
 my $PROTOCOL_VERSION     = 1;
 
+# Process-wide, including workers attached to another loop. A reaped child
+# may still be draining its pipe, and a finalized task may still own a PID.
+# Count the union once and ignore inherited registrations after fork.
+my $MAX_WORKERS = 12;
+my $RSS_RESERVE = 2;
+
+sub _available_slots {
+    my ($rss) = @_;
+    my ($total, $ordinary) = (0, 0);
+    my %seen;
+    for my $worker (values %CHILDREN, values %ACTIVE) {
+        next unless $worker && ($worker->{owner_pid} // 0) == $$;
+        next if $seen{refaddr($worker)}++;
+        ++$total;
+        ++$ordinary unless $worker->{rss_poll};
+    }
+    my $free = $MAX_WORKERS - $total;
+    my $normal = $MAX_WORKERS - $RSS_RESERVE - $ordinary;
+    return $rss || $free < $normal ? $free : $normal;
+}
+
 sub start {
     my ($class, %args) = @_;
 
@@ -109,6 +130,14 @@ sub start {
         $self->_complete(_error_result(
             'worker_setup', 'event_loop',
             'IO::Async loop with add/remove/watch_process is required',
+        ));
+        return undef;
+    }
+
+    $self->{rss_poll} = ($args{workload} // '') eq 'rss_poll' ? 1 : 0;
+    if (_available_slots($self->{rss_poll}) <= 0) {
+        $self->_complete(_error_result(
+            'worker_busy', 'admission', 'worker capacity reached',
         ));
         return undef;
     }
@@ -943,6 +972,12 @@ Mediabot::AsyncWorker - shared fork/pipe lifecycle for bounded JSON workers
     );
 
 =head1 CONTRACT
+
+Each parent process admits at most 12 workers across all loops, with at
+most 10 ordinary jobs. Only RSS polling sets C<workload> to C<rss_poll>.
+At capacity C<start> calls C<on_done> inline with C<worker_busy> at stage
+C<admission> and returns undef without opening a pipe or forking. Defer the
+work instead of retrying it synchronously on the event loop.
 
 The parent owns process completion through C<watch_process>. The child writes
 a bounded newline-delimited JSON record stream to a dedicated pipe: zero or more

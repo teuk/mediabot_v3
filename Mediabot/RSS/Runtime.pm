@@ -240,6 +240,9 @@ sub _start_feed_worker {
         delete $self->{workers}{$id};
         # Do not release capacity until the original worker actually finishes.
         return if $ticket->{retired};
+        # No network attempt was made. Keep the feed due and any prepared
+        # candidate intact, without recording an upstream failure.
+        return if ref($result) eq 'HASH' && ($result->{error} // '') eq 'worker_busy';
         my $handled = eval {
             local $self->{dispatching} = 1;
             $self->_worker_done($feed, $result);
@@ -259,6 +262,7 @@ sub _start_feed_worker {
     my $worker;
     my $launched = eval { $worker = $worker_class->start(
         loop       => $self->{loop},
+        workload   => 'rss_poll',
         label      => "rss poll $id",
         timeout    => $self->{worker_timeout},
         max_output => 256 * 1024,

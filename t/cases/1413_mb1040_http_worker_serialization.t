@@ -131,6 +131,22 @@ is_deeply([scalar(@active), $service->inflight_count('serialization-v3')], [0,0]
     $_->($success) for @jobs;
     is_deeply($pool->{inflight},{},'duplicate and retired completions leave no pending keys');
 }
+# Physical ownership can outlast callback delivery and vice versa.
+{
+    local %Mediabot::AsyncWorker::ACTIVE;
+    local %Mediabot::AsyncWorker::CHILDREN;
+    for my $i (1..10) {
+        my $task={owner_pid=>$$};
+        $Mediabot::AsyncWorker::ACTIVE{$i}=$task unless $i==1;
+        $Mediabot::AsyncWorker::CHILDREN{$i}=$task unless $i==2;
+    }
+    $Mediabot::AsyncWorker::CHILDREN{foreign}={owner_pid=>$$+1};
+    is(Mediabot::AsyncWorker::_available_slots(0),0,'unreaped and draining tasks count once each');
+    is(Mediabot::AsyncWorker::_available_slots(1),2,'inherited registrations do not consume the reserve');
+    delete $Mediabot::AsyncWorker::CHILDREN{1};
+    is(Mediabot::AsyncWorker::_available_slots(0),1,'physical reap restores ordinary capacity');
+}
+
 # Hold actual HTTP children at a pipe barrier, then exercise the IRC stream
 # on the same loop. No DNS, remote HTTP endpoint or public IRC is involved.
 {
@@ -186,13 +202,93 @@ is_deeply([scalar(@active), $service->inflight_count('serialization-v3')], [0,0]
     is_deeply([map {$_->error} @busy],[('busy') x 24],
         'burst rejected synchronously once per excess request');
     is(scalar Mediabot::AsyncWorker->active_workers($loop),8,'burst creates no extra children');
-    $peer->write("PING :http-full\r\n");
-    ok($pump->(sub {scalar @wire},2),'IRC answers within two seconds with HTTP saturated');
-    is_deeply(\@wire,['PONG http-full'],'exact PONG while HTTP workers are blocked');
-    is(scalar @finished,0,'no HTTP completion was needed to make IRC progress');
-    syswrite($release_w,'x' x 32)==32 or die 'worker release';
-    ok($pump->(sub { @finished==8 && !scalar Mediabot::AsyncWorker->active_workers($loop) },3),
-        'all eight native workers finish after release');
+    # MB1800: fill the remaining ordinary capacity outside HTTPServiceV3.
+    # RSS must still launch through its real adapter, even at peak demand.
+    require Mediabot::RSS::Runtime;
+    my (@normal,@refused,@polls);
+    my $hold=sub {
+        sysread($release_r,my $byte,1)==1 or die 'missing release';
+        return {ok=>1};
+    };
+    for (1..2) {
+        ok(Mediabot::AsyncWorker->start(loop=>$loop,child=>$hold,timeout=>10,
+            on_done=>sub {push @normal,shift}),"ordinary worker $_ admitted");
+    }
+    my $other=IO::Async::Loop->really_new;
+    my $denied=Mediabot::AsyncWorker->start(loop=>$other,label=>'rss poll 42',
+        child=>sub {die 'must not run'},on_done=>sub {push @refused,shift});
+    ok(!$denied && @refused==1 && $refused[0]{error} eq 'worker_busy'
+        && $refused[0]{stage} eq 'admission',
+        'another loop and an RSS-like label cannot bypass the ordinary cap');
+    my $additional=Mediabot::Plugin::HTTPServiceV3->new(loop=>$loop,
+        resolver=>sub {die 'unexpected resolution'});
+    my @overload;
+    for (1..4) {
+        my $reply=$additional->fetch('spill',{url=>'https://public.example/test'},
+            sub {push @overload,$_[0]->error});
+        is($reply->{error},'busy','local admission failure reaches plugin caller');
+    }
+    is_deeply(\@overload,[('busy') x 4],'local refusals never open an upstream circuit');
+    is($additional->inflight_count('spill'),0,'no plugin ticket leaked on refusal');
+    # A refused radio submission has no remote side effects. Keep all API
+    # credentials and endpoints synthetic, even if admission regresses.
+    {
+        require Mediabot::Radio::Public;
+        { package MB1800::Context;
+          sub bot {$_[0]{bot}} sub message {$_[0]} sub prefix {'Alice!a@example.invalid'}
+          sub nick {'Alice'} sub channel {'#test'} sub args {$_[0]{args}}
+          sub require_level {1} sub capture_generation {1}
+        }
+        no warnings qw(redefine once);
+        local *Mediabot::Radio::Public::enabled=sub {1};
+        local *Mediabot::Radio::Public::present=sub {1};
+        local *Mediabot::Radio::Public::consultation_allowed=sub {1};
+        local *Mediabot::Radio::Public::setting=sub {1};
+        local *Mediabot::Radio::Public::endpoint=sub {'fixture'};
+        local *Mediabot::Radio::Public::token=sub {'fixture'};
+        local *Mediabot::Radio::Public::call_api=sub {die 'unexpected radio API call'};
+        my @messages;
+        local *Mediabot::Radio::Public::notice=sub {push @messages,$_[2]};
+        my $bot={loop=>$loop,irc=>$irc,wit_runtime_state=>bless({},'MB1800::Context')};
+        my $ctx=bless {bot=>$bot,args=>[]},'MB1800::Context';
+        Mediabot::Radio::Public::inspect_queue($ctx,'queue');
+        Mediabot::Radio::Public::next_song($ctx);
+        $ctx->{args}=['123'];
+        Mediabot::Radio::Public::delete_track($ctx);
+        Mediabot::Radio::Public::submit($ctx,'play');
+        is(scalar @messages,4,'each refused radio command receives one notice');
+        like($messages[-1],qr/request not sent/,'local refusal is not an uncertain submission');
+        ok(!$bot->{_radio_queue_pending} && !$bot->{_radio_next_pending}
+            && !$bot->{_radio_delete_pending} && !keys %{$bot->{_radio_api_pending}},
+            'radio admission releases every pending key');
+    }
+    my $rss=Mediabot::RSS::Runtime->new(loop=>$loop,bot=>{},worker_timeout=>10);
+    {
+        no warnings qw(redefine once);
+        local *Mediabot::RSS::Runtime::_child_poll=$hold;
+        local *Mediabot::RSS::Runtime::_worker_done=sub {push @polls,$_[2]};
+        local *Mediabot::RSS::Runtime::_drain_ready_channels=sub {};
+        my $feed=sub {+{id_rss_feed=>$_[0],channel=>'#probe',label=>'probe'}};
+        ok($rss->_start_feed_worker($feed->(1)),'first reserved poll accepted');
+        ok($rss->_start_feed_worker($feed->(2)),'second reserved poll accepted');
+        ok(!$rss->_start_feed_worker($feed->(3)),'RSS cannot exceed the hard limit');
+        is_deeply([$rss->inflight_count,scalar @polls],[2,0],
+            'local saturation releases the ticket without reporting a feed failure');
+        is(scalar Mediabot::AsyncWorker->active_workers($loop),12,'mixed workload fills twelve slots');
+        $peer->write("PING :http-full\r\n");
+        ok($pump->(sub {scalar @wire},2),'IRC answers within two seconds with HTTP saturated');
+        is_deeply(\@wire,['PONG http-full'],'exact PONG while HTTP workers are blocked');
+        is(scalar @finished,0,'no HTTP completion was needed to make IRC progress');
+        syswrite($release_w,'x' x 32)==32 or die 'worker release';
+        ok($pump->(sub { @finished==8 && !scalar Mediabot::AsyncWorker->active_workers($loop) },3),
+            'all twelve native workers finish after release');
+        is(scalar(grep {$_->{ok}} @polls),2,'both reserved polls complete successfully');
+        is($rss->inflight_count,0,'all RSS tickets released');
+    }
+    is(scalar(grep {$_->{ok}} @normal),2,'ordinary workers complete successfully');
+    my @retry;
+    $launch->('spill',\@retry);
+    ok($pump->(sub {scalar @retry},3) && $retry[0]->ok,'ordinary HTTP admission recovers after drain');
     is(scalar(grep {$_->ok} @finished),8,'all admitted requests succeed');
     is_deeply($pool->{inflight},{},'native HTTP service recovers all slots');
     $irc->close_now; $peer->close_now;

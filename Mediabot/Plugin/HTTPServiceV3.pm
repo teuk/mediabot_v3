@@ -423,6 +423,7 @@ sub fetch {
     my $id = ++$self->{sequence};
     my $generation = $self->{generation}{$plugin} // 0;
     my $finished = 0;
+    my $admission_busy = 0;
     my $finish = sub {
         my ($worker_result) = @_;
         return if $finished++;
@@ -431,6 +432,15 @@ sub fetch {
             unless keys %{ $self->{inflight}{$plugin} || {} };
         return if ($self->{generation}{$plugin} // 0) != $generation;
 
+        # A local capacity refusal says nothing about the remote origin.
+        if (ref($worker_result) eq 'HASH' && ($worker_result->{error} // '') eq 'worker_busy') {
+            $admission_busy = 1;
+            $self->_metric('mediabot_plugin_v3_http_request_total', {
+                plugin => $plugin, outcome => 'busy',
+            });
+            $self->_deliver($callback, _response({ ok => 0, error => 'busy', url => $url }));
+            return;
+        }
         my $data;
         if (ref($worker_result) eq 'HASH' && $worker_result->{ok}
             && ref($worker_result->{value}) eq 'HASH') {
@@ -502,6 +512,7 @@ sub fetch {
             if ref($worker) && eval { $worker->can('cancel') };
         return { accepted => 0, error => 'cancelled' };
     }
+    return { accepted => 0, error => 'busy' } if $admission_busy;
     unless ($worker) {
         $finish->({ ok => 0, error => 'worker_setup' });
         return { accepted => 0, error => 'worker_setup' };
