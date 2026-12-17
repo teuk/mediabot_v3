@@ -40,6 +40,20 @@ sub new {
         'Monotonic seconds from native worker launch attempt to terminal result',
         buckets => [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600]);
 
+    $self->_declare('mediabot_reminder_queue_depth', 'gauge',
+        'Pending reminder lookup pairs excluding in-flight reads', ['tier']);
+    $self->_declare('mediabot_reminder_promotions_total', 'counter',
+        'Reminder lookup pairs moved from overflow into the primary queue');
+    $self->_declare('mediabot_reminder_rejections_total', 'counter',
+        'Reminder lookup admissions refused because both queues were full');
+    $self->_declare('mediabot_reminder_expirations_total', 'counter',
+        'Reminder lookup pairs discarded at the dispatch deadline');
+    $self->_declare('mediabot_reminder_retries_total', 'counter',
+        'Reminder lookup pairs requeued after a failed batch');
+    $self->_declare('mediabot_reminder_batch_duration_seconds', 'histogram',
+        'Seconds from reminder batch launch attempt to first terminal result',
+        buckets => [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 15]);
+
     # Core metrics
     $self->_declare('mediabot_up',                     'gauge',   'Whether the bot process is up');
     $self->_declare('mediabot_start_time_seconds',     'gauge',   'Unix start time of the bot process');
@@ -255,6 +269,10 @@ sub new {
 
     # Defaults
     if ($self->enabled) {
+        $self->set('mediabot_reminder_queue_depth', 0, {tier => $_})
+            for qw(primary overflow);
+        $self->set("mediabot_reminder_${_}_total", 0)
+            for qw(promotions rejections expirations retries);
         $self->set('mediabot_async_worker_rejections_total', 0, {workload => $_})
             for qw(ordinary rss_poll);
         $self->set('mediabot_up', 1);

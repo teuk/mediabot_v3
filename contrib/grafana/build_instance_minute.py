@@ -178,11 +178,41 @@ def build():
              "Durée estimée sous laquelle se terminent 95 % des tâches sur cinq minutes.",
              field("#60A5FA", "s", 2)),
     ])
+    # Keep absent series absent on older releases and disconnected targets.
+    depth = "mediabot_reminder_queue_depth"
+    batch = "mediabot_reminder_batch_duration_seconds"
+    reminder_buckets = selector(batch + "_bucket")
+
+    def per_minute(metric):
+        return f"60 * sum(rate({selector(metric)}[5m])) and on() {HEALTHY}"
+
+    panels.extend([
+        note(23, 40, 2, "### Rappels · files en attente et lectures par lots"),
+        stat(24, 0, 42, "File principale", gauge(depth, 'tier="primary"'),
+             "Couples salon et pseudo en attente sur 256, hors lecture en cours.", field("#2DD4BF", decimals=0)),
+        stat(25, 6, 42, "Réserve", gauge(depth, 'tier="overflow"'),
+             "Couples en attente dans la réserve de 256 places.", field("#A78BFA", decimals=0)),
+        stat(26, 12, 42, "Sorties de réserve", per_minute("mediabot_reminder_promotions_total"),
+             "Retours vers la file principale par minute, même entre deux collectes.", field("#60A5FA", "suffix: /min", 2)),
+        stat(27, 18, 42, "Nouvelles tentatives", per_minute("mediabot_reminder_retries_total"),
+             "Couples remis en file après un échec de lecture.", field("#FBBF24", "suffix: /min", 2)),
+        stat(28, 0, 46, "Refus de mise en file", per_minute("mediabot_reminder_rejections_total"),
+             "Demandes refusées lorsque les deux files sont pleines.", field("#F87171", "suffix: /min", 2)),
+        stat(29, 6, 46, "Expirations", per_minute("mediabot_reminder_expirations_total"),
+             "Demandes écartées au contrôle du délai de 30 secondes.", field("#FBBF24", "suffix: /min", 2)),
+        stat(30, 12, 46, "Lots de lecture", per_minute(batch + "_count"),
+             "Tentatives terminées par minute, échecs compris. Un lot contient au plus 16 couples.",
+             field("#2DD4BF", "suffix: /min", 2)),
+        stat(31, 18, 46, "Durée des lots p95",
+             f"histogram_quantile(0.95, sum by (le) (rate({reminder_buckets}[5m]))) and on() {HEALTHY}",
+             "95 % des tentatives se terminent en moins de cette durée estimée, hors attente en file.",
+             field("#60A5FA", "s", 3)),
+    ])
     return {
         "id": None, "uid": "mediabot-instance-minute", "title": "Mediabot · En direct",
         "description": "Une seule instance Mediabot : état du bot, rythme des conversations, commandes publiques et analyses de liens.",
         "tags": ["mediabot", "irc", "instance"], "schemaVersion": 41,
-        "version": 2, "editable": True, "timezone": "browser", "style": "dark",
+        "version": 3, "editable": True, "timezone": "browser", "style": "dark",
         "time": {"from": "now-6h", "to": "now"}, "refresh": "30s",
         "timepicker": {"refresh_intervals": ["30s", "1m", "5m"],
                        "time_options": ["15m", "1h", "6h", "12h", "24h", "7d"]},

@@ -46,16 +46,28 @@ sub _cached {
     return;
 }
 
+# Metrics are optional. Never include a recipient or channel in a label.
+sub _depth {
+    my ($bot, $queue) = @_;
+    my $metrics = $bot->{metrics} or return;
+    $metrics->set('mediabot_reminder_queue_depth', $queue ? scalar @{$queue->{order}} : 0,
+        {tier => 'primary'});
+    $metrics->set('mediabot_reminder_queue_depth', $queue ? scalar @{$queue->{overflow}} : 0,
+        {tier => 'overflow'});
+}
+
 # Both lists share the same deduplication index, timer and worker. Never
 # create another reader to absorb a burst or let new arrivals jump the line.
 sub _queue_key {
     my ($bot, $queue, $key) = @_;
     my $list = @{$queue->{order}} < 256 ? $queue->{order} : $queue->{overflow};
     if (@$list >= 256) {
+        $bot->{metrics}->inc('mediabot_reminder_rejections_total') if $bot->{metrics};
         $bot->{logger}->log(1, 'reminder lookup queue full') unless $queue->{warned}++;
         return;
     }
     push @$list, $key;
+    _depth($bot, $queue);
     return 1;
 }
 
@@ -90,6 +102,7 @@ sub _arm {
     my ($bot, $queue) = @_;
     if ($bot->getQuit || !@{$queue->{order}}) {
         delete $bot->{_reminder_reads};
+        _depth($bot, undef);
         return;
     }
     $queue->{busy} = 1;
@@ -102,13 +115,21 @@ sub _arm {
         });
         1;
     };
-    delete $bot->{_reminder_reads} unless $ok;
+    unless ($ok) {
+        delete $bot->{_reminder_reads};
+        _depth($bot, undef);
+    }
 }
 
 sub _current {
     my ($bot, $item) = @_;
-    return unless _now() < $item->{expires}
-        && delivery_context_current($bot, $item->{binding});
+    if (_now() >= $item->{expires}) {
+        # Negative cache entries have no key and a separate two-second TTL.
+        $bot->{metrics}->inc('mediabot_reminder_expirations_total')
+            if $bot->{metrics} && exists $item->{key};
+        return;
+    }
+    return unless delivery_context_current($bot, $item->{binding});
     my $live = $bot->{channels}{lc $item->{channel}};
     return (refaddr($live) // 0) == (refaddr($item->{object}) // 0);
 }
@@ -127,15 +148,23 @@ sub _drain {
     }
     # Refill before starting the worker so events received during its
     # read cannot overtake older JOINs. Keep original expiry and context.
-    push @{$queue->{order}}, splice(@{$queue->{overflow}}, 0, 256 - @{$queue->{order}})
-        if @{$queue->{overflow}};
+    if (@{$queue->{overflow}}) {
+        my @promoted = splice(@{$queue->{overflow}}, 0, 256 - @{$queue->{order}});
+        push @{$queue->{order}}, @promoted;
+        $bot->{metrics}->add('mediabot_reminder_promotions_total', scalar @promoted)
+            if $bot->{metrics};
+    }
+    _depth($bot, $queue);
     return _arm($bot, $queue) unless @batch;
     my $cache = $bot->{_reminder_empty} //= {};
-    my $until = _now() + 2;
+    my $started = _now();
+    my $until = $started + 2;
     my $finished;
     my $finish = sub {
         my ($result) = @_;
         return if $finished++;
+        $bot->{metrics}->observe('mediabot_reminder_batch_duration_seconds', _now() - $started)
+            if $bot->{metrics};
         my $rows = $result->{value};
         if ($result->{ok} && ref($rows) eq 'ARRAY' && @$rows == @batch) {
             for my $i (0 .. $#batch) {
@@ -164,6 +193,7 @@ sub _drain {
                 next if $item->{retried} || exists $queue->{waiting}{$key};
                 next unless _current($bot, $item);
                 last unless _queue_key($bot, $queue, $key);
+                $bot->{metrics}->inc('mediabot_reminder_retries_total') if $bot->{metrics};
                 $item->{retried} = 1;
                 $queue->{waiting}{$key} = $item;
             }
