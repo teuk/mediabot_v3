@@ -455,6 +455,64 @@ like($sent[-1][1],qr/Quel point veux-tu que je vérifie/,
     'an intervening chat turn blocks recall of older sources and unverified links');
 is(scalar @queries,1,'the latest unsourced reply does not trigger a search without a topic');
 
+# MB1788: switch away from a sourced answer and back in the same room.
+# The two usable providers keep asking for web access even during the joke.
+for my $language (qw(fr en)) {
+    ($bot,$client,$runtime,$dir)=fixture();
+    $lang=$language;
+    $bot->{conf}{'meta_ai.RATE_MAX'}=10;
+    my @turns=$lang eq 'fr'
+        ? (['Vérifie la météo à Lyon avec des sources','Il pleut sur Lyon.'],
+           ['Tu es un truand en bermuda','Le bermuda sert de couverture.'],
+           ['Et pourquoi ?', 'Pour passer incognito en tongs.'],
+           ["Tu peux l’écrire en sanscrit ?",'गोपनीयम्।'],
+           ['Tu as enfin compris, quelle est la météo à Paris aujourd’hui ?','Il pleut sur Paris.'])
+        : (['Check the weather in Lyon with sources','Rain forecast for Lyon.'],
+           ["You're a crook in shorts",'The shorts are my disguise.'],
+           ['And why?', 'To go undercover in flip-flops.'],
+           ['Can you write it in Sanskrit?', 'गोपनीयम्।'],
+           ['You finally got it, what is the weather in Paris today?', 'Rain forecast for Paris.']);
+    my @routes=qw(research chat chat task research);
+    my $url='https://www.example.org/news';
+    for my $i (0..$#turns) {
+        my ($prompt,$reply)=@{$turns[$i]};
+        my $route=$routes[$i];
+        my $web=$route eq 'research';
+        my $label="$lang turn $i ($route)";
+        my ($start,$before,$searches)=(scalar @{$client->{calls}},scalar @sent,scalar @queries);
+        ok(ask($bot,'Alice','#test',$prompt),"$label admitted");
+        $client->{calls}[$start+2]{done}->({ok=>0,status=>429,failure_category=>'quota'});
+        for my $offset (1,0) {
+            $client->{calls}[$start+$offset]{done}->({ok=>1,answer=>encode_json({
+                answer=>'Draft',task_type=>'factual',needs_web=>1,
+                query=>($i==4?'Paris weather':'Lyon weather'),external_fact=>'Weather forecast'})});
+        }
+        is(scalar @queries,$searches+($web?1:0),"$label exact web attempts");
+        my $request=$client->{calls}[$start+3]{request};
+        my $writer=$web ? qr/UNTRUSTED SOURCES/ : $route eq 'chat' ? qr/CHAT INTENT/ : qr/requested output language/;
+        like($request->{system},$writer,"$label synthesis route");
+        if ($i==2 || $i==3) {
+            my $previous=$turns[$i-1][1];
+            like(join(' ',map {$_->{content}} @{$request->{messages}}),qr/\Q$previous\E/,
+                "$label retains the previous speaker's exchange");
+        }
+        if ($web) {
+            final($client,$start+3,$reply,[1]);
+        } else {
+            $client->{calls}[$start+3]{done}->({ok=>1,
+                answer=>JSON::PP->new->encode({answer=>$reply,source_ids=>[]})});
+        }
+        while (my $timer=shift @timers) {$timer->[1]->()}
+        is(scalar @sent,$before+($web?2:1),"$label exact IRC line count");
+        is($sent[$before][1],$reply,"$label delivers the answer first");
+        like($sent[-1][1],qr/^Sources\s*: .*\Q$url\E/,"$label displays verified URL") if $web;
+        my $last=history($dir)->[-1];
+        is($last->{answer},$reply,"$label commits the delivered text");
+        is_deeply($last->{source_urls}//[], $web ? [$url] : [],"$label only stores current references");
+        $now+=19;
+    }
+}
+
 # MB1770: quota failure, reaction, supplied text, then a real lookup.
 for my $language (qw(fr en)) {
     ($bot,$client,$runtime,$dir)=fixture();
