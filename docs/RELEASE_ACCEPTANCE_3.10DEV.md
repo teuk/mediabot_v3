@@ -143,6 +143,30 @@ from 40,300 KiB at the first idle sample to 41,940 KiB at recovery.
 All four recovery samples were identical. These figures describe this run
 only and do not set a latency budget.
 
+## Reminder load and IRC latency · MB1808
+
+The [Debian probe](../t/lib/MB1808ReminderLoad.pl) runs in its own
+process on the disposable upgrade database. A local IRC socket pair
+feeds PRIVMSG events into the reminder entry point. The probe intercepts
+the final offers and verifies the actual SQL claims. It omits unrelated
+message processing and uses local Unix socket connections.
+
+Each phase sends 100 PINGs at least 40 ms apart. Idle and recovery
+bracket the same ten speakers repeated 100 times through the synchronous
+API and through the live dispatcher, 13 spaced events, a burst of 320
+distinct recipients and a new event for each of the 64 beyond capacity.
+The last 64 must stay pending until that new activity. The gate rejects
+missing PONGs, duplicate offers, incorrect recipients, failed claims,
+orphan workers, session reuse and descriptor growth after warmup.
+
+Each `MB1808 phase=` line reports PONG p50/p95/p99/max in milliseconds,
+worker starts and rate, distinct reader sessions, maximum waiting depth,
+last observed busy time, cumulative claims, sampled parent RSS and child
+RSS at connection time. RSS includes shared pages and must not be summed.
+CPU milliseconds are process accounting deltas for the parent and reaped
+children. The maximum wait measures a loop iteration between PINGs.
+Latency and CPU depend on runner load. Compare paired phases within a run.
+
 ## P0 · Remaining release checks
 
 Work in the following order. Keep publication on hold until the selected
