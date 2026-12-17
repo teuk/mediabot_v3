@@ -1,4 +1,4 @@
-# 3.10dev release readiness · MB1784
+# 3.10dev release readiness · MB1791
 
 Reviewed 2026-12-17. Development stays on **3.10dev**. Stable **3.9**
 remains the production reference. The Debian workflow uses 3.11 only as
@@ -6,15 +6,15 @@ a private rehearsal label. Publication remains on hold.
 
 ## Verified baseline
 
-[MB1783](https://github.com/teuk/mediabot_v3/commit/6d62fef62e16cde47e55109e1792dc89325a8a25)
-(`3.10dev-20261216_185650`) is the last runtime change reviewed here.
+[MB1790](https://github.com/teuk/mediabot_v3/commit/0acf5cbc50a0f70712586e8af6f6011cfa7c9b68)
+(`3.10dev-20261217_072817`) is the last runtime change reviewed here.
 The results below belong to that commit. Earlier host observations are
 listed separately.
 
 | Check | Result | Evidence |
 | --- | --- | --- |
-| Offline validation | 51,795/51,795 assertions passed across 1,058 files in 241 s | [Perl 5.40 CI](https://github.com/teuk/mediabot_v3/actions/runs/49878276987/job/153706652059) |
-| Debian 13 | Fresh install, strict schema validation, 3.3 upgrade and 494/494 installation assertions passed | [Debian 13 job](https://github.com/teuk/mediabot_v3/actions/runs/49878276901/job/153706652343) |
+| Offline validation | 51,896/51,896 assertions passed across 1,058 files in 187 s | [Perl 5.40 CI](https://github.com/teuk/mediabot_v3/actions/runs/50001114398/job/154127410780) |
+| Debian 13 | Fresh install, strict schema validation, 3.3 upgrade and 494/494 installation assertions passed | [Debian 13 job](https://github.com/teuk/mediabot_v3/actions/runs/50001114377/job/154127410687) |
 | Upgrade from 3.9 | Unchanged schema and migration inventory, zero new migrations, RSS data preserved, dump restored and upgrade repeated | Same job, markers `MB1742_LINEAGE=OK`, `MB1742_RSS_STATE=OK`, `MB1742_ROLLBACK=OK` and `MB1742_REAPPLY=OK` |
 
 The [upgrade tool](../tools/qualify_stable_upgrade.sh) compares the schema,
@@ -23,10 +23,25 @@ The [Debian workflow](../.github/workflows/debian13.yml) exercises the
 unpacked candidate on a disposable database. A future SQL change requires
 revisiting the unchanged-schema checks before release.
 
+## Progress since MB1784
+
+The [MB1784 review](https://github.com/teuk/mediabot_v3/blob/10e86975abe7de3b0ae5bc8c82e0a018aeca53c8/docs/RELEASE_ACCEPTANCE_3.10DEV.md)
+recorded 51,795 offline assertions. MB1790 adds 101 net assertions.
+The following results come from the two jobs linked above.
+
+| Change | Verified behavior | Scope |
+| --- | --- | --- |
+| MB1785 · IRC reconnect | [Case 1223](../t/cases/1223_mb838_xauth_protocol_hooks.t) retires the operator, blocks reconnect until revocation succeeds and rejects late WHOIS replies for the same nick. | Native protocol dispatch with simulated connections and storage. |
+| MB1786 · Rollback | All three processes joined the restored channel, answered PING and exited cleanly. RSS rows matched after each run. | Foreground processes, loopback IRC and MariaDB copies. |
+| MB1787 · RSS | All 500 PONG samples arrived. Selection took one batch for the first eligible feed and ten for the last or none. | Local sockets and MariaDB with intercepted announcements. |
+| MB1788 · MetaAI | [Case 1187](../t/cases/1187_mb818_meta_runtime.t) checks research, banter, a short follow-up, a rewrite and renewed research in French and English. Only the two research turns in each language searched and saved URLs. | Two simulated providers requesting web access and a third returning HTTP 429. |
+| MB1789 · IRCCloud | [Case 655](../t/cases/655_mb440_ban_enforce_raw_hostmask.t) observed `MODE #room +b *!uid123@*` followed by KICK for the renamed target. The neighboring and tilde idents reached Fullop. Expiry restored eligibility. | Native JOIN and outbound IRC frames with SQLite and a Fullop observer. |
+| MB1790 · Ban concurrency | `MB1790_BAN_CONCURRENCY=OK` confirmed one active ban with the expected owner under competing IRC, Fullop and Partyline writes. The peer could write after an interrupted insert. | Two MariaDB sessions using the [shared insertion path](../Mediabot/ChannelBan.pm). Direct SQL writers bypass this lock. |
+
 ## Progress since MB1767
 
 The [previous review](https://github.com/teuk/mediabot_v3/blob/634c389e013027feb83d41974629e00042aecb66/docs/RELEASE_ACCEPTANCE_3.10DEV.md)
-recorded 51,235 offline assertions at MB1766. The current suite adds 560
+recorded 51,235 offline assertions at MB1766. The MB1783 suite added 560
 net assertions. The [five-step qualification campaign](QUALIFICATION_ROADMAP.md)
 remains closed within its original scope. Its simulated IRC journeys did
 not exercise the full login path.
@@ -39,7 +54,7 @@ not exercise the full login path.
 | MB1771–MB1772 · Test execution | CI reports the 20 slowest test files. Isolated workshop and moon trials share dependency loading. Elapsed times across different workloads do not establish a speedup. |
 | MB1774–MB1779 · Command workers | Offline tests cover setup failures after fork, failed timeout escalation, unreadable or malformed results, size limits and incomplete writes. Output requires a clean worker exit. |
 | MB1780–MB1781 · IRC recovery | Offline cases cover stale JOIN and WHO timers and session cleanup. Debian reported `MB1781_SESSION_REVOCATION=OK`. |
-| MB1782–MB1783 · Deferred privileges | Debian reported `MB1782_DEFERRED_AUTH=OK` and `MB1783_PARTYLINE_BAN=OK` for authority checks after WHOIS. The duplicate check at insertion does not establish uniqueness across simultaneous writers. |
+| MB1782–MB1783 · Deferred privileges | Debian reported `MB1782_DEFERRED_AUTH=OK` and `MB1783_PARTYLINE_BAN=OK` for authority checks after WHOIS. MB1790 subsequently added channel locking for competing writers. |
 
 ## Application restart rehearsal · MB1786
 
@@ -88,9 +103,9 @@ saturation and after each recovery, plus the slowest paced drain in ms.
 The process includes test fixtures and Perl may keep freed memory for reuse.
 Compare recovered samples after warm-up. Measure live IRC latency separately.
 
-At MB1783, CI reported 175,396 KiB before load and 177,976 to
-178,028 KiB across the 12 recovered samples. Maximum paced drain time
-was 4.799 ms. This measures the test process and leaves PONG latency open.
+At MB1790, CI reported 175,264 KiB before load and 177,764 to
+177,800 KiB across the 12 recovered samples. Maximum paced drain time
+was 3.305 ms. The PONG probe below runs in a separate process.
 
 ## RSS rotation and PONG latency · MB1787
 
@@ -113,26 +128,46 @@ timings within a run. Runner load and allocator retention affect these
 measurements. This bounded probe does not establish hours-long stability
 or remote network latency.
 
+### MB1790 measurements
+
+| Phase | PONG p95 (ms) | PONG p99 (ms) | Maximum (ms) |
+| --- | ---: | ---: | ---: |
+| Idle | 0.322 | 0.336 | 2.230 |
+| First eligible | 6.082 | 7.078 | 8.925 |
+| Last eligible | 21.727 | 22.066 | 22.121 |
+| None eligible | 20.640 | 23.893 | 24.485 |
+| Recovery | 0.292 | 0.309 | 0.375 |
+
+The process held nine descriptors at every sample. Resident memory rose
+from 40,300 KiB at the first idle sample to 41,940 KiB at recovery.
+All four recovery samples were identical. These figures describe this run
+only and do not set a latency budget.
+
 ## P0 · Remaining release checks
 
 Work in the following order. Keep publication on hold until the selected
 build has evidence for each check.
 
-1. **IRC recovery and authority.** On a disposable instance of the selected build,
-   record SHA and VERSION. Check startup, reconnect, JOIN and denial after
-   privilege revocation. Interrupt pending WHOIS and scheduled JOIN/WHO work,
+1. **IRC recovery and authority (proposed MB1792).** Extend the MB1786
+   loopback peer to drop the first connection and accept the next login
+   from the same foreground process. Record SHA, VERSION and PID. Verify
+   a fresh PONG and exactly one JOIN per channel on the second connection.
+   Then combine the transport test with the MB1785 authority scenario.
+   Interrupt pending WHOIS and scheduled JOIN/WHO work,
    revoke rights from a peer session and reconnect. Require no stale output,
-   no unauthorized write and one expected rejoin per channel. Repeat with
+   no unauthorized write and no old session restored. Repeat with
    a temporary revocation failure and check recovery before granting access.
    Complete the [MariaDB checks](MARIADB_CONNECTION_REVIEW.md#development-acceptance-for-mb1719mb1722)
    against notices and audit entries.
-2. **Application rollback.** Exercise application update and rollback
-   with separate configuration. Verify restored data and IRC service independently.
+2. **Service rollback.** Repeat the MB1786 sequence under systemd on a
+   disposable host with separate configuration. Check the running version,
+   invocation ID, restart count, IRC registration and restored data at each
+   step. Verify the previous unit and configuration can be restored.
 3. **RSS under sustained load.** [Case 1172](../t/cases/1172_mb809_rss_paced_delivery.t)
    covers independent queue saturation, policy changes, stale timers and
    worker output after reconnect, and acknowledgement retry. Repeat these
-   scenarios on the same isolated build. Verify delivery in the other mode
-   during saturation and check for duplicate sends after failed acknowledgements.
+   scenarios over several hours on one isolated build. Verify delivery in
+   the other mode during saturation and check for duplicate sends after failed acknowledgements.
    Record queue depth, process memory and IRC latency before, during and
    after repeated cycles. Compare PONG p95 and p99 with the first eligible
    feed in the first batch, in the last batch and with no eligible feed.
@@ -146,9 +181,9 @@ build has evidence for each check.
 
 | Area | Automated coverage | Remaining observation on isolated IRC |
 | --- | --- | --- |
-| MetaAI | MB1759 and MB1770 cover ambiguous turns, dates and quoted instructions | In French and English, check banter and creative follow-ups without web attempts, then explicit research and uncertain factual answers. |
-| IRCCloud | [Case 655](../t/cases/655_mb440_ban_enforce_raw_hostmask.t) checks exact UID matching, legacy globs, expiry, JOIN and auto-op | Observe the exact MODE mask and verify that a second UID on the same gateway remains unaffected. |
-| Ban storage | [Case 69](../t/cases/69_channelban_db_safety.t) checks interrupted duplicate lookups and unknown removal counts | On disposable records, compare notices with peer reads after a lost acknowledgement and count active bans after concurrent inserts. |
+| MetaAI | MB1788 verifies web attempts, context, IRC output and saved URLs with simulated providers | With live providers in French and English, check banter and creative follow-ups without web attempts, then explicit research and uncertain factual answers. |
+| IRCCloud | [Case 655](../t/cases/655_mb440_ban_enforce_raw_hostmask.t) checks exact UID matching, legacy globs, expiry, JOIN and auto-op | Confirm that a test IRC server applies and removes the exact mask, and permits a second UID on the same gateway to rejoin. |
+| Ban storage | [Case 69](../t/cases/69_channelban_db_safety.t) checks interrupted duplicate lookups and unknown removal counts | Compare notices with peer reads after a lost commit acknowledgement. Hold one channel lock and verify a different channel can still accept a ban. |
 
 For each observation, record the SHA, date, environment, expected and actual
 outcome and a redacted log reference. Keep unavailable checks open.
