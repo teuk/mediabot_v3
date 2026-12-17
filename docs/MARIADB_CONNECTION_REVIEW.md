@@ -1,5 +1,23 @@
 # MariaDB connection review • MB1767
 
+## MB1810 • Reminder burst recovery
+
+At `ee252d3c744878c4bb460c9225e66aebc481fb37` the last 64 recipients
+of the 320-event probe needed another JOIN or message. Up to 256 additional
+channel/nickname pairs now wait behind the 256 primary slots. A single
+index combines repeated signals in either tier. Each drain promotes the
+oldest waiting pairs before another arrival can take their place.
+
+Both tiers share the same 200 ms timer and one active worker reading up
+to 16 pairs. Promotion preserves the original 30-second expiry, JOIN
+freshness and IRC context. The single read retry uses the same limits.
+If all 512 waiting places are occupied, a new pair still needs subsequent
+activity. Expiry or a stale session also leaves the SQL row pending.
+
+The [Debian probe](../t/lib/MB1808ReminderLoad.pl) checks 320 distinct
+offers and committed rows before sending any further recipient events.
+It intercepts offers and cannot prove receipt by an IRC client.
+
 ## MB1809 • Empty reminder lookups
 
 The [MB1808 load probe](../t/lib/MB1808ReminderLoad.pl) at

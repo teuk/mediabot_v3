@@ -62,7 +62,7 @@ my $owner = bless {dsn=>$dsn,dbh=>$db,parent=>$$}, 'MB1808::Owner';
 my $bot = bless {loop=>$loop,db=>$owner,dbh=>$db,logger=>bless({},'MB1808::Log'),
     channels=>{$channel=>Mediabot::Channel->new({id=>18080,name=>$channel})}},'MB1808::Bot';
 socketpair(my $client,my $server,AF_UNIX,SOCK_STREAM,PF_UNSPEC) or die $!;
-my (@wire,%sent,$received,$bad,$workers,$depth,$baseline_fd);
+my (@wire,%sent,$received,$bad,$workers,$depth,$overflow,$baseline_fd);
 my $peer = IO::Async::Stream->new(handle=>$server,on_read=>sub {
     my ($stream,$buffer)=@_;
     push @wire,$1 while $$buffer =~ s/^(.*?)\r\n//;
@@ -76,6 +76,8 @@ my $irc = MB1787RSSLatency::Transport->new(handle=>$client,nick=>'qualifier',
         if (my $q=$bot->{_reminder_reads}) {
             my $size=scalar @{$q->{order}};
             $depth=$size if $size>$depth;
+            my $extra=scalar @{$q->{overflow}};
+            $overflow=$extra if $extra>$overflow;
         }
     });
 $bot->{irc}=$irc;
@@ -87,6 +89,7 @@ $loop->add($irc);
 no warnings qw(redefine once);
 my $start = Mediabot::AsyncWorker->can('start');
 local *Mediabot::AsyncWorker::start = sub {
+    die "overlapping reminder workers" if Mediabot::AsyncWorker->active_workers($loop);
     my $worker=$start->(@_);
     ++$workers if $worker && $worker->{pid};
     return $worker;
@@ -104,7 +107,7 @@ for my $phase (qw(idle sync repeated spaced overflow redelivery recovery)) {
     # Compare against the retained direct API with the same stream and SQL.
     local $bot->{loop} = $phase eq 'sync' ? undef : $loop;
     $owner->{trace}="$dir/$phase";
-    ($received,$bad,$workers,$depth)=(0,0,0,0);
+    ($received,$bad,$workers,$depth,$overflow)=(0,0,0,0,0);
     $bot->{logger}{full}=$bot->{logger}{errors}=0;
     my ($inputs,$peak,$last_busy)=(0,0,0);
     my @pong;
@@ -160,18 +163,20 @@ for my $phase (qw(idle sync repeated spaced overflow redelivery recovery)) {
     }
     my ($claimed)=$db->selectrow_array(
         'SELECT COUNT(*) FROM REMINDERS WHERE id_channel=18080 AND delivered=1');
-    printf "MB1808 phase=%s events=%d seconds=%.3f workers=%d workers_s=%.2f connections=%d depth=%d busy_until_s=%.3f claimed_total=%d pong_ms=%s parent_KiB=%d peak_KiB=%d child_max_KiB=%d fd=%d parent_cpu_ms=%.0f child_cpu_ms=%.0f max_wait_ms=%.3f\n",
-        $phase,$received,$seconds,$workers,$workers/$seconds,$connections,$depth,
+    printf "MB1808 phase=%s events=%d seconds=%.3f workers=%d workers_s=%.2f connections=%d depth=%d overflow=%d busy_until_s=%.3f claimed_total=%d pong_ms=%s parent_KiB=%d peak_KiB=%d child_max_KiB=%d fd=%d parent_cpu_ms=%.0f child_cpu_ms=%.0f max_wait_ms=%.3f\n",
+        $phase,$received,$seconds,$workers,$workers/$seconds,$connections,$depth,$overflow,
         $last_busy,$claimed,MB1787RSSLatency::summary(@pong),$kb,$peak,$child_kb,$fd,$ms[0]+$ms[1],$ms[2]+$ms[3],$max_gap;
     die "lost or duplicate delivery $phase" if $bad || $claimed!=keys(%sent)
-        || $claimed!=($phase eq 'overflow' ? 256 : $phase =~ /^(redelivery|recovery)$/ ? 320 : 0);
+        || $claimed!=($phase =~ /^(overflow|redelivery|recovery)$/ ? 320 : 0);
     die "unexpected pressure $phase" if $bot->{logger}{errors}
-        || $bot->{logger}{full} != ($phase eq 'overflow' ? 1 : 0) || $depth>256;
+        || $bot->{logger}{full} || $depth>256 || $overflow>256;
+    die "overflow path not exercised" if $phase eq 'overflow'
+        && ($depth != 256 || $overflow != 64 || $inputs != 320);
     die "worker accounting $phase" unless $connections==$workers
         && !Mediabot::AsyncWorker->active_workers($loop);
     die "unexpected worker $phase" if $phase =~ /^(idle|sync|recovery)$/ && $workers;
     die "no coalescing" if $phase eq 'repeated' && (!$workers || $workers >= $inputs);
-    die "wrong batch count" if ($phase eq 'overflow' && $workers!=16)
+    die "wrong batch count" if ($phase eq 'overflow' && $workers!=20)
         || ($phase eq 'redelivery' && $workers!=4);
     $baseline_fd=$fd if $phase eq 'repeated';
     die "descriptor drift $phase" if defined $baseline_fd && $fd!=$baseline_fd;

@@ -46,6 +46,19 @@ sub _cached {
     return;
 }
 
+# Both lists share the same deduplication index, timer and worker. Never
+# create another reader to absorb a burst or let new arrivals jump the line.
+sub _queue_key {
+    my ($bot, $queue, $key) = @_;
+    my $list = @{$queue->{order}} < 256 ? $queue->{order} : $queue->{overflow};
+    if (@$list >= 256) {
+        $bot->{logger}->log(1, 'reminder lookup queue full') unless $queue->{warned}++;
+        return;
+    }
+    push @$list, $key;
+    return 1;
+}
+
 # Coalesce bursts of JOIN and speech. Only read in the child. No claim
 # exists until the parent has validated both the snapshot and its destination.
 sub enqueue {
@@ -58,13 +71,9 @@ sub enqueue {
     my $fresh = ($trigger // '') eq 'join';
     return if !$fresh && _cached($bot, $key);
     delete $bot->{_reminder_empty}{$key} if $fresh && $bot->{_reminder_empty};
-    my $queue = $bot->{_reminder_reads} //= { order => [], waiting => {} };
+    my $queue = $bot->{_reminder_reads} //= { order => [], overflow => [], waiting => {} };
     unless (exists $queue->{waiting}{$key}) {
-        if (@{$queue->{order}} >= 256) {
-            $bot->{logger}->log(1, 'reminder lookup queue full') unless $queue->{warned}++;
-            return;
-        }
-        push @{$queue->{order}}, $key;
+        return unless _queue_key($bot, $queue, $key);
     } else {
         $fresh ||= $queue->{waiting}{$key}{fresh};
     }
@@ -116,6 +125,10 @@ sub _drain {
         delete $bot->{_reminder_empty}{$key} if $item->{fresh} && $bot->{_reminder_empty};
         push @batch, $item if _current($bot, $item);
     }
+    # Refill before starting the worker so events received during its
+    # read cannot overtake older JOINs. Keep original expiry and context.
+    push @{$queue->{order}}, splice(@{$queue->{overflow}}, 0, 256 - @{$queue->{order}})
+        if @{$queue->{overflow}};
     return _arm($bot, $queue) unless @batch;
     my $cache = $bot->{_reminder_empty} //= {};
     my $until = _now() + 2;
@@ -147,13 +160,12 @@ sub _drain {
             # No output or write has started. Give a silent JOIN one more
             # chance, without displacing a newer trigger for the same pair.
             for my $item (@batch) {
-                last if @{$queue->{order}} >= 256;
                 my $key = $item->{key};
                 next if $item->{retried} || exists $queue->{waiting}{$key};
                 next unless _current($bot, $item);
+                last unless _queue_key($bot, $queue, $key);
                 $item->{retried} = 1;
                 $queue->{waiting}{$key} = $item;
-                push @{$queue->{order}}, $key;
             }
         }
         _arm($bot, $queue);
