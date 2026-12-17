@@ -354,6 +354,14 @@ END {
             'update.VERSION_URL'=>'http://qualification.invalid/VERSION',
         }, 'MB1299::Conf';
         local *Mediabot::Helpers::logBot = sub {1};
+        # The socketpair bypasses Net::Async::IRC::connect. Model its
+        # connected flag from the live native stream, never from bot identity.
+        local *Mediabot::IRC::Transport::is_connected = sub {
+            my ($irc)=@_;
+            return 0 if $irc->{_control_retired} || !$irc->loop;
+            my $handle=$irc->read_handle;
+            return $handle && defined(fileno($handle)) && defined(getpeername($handle));
+        };
         my $remote = \&Mediabot::Helpers::getVersion_async;
         my $launch = Mediabot::AsyncWorker->can('start');
         for my $mode (qw(http_error timeout replaced recovered)) {
@@ -396,9 +404,12 @@ END {
                     'local version reaches the original peer while HTTP is blocked');
                 is(scalar @completions,0,'worker has not completed before transport replacement');
                 my $previous=$new_server;
+                my $retired=$fresh;
+                ok($retired->is_connected,'original peer is live while HTTP is pending');
                 ($fresh,$new_server,$new_wire)=$pair->();
                 $bot->setIrc($fresh);
                 $previous->close_now;
+                ok(!$retired->is_connected,'retired peer cannot claim a live stream');
                 # A socketpair alone has not completed IRC registration. Make
                 # the successor live before releasing the old HTTP result.
                 $new_server->write(":fixture.invalid 001 qualifier :Welcome\r\nPING :registered\r\n");
