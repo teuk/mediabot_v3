@@ -13,6 +13,26 @@ sub _warn {
     eval { $bot->{logger}->log(1, "USER_SEEN writer: $reason") };
 }
 
+sub _count {
+    my ($bot, $event, $n) = @_;
+    my $metrics = $bot->{metrics} or return;
+    eval { $metrics->add("mediabot_user_seen_${event}_total", $n // 1) };
+}
+
+sub _depth {
+    my ($bot, $items) = @_;
+    my $metrics = $bot->{metrics} or return;
+    eval { $metrics->set('mediabot_user_seen_queue_depth', scalar keys %$items) };
+}
+
+sub _discard {
+    my ($bot, $q) = @_;
+    my $n = keys %{$q->{latest}};
+    _count($bot, 'discards', $n) if $n;
+    delete $bot->{_seen_writer};
+    _depth($bot, {});
+}
+
 # Keep the latest version in the index through acknowledgement. Updating a
 # nick replaces the reference, never the snapshot owned by an active child.
 sub enqueue {
@@ -22,6 +42,7 @@ sub enqueue {
     my $items = $q->{latest};
     my $key = $row->{nick};
     if (!exists $items->{$key} && keys(%$items) >= 512) {
+        _count($bot, 'rejections');
         _warn($bot, 'queue full') unless $q->{warned}++;
         return;
     }
@@ -30,6 +51,11 @@ sub enqueue {
     $row->{ticket} = $old && !$old->{active} ? $old->{ticket} : $row->{sequence};
     $row->{expires} = _now() + 30;
     $items->{$key} = $row;
+    if ($old) {
+        _count($bot, 'replacements');
+    } else {
+        _depth($bot, $items);
+    }
     _arm($bot, $q) unless $q->{busy};
     return 1;
 }
@@ -61,7 +87,7 @@ sub deletion_busy {
 sub _arm {
     my ($bot, $q) = @_;
     if ($bot->{Quit} || !keys %{$q->{latest}}) {
-        delete $bot->{_seen_writer};
+        _discard($bot, $q);
         return;
     }
     $q->{busy} = 1;
@@ -75,7 +101,7 @@ sub _arm {
         1;
     };
     unless ($ok) {
-        delete $bot->{_seen_writer};
+        _discard($bot, $q);
         _warn($bot, 'timer unavailable');
     }
 }
@@ -120,7 +146,11 @@ sub _drain {
     my $now = _now();
     my @expired = grep { $items->{$_}{expires} <= $now } keys %$items;
     delete @$items{@expired};
-    _warn($bot, 'expired activity') if @expired;
+    if (@expired) {
+        _count($bot, 'expirations', scalar @expired);
+        _depth($bot, $items);
+        _warn($bot, 'expired activity');
+    }
     my @batch = sort { $a->{ticket} <=> $b->{ticket} } values %$items;
     return _arm($bot,$q) unless @batch;
     splice @batch, 16 if @batch > 16;
@@ -136,13 +166,14 @@ sub _drain {
         # Capacity refusal runs inline. No SQL was attempted, so leave the
         # retry budget intact. The original expiry still bounds the wait.
         if (($result->{error} // '') eq 'worker_busy') {
+            _count($bot, 'deferrals');
             delete $_->{active} for @batch;
             return _arm($bot, $q);
         }
         my $written = $result->{ok} && ref($result->{value}) eq 'HASH'
             ? $result->{value}{written} : undef;
         my $known = defined($written) && $written =~ /\A[0-9]+\z/ && $written <= @batch;
-        my $dropped = 0;
+        my ($dropped, $retries) = (0, 0);
         for my $index (0..$#batch) {
             my $item = $batch[$index];
             my $key = $item->{nick};
@@ -151,12 +182,16 @@ sub _drain {
             next if $known && $index > $written;
             my $ok = $known && $index < $written;
             if (!$ok && !$item->{retried}++) {
+                ++$retries;
                 $item->{ticket} = ++$q->{serial};
                 next;
             }
             ++$dropped unless $ok;
             delete $items->{$key};
         }
+        _count($bot, 'retries', $retries) if $retries;
+        _count($bot, 'exhausted', $dropped) if $dropped;
+        _depth($bot, $items);
         _warn($bot, $dropped ? 'retry exhausted' : 'batch incomplete')
             unless $known && $written == @batch;
         delete $q->{warned} if keys(%$items) < 512;
