@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1820 (2026-12-18) adds optional [Prometheus warnings](../contrib/prometheus/README.md)
+for pressure, delays and loss signals in both database queues. Synthetic
+series cover threshold timing and recovery. Live thresholds and notification
+routing remain unverified.
+
 MB1819 (2026-12-18) adds USER_SEEN queue depth and activity counters to
 Prometheus and the [instance dashboard](../contrib/grafana/INSTANCE_MINUTE.md).
 Batch deferrals, per-update retries and normal replacements are separate
