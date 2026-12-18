@@ -40,6 +40,7 @@ use File::Basename qw(dirname);
 use File::Spec;
 use Mediabot::AsyncWorker;
 use Mediabot::Users::SeenWriter ();
+use Mediabot::ChannelLog::Writer ();
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Mediabot::Version::Local ();
 use Mediabot::DynamicTemplate qw(render_template);
@@ -1151,6 +1152,12 @@ sub logBotAction {
 
     $self->{logger}->log(5, "logBotAction() prefix=" . ($message->prefix // "?") . " command=" . ($message->command // "?"))
         if defined($message) && defined($self->{logger}->{debug}) && $self->{logger}->{debug} >= 5;
+
+    if ($self->{loop} && Scalar::Util::blessed($self->{db})
+            && $self->{db}->can('connect_isolated_handle')) {
+        return Mediabot::ChannelLog::Writer::enqueue(
+            $self, $sChannel, $eventtype, $sNick, $sUserhost, $sText);
+    }
 
     my $id_channel;
 

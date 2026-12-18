@@ -217,6 +217,56 @@ die "lost companion" unless $peer->selectrow_array(
 die "parent lost its connection" unless $owner->{dbh}->ping;
 printf "MB1815_SEEN=OK events=1000 sync_pong_ms=%.2f async_pong_ms=%.2f active_pong_ms=%.2f retry=ok\n",
     $sync,$async,$busy;
+my @history = qw(before after-lock after-reconnect);
+my @burst = map { $_ % 5 < 2 ? 'repeat' : "event-$_" } 1..1000;
+$peer->do('LOCK TABLES CHANNEL_LOG READ');
+my $sync_log = pong('log-sync', sub {
+    local $bot->{loop};
+    write_event('CHANNEL_LOG','blocked');
+});
+die "missing log timeout" unless $owner->{errors}[-1] == 1205;
+my $async_log = pong('log-async', sub { write_event('CHANNEL_LOG',$burst[0]) });
+my $queue = $bot->{_channel_log_writer};
+my $event_time = $queue->{rows}[0][2];
+write_event('CHANNEL_LOG',$burst[$_]) for 1..$#burst;
+until_ready(sub { $queue->{reader} });
+my $active_log = pong('log-active', sub { write_event('CHANNEL_LOG','while-active') });
+until_ready(sub { $queue->{failures} });
+verify('CHANNEL_LOG',@history);
+$peer->do('UNLOCK TABLES');
+until_ready(sub { !$bot->{_channel_log_writer} });
+push @history, @burst, 'while-active';
+verify('CHANNEL_LOG',@history);
+my ($first_time) = $peer->selectrow_array(
+    'SELECT UNIX_TIMESTAMP(ts) FROM CHANNEL_LOG WHERE id_channel=18140 ORDER BY id_channel_log LIMIT 3,1');
+die "log retry changed timestamp" unless $first_time == $event_time;
+{
+    no warnings 'redefine';
+    my $write = \&Mediabot::ChannelLog::Writer::_write;
+    local *Mediabot::ChannelLog::Writer::_write = sub {
+        $write->(@_);
+        die "simulate lost acknowledgement\n";
+    };
+    write_event('CHANNEL_LOG','same') for 1..2;
+    until_ready(sub { $bot->{_channel_log_writer}{receipt} });
+}
+push @history, 'same', 'same';
+verify('CHANNEL_LOG',@history);
+{
+    local $bot->{channels} = {};
+    write_event('CHANNEL_LOG','same');
+    Mediabot::Helpers::logBotAction($bot,undef,'quit',$nick,undef,'global');
+    Mediabot::Helpers::logBotAction($bot,undef,'join',$nick,'#unknown','missing');
+}
+until_ready(sub { !$bot->{_channel_log_writer} });
+verify('CHANNEL_LOG',@history,'same');
+die "wrong global history" unless $peer->selectrow_array(
+    'SELECT COUNT(*) FROM CHANNEL_LOG WHERE id_channel IS NULL') == 1
+    && $peer->selectrow_array("SELECT COUNT(*) FROM CHANNEL_LOG WHERE id_channel IS NULL AND publictext='global'");
+die "log parent disconnected" unless $owner->{dbh}->ping;
+printf "MB1817_LOG=OK burst=1000 sync_pong_ms=%.2f async_pong_ms=%.2f active_pong_ms=%.2f order=ok retry=ok lost_ack=ok\n",
+    $sync_log,$async_log,$active_log;
+
 
 $owner->{dbh}->disconnect;
 $peer->disconnect;

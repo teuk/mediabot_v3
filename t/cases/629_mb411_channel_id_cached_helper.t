@@ -25,6 +25,52 @@ return sub {
     my $bot = { channels => { '#teuk' => T629::Chan->new(42) }, dbh => undef };
 
     $assert->is(Mediabot::Helpers::channel_id_cached($bot, '#teuk'), 42, 'cache hit (casse exacte)');
+    {
+        package T629::Loop;
+        sub watch_time { my ($self,%args) = @_; push @$self, $args{code} }
+        package T629::Owner;
+        sub connect_isolated_handle { die "unexpected parent connection" }
+        package T629::Logger;
+        sub log { push @{$_[0]}, $_[2] }
+    }
+    {
+        no warnings 'redefine';
+        my $timers = bless [], 'T629::Loop';
+        my $logger = bless [], 'T629::Logger';
+        my $b = {loop=>$timers, logger=>$logger, db=>bless({},'T629::Owner'),
+            channels=>$bot->{channels}};
+        my (@reply, $attempt);
+        local *Mediabot::AsyncWorker::start = sub {
+            my ($class,%args) = @_;
+            if (++$attempt == 1) {
+                $args{on_done}->({ok=>0,error=>'worker_busy'});
+                return;
+            }
+            push @reply, $args{on_done};
+            return 1;
+        };
+        my $log = sub { Mediabot::Helpers::logBotAction($b,undef,'public','n','#TeUk',$_[0]) };
+        $log->('repeat') for 1..2;
+        my $q = $b->{_channel_log_writer};
+        $assert->is($q->{rows}[0][1],42,'MB1817 snapshots channel identity');
+        shift(@$timers)->();
+        $assert->is(scalar @$timers,1,'inline refusal schedules one retry');
+        $log->('later');
+        shift(@$timers)->();
+        $assert->is($q->{count},2,'retry freezes original prefix');
+        $reply[0]->({ok=>1,value=>{committed=>2}});
+        $reply[0]->({ok=>1,value=>{committed=>2}});
+        $assert->is(scalar @{$q->{rows}},1,'late duplicate acknowledgement ignored');
+        $assert->is($q->{rows}[0][-1],'later','suffix preserved');
+        my $enqueue = \&Mediabot::ChannelLog::Writer::enqueue;
+        $enqueue->($b,undef,'nick','n','','next') for 2..4096;
+        $assert->ok(!$enqueue->($b,undef,'nick','n','','overflow'),'queue refuses overflow');
+        $assert->is(scalar @{$q->{rows}},4096,'bounded history');
+        local *Mediabot::ChannelLog::Writer::_write = sub { return {committed=>scalar @{$_[1]}} };
+        Mediabot::ChannelLog::Writer::finish($b);
+        shift(@$timers)->();
+        $assert->ok(!$b->{_channel_log_writer} && $attempt == 2,'exit drain retires timer');
+    }
     $assert->is(Mediabot::Helpers::channel_id_cached($bot, '#TeUk'), 42, 'cache hit (casse libre, clé lc)');
     $assert->ok(!defined Mediabot::Helpers::channel_id_cached($bot, ''),    'canal vide -> undef');
     $assert->ok(!defined Mediabot::Helpers::channel_id_cached($bot, undef), 'undef -> undef');
