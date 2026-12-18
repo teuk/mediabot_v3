@@ -69,5 +69,26 @@ for my $rewind (1,3600) {
     my $m = Mediabot::Metrics->new(enabled => 0);
     is(scrape_1411($m), "# Mediabot metrics disabled\n", 'disabled metrics keep their existing HTTP representation');
 }
+{
+    my $m = fixture_1411();
+    my $idle = scrape_1411($m);
+    for my $suffix (qw(queue_depth oldest_age_seconds retries_total rejections_total)) {
+        like($idle, qr/^mediabot_channel_log_$suffix 0$/m, "MB1818 idle $suffix is present without labels");
+    }
+    my $age = sub { (scrape_1411($m) =~ /^mediabot_channel_log_oldest_age_seconds (\d+)$/m)[0] };
+    $m->set_channel_log_queue(2, $main::now);
+    $main::now += 5;
+    is($age->(),5,'oldest age at cache expiry');
+    $main::now += 10;
+    is($age->(),15,'age advances without queue mutations');
+    $m->set_channel_log_queue(1, $main::now - 1);
+    $main::now += 5;
+    is($age->(),6,'age follows the new head');
+    $main::now -= 10;
+    is($age->(),0,'clock rewind cannot produce negative age');
+    $m->set_channel_log_queue(0, undef);
+    $main::now += 60;
+    is($age->(),0,'empty queue stays at zero');
+}
 is_deeply(\@warnings, [], 'clock movement and refreshed Unicode labels remain warning-free');
 done_testing;
