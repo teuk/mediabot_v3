@@ -167,5 +167,100 @@ for my $stage (qw(add start callback)) {
         'the real event loop remains responsive and consumes a real countdown once');
     cleanup_1437($b);
 }
+{
+    package MB1813::Context;
+    sub bot { $_[0]{bot} }
+    sub user { $_[0] }
+    sub is_authenticated { 1 }
+    sub has_level { 1 }
+    sub args { $_[0]{args} }
+    sub message { undef }
+    sub nick { 'Alice' }
+    sub get_id { 1 }
+
+    package MB1813::Fault;
+    sub prepare { $_[0]{calls}++; $_[0]{mode} eq 'prepare' ? undef : $_[0] }
+    sub execute { $_[0]{mode} ne 'execute' }
+    sub fetchrow_hashref { undef }
+    sub err { $_[0]{mode} eq 'fetch' ? 1 : undef }
+    sub finish { $_[0]{mode} ne 'finish' }
+}
+{
+    require DBI;
+    no warnings 'redefine';
+    local *Mediabot::DBCommands::botNotice = sub {};
+    local *Mediabot::DBCommands::logBot = sub {};
+    my $clock = 5;
+    local *Mediabot::DBCommands::_responder_now = sub { $clock };
+    my $db = DBI->connect('dbi:SQLite:dbname=:memory:', '', '',
+        {RaiseError=>1, PrintError=>0, AutoCommit=>1});
+    $db->do('CREATE TABLE CHANNEL (id_channel INTEGER, name TEXT)');
+    $db->do("INSERT INTO CHANNEL VALUES (1, '#test')");
+    $db->do('CREATE TABLE RESPONDERS (id_channel INTEGER, responder TEXT COLLATE NOCASE,
+        chance INTEGER, answer TEXT, hits INTEGER DEFAULT 0)');
+    my $reads = 0;
+    $db->{Callbacks} = {prepare => sub { ++$reads if $_[1] =~ /SELECT RESPONDERS.answer/; return }};
+    my $b = fixture_1437();
+    $b->{dbh} = $db;
+    my $ctx = bless {bot=>$b}, 'MB1813::Context';
+    $b->{channels}{'#test'} = $ctx;
+    my $lookup = sub { Mediabot::DBCommands::checkResponder($b,undef,'Bob',@_) };
+    my @burst = map { $lookup->('#test','ping') } 1..1000;
+    is(scalar(grep { $_ != 100 } @burst),0,'all misses preserve the Hailo fallback threshold');
+    is($reads,1,'1000 repeated misses need one SELECT');
+    $clock += 0.75;
+    $lookup->('#test','ping');
+    is($reads,1,'a hit before expiry reuses the result');
+    $clock += 0.25;
+    $lookup->('#test','ping');
+    is($reads,2,'hits do not extend the exact one-second deadline');
+    $lookup->('#other','ping');
+    $lookup->('#test','PING');
+    is($reads,4,'channel and exact text partition lookups');
+    my $other = fixture_1437();
+    $other->{dbh} = $db;
+    Mediabot::DBCommands::checkResponder($other,undef,'Bob','#test','ping');
+    is($reads,5,'bot instances never share cached decisions');
+    $ctx->{args} = ['#test',75,'PING','|','pong'];
+    ok(Mediabot::DBCommands::addResponder_ctx($ctx),'channel responder added');
+    is($lookup->('#test','ping'),25,'channel addition invalidates collation aliases');
+    $db->do('UPDATE RESPONDERS SET chance=40');
+    is($lookup->('#test','ping'),40,'positive matches are always read again');
+    is($lookup->('#other','ping'),100,'channel rule does not leak');
+    $ctx->{args} = ['#test','PING'];
+    ok(Mediabot::DBCommands::delResponder_ctx($ctx),'channel responder removed');
+    ok(!exists($b->{_responder_misses}),'deletion clears even other negative entries');
+    $lookup->('#test','ping');
+    $lookup->('#other','ping');
+    $ctx->{args} = [99,'ping','|','pong'];
+    ok(Mediabot::DBCommands::addResponder_ctx($ctx),'global responder added');
+    is_deeply([map { $lookup->($_,'ping') } ('#test','#other')],[1,1],
+        'global addition visible in both channels immediately');
+    $reads=0;
+    $lookup->('#test',"unique-$_") for 1..1000;
+    is($reads,1000,'unique text always reaches SQL');
+    my $cache=$b->{_responder_misses};
+    is_deeply([scalar(keys %{$cache->{seen}}),scalar(@{$cache->{order}})],[256,256],
+        'both FIFO and index stay bounded');
+    is(scalar(grep { length($_) != 32 } @{$cache->{order}}),0,'FIFO retains fixed-size digests');
+    $lookup->('#test','unique-1000');
+    $lookup->('#test','unique-1');
+    is($reads,1001,'newest hit retained, oldest evicted');
+    $db->begin_work;
+    $lookup->('#test','transaction') for 1..2;
+    $db->rollback;
+    is($reads,1003,'transaction-local misses are not published');
+    {
+        local $b->{dbh};
+        is($lookup->('#test','offline'),100,'unavailable connection preserves the fallback');
+    }
+    $lookup->('#test','offline');
+    is($reads,1004,'an unavailable connection cannot seed an empty result');
+    for my $mode (qw(prepare execute fetch finish)) {
+        local $b->{dbh}=bless {AutoCommit=>1,mode=>$mode},'MB1813::Fault';
+        $lookup->('#test',$mode) for 1..2;
+        is($b->{dbh}{calls},2,"$mode failure cannot populate the cache");
+    }
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
