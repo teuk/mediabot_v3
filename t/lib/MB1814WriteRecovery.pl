@@ -268,6 +268,30 @@ printf "MB1817_LOG=OK burst=1000 sync_pong_ms=%.2f async_pong_ms=%.2f active_pon
     $sync_log,$async_log,$active_log;
 
 
+# Run the real IRC transport while a responder worker waits on another session.
+require Mediabot::ResponderQueue;
+$peer->do("INSERT INTO RESPONDERS(id_channel,responder,answer,chance) VALUES(18140,'mb1825','answer',25)");
+$peer->do('LOCK TABLES RESPONDERS WRITE');
+my @decisions;
+my $lookup = sub {
+    Mediabot::ResponderQueue::enqueue($bot, $channel, $_[0], sub { push @decisions, $_[1] });
+};
+$lookup->('mb1825');
+until_ready(sub {
+    scalar grep { $_->{label} eq 'responder_lookup' } Mediabot::AsyncWorker->active_workers($loop);
+});
+my $lookup_pong = pong('responder-active', sub {});
+die "responder blocked PONG" if @decisions;
+until_ready(sub { scalar @decisions });
+die "responder timeout cached" unless "@decisions" eq '100' && !$bot->{_responder_misses};
+$peer->do('UNLOCK TABLES');
+@decisions = ();
+$lookup->($_) for qw(MB1825 absent absent mb1825);
+until_ready(sub { !$bot->{_responder_queue} });
+die "responder recovery failed" unless "@decisions" eq '25 100 100 25'
+    && $bot->{_responder_misses} && $owner->{dbh}->ping;
+printf "MB1825_RESPONDER=OK active_pong_ms=%.2f recovery=ok order=ok\n", $lookup_pong;
+
 $owner->{dbh}->disconnect;
 $peer->disconnect;
 print "MB1814_WRITE_RECOVERY=OK tables=2 timeouts=2 reconnects=2\n";

@@ -15,7 +15,7 @@ use utf8;   # mb621-B1: les litteraux de ce fichier sont des CARACTERES.
 use POSIX qw(strftime);
 use List::Util qw(min);
 use Scalar::Util qw(refaddr weaken);
-use Digest::SHA ();
+use Mediabot::ResponderQueue ();
 use Time::HiRes ();
 use IO::Async::Timer::Countdown;
 use Mediabot::IRC::Target ();
@@ -2355,24 +2355,12 @@ sub checkResponder {
     my ($self,$message,$sNick,$sChannel,$sMsg,@tArgs) = @_;
     my ($key, $start);
     if (defined $sChannel && defined $sMsg) {
-        # Frame the channel separately and retain neither IRC string.
-        my $bytes = (utf8::is_utf8($sChannel) ? 1 : 0)
-            . (utf8::is_utf8($sMsg) ? 1 : 0) . length($sChannel) . ':' . $sChannel . $sMsg;
-        utf8::encode($bytes);
-        $key = Digest::SHA::sha256($bytes);
+        $key = Mediabot::ResponderQueue::key($sChannel, $sMsg);
         $start = _responder_now();
-        my $cache = $self->{_responder_misses};
-        if ($cache) {
-            my $queue = $cache->{order};
-            my $seen = $cache->{seen};
-            while (@$queue && $start - $seen->{$queue->[0]} >= 1) {
-                delete $seen->{shift @$queue};
-            }
-            return 100 if exists $seen->{$key};
-        }
+        return 100 if Mediabot::ResponderQueue::cached($self, $key, $start);
     }
 
-    my $sQuery = "SELECT RESPONDERS.answer, RESPONDERS.chance FROM RESPONDERS LEFT JOIN CHANNEL ON CHANNEL.id_channel = RESPONDERS.id_channel WHERE ((CHANNEL.name = ? AND CHANNEL.id_channel IS NOT NULL) OR RESPONDERS.id_channel = 0) AND RESPONDERS.responder = ?";
+    my $sQuery = Mediabot::ResponderQueue::LOOKUP;
     my $dbh = Mediabot::Helpers::current_dbh($self) or return 100;
     my $sth = $dbh->prepare($sQuery);
     unless ($sth && $sth->execute($sChannel,$sMsg)) {
@@ -2391,11 +2379,7 @@ sub checkResponder {
     my $finished = $sth->finish;
     if (defined($key) && $empty && $finished && !defined($sth->err)
             && $dbh->{AutoCommit} && _responder_now() - $start < 1) {
-        my $cache = $self->{_responder_misses} ||= {order => [], seen => {}};
-        my ($queue, $seen) = @$cache{qw(order seen)};
-        delete $seen->{shift @$queue} if @$queue >= 256;
-        push @$queue, $key;
-        $seen->{$key} = $start;
+        Mediabot::ResponderQueue::remember($self, $key, $start);
     }
     return 100;
 }
@@ -2437,14 +2421,20 @@ sub scheduleResponder {
                 my $current = $bot->{_responder_pending};
                 return unless $current && refaddr($current) == refaddr($job);
                 return if $job->{fired}++;
+                my $deferred;
                 my $delivered = eval {
                     if (delivery_context_current($bot, $binding)
                             && time - ($bot->getLastReponderTs() // 0) >= 600) {
-                        $bot->doResponder($message, $nick, $channel, $text, @args);
+                        if ($bot->{db}) {
+                            _deliver_async($bot, $job, $binding, $message, $nick, $channel, $text);
+                            $deferred = 1;
+                        } else {
+                            $bot->doResponder($message, $nick, $channel, $text, @args);
+                        }
                     }
                     1;
                 };
-                _release_pending_responder($bot, $job);
+                _release_pending_responder($bot, $job) unless $deferred;
                 eval { $bot->{logger}->log(1, 'Responder delivery failed') }
                     if !$delivered && $bot->{logger};
             },
@@ -2462,9 +2452,42 @@ sub scheduleResponder {
     return 1;
 }
 
+# Hold the cooldown reservation through the fresh read and the actual send.
+# The best-effort counter is independent of the delivery decision.
+sub _deliver_async {
+    my ($bot, $job, $binding, $message, $nick, $channel, $text) = @_;
+    my $epoch = $bot->{_responder_epoch} // 0;
+    Mediabot::ResponderQueue::run($bot, 'responder_delivery', sub {
+        my ($db) = @_;
+        my $row = $db->selectrow_hashref(Mediabot::ResponderQueue::DELIVERY, undef, $channel, $text);
+        return $row || {};
+    }, sub {
+        my ($row) = @_;
+        return unless ($bot->{_responder_pending} // 0) == $job;
+        my $id = $row && $row->{id_responders};
+        my $ok = eval {
+            if ($id && delivery_context_current($bot, $binding)
+                    && ($bot->{_responder_epoch} // 0) == $epoch
+                    && time - ($bot->getLastReponderTs() // 0) >= 600) {
+                my $action = evalAction($bot, $message, $nick, $channel, $text, $row->{answer});
+                botPrivmsg($bot, $channel, $action);
+                setLastReponderTs($bot, time);
+                Mediabot::ResponderQueue::run($bot, 'responder_hits', sub {
+                    my ($db) = @_;
+                    $db->do('UPDATE RESPONDERS SET hits=hits+1 WHERE id_responders=?', undef, $id);
+                    return 1;
+                }, sub {});
+            }
+            1;
+        };
+        _release_pending_responder($bot, $job);
+        die "responder delivery failed\n" unless $ok;
+    });
+}
+
 sub doResponder {
 	my ($self,$message,$sNick,$sChannel,$sMsg,@tArgs) = @_;
-	my $sQuery = "SELECT RESPONDERS.id_responders, RESPONDERS.answer, RESPONDERS.hits FROM RESPONDERS LEFT JOIN CHANNEL ON CHANNEL.id_channel = RESPONDERS.id_channel WHERE ((CHANNEL.name = ? AND CHANNEL.id_channel IS NOT NULL) OR RESPONDERS.id_channel = 0) AND RESPONDERS.responder = ?";
+	my $sQuery = Mediabot::ResponderQueue::DELIVERY;
 	my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
 	my $sth_sel = $dbh->prepare($sQuery);
 	unless ($sth_sel && $sth_sel->execute($sChannel,$sMsg)) {
@@ -2598,6 +2621,7 @@ sub addResponder_ctx {
     # Database stores (100 - $chance)
     # ---------------------------------------
     # Invalidate all scopes before a write, including collation aliases.
+    ++$self->{_responder_epoch};
     delete $self->{_responder_misses};
     $sth = $dbh->prepare(
         "INSERT INTO RESPONDERS (id_channel, chance, responder, answer)
@@ -2734,6 +2758,7 @@ sub delResponder_ctx {
     # (Usually only one, but we clean all duplicates if any)
     # ---------------------------------------
     # Invalidate all scopes before a write, including collation aliases.
+    ++$self->{_responder_epoch};
     delete $self->{_responder_misses};
     $sth = $dbh->prepare(
         "DELETE FROM RESPONDERS

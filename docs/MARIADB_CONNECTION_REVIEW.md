@@ -1,5 +1,26 @@
 # MariaDB connection review • MB1767
 
+## MB1825 • Responder decisions
+
+The [queue](../Mediabot/ResponderQueue.pm) admits 128 turns per bot including
+active work. One lookup worker reads up to 16 turns after a 50 ms collection
+window. Sparse traffic can still require one fork and connection per message.
+The original random draw travels with the turn. Winning draws still suppress
+Hailo during cooldown. A failed batch uses the existing no-match fallback
+without caching errors. Only confirmed misses are reusable for one second.
+
+Overflow drops the newest optional responder and Hailo turn. Results aged
+three seconds or more, invalidated by a rule edit, or belonging to a former
+connection or channel generation are discarded. The existing timer holds its
+reservation through a separate fresh read. Successful sends start the cooldown
+before an independent atomic hit increment. Failed counters are logged and
+never replayed. Each worker has a two-second timeout. Callers without a loop
+or database owner retain the synchronous compatibility path.
+
+The [Debian probe](../t/lib/MB1814WriteRecovery.pl) requires a socket PONG
+before the locked lookup settles, then checks case-insensitive matching,
+ordering and recovery. It does not measure live IRC latency.
+
 ## MB1817 • Ordered channel history
 
 With an event loop and isolated connections, the [writer](../Mediabot/ChannelLog/Writer.pm)
