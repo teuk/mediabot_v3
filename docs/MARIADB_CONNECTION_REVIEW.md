@@ -1,5 +1,27 @@
 # MariaDB connection review • MB1767
 
+## MB1814 • Activity writes under contention
+
+The [Debian probe](../t/lib/MB1814WriteRecovery.pl) runs after the
+upgrade dump comparisons. A second connection holds a row lock on
+USER_SEEN or a table read lock on CHANNEL_LOG. Only the test writer
+uses one-second lock limits. The probe requires MariaDB error 1205,
+checks the committed state independently and records both the synchronous
+write duration and the delay of the next queued IO::Async callback.
+These timings are diagnostic and do not measure network PING latency.
+
+For each helper the peer then terminates the fixture writer session.
+The test connection factory declines one reconnect attempt and allows
+the next one. Mediabot::DB handles the ping, reconnect decision, legacy
+handle refresh and health metrics. The next event must persist on a new
+session. The locked and offline events are not replayed. USER_SEEN
+keeps only the latest successful activity. CHANNEL_LOG retains a gap.
+
+This baseline covers the current synchronous implementation. A future
+queue must revisit the expectations for delayed writes, ordering and
+duplicates. The probe does not change application timeouts or connect
+to a deployed bot.
+
 ## MB1813 • Repeated responder misses
 
 On MB1812's baseline (`37dbd6633b885ffe66bb22a159bc4cbaa0890502`),
