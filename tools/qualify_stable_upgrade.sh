@@ -556,4 +556,5 @@ $_->disconnect for $peer, $writer;
 print "MB1768_NATIVE_WRITES=OK\n";
 MB1768_PERL
   perl -I"$CANDIDATE" -I"$REPO/t/lib" "$REPO/t/lib/MB1808ReminderLoad.pl" "$UPGRADE_DB" "$SOCKET"
+  perl -I"$CANDIDATE" "$REPO/t/lib/MB1814WriteRecovery.pl" "$UPGRADE_DB" "$SOCKET"
 fi

@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1814 (2026-12-18) checks recovery of synchronous USER_SEEN and
+CHANNEL_LOG writes after lock timeouts and a lost writer session in
+the disposable Debian upgrade database. The [MariaDB review](MARIADB_CONNECTION_REVIEW.md)
+records the remaining delivery gap and loop delay.
+
 MB1813 (2026-12-18) reuses confirmed empty responder lookups for one
 second. The [MariaDB review](MARIADB_CONNECTION_REVIEW.md) records the
 MB1812 baseline, Hailo routing constraint and remaining live checks.
