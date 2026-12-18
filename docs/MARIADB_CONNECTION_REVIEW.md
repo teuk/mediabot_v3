@@ -1,5 +1,16 @@
 # MariaDB connection review • MB1767
 
+## MB1816 • Account creation notices
+
+After account creation, either position of `-n` requests a notice for
+the visible nickname. Match the entire nick!ident@host or ident@host
+case-insensitively with the shared IRC glob parser. Only `*` and `?`
+are wildcards. Prefer pending activity over the stored USER_SEEN row.
+A missing or malformed identity, QUIT, NICK, failed read or mismatch
+suppresses the notice. The account and creation audit remain intact.
+[Case 163](../t/cases/163_usercommands_add_del_ctx_args_defensive.t)
+exercises both DBI error modes and checks the recipient.
+
 ## MB1815 • Latest activity per nickname
 
 With an event loop and an isolated connection factory, the

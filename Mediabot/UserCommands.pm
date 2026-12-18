@@ -72,6 +72,7 @@ use Mediabot::Users::Birthdays qw(
     _birthday_next_ctx
 );
 use Mediabot::Users::Seen qw(mbSeen_ctx);
+use Mediabot::IRC::Glob qw(glob_pattern);
 
 # Game implementations have dedicated owners; legacy command and helper names
 # stay available here for dispatch, plugins and existing callers.
@@ -668,12 +669,8 @@ sub _adduser_irc_glob_match {
     my ($pattern, $value) = @_;
     return 0 unless defined($pattern) && defined($value);
 
-    my $re = quotemeta($pattern);
-    $re =~ s/\\*/.*/g;
-    $re =~ s/\\?/./g;
-
-    my $ok = eval { $value =~ /^$re$/i };
-    return $ok ? 1 : 0;
+    my $re = glob_pattern($pattern);
+    return $value =~ /\A$re\z/i ? 1 : 0;
 }
 
 sub _adduser_notify_online_guard {
@@ -714,25 +711,26 @@ sub _adduser_notify_online_guard {
 
     my $seen = Mediabot::Users::SeenWriter::pending($self, $name);
     if (!$seen && (my $dbh = Mediabot::Helpers::current_dbh($self))) {
-        my $sth = $dbh->prepare(q{
-            SELECT nick, channel, userhost, event_type, seen_at
-            FROM USER_SEEN
-            WHERE LOWER(nick) = LOWER(?)
-            ORDER BY seen_at DESC
-            LIMIT 1
-        });
-
-        if ($sth && $sth->execute($name)) {
-            $seen = $sth->fetchrow_hashref;
-            $sth->finish;
-        }
-        else {
-            $sth->finish if $sth;
-        }
+        # Account creation already committed. A failed lookup must suppress
+        # the optional notification without interrupting the audit trail.
+        my $rows = eval {
+            Mediabot::Users::Seen::read_seen_rows($dbh, q{
+                SELECT nick, channel, userhost, event_type, seen_at
+                FROM USER_SEEN
+                WHERE LOWER(nick) = LOWER(?)
+                ORDER BY seen_at DESC
+                LIMIT 1
+            }, $name);
+        };
+        $seen = $rows->[0] if $rows;
     }
 
+    # QUIT and NICK describe the previous holder of a possibly reused nick.
+    return "adduser -n requested for '$name', but the last identity left or changed nick"
+        if ($seen->{event_type} // '') =~ /\A(?:quit|nick)\z/i;
+
     my $userhost = $seen->{userhost} // '';
-    unless ($userhost ne '') {
+    unless ($userhost =~ /\A[^!\s\@\x00]+\@[^!\s\@\x00]+\z/) {
         return "adduser -n requested for '$name', visible on " . join(',', @online_channels)
              . ", but no USER_SEEN userhost is available to validate hostmask '$mask'";
     }
