@@ -1,4 +1,4 @@
-# Optional rules for the process-wide AsyncWorker limits introduced in MB1800.
+# Optional AsyncWorker and asynchronous database writer alerts.
 groups:
   - name: mediabot.workers
     interval: 1m
@@ -49,3 +49,75 @@ groups:
         annotations:
           summary: 'Slow {{ $labels.workload }} workers on {{ $labels.instance }}'
           description: 'Over 10% of completions exceed 30 seconds. Inspect upstream latency and worker timeouts.'
+
+  - name: mediabot.writers
+    interval: 1m
+    rules:
+      - alert: MediabotUserSeenPressure
+        expr: |
+          (mediabot_user_seen_queue_depth >= 0.8 * 512)
+          and on (job, instance) (up == 1)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'USER_SEEN queue at least 80% full on {{ $labels.instance }}'
+          description: 'Check worker availability and MariaDB locks before the queue reaches 512 entries.'
+      - alert: MediabotChannelLogPressure
+        expr: |
+          (mediabot_channel_log_queue_depth >= 0.8 * 4096)
+          and on (job, instance) (up == 1)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'CHANNEL_LOG queue at least 80% full on {{ $labels.instance }}'
+          description: 'Check worker availability and MariaDB locks before the queue reaches 4096 entries.'
+      - alert: MediabotChannelLogLag
+        expr: |
+          (mediabot_channel_log_oldest_age_seconds >= 30)
+          and on (job, instance) (mediabot_channel_log_queue_depth > 0)
+          and on (job, instance) (up == 1)
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Delayed CHANNEL_LOG writes on {{ $labels.instance }}'
+          description: 'The oldest event is at least 30 seconds old. Check batch retries and database locks.'
+      - alert: MediabotUserSeenDelays
+        expr: |
+          (mediabot_user_seen_queue_depth > 0)
+          and on (job, instance) (
+            (increase(mediabot_user_seen_deferrals_total[3m]) > 0)
+            or (increase(mediabot_user_seen_retries_total[3m]) > 0)
+          )
+          and on (job, instance) (up == 1)
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Repeated USER_SEEN delays on {{ $labels.instance }}'
+          description: 'Check worker deferrals, write retries and expirations while updates remain pending.'
+      - alert: MediabotChannelLogRejections
+        expr: |
+          (increase(mediabot_channel_log_rejections_total[5m]) > 0)
+          and on (job, instance) (up == 1)
+        labels:
+          severity: warning
+        annotations:
+          summary: 'CHANNEL_LOG events rejected on {{ $labels.instance }}'
+          description: 'The queue rejected new history in the last five minutes. Check backlog age and database availability.'
+      - alert: MediabotUserSeenLoss
+        expr: |
+          (
+            (increase(mediabot_user_seen_expirations_total[5m]) > 0)
+            or (increase(mediabot_user_seen_rejections_total[5m]) > 0)
+            or (increase(mediabot_user_seen_exhausted_total[5m]) > 0)
+            or (increase(mediabot_user_seen_discards_total[5m]) > 0)
+          )
+          and on (job, instance) (up == 1)
+        labels:
+          severity: warning
+        annotations:
+          summary: 'USER_SEEN updates lost or unconfirmed on {{ $labels.instance }}'
+          description: 'Check expirations, capacity rejections, exhausted retries and queue discards over the last five minutes.'

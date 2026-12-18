@@ -1,8 +1,10 @@
-# Optional Mediabot worker alerts
+# Optional Mediabot worker and database queue alerts
+
+## Worker capacity
 
 Requires the MB1801 exporter or later. Each rule is evaluated every minute
 per Prometheus job and instance. Refusals and durations are also separated
-by workload (`ordinary` or `rss_poll`). All rules require a successful scrape
+by workload (`ordinary` or `rss_poll`). These three rules require a successful scrape
 and five continuous minutes above the threshold.
 
 | Warning | Starting threshold | First check |
@@ -16,6 +18,29 @@ each fleet. The duration rule uses the 30-second histogram bucket, so only
 completed work contributes. A stuck worker with no terminal result can
 occupy a slot without contributing a duration. Missing metrics and a failed
 scrape suppress these alerts. Monitor target availability separately.
+
+## Database queues (MB1820)
+
+The same file includes the `mediabot.writers` group. CHANNEL_LOG needs
+MB1818 and USER_SEEN needs MB1819. Rules run once a minute for each
+healthy job and instance. Use a scrape interval of one minute or less
+so the three-minute windows can capture counter changes.
+
+| Warning | Trigger | First check |
+| --- | --- | --- |
+| MediabotUserSeenPressure | At least 410 of 512 nicknames pending for 2 minutes | Compare worker availability and write retries. |
+| MediabotChannelLogPressure | At least 3,277 of 4,096 events pending for 2 minutes | Inspect database locks and backlog age. |
+| MediabotChannelLogLag | Nonempty queue with oldest event aged at least 30 seconds for 1 minute | Check batch retries and connectivity. |
+| MediabotUserSeenDelays | Nonempty queue with a deferral or retry in each rolling 3-minute window for 3 minutes | Distinguish worker contention from failed writes. |
+| MediabotChannelLogRejections | Any observed rejection in 5 minutes | Inspect queue depth even if it has recovered. |
+| MediabotUserSeenLoss | Any observed expiry, rejection, exhausted retry or discard in 5 minutes | Use the individual counters to identify the cause. |
+
+The last two warnings fire at the first qualifying evaluation. A missing
+acknowledgement leaves the write outcome uncertain. Normal replacements
+do not count as losses. USER_SEEN delays are inferred from repeated
+deferrals or retries. A silent stall without these signals can go undetected.
+Counters need two samples and can miss events before a restart. Monitor
+`up` separately. Tune these thresholds after observing normal traffic.
 
 ## Installation
 
@@ -37,14 +62,15 @@ rule_files:
 ```
 
 Validate with `promtool check config /etc/prometheus/prometheus.yml` before
-reloading Prometheus. Check the Rules page for the `mediabot.workers` group.
+reloading Prometheus. Check the Rules page for both
+`mediabot.workers` and `mediabot.writers`.
 Notifications require an existing Alertmanager route for `severity=warning`.
 To withdraw the rules, remove their entry or move the file outside the glob,
 validate the configuration and reload again.
 
 ## Configuration en français
 
-Ces règles facultatives nécessitent MB1801 ou une version ultérieure.
+Les trois règles de capacité des workers nécessitent MB1801 ou une version ultérieure.
 Elles sont évaluées chaque minute. La condition doit durer cinq minutes.
 
 - **Saturation** — aucun créneau ordinaire libre, même si les deux places
@@ -58,8 +84,25 @@ Adaptez ces seuils après observation. Une cible hors collecte ou dépourvue
 des métriques MB1801 ne déclenche aucune de ces alertes. Surveillez aussi
 la disponibilité des cibles. La durée ne couvre que les tâches terminées.
 
+Le groupe `mediabot.writers` nécessite MB1818 pour CHANNEL_LOG et MB1819
+pour USER_SEEN. Prévoyez une collecte au moins chaque minute.
+
+- **Pression** — au moins 410 pseudos ou 3 277 événements en attente
+  pendant deux minutes. Vérifiez les workers et les verrous MariaDB.
+- **Retard de CHANNEL_LOG** — le plus ancien événement a au moins
+  30 secondes pendant une minute et la file reste occupée.
+- **Retard de USER_SEEN** — pendant trois minutes, chaque évaluation
+  constate une file occupée et un report ou une reprise dans les trois
+  dernières minutes. Un blocage silencieux peut échapper à cet indicateur.
+- **Pertes** — dès la première évaluation qui détecte un refus CHANNEL_LOG
+  ou une expiration, un refus, une reprise épuisée ou un abandon USER_SEEN
+  sur cinq minutes. Une écriture sans confirmation peut avoir réussi.
+  Les actualisations normales sont exclues. Un redémarrage entre deux
+  collectes peut masquer une perte.
+
 Exécutez les deux vérifications `promtool` ci-dessus. Copiez uniquement
 `mediabot-workers.rules.yml` et ajoutez son chemin à la liste `rule_files`
 si elle ne le couvre pas déjà. Validez la configuration avant de recharger
-Prometheus, puis vérifiez le groupe `mediabot.workers` dans la page Rules.
+Prometheus, puis vérifiez les groupes `mediabot.workers` et
+`mediabot.writers` dans la page Rules.
 L’envoi de notifications dépend de votre routage Alertmanager existant.

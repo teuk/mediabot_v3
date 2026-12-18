@@ -152,3 +152,377 @@ tests:
       - eval_time: 12m
         alertname: MediabotWorkerSlowCompletions
         exp_alerts: []
+
+  # One entry below each threshold, then sustained pressure and recovery.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x12'
+      - series: 'mediabot_user_seen_queue_depth{job="bot",instance="demo"}'
+        values: '409x3 410x2 0'
+      - series: 'mediabot_channel_log_queue_depth{job="bot",instance="demo"}'
+        values: '3276x3 3277x2 0'
+      - series: 'mediabot_channel_log_oldest_age_seconds{job="bot",instance="demo"}'
+        values: '29x3 30x3'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MediabotUserSeenPressure
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: MediabotUserSeenPressure
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MediabotUserSeenPressure
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'USER_SEEN queue at least 80% full on demo'
+              description: 'Check worker availability and MariaDB locks before the queue reaches 512 entries.'
+      - eval_time: 7m
+        alertname: MediabotUserSeenPressure
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: MediabotChannelLogPressure
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: MediabotChannelLogPressure
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MediabotChannelLogPressure
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'CHANNEL_LOG queue at least 80% full on demo'
+              description: 'Check worker availability and MariaDB locks before the queue reaches 4096 entries.'
+      - eval_time: 7m
+        alertname: MediabotChannelLogPressure
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: MediabotChannelLogLag
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: MediabotChannelLogLag
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: MediabotChannelLogLag
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'Delayed CHANNEL_LOG writes on demo'
+              description: 'The oldest event is at least 30 seconds old. Check batch retries and database locks.'
+      - eval_time: 7m
+        alertname: MediabotChannelLogLag
+        exp_alerts: []
+
+  # One user_seen_deferrals_total increment is transient. Repeated increments with pending updates alert.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x12'
+      - series: 'mediabot_user_seen_queue_depth{job="bot",instance="demo"}'
+        values: '1x9 0'
+      - series: 'mediabot_user_seen_deferrals_total{job="bot",instance="demo"}'
+        values: '0 1x4 2+1x4'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: MediabotUserSeenDelays
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: MediabotUserSeenDelays
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: MediabotUserSeenDelays
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'Repeated USER_SEEN delays on demo'
+              description: 'Check worker deferrals, write retries and expirations while updates remain pending.'
+      - eval_time: 10m
+        alertname: MediabotUserSeenDelays
+        exp_alerts: []
+
+  # One user_seen_retries_total increment is transient. Repeated increments with pending updates alert.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x12'
+      - series: 'mediabot_user_seen_queue_depth{job="bot",instance="demo"}'
+        values: '1x9 0'
+      - series: 'mediabot_user_seen_retries_total{job="bot",instance="demo"}'
+        values: '0 1x4 2+1x4'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: MediabotUserSeenDelays
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: MediabotUserSeenDelays
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: MediabotUserSeenDelays
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'Repeated USER_SEEN delays on demo'
+              description: 'Check worker deferrals, write retries and expirations while updates remain pending.'
+      - eval_time: 10m
+        alertname: MediabotUserSeenDelays
+        exp_alerts: []
+
+  # One user_seen_expirations_total increment fires even after drain and ages out.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x12'
+      - series: 'mediabot_user_seen_expirations_total{job="bot",instance="demo"}'
+        values: '0 1x7'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: MediabotUserSeenLoss
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'USER_SEEN updates lost or unconfirmed on demo'
+              description: 'Check expirations, capacity rejections, exhausted retries and queue discards over the last five minutes.'
+      - eval_time: 6m
+        alertname: MediabotUserSeenLoss
+        exp_alerts: []
+
+  # One user_seen_rejections_total increment fires even after drain and ages out.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x12'
+      - series: 'mediabot_user_seen_rejections_total{job="bot",instance="demo"}'
+        values: '0 1x7'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: MediabotUserSeenLoss
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'USER_SEEN updates lost or unconfirmed on demo'
+              description: 'Check expirations, capacity rejections, exhausted retries and queue discards over the last five minutes.'
+      - eval_time: 6m
+        alertname: MediabotUserSeenLoss
+        exp_alerts: []
+
+  # One user_seen_exhausted_total increment fires even after drain and ages out.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x12'
+      - series: 'mediabot_user_seen_exhausted_total{job="bot",instance="demo"}'
+        values: '0 1x7'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: MediabotUserSeenLoss
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'USER_SEEN updates lost or unconfirmed on demo'
+              description: 'Check expirations, capacity rejections, exhausted retries and queue discards over the last five minutes.'
+      - eval_time: 6m
+        alertname: MediabotUserSeenLoss
+        exp_alerts: []
+
+  # One user_seen_discards_total increment fires even after drain and ages out.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x12'
+      - series: 'mediabot_user_seen_discards_total{job="bot",instance="demo"}'
+        values: '0 1x7'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: MediabotUserSeenLoss
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'USER_SEEN updates lost or unconfirmed on demo'
+              description: 'Check expirations, capacity rejections, exhausted retries and queue discards over the last five minutes.'
+      - eval_time: 6m
+        alertname: MediabotUserSeenLoss
+        exp_alerts: []
+
+  # One channel_log_rejections_total increment fires even after drain and ages out.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x12'
+      - series: 'mediabot_channel_log_rejections_total{job="bot",instance="demo"}'
+        values: '0 1x7'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: MediabotChannelLogRejections
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'CHANNEL_LOG events rejected on demo'
+              description: 'The queue rejected new history in the last five minutes. Check backlog age and database availability.'
+      - eval_time: 6m
+        alertname: MediabotChannelLogRejections
+        exp_alerts: []
+
+  # No false loss from normal replacements or counter resets.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x12'
+      - series: 'mediabot_user_seen_replacements_total{job="bot",instance="demo"}'
+        values: '0+500x8'
+      - series: 'mediabot_user_seen_expirations_total{job="bot",instance="demo"}'
+        values: '18x2 0x5'
+      - series: 'mediabot_user_seen_rejections_total{job="bot",instance="demo"}'
+        values: '18x2 0x5'
+      - series: 'mediabot_user_seen_exhausted_total{job="bot",instance="demo"}'
+        values: '18x2 0x5'
+      - series: 'mediabot_user_seen_discards_total{job="bot",instance="demo"}'
+        values: '18x2 0x5'
+      - series: 'mediabot_channel_log_rejections_total{job="bot",instance="demo"}'
+        values: '18x2 0x5'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: MediabotUserSeenLoss
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: MediabotChannelLogRejections
+        exp_alerts: []
+
+  # No cross-job or cross-instance matches. Ignore failed scrapes and missing metrics.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '0x8'
+      - series: 'up{job="legacy",instance="demo"}'
+        values: '1x8'
+      - series: 'up{job="bot",instance="other"}'
+        values: '1x8'
+      - series: 'mediabot_user_seen_queue_depth{job="bot",instance="demo"}'
+        values: '512x8'
+      - series: 'mediabot_channel_log_queue_depth{job="bot",instance="demo"}'
+        values: '4096x8'
+      - series: 'mediabot_channel_log_oldest_age_seconds{job="bot",instance="demo"}'
+        values: '120x8'
+      - series: 'mediabot_user_seen_deferrals_total{job="bot",instance="demo"}'
+        values: '0+1x8'
+      - series: 'mediabot_channel_log_rejections_total{job="bot",instance="demo"}'
+        values: '0+1x8'
+      - series: 'mediabot_user_seen_expirations_total{job="bot",instance="demo"}'
+        values: '0+1x8'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: MediabotUserSeenPressure
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MediabotChannelLogPressure
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MediabotChannelLogLag
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MediabotUserSeenDelays
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MediabotChannelLogRejections
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MediabotUserSeenLoss
+        exp_alerts: []
+
+  # A busy but healthy queue and an empty queue with retries do not combine.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x12'
+      - series: 'up{job="bot",instance="other"}'
+        values: '1x8'
+      - series: 'mediabot_user_seen_queue_depth{job="bot",instance="demo"}'
+        values: '1x8'
+      - series: 'mediabot_user_seen_queue_depth{job="bot",instance="other"}'
+        values: '0x8'
+      - series: 'mediabot_user_seen_retries_total{job="bot",instance="other"}'
+        values: '0+1x8'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: MediabotUserSeenDelays
+        exp_alerts: []
+
+  # Combine simultaneous loss signals into one warning per target.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1x12'
+      - series: 'mediabot_user_seen_expirations_total{job="bot",instance="demo"}'
+        values: '0 1x3'
+      - series: 'mediabot_user_seen_rejections_total{job="bot",instance="demo"}'
+        values: '0 1x3'
+      - series: 'mediabot_user_seen_exhausted_total{job="bot",instance="demo"}'
+        values: '0 1x3'
+      - series: 'mediabot_user_seen_discards_total{job="bot",instance="demo"}'
+        values: '0 1x3'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: MediabotUserSeenLoss
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'USER_SEEN updates lost or unconfirmed on demo'
+              description: 'Check expirations, capacity rejections, exhausted retries and queue discards over the last five minutes.'
+
+  # Losing the scrape interrupts the pressure timer. Only count consecutive healthy minutes.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="bot",instance="demo"}'
+        values: '1 0 1x3'
+      - series: 'mediabot_user_seen_queue_depth{job="bot",instance="demo"}'
+        values: '512x5'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MediabotUserSeenPressure
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: MediabotUserSeenPressure
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: MediabotUserSeenPressure
+        exp_alerts:
+          - exp_labels:
+              job: bot
+              instance: demo
+              severity: warning
+            exp_annotations:
+              summary: 'USER_SEEN queue at least 80% full on demo'
+              description: 'Check worker availability and MariaDB locks before the queue reaches 512 entries.'
