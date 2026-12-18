@@ -12,7 +12,7 @@ requests per minute. It selects one bot at a time.
 The interface is in French. The image illustrates the layout with fictional data.
 
 You need a running Mediabot, Prometheus and a Grafana account that can import
-dashboards. Mediabot 3.7 already exposes the metrics used here. The dashboard
+dashboards. Mediabot 3.7 already exposes the core metrics. The dashboard
 can be imported from this repository without upgrading a running 3.7 bot.
 It uses Grafana's built-in panels and needs no extra plugin.
 
@@ -158,3 +158,15 @@ python3 contrib/grafana/build_instance_minute.py --check
 References: [Prometheus configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/),
 [Grafana Prometheus data source](https://grafana.com/docs/grafana/latest/datasources/prometheus/configure/),
 [Grafana dashboard import](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/import-dashboards/).
+
+## IRC history (MB1818)
+
+Reimport the JSON to display the four CHANNEL_LOG indicators. Older
+versions and unreachable targets show “No data”. Rates require at least
+two samples.
+
+Depth includes the active batch. If the oldest event keeps aging, check
+MariaDB locks and worker availability. Retries count rescheduled batches,
+including worker admission failures. At 4,096 outstanding events, each
+new event is refused and lost. Both rates are per-minute averages over
+five minutes. The metrics contain no IRC content.

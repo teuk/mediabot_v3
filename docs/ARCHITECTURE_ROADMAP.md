@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1818 (2026-12-18) exposes CHANNEL_LOG queue depth, oldest event age,
+batch retries and capacity rejections in Prometheus and the
+[single-instance dashboard](../contrib/grafana/INSTANCE_MINUTE.md).
+Fleet observation remains pending deployment.
+
 MB1817 (2026-12-18) moves ordered CHANNEL_LOG batches off the IRC loop.
 The [MariaDB probe](MARIADB_CONNECTION_REVIEW.md) checks repeated events,
 lock recovery and a lost commit reply in isolation. Live fleet latency

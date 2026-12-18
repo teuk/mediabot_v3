@@ -15,11 +15,19 @@ sub _warn {
     eval { $bot->{logger}->log(1, "CHANNEL_LOG writer: $reason") };
 }
 
+sub _queue_metrics {
+    my ($bot, $q) = @_;
+    my $metrics = $bot->{metrics} or return;
+    my $rows = $q->{rows};
+    eval { $metrics->set_channel_log_queue(scalar @$rows, @$rows ? $rows->[0][2] : undef) };
+}
+
 sub enqueue {
     my ($bot, $channel, $type, $nick, $host, $text) = @_;
     return if $bot->{Quit};
     my $q = $bot->{_channel_log_writer} ||= { rows => [] };
     if (@{$q->{rows}} >= CAPACITY) {
+        eval { $bot->{metrics}->inc('mediabot_channel_log_rejections_total') } if $bot->{metrics};
         _warn($bot, 'queue full, rejecting new events') unless $q->{full}++;
         return;
     }
@@ -28,6 +36,7 @@ sub enqueue {
     push @{$q->{rows}}, [$channel, $id, time(), map { substr($_ // '', 0, 255) }
         ($type, $nick, $host)];
     push @{$q->{rows}[-1]}, $text;
+    _queue_metrics($bot, $q);
     _arm($bot, $q, 0.1) unless $q->{busy};
     return 1;
 }
@@ -133,12 +142,14 @@ sub _ack {
     my ($bot, $q, $value) = @_;
     _warn($bot, "skipped $value->{missing} stale channel events") if $value->{missing};
     splice @{$q->{rows}}, 0, $q->{count};
+    _queue_metrics($bot, $q);
     delete @$q{qw(count receipt failures full)};
     delete $bot->{_channel_log_writer} unless @{$q->{rows}};
 }
 
 sub _retry {
     my ($bot, $q) = @_;
+    eval { $bot->{metrics}->inc('mediabot_channel_log_retries_total') } if $bot->{metrics};
     my $n = ++$q->{failures};
     _warn($bot, 'batch pending, retrying') if $n == 1 || $n % 60 == 0;
     _arm($bot, $q, $n > 5 ? 5 : 0.1 * (2 ** $n));

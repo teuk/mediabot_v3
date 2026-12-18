@@ -39,6 +39,9 @@ return sub {
         my $logger = bless [], 'T629::Logger';
         my $b = {loop=>$timers, logger=>$logger, db=>bless({},'T629::Owner'),
             channels=>$bot->{channels}};
+        require Mediabot::Metrics;
+        my $metrics = $b->{metrics} = Mediabot::Metrics->new(enabled=>1);
+        my $metric = sub { $metrics->get("mediabot_channel_log_$_[0]") };
         my (@reply, $attempt);
         local *Mediabot::AsyncWorker::start = sub {
             my ($class,%args) = @_;
@@ -55,19 +58,26 @@ return sub {
         $assert->is($q->{rows}[0][1],42,'MB1817 snapshots channel identity');
         shift(@$timers)->();
         $assert->is(scalar @$timers,1,'inline refusal schedules one retry');
+        $assert->is($metric->('retries_total'),1,'MB1818 one retry for one inline refusal');
         $log->('later');
         shift(@$timers)->();
         $assert->is($q->{count},2,'retry freezes original prefix');
+        $assert->is($metric->('queue_depth'),3,'active prefix included in depth');
         $reply[0]->({ok=>1,value=>{committed=>2}});
         $reply[0]->({ok=>1,value=>{committed=>2}});
         $assert->is(scalar @{$q->{rows}},1,'late duplicate acknowledgement ignored');
         $assert->is($q->{rows}[0][-1],'later','suffix preserved');
+        $assert->is($metric->('queue_depth'),1,'only acknowledged events leave the gauge');
         my $enqueue = \&Mediabot::ChannelLog::Writer::enqueue;
         $enqueue->($b,undef,'nick','n','','next') for 2..4096;
         $assert->ok(!$enqueue->($b,undef,'nick','n','','overflow'),'queue refuses overflow');
         $assert->is(scalar @{$q->{rows}},4096,'bounded history');
+        $enqueue->($b,undef,'nick','n','','overflow');
+        $assert->is($metric->('rejections_total'),2,'count every refusal even when warnings are suppressed');
+        $assert->is($metric->('queue_depth'),4096,'rejections leave depth at capacity');
         local *Mediabot::ChannelLog::Writer::_write = sub { return {committed=>scalar @{$_[1]}} };
         Mediabot::ChannelLog::Writer::finish($b);
+        $assert->is($metric->('queue_depth'),0,'final drain resets depth');
         shift(@$timers)->();
         $assert->ok(!$b->{_channel_log_writer} && $attempt == 2,'exit drain retires timer');
     }

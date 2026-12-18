@@ -9,7 +9,7 @@ fictives.
 
 Il vous faut un Mediabot en fonctionnement, Prometheus et un compte Grafana
 autorisé à importer un tableau de bord. Mediabot 3.7 expose déjà les métriques
-nécessaires : vous pouvez importer le JSON de ce dépôt sans mettre votre bot à
+de base. Vous pouvez importer le JSON de ce dépôt sans mettre votre bot à
 jour. Grafana utilise ses panneaux intégrés, sans extension.
 
 Les exemples supposent que les trois services tournent sur la même machine
@@ -152,3 +152,16 @@ nécessaire pour supprimer le tableau.
 Références : [configuration Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/configuration/),
 [source Prometheus dans Grafana](https://grafana.com/docs/grafana/latest/datasources/prometheus/configure/),
 [import dans Grafana](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/import-dashboards/).
+
+## Historique IRC (MB1818)
+
+Réimportez le JSON pour afficher les quatre indicateurs CHANNEL_LOG.
+Les versions antérieures à MB1818 et les cibles injoignables affichent
+« No data ». Les compteurs nécessitent au moins deux collectes.
+
+La profondeur inclut le lot actif. Si l’âge du plus ancien événement
+augmente, vérifiez les verrous MariaDB et la disponibilité des workers.
+Les reprises comptent les lots remis en attente, même si aucun worker
+n’était disponible. À 4 096 événements, la file refuse chaque nouvelle
+arrivée et l’événement est perdu. Les deux débits sont des moyennes
+par minute sur cinq minutes. Aucun contenu IRC n’est exporté.

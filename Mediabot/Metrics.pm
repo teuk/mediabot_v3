@@ -40,6 +40,14 @@ sub new {
         'Monotonic seconds from native worker launch attempt to terminal result',
         buckets => [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600]);
 
+    $self->_declare('mediabot_channel_log_queue_depth', 'gauge',
+        'Outstanding channel history events including the active batch');
+    $self->_declare('mediabot_channel_log_oldest_age_seconds', 'gauge',
+        'Age of the oldest outstanding channel history event in seconds');
+    $self->_declare('mediabot_channel_log_retries_total', 'counter',
+        'Channel history batch retries including worker admission failures');
+    $self->_declare('mediabot_channel_log_rejections_total', 'counter',
+        'Channel history events refused because the queue was full');
     $self->_declare('mediabot_reminder_queue_depth', 'gauge',
         'Pending reminder lookup pairs excluding in-flight reads', ['tier']);
     $self->_declare('mediabot_reminder_promotions_total', 'counter',
@@ -269,6 +277,8 @@ sub new {
 
     # Defaults
     if ($self->enabled) {
+        $self->set("mediabot_channel_log_$_", 0)
+            for qw(queue_depth oldest_age_seconds retries_total rejections_total);
         $self->set('mediabot_reminder_queue_depth', 0, {tier => $_})
             for qw(primary overflow);
         $self->set("mediabot_reminder_${_}_total", 0)
@@ -416,6 +426,14 @@ sub _escape_help_text {
     return $s;
 }
 
+# Only keep aggregate state. The writer owns the queue and all IRC payloads.
+sub set_channel_log_queue {
+    my ($self, $depth, $oldest) = @_;
+    return unless $self->enabled;
+    $self->set('mediabot_channel_log_queue_depth', $depth);
+    $self->{channel_log_oldest} = $depth ? $oldest : undef;
+}
+
 sub render_prometheus {
     my ($self) = @_;
 
@@ -437,6 +455,11 @@ sub render_prometheus {
     $self->set('mediabot_async_workers_active', $capacity->{occupied});
     $self->set('mediabot_async_worker_slots_available', $capacity->{$_}, {workload => $_})
         for qw(ordinary rss_poll);
+
+    # Age must advance even when a blocked queue receives no new activity.
+    my $oldest = $self->{channel_log_oldest};
+    $self->set('mediabot_channel_log_oldest_age_seconds',
+        defined($oldest) && $now > $oldest ? $now - $oldest : 0);
 
     # dynamic values refreshed at render time
     $self->set('mediabot_uptime_seconds', $now - $self->{started});

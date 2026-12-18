@@ -9,7 +9,7 @@
     "instance"
   ],
   "schemaVersion": 41,
-  "version": 3,
+  "version": 4,
   "editable": true,
   "timezone": "browser",
   "style": "dark",
@@ -1700,6 +1700,242 @@
             "fixedColor": "#60A5FA"
           },
           "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 32,
+      "type": "text",
+      "title": "",
+      "gridPos": {
+        "x": 0,
+        "y": 50,
+        "w": 24,
+        "h": 2
+      },
+      "transparent": true,
+      "options": {
+        "mode": "markdown",
+        "content": "### Historique IRC · écritures CHANNEL_LOG"
+      }
+    },
+    {
+      "id": 33,
+      "type": "stat",
+      "title": "Événements en attente",
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Sur 4 096 places, lot en cours compris.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "max(mediabot_channel_log_queue_depth{job=\"$job\",instance=\"$instance\"}) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Événements en attente",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#2DD4BF"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 34,
+      "type": "stat",
+      "title": "Âge du plus ancien",
+      "gridPos": {
+        "x": 6,
+        "y": 52,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Depuis l’arrivée du premier événement en attente. Zéro si la file est vide.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "max(mediabot_channel_log_oldest_age_seconds{job=\"$job\",instance=\"$instance\"}) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Âge du plus ancien",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 35,
+      "type": "stat",
+      "title": "Reprises de lots",
+      "gridPos": {
+        "x": 12,
+        "y": 52,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Lots remis en attente par minute, y compris si aucun worker n’est disponible.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_channel_log_retries_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Reprises de lots",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FBBF24"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 36,
+      "type": "stat",
+      "title": "Événements refusés",
+      "gridPos": {
+        "x": 18,
+        "y": 52,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Nouveaux événements perdus par minute lorsque la file est pleine.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_channel_log_rejections_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Événements refusés",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
         },
         "overrides": []
       },
