@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1825 (2026-12-18) batches ordinary responder lookups outside the IRC loop.
+The [MariaDB probe](MARIADB_CONNECTION_REVIEW.md) checks PONG during lock
+contention and ordered recovery. Live traffic and worker cost remain unverified.
+
 MB1820 (2026-12-18) adds optional [Prometheus warnings](../contrib/prometheus/README.md)
 for pressure, delays and loss signals in both database queues. Synthetic
 series cover threshold timing and recovery. Live thresholds and notification

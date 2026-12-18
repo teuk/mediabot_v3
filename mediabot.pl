@@ -4388,118 +4388,129 @@ sub _on_message_PRIVMSG_body {
             $mediabot->hailo_record_activity($where)
                 unless $from_hailo_ignored;
             my $luckyShot = rand(100);
-            if ( $luckyShot >= $mediabot->checkResponder($message,$who,$where,$what,@tArgs) ) {
-                $mediabot->{logger}->log(4,"Found responder [$where] for $what with luckyShot : $luckyShot");
-                $mediabot->{logger}->log(4,"I have a lucky shot to answer for $what");
-                $mediabot->{logger}->log(4,"time : " . time . " getLastReponderTs() " . $mediabot->getLastReponderTs() . " delta " . (time - $mediabot->getLastReponderTs()));
-                $mediabot->scheduleResponder($message,$who,$where,$what,@tArgs);
-            }
-            # mb373-B1: match du pseudo LITTÉRAL (\Q..\E) — un pseudo IRC peut
-            # contenir des métacaractères regex ([ ] \ ` ^ { } |), qui faussaient
-            # la détection (ex. "bot|x" => match de "x" partout) ou la faisaient
-            # planter (ex. "Med[bot" => regex invalide).
-            elsif ($what =~ /\Q$sCurrentNick\E/i) {
-                my $id_chanset_list = $mediabot->getIdChansetList("Hailo");
-                if (defined($id_chanset_list)) {
-                    my $id_channel_set = $mediabot->getIdChannelSet($where,$id_chanset_list);
-                    if (defined($id_channel_set)) {
-                        unless ($from_hailo_ignored || (substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
-                            # mb361-B1: a failed Hailo initialization must not
-                            # crash this IRC callback. Skip the path cleanly.
-                            my $hailo = $mediabot->get_hailo_runtime($where);
-                            if ($hailo) {
-                                my $result = $mediabot->hailo_process_turn(
-                                    channel => $where,
-                                    speaker => $who,
-                                    text    => $what,
-                                    mode    => 'mention',
-                                    brain   => $hailo,
-                                    excluded => 0,
-                                );
-                                my $sAnswer = ref($result) eq 'HASH' ? $result->{candidate} : undef;
-                                if (defined($sAnswer) && ($sAnswer ne "")) {
-                                    $mediabot->{logger}->log(4,
-                                        'Hailo mention candidate queued for bounded post-edit');
-                                    $mediabot->hailo_submit_candidate(
-                                        channel   => $where,
-                                        trigger   => $what,
-                                        candidate => $sAnswer,
-                                        mode      => 'mention',
-                                    );
-                                }
-                            }
-                        }
-                    }
+            # Capture text before the ACTION logging path normalizes it.
+            my $original = $what;
+            my $decide = sub {
+                my ($mediabot, $chance) = @_;
+                my $what = $original;
+                if ( $luckyShot >= $chance ) {
+                    $mediabot->{logger}->log(4,"Found responder [$where] for $what with luckyShot : $luckyShot");
+                    $mediabot->{logger}->log(4,"I have a lucky shot to answer for $what");
+                    $mediabot->{logger}->log(4,"time : " . time . " getLastReponderTs() " . $mediabot->getLastReponderTs() . " delta " . (time - $mediabot->getLastReponderTs()));
+                    $mediabot->scheduleResponder($message,$who,$where,$what,@tArgs);
                 }
-            }
-            elsif ( $mediabot->hailo_should_chatter($where) ) {
-                my $id_chanset_list = $mediabot->getIdChansetList("HailoChatter");
-                if (defined($id_chanset_list)) {
-                    my $id_channel_set = $mediabot->getIdChannelSet($where,$id_chanset_list);
-                    if (defined($id_channel_set)) {
-                        unless ($from_hailo_ignored || (substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
-                            # mb361-B1: unavailable Hailo is a disabled feature,
-                            # not a fatal message-processing error.
-                            my $hailo = $mediabot->get_hailo_runtime($where);
-                            if ($hailo) {
-                                my $result = $mediabot->hailo_process_turn(
-                                    channel => $where,
-                                    speaker => $who,
-                                    text    => $what,
-                                    mode    => 'chatter',
-                                    brain   => $hailo,
-                                    excluded => 0,
-                                );
-                                my $sAnswer = ref($result) eq 'HASH' ? $result->{candidate} : undef;
-                                if (defined($sAnswer) && ($sAnswer ne "")) {
-                                    $mediabot->{logger}->log(4,
-                                        'Hailo chatter candidate queued for bounded post-edit');
-                                    $mediabot->hailo_submit_candidate(
-                                        channel   => $where,
-                                        trigger   => $what,
-                                        candidate => $sAnswer,
-                                        mode      => 'chatter',
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            else {
-                my $id_chanset_list = $mediabot->getIdChansetList("Hailo");
-                if (defined($id_chanset_list)) {
-                    my $id_channel_set = $mediabot->getIdChannelSet($where,$id_chanset_list);
-                    if (defined($id_channel_set)) {
-                        unless ($from_hailo_ignored || (substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
-                            my $min_words = (defined($mediabot->{conf}->get('hailo.HAILO_LEARN_MIN_WORDS')) ? $mediabot->{conf}->get('hailo.HAILO_LEARN_MIN_WORDS') : 3);
-                            my $max_words = (defined($mediabot->{conf}->get('hailo.HAILO_LEARN_MAX_WORDS')) ? $mediabot->{conf}->get('hailo.HAILO_LEARN_MAX_WORDS') : 20);
-                            my $num;
-                            $num++ while $what =~ /\S+/g;
-                            if (($num >= $min_words) && ($num <= $max_words)) {
-                                # mb361-B1: learning is optional when the brain
-                                # could not be initialized. Keep the bot online.
+                # mb373-B1: match du pseudo LITTÉRAL (\Q..\E) — un pseudo IRC peut
+                # contenir des métacaractères regex ([ ] \ ` ^ { } |), qui faussaient
+                # la détection (ex. "bot|x" => match de "x" partout) ou la faisaient
+                # planter (ex. "Med[bot" => regex invalide).
+                elsif ($what =~ /\Q$sCurrentNick\E/i) {
+                    my $id_chanset_list = $mediabot->getIdChansetList("Hailo");
+                    if (defined($id_chanset_list)) {
+                        my $id_channel_set = $mediabot->getIdChannelSet($where,$id_chanset_list);
+                        if (defined($id_channel_set)) {
+                            unless ($from_hailo_ignored || (substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
+                                # mb361-B1: a failed Hailo initialization must not
+                                # crash this IRC callback. Skip the path cleanly.
                                 my $hailo = $mediabot->get_hailo_runtime($where);
                                 if ($hailo) {
                                     my $result = $mediabot->hailo_process_turn(
                                         channel => $where,
                                         speaker => $who,
                                         text    => $what,
-                                        mode    => 'ambient',
+                                        mode    => 'mention',
                                         brain   => $hailo,
                                         excluded => 0,
                                     );
-                                    $mediabot->{logger}->log(4,"learnt channel message from $who")
-                                        if ref($result) eq 'HASH' && $result->{learned};
+                                    my $sAnswer = ref($result) eq 'HASH' ? $result->{candidate} : undef;
+                                    if (defined($sAnswer) && ($sAnswer ne "")) {
+                                        $mediabot->{logger}->log(4,
+                                            'Hailo mention candidate queued for bounded post-edit');
+                                        $mediabot->hailo_submit_candidate(
+                                            channel   => $where,
+                                            trigger   => $what,
+                                            candidate => $sAnswer,
+                                            mode      => 'mention',
+                                        );
+                                    }
                                 }
-                            }
-                            else {
-                                $mediabot->{logger}->log(4,"word count is out of range to learn $what from $who");
                             }
                         }
                     }
+                }
+                elsif ( $mediabot->hailo_should_chatter($where) ) {
+                    my $id_chanset_list = $mediabot->getIdChansetList("HailoChatter");
+                    if (defined($id_chanset_list)) {
+                        my $id_channel_set = $mediabot->getIdChannelSet($where,$id_chanset_list);
+                        if (defined($id_channel_set)) {
+                            unless ($from_hailo_ignored || (substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
+                                # mb361-B1: unavailable Hailo is a disabled feature,
+                                # not a fatal message-processing error.
+                                my $hailo = $mediabot->get_hailo_runtime($where);
+                                if ($hailo) {
+                                    my $result = $mediabot->hailo_process_turn(
+                                        channel => $where,
+                                        speaker => $who,
+                                        text    => $what,
+                                        mode    => 'chatter',
+                                        brain   => $hailo,
+                                        excluded => 0,
+                                    );
+                                    my $sAnswer = ref($result) eq 'HASH' ? $result->{candidate} : undef;
+                                    if (defined($sAnswer) && ($sAnswer ne "")) {
+                                        $mediabot->{logger}->log(4,
+                                            'Hailo chatter candidate queued for bounded post-edit');
+                                        $mediabot->hailo_submit_candidate(
+                                            channel   => $where,
+                                            trigger   => $what,
+                                            candidate => $sAnswer,
+                                            mode      => 'chatter',
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else {
+                    my $id_chanset_list = $mediabot->getIdChansetList("Hailo");
+                    if (defined($id_chanset_list)) {
+                        my $id_channel_set = $mediabot->getIdChannelSet($where,$id_chanset_list);
+                        if (defined($id_channel_set)) {
+                            unless ($from_hailo_ignored || (substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
+                                my $min_words = (defined($mediabot->{conf}->get('hailo.HAILO_LEARN_MIN_WORDS')) ? $mediabot->{conf}->get('hailo.HAILO_LEARN_MIN_WORDS') : 3);
+                                my $max_words = (defined($mediabot->{conf}->get('hailo.HAILO_LEARN_MAX_WORDS')) ? $mediabot->{conf}->get('hailo.HAILO_LEARN_MAX_WORDS') : 20);
+                                my $num;
+                                $num++ while $what =~ /\S+/g;
+                                if (($num >= $min_words) && ($num <= $max_words)) {
+                                    # mb361-B1: learning is optional when the brain
+                                    # could not be initialized. Keep the bot online.
+                                    my $hailo = $mediabot->get_hailo_runtime($where);
+                                    if ($hailo) {
+                                        my $result = $mediabot->hailo_process_turn(
+                                            channel => $where,
+                                            speaker => $who,
+                                            text    => $what,
+                                            mode    => 'ambient',
+                                            brain   => $hailo,
+                                            excluded => 0,
+                                        );
+                                        $mediabot->{logger}->log(4,"learnt channel message from $who")
+                                            if ref($result) eq 'HASH' && $result->{learned};
+                                    }
+                                }
+                                else {
+                                    $mediabot->{logger}->log(4,"word count is out of range to learn $what from $who");
+                                }
+                            }
+                        }
+                   }
                }
-           }
+            };
+            if ($mediabot->{loop} && $mediabot->{db}) {
+                Mediabot::ResponderQueue::enqueue($mediabot, $where, $what, $decide);
+            } else {
+                $decide->($mediabot, $mediabot->checkResponder($message,$who,$where,$what,@tArgs));
+            }
         }
         if ((ord(substr($what,0,1)) == 1) && ($what =~ /^.ACTION /)) {
             $what =~ s/(.)/(ord($1) == 1) ? "" : $1/egs;

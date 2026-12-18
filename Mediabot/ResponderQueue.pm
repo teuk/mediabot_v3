@@ -1,0 +1,183 @@
+package Mediabot::ResponderQueue;
+
+use strict;
+use warnings;
+use Digest::SHA ();
+use Scalar::Util qw(weaken);
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+use Mediabot::AsyncWorker ();
+use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
+
+use constant CAPACITY => 128;
+use constant BATCH => 16;
+use constant MAX_AGE => 3;
+
+# Keep the original SQL collation, scope and first-row selection.
+use constant SCOPE => ' FROM RESPONDERS LEFT JOIN CHANNEL ON CHANNEL.id_channel = RESPONDERS.id_channel WHERE ((CHANNEL.name = ? AND CHANNEL.id_channel IS NOT NULL) OR RESPONDERS.id_channel = 0) AND RESPONDERS.responder = ?';
+use constant LOOKUP => 'SELECT RESPONDERS.answer, RESPONDERS.chance' . SCOPE;
+use constant DELIVERY => 'SELECT RESPONDERS.id_responders, RESPONDERS.answer, RESPONDERS.hits' . SCOPE;
+
+sub now { clock_gettime(CLOCK_MONOTONIC) }
+
+sub key {
+    my ($channel, $text) = @_;
+    my $bytes = (utf8::is_utf8($channel) ? 1 : 0)
+        . (utf8::is_utf8($text) ? 1 : 0) . length($channel) . ':' . $channel . $text;
+    utf8::encode($bytes);
+    return Digest::SHA::sha256($bytes);
+}
+
+sub cached {
+    my ($bot, $key, $now) = @_;
+    my $cache = $bot->{_responder_misses} or return 0;
+    my ($queue, $seen) = @$cache{qw(order seen)};
+    while (@$queue && $now - $seen->{$queue->[0]} >= 1) {
+        delete $seen->{shift @$queue};
+    }
+    return exists $seen->{$key};
+}
+
+sub remember {
+    my ($bot, $key, $start) = @_;
+    my $cache = $bot->{_responder_misses} ||= {order => [], seen => {}};
+    my ($queue, $seen) = @$cache{qw(order seen)};
+    return if exists $seen->{$key};
+    delete $seen->{shift @$queue} if @$queue >= 256;
+    push @$queue, $key;
+    $seen->{$key} = $start;
+}
+
+sub _warn {
+    my ($bot, $reason) = @_;
+    eval { $bot->{logger}->log(1, "Responder: $reason") };
+}
+
+# Worker refusal may call on_done inline. Always settle exactly once.
+sub run {
+    my ($bot, $label, $work, $callback) = @_;
+    my $finished;
+    my $done = sub {
+        my ($result) = @_;
+        return if $finished++;
+        _warn($bot, "$label unavailable") unless $result->{ok};
+        eval { $callback->($result->{ok} ? $result->{value} : undef); 1 }
+            or _warn($bot, "$label callback failed");
+    };
+    my $worker = eval {
+        Mediabot::AsyncWorker->start(
+            loop => $bot->{loop}, label => $label, timeout => 2,
+            child => sub {
+                $bot->{dbh}{InactiveDestroy} = 1 if $bot->{dbh};
+                $bot->{db}{dbh}{InactiveDestroy} = 1 if $bot->{db}{dbh};
+                my ($db) = $bot->{db}->connect_isolated_handle;
+                die "connection unavailable\n" unless $db;
+                $db->{RaiseError} = 1;
+                $db->do('SET SESSION innodb_lock_wait_timeout=1, lock_wait_timeout=1');
+                my $value = $work->($db);
+                $db->disconnect;
+                return $value;
+            },
+            on_done => $done,
+        );
+    };
+    $done->({ok => 0}) unless $worker;
+}
+
+sub enqueue {
+    my ($bot, $channel, $text, $callback) = @_;
+    my $binding = capture_delivery_context($bot, $channel);
+    return unless delivery_context_current($bot, $binding);
+    my $q = $bot->{_responder_queue} ||= {rows => []};
+    if (@{$q->{rows}} >= CAPACITY) {
+        _warn($bot, 'queue full, dropping new turns') unless $q->{full}++;
+        return;
+    }
+    my $key = key($channel, $text);
+    my $start = now();
+    if (!$q->{busy} && cached($bot, $key, $start)) {
+        return $callback->($bot, 100);
+    }
+    push @{$q->{rows}}, {
+        channel => $channel, text => $text, key => $key, binding => $binding,
+        callback => $callback, start => $start, epoch => $bot->{_responder_epoch} // 0,
+    };
+    _arm($bot, $q) unless $q->{busy};
+    return 1;
+}
+
+sub _arm {
+    my ($bot, $q) = @_;
+    $q->{busy} = 1;
+    my $loop = $bot->{loop};
+    weaken($bot);
+    eval {
+        $loop->watch_time(after => 0.05, code => sub {
+            return unless $bot && ($bot->{_responder_queue} // 0) == $q;
+            _drain($bot, $q);
+        });
+        1;
+    } or do {
+        delete $bot->{_responder_queue};
+        _warn($bot, 'timer unavailable');
+    };
+}
+
+sub _current {
+    my ($bot, $row) = @_;
+    return now() - $row->{start} < MAX_AGE
+        && $row->{epoch} == ($bot->{_responder_epoch} // 0)
+        && delivery_context_current($bot, $row->{binding});
+}
+
+sub _drain {
+    my ($bot, $q) = @_;
+    my $rows = $q->{rows};
+    shift @$rows while @$rows && !_current($bot, $rows->[0]);
+    return delete $bot->{_responder_queue} unless @$rows;
+    my @batch = @$rows[0 .. (@$rows > BATCH ? BATCH : scalar @$rows) - 1];
+    my $start = now();
+    my @indices = grep { !cached($bot, $batch[$_]{key}, $start) } 0 .. $#batch;
+    my @reads = @batch[@indices];
+    my $done = sub {
+        my ($values) = @_;
+        return unless ($bot->{_responder_queue} // 0) == $q;
+        my @answers;
+        if (ref($values) eq 'ARRAY' && @$values == @reads) {
+            for my $index (@indices) {
+                my $row = $batch[$index];
+                my $value = $answers[$index] = shift @$values;
+                remember($bot, $row->{key}, $start)
+                    if !defined($value) && now() - $start < 1 && _current($bot, $row);
+            }
+        }
+        splice @$rows, 0, scalar @batch;
+        delete $q->{full};
+        for my $index (0 .. $#batch) {
+            my $row = $batch[$index];
+            next unless _current($bot, $row);
+            eval { $row->{callback}->($bot, $answers[$index] // 100); 1 }
+                or _warn($bot, 'turn failed');
+        }
+        return _arm($bot, $q) if @$rows;
+        delete $bot->{_responder_queue};
+    };
+    return $done->([]) unless @reads;
+    run($bot, 'responder_lookup', sub {
+        my ($db) = @_;
+        my $sth = $db->prepare(LOOKUP);
+        my (@values, %empty);
+        for my $row (@reads) {
+            my $match;
+            unless ($empty{$row->{key}}) {
+                $sth->execute($row->{channel}, $row->{text});
+                $match = $sth->fetchrow_hashref;
+                $sth->finish or die "incomplete lookup\n";
+                $empty{$row->{key}} = 1 unless $match;
+            }
+            push @values, $match ? $match->{chance} : undef;
+        }
+        return \@values;
+    }, $done);
+}
+
+1;

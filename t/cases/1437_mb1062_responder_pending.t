@@ -9,7 +9,6 @@ use IO::Async::Loop;
 use IO::Async::Timer::Countdown;
 use Scalar::Util qw(weaken);
 use Time::HiRes ();
-use Text::Balanced qw(extract_codeblock);
 use Mediabot::DBCommands;
 use Mediabot::AI::ConversationRuntimeState;
 
@@ -41,12 +40,10 @@ use Mediabot::AI::ConversationRuntimeState;
 open my $fh,'<:encoding(UTF-8)','mediabot.pl' or die $!;
 my $main=do {local $/;<$fh>};close $fh;
 my $start=index($main,'my $luckyShot = rand(100);');
-my $conditional=index($main,'if ( $luckyShot >=',$start);
-my $brace=index($main,'{',$conditional);
-die 'native responder branch missing' unless $start>=0 && $conditional>$start && $brace>$conditional;
-my ($block)=extract_codeblock(substr($main,$brace));
-die 'native responder block is incomplete' unless defined($block) && length($block);
-my $branch=eval 'sub {my ($mediabot,$loop,$message,$who,$where,$what,@tArgs)=@_;'.substr($main,$start,$brace-$start).$block.'}';
+my $end=index($main,'if ((ord(substr($what,0,1))',$start);
+die 'native responder branch missing' unless $start>=0 && $end>$start;
+my $branch=eval 'sub {my ($mediabot,$loop,$message,$who,$where,$what,@tArgs)=@_;
+    my ($sCurrentNick,$from_hailo_ignored)=("bot",0);'.substr($main,$start,$end-$start);
 die $@ unless $branch;
 
 sub fixture_1437 {
@@ -261,6 +258,91 @@ for my $stage (qw(add start callback)) {
         $lookup->('#test',$mode) for 1..2;
         is($b->{dbh}{calls},2,"$mode failure cannot populate the cache");
     }
+}
+{
+    no warnings qw(redefine once);
+    my (@jobs, @sent);
+    local *Mediabot::ResponderQueue::_arm = sub { $_[1]{busy} = 1 };
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        push @jobs, \%args;
+        return 1;
+    };
+    local *MB1062::Bot::hailo_should_chatter = sub { ++$_[0]{fallback}; 0 };
+    local *MB1062::Bot::getIdChansetList = sub { undef };
+    local *Mediabot::DBCommands::botPrivmsg = sub { push @sent, [@_[1,2]] };
+    my $b = fixture_1437();
+    $b->{db} = {};
+    my $drain = sub { Mediabot::ResponderQueue::_drain($b, $b->{_responder_queue}) };
+    my $finish = sub {
+        my ($label, $value) = @_;
+        my $j = shift @jobs;
+        is($j->{label}, $label, "expected worker $label");
+        $j->{on_done}->({ok=>1, value=>$value});
+        $j->{on_done}->({ok=>1, value=>$value});
+    };
+    invoke_1437($b, 'Alice');
+    invoke_1437($b, 'Bob');
+    $drain->();
+    is(scalar @jobs, 1, 'one lookup worker for the burst');
+    ok(!$b->{_responder_pending}, 'nothing delivered inline');
+    $finish->('responder_lookup', [0,0]);
+    my ($timer) = timers_1437($b);
+    $timer->invoke_event('on_expire');
+    ok($b->{_responder_pending}, 'reservation survives timer until delivery read completes');
+    $finish->('responder_delivery', {id_responders=>3, answer=>'hello %n'});
+    is_deeply(\@sent, [['#test','hello Alice']], 'fresh answer for first sender only');
+    $finish->('responder_hits', 1);
+    ok(!$b->{_responder_pending}, 'slot released after delivery');
+    invoke_1437($b);
+    $drain->();
+    $finish->('responder_lookup', [0]);
+    ok(!$b->{fallback} && !$b->{_responder_pending}, 'winning draw during cooldown suppresses Hailo');
+    invoke_1437($b);
+    $drain->();
+    $finish->('responder_lookup', [undef]);
+    invoke_1437($b);
+    is($b->{fallback}, 2, 'empty and cached empty both pass to Hailo');
+    is(scalar @jobs, 0, 'cached miss needs no worker');
+    delete $b->{_responder_misses};
+    invoke_1437($b);
+    $drain->();
+    ++$b->{_responder_epoch};
+    $finish->('responder_lookup', [undef]);
+    ok(!$b->{_responder_misses}, 'edit during lookup cannot restore a stale miss');
+    invoke_1437($b);
+    $drain->();
+    $b->{wit_runtime_state}->mark_left('#test');
+    $b->{wit_runtime_state}->mark_joined('#test');
+    $finish->('responder_lookup', [undef]);
+    is($b->{fallback}, 2, 'stale results never enter Hailo after rejoin');
+    $b->{last_responder_ts} = 0;
+    invoke_1437($b);
+    $drain->();
+    $finish->('responder_lookup', [0]);
+    ($timer) = timers_1437($b);
+    $timer->invoke_event('on_expire');
+    $b->{irc} = bless {connected=>1}, 'MB1062::IRC';
+    $finish->('responder_delivery', {id_responders=>4,answer=>'stale'});
+    ok(!$b->{_responder_pending} && @sent == 1 && !@jobs, 'transport swap cancels delivery and counter');
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        $args{on_done}->({ok=>0});
+        return undef;
+    };
+    invoke_1437($b);
+    $drain->();
+    is($b->{fallback}, 3, 'worker refusal settles once with Hailo fallback');
+    ok(!$b->{_responder_misses}, 'worker failure never caches an absence');
+    my $clock = 5;
+    local *Mediabot::ResponderQueue::now = sub { $clock };
+    invoke_1437($b) for 1..160;
+    is(scalar @{$b->{_responder_queue}{rows}}, 128, 'capacity includes in-flight prefix');
+    $drain->();
+    is($b->{fallback}, 19, 'one batch handles at most sixteen turns');
+    $clock += 3;
+    $drain->();
+    ok(!$b->{_responder_queue} && $b->{fallback} == 19, 'expired backlog is discarded');
 }
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
