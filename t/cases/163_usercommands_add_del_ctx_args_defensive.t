@@ -355,6 +355,26 @@ MB928_NATIVE
     $assert->is($json->encode([$nominal_count,\@nominal_errors]), '[24,[]]',
         'MB928: confirmation, exact 30s boundary, permissions, empty links and Unicode retain native contracts');
 
+    # MB1816: only IRC wildcards are special, including next to literal punctuation.
+    require Mediabot::UserCommands;
+    for my $sample (
+        ['A[1]!~a.b@h+st', 'a[1]!~A.B@h+st', 1],
+        ['A[1]!~a.b@h+st', 'A1!~axb@hhst', 0],
+        ['*!id@chat.test', 'Nick!id@chatXtest', 0],
+        ['**!i?@*.test', 'Nick!id@chat.test', 1],
+        ['*!i?@*.test', 'Nick!i@chat.test', 0],
+        ['*!i?@*.test', 'Nick!idx@chat.test', 0],
+        ['id@host', 'otherid@host', 0],
+        ['id@host', "id\@host\n", 0],
+        ['id@host', 'id@host.invalid', 0],
+        [undef, 'id@host', 0],
+        ['*@*', undef, 0],
+    ) {
+        my ($pattern,$value,$expected)=@$sample;
+        $assert->is(Mediabot::UserCommands::_adduser_irc_glob_match($pattern,$value),
+            $expected, 'MB1816: whole IRC mask '.($pattern // 'undef').' vs '.($value // 'undef'));
+    }
+
     # MB933: exercise actual userAdd/adduser/register against isolated DBI.
     {
         open my $probe, '-|', $^X, '-I.', '-It/lib',
@@ -362,7 +382,7 @@ MB928_NATIVE
         my $raw = do { local $/; <$probe> };
         my $closed = close $probe;
         my $results = eval { JSON::PP->new->utf8->decode($raw // '') };
-        $assert->ok($closed && ref($results) eq 'ARRAY' && @$results == 7,
+        $assert->ok($closed && ref($results) eq 'ARRAY' && @$results == 8,
             'MB933: native user creation probe completed');
         for my $result (@{ref($results) eq 'ARRAY' ? $results : []}) {
             $assert->ok($result->{ok}, 'MB933: ' . $result->{name}

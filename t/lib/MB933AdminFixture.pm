@@ -165,6 +165,54 @@ sub run_checks {
     my ($suite)=@_;my @out;
     my $group=sub {my ($name,$cb)=@_;my $ok=eval {$cb->();1};push @out,{name=>$name,ok=>$ok?1:0,detail=>$ok?'':"$@"}};
     if ($suite eq 'add') {
+        $group->('MB1816: notify only the visible nick matching current activity',sub {
+            for my $raise (0,1) {
+                for my $case (
+                    ['exact', 'New!id@chat.test', 1],
+                    ['short', 'ID@CHAT.TEST', 1],
+                    ['glob', '*!i?@*.test', 1],
+                    ['wrong nick', 'Other!*@chat.test', 0],
+                    ['literal dot', '*!id@chatXtest', 0],
+                    ['wrong host', '*!id@other.test', 0],
+                    ['offline', '*!*@*', 0],
+                    ['quit', '*!*@*', 0],
+                    ['nick', '*!*@*', 0],
+                    ['absent', '*!*@*', 0],
+                    ['malformed', '*!*@*', 0],
+                    ['read failure', '*!*@*', 0],
+                    ['pending match', 'id@new.test', 1],
+                    ['pending mismatch', '*!id@chat.test', 0],
+                    ['no flag', '*!*@*', 0],
+                ) {
+                    my ($label,$mask,$notify)=@$case;
+                    my ($b,$db)=setup($raise);
+                    $b->{hChannelsNicks}={'#test'=>['nEW']} unless $label eq 'offline';
+                    unless ($label eq 'read failure') {
+                        $db->do('CREATE TABLE USER_SEEN(nick TEXT, channel TEXT, userhost TEXT, event_type TEXT, seen_at TEXT)');
+                        $db->do("INSERT INTO USER_SEEN VALUES ('new','#test',?,?,NOW())",
+                            undef,$label eq 'malformed' ? '@' : 'id@chat.test',
+                            $label =~ /^(quit|nick)$/ ? $label : 'message') unless $label eq 'absent';
+                    }
+                    if ($label =~ /^pending/) {
+                        $b->{_seen_writer}{latest}{new}={userhost=>'id@new.test',
+                            expires=>Mediabot::Users::SeenWriter::_now()+30};
+                    }
+                    my @args=$label eq 'no flag' ? ('New',$mask)
+                        : $raise ? ('-n','New',$mask) : ('New','-n',$mask);
+                    my $r=invoke($b,'add',args=>\@args);
+                    my $tag="$label RaiseError=$raise";
+                    check(!$r->{error} && !@{$r->{warnings}},"command failed: $tag");
+                    check($db->selectrow_array("SELECT COUNT(*) FROM USER WHERE nickname='New'")==1,
+                        "creation changed: $tag");
+                    check(@{$r->{audit}}==1 && $r->{audit}[0][1] eq 'adduser',"missing audit: $tag");
+                    my @instructions=grep { $_->[1] =~ /Set your password/ } @{$r->{wire}};
+                    check(@instructions==$notify && (!$notify || $instructions[0][0] eq 'New'),
+                        "wrong recipient or notice count: $tag");
+                    my @confirmed=grep { $_->[0] eq 'Operator' && $_->[1] =~ /New notified/ } @{$r->{wire}};
+                    check(@confirmed==$notify,"wrong operator confirmation: $tag");
+                }
+            }
+        });
         $group->('account and initial hostmask commit together with original level/password semantics',sub {
             for my $raise (0,1) {
                 for my $level ('Owner','Master','Administrator','User','unknown') {
