@@ -136,6 +136,88 @@ for my $table (qw(USER_SEEN CHANNEL_LOG)) {
     printf "MB1814 table=%s lock_error=1205 write_ms=%.1f callback_ms=%.1f reconnect=ok\n",
         $table, 1000*($done-$start), 1000*($resumed-$start);
 }
+# Reuse the same row, driver and parent connection as the baseline above.
+# Only the second pass attaches the native writer to the bot.
+require MB1787RSSLatency;
+require IO::Async::Stream;
+require Socket;
+{
+    package MB1814::Owner;
+    sub connect_isolated_handle {
+        my ($self) = @_;
+        die "parent opened an isolated connection" if $$ == $self->{parent};
+        my $db = main::connect_fixture();
+        $db->{RaiseError} = 0;
+        return ($db, undef);
+    }
+}
+$owner->{parent} = $$;
+socketpair(my $client,my $server,Socket::AF_UNIX(),Socket::SOCK_STREAM(),0) or die $!;
+my @wire;
+my $remote = IO::Async::Stream->new(handle=>$server,on_read=>sub {
+    my ($stream,$buffer) = @_;
+    push @wire,$1 while $$buffer =~ s/^(.*?)\r\n//;
+    return 0;
+});
+my $irc = MB1787RSSLatency::Transport->new(handle=>$client,nick=>'qualifier');
+$loop->add($remote);
+$loop->add($irc);
+sub until_ready {
+    my ($ready) = @_;
+    my $end = clock_gettime(CLOCK_MONOTONIC) + 10;
+    while (!$ready->()) {
+        die "seen probe timed out" if clock_gettime(CLOCK_MONOTONIC) >= $end;
+        $loop->loop_once(0.01);
+    }
+}
+sub pong {
+    my ($token, $run) = @_;
+    my $start = clock_gettime(CLOCK_MONOTONIC);
+    $remote->write("PING :$token\r\n");
+    $run->();
+    until_ready(sub { scalar @wire });
+    die "unexpected PONG" unless shift(@wire) eq "PONG $token";
+    return 1000 * (clock_gettime(CLOCK_MONOTONIC) - $start);
+}
+$peer->begin_work;
+$peer->selectrow_array('SELECT nick FROM USER_SEEN WHERE nick=? FOR UPDATE',undef,$nick);
+my $sync = pong('sync',sub { write_event('USER_SEEN','blocked-again') });
+die "missing baseline timeout" unless $owner->{errors}[-1] == 1205;
+$bot->{loop} = $loop;
+my $async = pong('async',sub { write_event('USER_SEEN','event-1') });
+write_event('USER_SEEN',"event-$_") for 2..1000;
+my $latest = Mediabot::Users::SeenWriter::pending($bot,$nick);
+die "burst not combined" unless $latest && $latest->{last_msg} eq 'event-1000'
+    && keys(%{$bot->{_seen_writer}{latest}}) == 1;
+until_ready(sub { $latest->{active} });
+my $busy = pong('busy',sub {});
+until_ready(sub { $latest->{retried} });
+verify('USER_SEEN','after-reconnect');
+$peer->rollback;
+until_ready(sub { !$bot->{_seen_writer} });
+verify('USER_SEEN','event-1000');
+my ($stamp) = $peer->selectrow_array('SELECT UNIX_TIMESTAMP(seen_at) FROM USER_SEEN WHERE nick=?',undef,$nick);
+die "retry changed event time" unless $stamp == $latest->{seen_uts};
+# Replace the active version while the first row is locked. The companion
+# nick must not spend its retry on that lock or disappear with the old row.
+$peer->begin_work;
+$peer->selectrow_array('SELECT nick FROM USER_SEEN WHERE nick=? FOR UPDATE',undef,$nick);
+write_event('USER_SEEN','obsolete');
+my $older = Mediabot::Users::SeenWriter::pending($bot,$nick);
+Mediabot::Helpers::updateUserSeen($bot,nick=>'Guest1815',channel=>$channel,event_type=>'join');
+until_ready(sub { $older->{active} });
+write_event('USER_SEEN','replacement');
+die "deletion guard failed" unless Mediabot::Users::SeenWriter::deletion_busy($bot,$peer,"gu\x{e9}st1815")
+    && !Mediabot::Users::SeenWriter::deletion_busy($bot,$peer,'unrelated');
+$peer->rollback;
+until_ready(sub { !$bot->{_seen_writer} });
+verify('USER_SEEN','replacement');
+die "lost companion" unless $peer->selectrow_array(
+    "SELECT COUNT(*) FROM USER_SEEN WHERE nick='guest1815' AND event_type='join'") == 1;
+die "parent lost its connection" unless $owner->{dbh}->ping;
+printf "MB1815_SEEN=OK events=1000 sync_pong_ms=%.2f async_pong_ms=%.2f active_pong_ms=%.2f retry=ok\n",
+    $sync,$async,$busy;
+
 $owner->{dbh}->disconnect;
 $peer->disconnect;
 print "MB1814_WRITE_RECOVERY=OK tables=2 timeouts=2 reconnects=2\n";

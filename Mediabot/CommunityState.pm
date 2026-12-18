@@ -406,6 +406,8 @@ sub mbRemind_ctx {
             my @chan_nicks = eval { $self->gethChannelsNicksOnChan($channel) };
             $target_known = 1 if grep { defined($_) && lc($_) eq lc($target) } @chan_nicks;
         }
+        $target_known = 1 if !$target_known && $self->{_seen_writer}
+            && Mediabot::Users::SeenWriter::pending($self, $target);
         # 2. Sinon, vérifier USER_SEEN (nick a déjà parlé sur un canal commun)
         unless ($target_known) {
             my $sth_seen = $dbh->prepare(

@@ -39,6 +39,7 @@ use Cwd qw(abs_path);
 use File::Basename qw(dirname);
 use File::Spec;
 use Mediabot::AsyncWorker;
+use Mediabot::Users::SeenWriter ();
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Mediabot::Version::Local ();
 use Mediabot::DynamicTemplate qw(render_template);
@@ -1965,6 +1966,15 @@ sub updateUserSeen {
         if defined $last_msg && length($last_msg) > 512;
     $new_nick = substr($new_nick, 0,  64)
         if defined $new_nick && length($new_nick) > 64;
+
+    # Direct callers without an event loop keep the synchronous contract.
+    if ($self->{loop} && Scalar::Util::blessed($self->{db})
+            && $self->{db}->can('connect_isolated_handle')) {
+        return Mediabot::Users::SeenWriter::enqueue($self, {
+            nick=>$nick, channel=>$channel, userhost=>$userhost, event_type=>$event_type,
+            last_msg=>$last_msg, new_nick=>$new_nick, seen_uts=>time(),
+        });
+    }
 
     my $dbh = current_dbh($self) or return;
 

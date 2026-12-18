@@ -185,4 +185,119 @@ return sub {
             $assert->like($raw, qr/\Q$s\E/, "overview: $s affichee");
         }
     }
+    # MB1815: control both timer and completion to cover in-flight replacement.
+    {
+        require Mediabot::Helpers;
+        require Mediabot::Users::Seen;
+        require Mediabot::Achievements;
+        require Mediabot::UserCommands;
+        no warnings qw(once redefine);
+        my $clock = 5;
+        local *Mediabot::Users::SeenWriter::_now = sub { $clock };
+        my (@work, @timers);
+        local *MB1815::Loop::watch_time = sub {
+            my ($loop,%args) = @_;
+            push @timers,$args{code};
+            return 1;
+        };
+        local *MB1815::Owner::connect_isolated_handle = sub { die 'unexpected SQL in parent' };
+        local *MB1815::Owner::ensure_connected = sub { return bless {},'MB1815::DB' };
+        local *MB1815::Bot::gethChannelNicks = sub { {} };
+        local *Mediabot::AsyncWorker::start = sub {
+            my ($class,%args) = @_;
+            push @work,$args{on_done};
+            return 1;
+        };
+        my $bot = bless {loop=>bless({},'MB1815::Loop'),db=>bless({},'MB1815::Owner'),
+            logger=>L745->new}, 'MB1815::Bot';
+        my $enqueue = sub {
+            my ($nick,$text,@args) = @_;
+            Mediabot::Helpers::updateUserSeen($bot,nick=>$nick,channel=>'#test',
+                userhost=>'u@host', last_msg=>$text,@args);
+        };
+        my $pending = sub { scalar Mediabot::Users::SeenWriter::pending($bot,$_[0]) };
+        my $tick = sub { (shift @timers)->() };
+        my $complete = sub { (shift @work)->({ok=>1,value=>{written=>$_[0]}}) };
+        $enqueue->('Alice','old');
+        $enqueue->('ALICE','x' x 600);
+        $assert->is(scalar @timers,1,'one timer per bot');
+        $assert->is(length($pending->('alice')->{last_msg}),512,'pending text has SQL width');
+        $tick->();
+        $enqueue->('alice','latest',channel=>'#other');
+        $assert->is(scalar @timers,0,'no concurrent writer');
+        my $old = $work[0];
+        $complete->(1);
+        $assert->is($pending->('Alice')->{last_msg},'latest','older success cannot erase newer activity');
+        my $ctx = bless {},'MB1815::Context';
+        local *MB1815::Context::bot = sub { $bot };
+        local *MB1815::Context::args = sub { ['Alice'] };
+        local *MB1815::Context::channel = sub { '#other' };
+        local *MB1815::Context::nick = sub { 'Bob' };
+        local *MB1815::Context::message = sub { undef };
+        my $reply;
+        local *Mediabot::Users::Seen::botPrivmsg = sub { $reply = $_[2] };
+        local *Mediabot::Users::Seen::botNotice = sub { $reply = $_[2] };
+        local *Mediabot::Users::Seen::logBot = sub {};
+        Mediabot::Users::Seen::mbSeen_ctx($ctx);
+        $assert->like($reply,qr/on #other saying: latest/,'exact seen sees the latest pending message');
+        local *MB1815::Context::channel = sub { '#elsewhere' };
+        Mediabot::Users::Seen::mbSeen_ctx($ctx);
+        $assert->is($reply,'Database error.','other channels still require the scoped SQL read');
+        $assert->ok(Mediabot::Users::SeenWriter::deletion_busy($bot,undef,'ALICE'),
+            'deletion cannot race a pending UPSERT');
+        my $ach = bless {bot=>$bot},'Mediabot::Achievements';
+        $assert->is($ach->note_comeback_candidate('Alice','u@host'),0,'recent activity blocks stale comeback evidence');
+        $bot->{hChannelsNicks}={'#other'=>['Alice']};
+        my @checked;
+        {
+            local *Mediabot::UserCommands::_adduser_irc_glob_match = sub { push @checked,$_[1]; return 0 };
+            my $warning = Mediabot::UserCommands::_adduser_notify_online_guard($bot,'Alice','*!other@host');
+            $assert->like($warning,qr/does not match/,'mismatched pending userhost blocks notification');
+        }
+        $assert->is(join(',',@checked),'Alice!u@host,u@host','guard checks the pending userhost');
+        $tick->();
+        $old->({ok=>0});
+        $enqueue->('Alice',undef,event_type=>'nick',new_nick=>'Zed');
+        (shift @work)->({ok=>0});
+        $assert->is($pending->('alice')->{new_nick},'Zed','failed older batch never requeues stale activity');
+        $tick->();
+        $complete->(1);
+        $assert->ok(!$bot->{_seen_writer},'successful drain releases the queue');
+        $enqueue->($_,'message') for qw(first locked last);
+        $tick->();
+        $complete->(1);
+        $assert->ok(!$pending->('first') && $pending->('locked')->{retried}
+            && !$pending->('last')->{retried},'partial batch only charges the failed row');
+        $tick->();
+        $complete->(1);
+        $assert->ok(!$bot->{_seen_writer},'healthy suffix precedes the failed retry');
+        $enqueue->("user$_",'test') for 1..513;
+        $assert->ok(!$pending->('user513'),'new nick refused at capacity');
+        $enqueue->('user1','replacement');
+        $assert->is($pending->('user1')->{last_msg},'replacement','existing nick still accepted at capacity');
+        $tick->();
+        $complete->(16);
+        $assert->is(scalar keys %{$bot->{_seen_writer}{latest}},496,'one batch removes exactly 16 entries');
+        $clock += 30;
+        $tick->();
+        $assert->ok(!$bot->{_seen_writer} && !@work,'expired rows release storage without a worker');
+        {
+            my $attempts = 0;
+            local *Mediabot::AsyncWorker::start = sub {
+                my ($class,%args)=@_;
+                $args{on_done}->({ok=>0,error=>++$attempts==1 ? 'worker_busy' : 'worker_failure'});
+                return undef;
+            };
+            $enqueue->('x','sample');
+            $tick->();
+            $tick->();
+            $assert->is(scalar @timers,1,'capacity refusal neither spends a retry nor double-arms');
+            $tick->();
+            $assert->ok(!$bot->{_seen_writer} && !@timers,'only one failed write retry');
+        }
+        $enqueue->('y','sample');
+        $bot->{Quit}=1;
+        $tick->();
+        $assert->ok(!$bot->{_seen_writer} && !@work,'quit does not start another child');
+    }
 };

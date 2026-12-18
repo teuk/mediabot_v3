@@ -3667,6 +3667,10 @@ sub note_comeback_candidate {
         delete $self->{_comeback_pending}{$key};
     }
 
+    # Recent activity not yet committed cannot prove a long absence.
+    return 0 if $self->{bot}{_seen_writer}
+        && Mediabot::Users::SeenWriter::pending($self->{bot}, $nick);
+
     my $dbh = $self->_achievement_dbh or return 0;
     my $sth = $dbh->prepare(q{
         SELECT userhost, event_type, seen_at,

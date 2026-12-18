@@ -1,5 +1,39 @@
 # MariaDB connection review • MB1767
 
+## MB1815 • Latest activity per nickname
+
+With an event loop and an isolated connection factory, the
+[writer](../Mediabot/Users/SeenWriter.pm) retains the latest event for
+each lowercased, width-limited nickname across all channels. One child
+at a time takes up to 16 snapshots after a 200 ms delay. It prepares
+one statement on its own connection and commits each nickname separately.
+The original event time is preserved to the second, including on retry.
+Callers without these facilities keep the synchronous path.
+
+The index holds at most 512 nicknames including active ones. At capacity
+a new nickname is refused and an existing entry can still change. Worker
+capacity refusal defers dispatch without charging a retry. Each queued
+version expires after 30 seconds. A worker has a ten-second timeout and
+one-second session lock limits. A failed row gets one retry, behind
+waiting work. Unattempted rows retain their budget. An unknown outcome
+can repeat the same UPSERT once. An older completion never retires a
+replacement. Rejection, expiry and exhaustion are logged without message
+content. This queue is volatile. Shutdown, sustained contention or
+overload can lose activity.
+
+Exact IRC seen requests consult matching pending activity after checking
+live presence. Pending identities also inform comeback detection,
+reminder admission and the online notification guard. Account deletion
+defers while the same database nickname has an outstanding write.
+Wildcard searches, partyline history and statistics read committed data
+and may lag. CHANNEL_LOG still runs on the parent connection.
+
+The [Debian probe](../t/lib/MB1814WriteRecovery.pl) compares local IRC
+PING/PONG with the same USER_SEEN row locked. It checks a 1,000-event
+burst, a retry after the lock timeout, event timestamps, another nickname
+and replacement during an active write. Timings are observations for
+this path only. They do not measure end-to-end public message latency.
+
 ## MB1814 • Activity writes under contention
 
 The [Debian probe](../t/lib/MB1814WriteRecovery.pl) runs after the
