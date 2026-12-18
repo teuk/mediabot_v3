@@ -165,3 +165,21 @@ Les reprises comptent les lots remis en attente, même si aucun worker
 n’était disponible. À 4 096 événements, la file refuse chaque nouvelle
 arrivée et l’événement est perdu. Les deux débits sont des moyennes
 par minute sur cinq minutes. Aucun contenu IRC n’est exporté.
+
+## Dernière activité (MB1819)
+
+Réimportez le JSON pour afficher les huit indicateurs USER_SEEN. La file
+compte les pseudos distincts, y compris pendant une écriture. Une actualisation
+remplace l’activité précédente du même pseudo, même à la limite de 512 places.
+Un report concerne un lot entier en attente de worker. Une reprise concerne
+une activité après un premier échec ou une absence de confirmation.
+
+Si les reports augmentent, surveillez les expirations au bout de 30 secondes.
+Les refus touchent les nouveaux pseudos quand la file est pleine. Les reprises
+épuisées indiquent deux tentatives sans confirmation. Le dernier panneau
+compte les activités retirées après un échec du minuteur ou un arrêt détecté
+par la file. Un arrêt brutal peut échapper à la collecte.
+
+Les débits sont des moyennes par minute sur cinq minutes. Les versions
+antérieures à MB1819 et les cibles injoignables affichent « No data ».
+Les métriques ne contiennent aucun identifiant IRC.

@@ -40,6 +40,22 @@ sub new {
         'Monotonic seconds from native worker launch attempt to terminal result',
         buckets => [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600]);
 
+    $self->_declare('mediabot_user_seen_queue_depth', 'gauge',
+        'Outstanding USER_SEEN nicknames including active writes');
+    $self->_declare('mediabot_user_seen_replacements_total', 'counter',
+        'Pending USER_SEEN snapshots superseded by newer activity');
+    $self->_declare('mediabot_user_seen_deferrals_total', 'counter',
+        'USER_SEEN batches deferred because workers were busy');
+    $self->_declare('mediabot_user_seen_retries_total', 'counter',
+        'USER_SEEN updates scheduled for one retry');
+    $self->_declare('mediabot_user_seen_expirations_total', 'counter',
+        'Pending USER_SEEN updates removed at expiry');
+    $self->_declare('mediabot_user_seen_rejections_total', 'counter',
+        'New USER_SEEN nicknames refused at capacity');
+    $self->_declare('mediabot_user_seen_exhausted_total', 'counter',
+        'USER_SEEN updates abandoned after an unconfirmed retry');
+    $self->_declare('mediabot_user_seen_discards_total', 'counter',
+        'USER_SEEN updates discarded on timer failure or observed quit');
     $self->_declare('mediabot_channel_log_queue_depth', 'gauge',
         'Outstanding channel history events including the active batch');
     $self->_declare('mediabot_channel_log_oldest_age_seconds', 'gauge',
@@ -277,6 +293,9 @@ sub new {
 
     # Defaults
     if ($self->enabled) {
+        $self->set('mediabot_user_seen_queue_depth', 0);
+        $self->set("mediabot_user_seen_${_}_total", 0)
+            for qw(replacements deferrals retries expirations rejections exhausted discards);
         $self->set("mediabot_channel_log_$_", 0)
             for qw(queue_depth oldest_age_seconds retries_total rejections_total);
         $self->set('mediabot_reminder_queue_depth', 0, {tier => $_})

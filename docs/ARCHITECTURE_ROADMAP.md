@@ -5,6 +5,12 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1819 (2026-12-18) adds USER_SEEN queue depth and activity counters to
+Prometheus and the [instance dashboard](../contrib/grafana/INSTANCE_MINUTE.md).
+Batch deferrals, per-update retries and normal replacements are separate
+from expirations, refusals, exhausted retries and queue discards.
+Live observation remains pending deployment.
+
 MB1818 (2026-12-18) exposes CHANNEL_LOG queue depth, oldest event age,
 batch retries and capacity rejections in Prometheus and the
 [single-instance dashboard](../contrib/grafana/INSTANCE_MINUTE.md).

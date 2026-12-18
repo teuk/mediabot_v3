@@ -210,6 +210,14 @@ return sub {
         };
         my $bot = bless {loop=>bless({},'MB1815::Loop'),db=>bless({},'MB1815::Owner'),
             logger=>L745->new}, 'MB1815::Bot';
+        require Mediabot::Metrics;
+        my $metrics = $bot->{metrics} = Mediabot::Metrics->new(enabled=>1);
+        my $value = sub { $metrics->get("mediabot_user_seen_$_[0]") };
+        my $idle = $metrics->render_prometheus;
+        for my $suffix (qw(queue_depth replacements_total deferrals_total retries_total
+                expirations_total rejections_total exhausted_total discards_total)) {
+            $assert->like($idle,qr/^mediabot_user_seen_$suffix 0$/m,"MB1819 idle $suffix without labels");
+        }
         my $enqueue = sub {
             my ($nick,$text,@args) = @_;
             Mediabot::Helpers::updateUserSeen($bot,nick=>$nick,channel=>'#test',
@@ -228,6 +236,8 @@ return sub {
         my $old = $work[0];
         $complete->(1);
         $assert->is($pending->('Alice')->{last_msg},'latest','older success cannot erase newer activity');
+        $assert->is($value->('queue_depth'),1,'one nickname survives stale completion');
+        $assert->is($value->('replacements_total'),2,'pending and active replacements counted');
         my $ctx = bless {},'MB1815::Context';
         local *MB1815::Context::bot = sub { $bot };
         local *MB1815::Context::args = sub { ['Alice'] };
@@ -263,24 +273,34 @@ return sub {
         $tick->();
         $complete->(1);
         $assert->ok(!$bot->{_seen_writer},'successful drain releases the queue');
+        $assert->is($value->('retries_total'),0,'obsolete failures do not spend retries');
+        $assert->is($value->('queue_depth'),0,'depth returns to zero after success');
         $enqueue->($_,'message') for qw(first locked last);
         $tick->();
         $complete->(1);
         $assert->ok(!$pending->('first') && $pending->('locked')->{retried}
             && !$pending->('last')->{retried},'partial batch only charges the failed row');
+        $assert->is($value->('retries_total'),1,'only the failed update is retried');
+        $assert->is($value->('queue_depth'),2,'retry and untouched suffix remain pending');
         $tick->();
         $complete->(1);
         $assert->ok(!$bot->{_seen_writer},'healthy suffix precedes the failed retry');
+        $assert->is($value->('exhausted_total'),1,'one exhausted retry');
         $enqueue->("user$_",'test') for 1..513;
         $assert->ok(!$pending->('user513'),'new nick refused at capacity');
         $enqueue->('user1','replacement');
         $assert->is($pending->('user1')->{last_msg},'replacement','existing nick still accepted at capacity');
+        $enqueue->('another','refused');
+        $assert->is($value->('rejections_total'),2,'count refusals independently of warning suppression');
+        $assert->is($value->('queue_depth'),512,'replacements do not increase depth');
         $tick->();
         $complete->(16);
         $assert->is(scalar keys %{$bot->{_seen_writer}{latest}},496,'one batch removes exactly 16 entries');
         $clock += 30;
         $tick->();
         $assert->ok(!$bot->{_seen_writer} && !@work,'expired rows release storage without a worker');
+        $assert->is($value->('expirations_total'),496,'all expired entries counted');
+        $assert->is($value->('queue_depth'),0,'expiry resets depth');
         {
             my $attempts = 0;
             local *Mediabot::AsyncWorker::start = sub {
@@ -294,10 +314,19 @@ return sub {
             $assert->is(scalar @timers,1,'capacity refusal neither spends a retry nor double-arms');
             $tick->();
             $assert->ok(!$bot->{_seen_writer} && !@timers,'only one failed write retry');
+            $assert->is($value->('deferrals_total'),1,'busy worker counted once per batch');
+            $assert->is($value->('retries_total'),2,'only one additional retry');
+            $assert->is($value->('exhausted_total'),2,'one additional exhaustion');
         }
         $enqueue->('y','sample');
         $bot->{Quit}=1;
         $tick->();
         $assert->ok(!$bot->{_seen_writer} && !@work,'quit does not start another child');
+        $assert->is($value->('discards_total'),1,'observed quit discards one update');
+        $bot->{Quit}=0;
+        local *MB1815::Loop::watch_time = sub { die 'timer unavailable' };
+        $enqueue->('z','sample');
+        $assert->is($value->('discards_total'),2,'timer failure accounted for');
+        $assert->is($value->('queue_depth'),0,'discard releases depth');
     }
 };

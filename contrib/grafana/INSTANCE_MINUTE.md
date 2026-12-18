@@ -170,3 +170,19 @@ MariaDB locks and worker availability. Retries count rescheduled batches,
 including worker admission failures. At 4,096 outstanding events, each
 new event is refused and lost. Both rates are per-minute averages over
 five minutes. The metrics contain no IRC content.
+
+## Latest activity (MB1819)
+
+Reimport the JSON for eight USER_SEEN indicators. Depth counts distinct
+nicknames including active writes. A replacement refreshes activity for an
+existing nickname even at the 512-entry limit. Deferrals count whole batches
+waiting for a worker. Retries count individual updates rescheduled after a
+first failure or missing acknowledgement.
+
+When deferrals rise, check for expirations at 30 seconds. Capacity rejections
+affect new nicknames. Exhausted retries indicate two unconfirmed attempts.
+Discards count updates removed on timer failure or when the queue observes
+shutdown. Abrupt exits may escape collection.
+
+Rates are per-minute averages over five minutes. Older versions and unreachable
+targets show “No data”. These metrics contain no IRC identifiers.
