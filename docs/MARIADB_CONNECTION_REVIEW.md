@@ -1,5 +1,27 @@
 # MariaDB connection review • MB1767
 
+## MB1813 • Repeated responder misses
+
+On MB1812's baseline (`37dbd6633b885ffe66bb22a159bc4cbaa0890502`),
+each ordinary line reaching the responder branch queried RESPONDERS.
+A winning match suppresses the Hailo branch even when an existing timer
+or the ten-minute cooldown prevents scheduling. Keep the draw and all
+positive reads, including the delivery-time lookup.
+
+Each bot now remembers up to 256 SHA-256 digests of exact channel and
+text pairs, evicting the oldest first. Only a completed empty AutoCommit
+read with successful cursor cleanup qualifies. Hits return the usual
+miss threshold of 100 without refreshing the one-second monotonic window
+measured from lookup start. Local add and delete attempts flush all
+scopes before writing. Changes made by other processes may take up to
+one second to appear.
+
+[Case 1437](../t/cases/1437_mb1062_responder_pending.t) counts SQLite
+reads with a controlled clock. A thousand identical misses use one
+SELECT and a thousand different inputs use a thousand. This does not
+measure live IRC latency. USER_SEEN and CHANNEL_LOG writes remain
+synchronous. Measure responsiveness under MariaDB delay separately.
+
 ## MB1810 • Reminder burst recovery
 
 At `ee252d3c744878c4bb460c9225e66aebc481fb37` the last 64 recipients

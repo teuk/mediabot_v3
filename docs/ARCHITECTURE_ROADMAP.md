@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1813 (2026-12-18) reuses confirmed empty responder lookups for one
+second. The [MariaDB review](MARIADB_CONNECTION_REVIEW.md) records the
+MB1812 baseline, Hailo routing constraint and remaining live checks.
+
 MB1811 (2026-12-17) adds reminder queue depths, promotions, refusals,
 expirations, retries and batch timing to Prometheus and the
 [single-instance dashboard](../contrib/grafana/INSTANCE_MINUTE.md).

@@ -15,6 +15,8 @@ use utf8;   # mb621-B1: les litteraux de ce fichier sont des CARACTERES.
 use POSIX qw(strftime);
 use List::Util qw(min);
 use Scalar::Util qw(refaddr weaken);
+use Digest::SHA ();
+use Time::HiRes ();
 use IO::Async::Timer::Countdown;
 use Mediabot::IRC::Target ();
 use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
@@ -2343,26 +2345,59 @@ sub mbPopCommand_ctx {
 
 
 
-# Check if a timezone exists
+# Only an empty lookup can be reused. A match still controls the Hailo
+# fallback, even while the responder timer or cooldown prevents delivery.
+sub _responder_now {
+    return Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC());
+}
+
 sub checkResponder {
-	my ($self,$message,$sNick,$sChannel,$sMsg,@tArgs) = @_;
-	my $sQuery = "SELECT RESPONDERS.answer, RESPONDERS.chance FROM RESPONDERS LEFT JOIN CHANNEL ON CHANNEL.id_channel = RESPONDERS.id_channel WHERE ((CHANNEL.name = ? AND CHANNEL.id_channel IS NOT NULL) OR RESPONDERS.id_channel = 0) AND RESPONDERS.responder = ?";
-	my $dbh = Mediabot::Helpers::current_dbh($self) or return 100;
-	my $sth = $dbh->prepare($sQuery);
-	unless ($sth && $sth->execute($sChannel,$sMsg)) {
-		$self->{logger}->log(1,"SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-	}
-	else {
-		if (my $ref = $sth->fetchrow_hashref()) {
-			my $sAnswer = $ref->{'answer'};
-			my $iChance = $ref->{'chance'};
-			$self->{logger}->log(4,"checkResponder() Found answer $sAnswer for $sMsg with chance " . (100-$iChance) ." %");
-			$sth->finish;  # CR1/fix: finish before early return
-			return $iChance;
-		}
-	}
-	$sth->finish if $sth;
-	return 100;
+    my ($self,$message,$sNick,$sChannel,$sMsg,@tArgs) = @_;
+    my ($key, $start);
+    if (defined $sChannel && defined $sMsg) {
+        # Frame the channel separately and retain neither IRC string.
+        my $bytes = (utf8::is_utf8($sChannel) ? 1 : 0)
+            . (utf8::is_utf8($sMsg) ? 1 : 0) . length($sChannel) . ':' . $sChannel . $sMsg;
+        utf8::encode($bytes);
+        $key = Digest::SHA::sha256($bytes);
+        $start = _responder_now();
+        my $cache = $self->{_responder_misses};
+        if ($cache) {
+            my $queue = $cache->{order};
+            my $seen = $cache->{seen};
+            while (@$queue && $start - $seen->{$queue->[0]} >= 1) {
+                delete $seen->{shift @$queue};
+            }
+            return 100 if exists $seen->{$key};
+        }
+    }
+
+    my $sQuery = "SELECT RESPONDERS.answer, RESPONDERS.chance FROM RESPONDERS LEFT JOIN CHANNEL ON CHANNEL.id_channel = RESPONDERS.id_channel WHERE ((CHANNEL.name = ? AND CHANNEL.id_channel IS NOT NULL) OR RESPONDERS.id_channel = 0) AND RESPONDERS.responder = ?";
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return 100;
+    my $sth = $dbh->prepare($sQuery);
+    unless ($sth && $sth->execute($sChannel,$sMsg)) {
+        $self->{logger}->log(1,"SQL Error : " . ($DBI::errstr // 'lookup failed') . " Query : " . $sQuery);
+        $sth->finish if $sth;
+        return 100;
+    }
+    if (my $ref = $sth->fetchrow_hashref()) {
+        my $sAnswer = $ref->{'answer'};
+        my $iChance = $ref->{'chance'};
+        $self->{logger}->log(4,"checkResponder() Found answer $sAnswer for $sMsg with chance " . (100-$iChance) ." %");
+        $sth->finish;
+        return $iChance;
+    }
+    my $empty = $sth->can('err') && !defined($sth->err);
+    my $finished = $sth->finish;
+    if (defined($key) && $empty && $finished && !defined($sth->err)
+            && $dbh->{AutoCommit} && _responder_now() - $start < 1) {
+        my $cache = $self->{_responder_misses} ||= {order => [], seen => {}};
+        my ($queue, $seen) = @$cache{qw(order seen)};
+        delete $seen->{shift @$queue} if @$queue >= 256;
+        push @$queue, $key;
+        $seen->{$key} = $start;
+    }
+    return 100;
 }
 
 sub _release_pending_responder {
@@ -2562,6 +2597,8 @@ sub addResponder_ctx {
     # Chance storage logic kept identical:
     # Database stores (100 - $chance)
     # ---------------------------------------
+    # Invalidate all scopes before a write, including collation aliases.
+    delete $self->{_responder_misses};
     $sth = $dbh->prepare(
         "INSERT INTO RESPONDERS (id_channel, chance, responder, answer)
          VALUES (?, ?, ?, ?)"
@@ -2696,6 +2733,8 @@ sub delResponder_ctx {
     # Delete all matching responders in that scope
     # (Usually only one, but we clean all duplicates if any)
     # ---------------------------------------
+    # Invalidate all scopes before a write, including collation aliases.
+    delete $self->{_responder_misses};
     $sth = $dbh->prepare(
         "DELETE FROM RESPONDERS
          WHERE id_channel = ? AND responder = ?"
