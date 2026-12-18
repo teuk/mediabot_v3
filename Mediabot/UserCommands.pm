@@ -712,8 +712,8 @@ sub _adduser_notify_online_guard {
         return "adduser -n requested for '$name', but that nick is not currently visible in live nicklists (known channels: $known)";
     }
 
-    my $seen;
-    if (my $dbh = Mediabot::Helpers::current_dbh($self)) {
+    my $seen = Mediabot::Users::SeenWriter::pending($self, $name);
+    if (!$seen && (my $dbh = Mediabot::Helpers::current_dbh($self))) {
         my $sth = $dbh->prepare(q{
             SELECT nick, channel, userhost, event_type, seen_at
             FROM USER_SEEN
@@ -1477,6 +1477,10 @@ sub delUser_ctx {
     # B2/B3/A2: atomic transaction + cascade + eval safety
     my $dbh = Mediabot::Helpers::current_dbh($self);
     unless ($dbh) { botNotice($self, $nick, 'Database unavailable.'); return; }
+    if ($self->{_seen_writer} && Mediabot::Users::SeenWriter::deletion_busy($self, $dbh, $target)) {
+        botNotice($self, $nick, 'Activity update pending. Retry deletion shortly.');
+        return;
+    }
     # MB928: DBI normally returns failure with RaiseError disabled. Check
     # every step, and roll back only a transaction started by this command.
     my $transaction_started = 0;

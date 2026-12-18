@@ -206,7 +206,10 @@ sub mbSeen_ctx {
     # If seen <nick> #channel was requested, keep the persisted lookup scoped
     # to that channel too. Otherwise, keep the historical global lookup.
     my $seen_row;
-    {
+    my $pending = Mediabot::Users::SeenWriter::pending($self, $targetNick);
+    if ($pending && (!defined($chan_for_part) || lc($pending->{channel}) eq lc($chan_for_part))) {
+        $seen_row = $pending;
+    } else {
         my ($sql, @bind);
 
         if (defined($chan_for_part) && $chan_for_part ne '') {
