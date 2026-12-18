@@ -292,6 +292,28 @@ die "responder recovery failed" unless "@decisions" eq '25 100 100 25'
     && $bot->{_responder_misses} && $owner->{dbh}->ping;
 printf "MB1825_RESPONDER=OK active_pong_ms=%.2f recovery=ok order=ok\n", $lookup_pong;
 
+# Count real candidate scans on a guest prefix across two event scopes.
+{
+    package MB1826::Message;
+    sub prefix { 'guest1826!id@unmatched.invalid' }
+}
+{
+    my $message = bless {}, 'MB1826::Message';
+    local $bot->{auth};
+    my $db = $owner->{dbh};
+    my $reads = 0;
+    $db->{Callbacks} = {prepare => sub { ++$reads if $_[1] =~ /GROUP_CONCAT/; return }};
+    for my $event (1..2) {
+        local $bot->{_hostmask_event} = {message=>$message};
+        for (1..3) {
+            die "unexpected guest match" if Mediabot::Helpers::get_user_from_message($bot,$message);
+        }
+        die "wrong guest scan count" unless $reads == $event;
+    }
+    $db->{Callbacks} = {};
+    print "MB1826_HOSTMASK=OK events=2 calls=6 scans=$reads\n";
+}
+
 $owner->{dbh}->disconnect;
 $peer->disconnect;
 print "MB1814_WRITE_RECOVERY=OK tables=2 timeouts=2 reconnects=2\n";
