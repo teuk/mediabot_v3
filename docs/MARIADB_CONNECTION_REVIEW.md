@@ -1,5 +1,33 @@
 # MariaDB connection review • MB1767
 
+## MB1817 • Ordered channel history
+
+With an event loop and isolated connections, the [writer](../Mediabot/ChannelLog/Writer.pm)
+queues each event separately, including identical messages. Callers without
+those facilities retain synchronous writes. One worker per bot takes up to
+64 events after 100 ms and drains the backlog at 10 ms intervals. It resolves
+channel names under a shared lock, skips missing or replaced cached channels
+and preserves NULL for network events. Cache misses use the name at write
+time. Readers see committed history and can lag. Order is arrival order per
+instance by generated ID, with original event timestamps to the second.
+
+A failed attempt keeps its entire prefix and retries after 200 ms, doubling
+up to five seconds. The worker sends the first generated ID through a dedicated
+pipe before committing the InnoDB transaction. If the reply is lost, a locking
+read on the next connection waits for the outcome before replay. This assumes
+the original row is retained and its ID is not reused during recovery.
+
+The in-memory limit is 4,096 events including the active batch. A persistent
+failure blocks subsequent batches. Overflow rejects new arrivals with a warning.
+Orderly shutdown attempts a final drain after worker cleanup with a three-second
+budget between batches. A running database operation can outlast that budget.
+Crashes and unsuccessful drains can lose pending events.
+
+The [Debian probe](../t/lib/MB1814WriteRecovery.pl) compares local IRC PONG
+latency under a table read lock, verifies 1,000 events plus an active arrival,
+and discards a successful worker reply before checking identical messages
+from a separate connection. These measurements cover the disposable fixture.
+
 ## MB1816 • Account creation notices
 
 After account creation, either position of `-n` requests a notice for
@@ -37,7 +65,7 @@ live presence. Pending identities also inform comeback detection,
 reminder admission and the online notification guard. Account deletion
 defers while the same database nickname has an outstanding write.
 Wildcard searches, partyline history and statistics read committed data
-and may lag. CHANNEL_LOG still runs on the parent connection.
+and may lag.
 
 The [Debian probe](../t/lib/MB1814WriteRecovery.pl) compares local IRC
 PING/PONG with the same USER_SEEN row locked. It checks a 1,000-event
@@ -86,8 +114,7 @@ one second to appear.
 [Case 1437](../t/cases/1437_mb1062_responder_pending.t) counts SQLite
 reads with a controlled clock. A thousand identical misses use one
 SELECT and a thousand different inputs use a thousand. This does not
-measure live IRC latency. USER_SEEN and CHANNEL_LOG writes remain
-synchronous. Measure responsiveness under MariaDB delay separately.
+measure live IRC latency. See MB1815 and MB1817 for write latency under lock contention.
 
 ## MB1810 • Reminder burst recovery
 

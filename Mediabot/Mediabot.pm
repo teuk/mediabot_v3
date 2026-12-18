@@ -1345,6 +1345,8 @@ sub clean_and_exit {
             $self->{logger}->log(1, 'AsyncWorker final cleanup incomplete')
                 if $self->{logger};
         };
+    } elsif ($self->{_channel_log_writer}) {
+        eval { Mediabot::ChannelLog::Writer::finish($self) };
     }
 
     if ($self->{plugin_manager} && !eval { $self->{plugin_manager}->shutdown_v3_scripts }) {
