@@ -333,4 +333,117 @@ for my $mode (qw(last numeric skip_db)) {
     is($run->($b),'ready','confirmed retry reaches normal server selection');
     is($b->{auth}->session_count,0,'reconnect cannot resurrect old session');
 }
+# Run the real ingress wrapper with the real resolver and a counted DBI cursor.
+{
+    package MB1826::Message;
+    sub prefix { $_[0]{mask} }
+    package MB1826::Log;
+    sub log {}
+    package MB1826::Bot;
+    sub get_user_from_message { goto &Mediabot::Helpers::get_user_from_message }
+    sub _dbg_auth_snapshot {}
+    sub _ensure_logged_in_state {}
+    package MB1826::DB;
+    sub prepare {
+        my ($db, $sql) = @_;
+        die "unexpected query" unless $sql =~ /GROUP_CONCAT/;
+        ++$db->{reads};
+        return if $db->{fault} eq 'prepare';
+        return bless {db=>$db}, 'MB1826::Cursor';
+    }
+    package MB1826::Cursor;
+    sub execute { $_[0]{db}{fault} ne 'execute' }
+    sub fetchrow_hashref {
+        my ($s) = @_;
+        return if $s->{read}++ || !$s->{db}{match};
+        return {id_user=>42, nickname=>'Known', hostmasks=>'Guest!id@host'};
+    }
+    sub err { $_[0]{db}{fault} eq 'fetch' ? 1205 : undef }
+    sub finish { $_[0]{db}{fault} ne 'finish' }
+}
+{
+    require Mediabot::Context;
+    require Time::HiRes;
+    no warnings qw(once redefine);
+    my ($wrapper) = read_file('mediabot.pl') =~ /(sub on_message_PRIVMSG \{.*?^\})/ms;
+    die 'missing PRIVMSG wrapper' unless $wrapper;
+    eval 'package MB1826::Ingress; our ($mediabot,$body);'
+        .'sub _on_message_PRIVMSG_body { return $body->(@_) } '.$wrapper;
+    die $@ if $@;
+    my $db = bless {AutoCommit=>1, fault=>'', reads=>0}, 'MB1826::DB';
+    my $bot = bless {dbh=>$db,logger=>bless({},'MB1826::Log')}, 'MB1826::Bot';
+    local $MB1826::Ingress::mediabot = $bot;
+    my $msg = bless {mask=>'Guest!id@host'}, 'MB1826::Message';
+    my $lookup = sub { $bot->get_user_from_message($msg) };
+    my $dispatch = sub {
+        local $MB1826::Ingress::body = shift;
+        MB1826::Ingress::on_message_PRIVMSG(undef,$msg,{});
+    };
+    my $repeat = sub {
+        my $ctx = Mediabot::Context->new(bot=>$bot,message=>$msg);
+        $ctx->user // $lookup->();
+    };
+    $dispatch->($repeat);
+    is($db->{reads},1,'context and direct fallback share one guest scan');
+    $dispatch->($repeat);
+    is($db->{reads},2,'next event rechecks even a reused message object');
+    $dispatch->(sub {
+        $lookup->();
+        $dispatch->($repeat);
+        $lookup->();
+    });
+    is($db->{reads},4,'nested event gets its own lookup and restores outer scope');
+    $dispatch->(sub {
+        $lookup->();
+        $bot->get_user_from_message(bless {%$msg}, 'MB1826::Message');
+        local $msg->{mask} = 'Guest!id@other';
+        $lookup->();
+    });
+    is($db->{reads},7,'different message or changed prefix cannot borrow a miss');
+    for my $mode (qw(prepare execute fetch finish transaction clear reconnect)) {
+        my $before = $db->{reads};
+        $dispatch->(sub {
+            local $db->{fault} = $mode;
+            local $db->{AutoCommit} = $mode ne 'transaction';
+            $lookup->();
+            if ($mode eq 'clear') {
+                Mediabot::Helpers::clear_user_cache($bot);
+            } elsif ($mode eq 'reconnect') {
+                $db = $bot->{dbh} = bless {%$db}, 'MB1826::DB';
+            }
+            $lookup->();
+        });
+        is($db->{reads}-$before,2,"$mode does not suppress a new lookup");
+    }
+    my $before = $db->{reads};
+    eval { $dispatch->(sub { $lookup->(); die "end event\n" }) };
+    like($@,qr/end event/,'ingress exception propagates');
+    $lookup->() for 1..2;
+    is($db->{reads}-$before,3,'no negative result escapes exception unwinding');
+    my $autologins = 0;
+    local *Mediabot::User::maybe_autologin = sub { ++$autologins };
+    $dispatch->(sub {
+        local $db->{match} = 1;
+        local $db->{fault} = 'fetch';
+        ok(!scalar $lookup->(), 'a partial candidate cannot grant authority');
+        is($autologins,0,'incomplete scan never reaches autologin');
+    });
+    $dispatch->(sub {
+        my $before = $db->{reads};
+        $lookup->();
+        $dispatch->(sub { Mediabot::Helpers::invalidate_hostmask_miss($bot) });
+        $lookup->();
+        is($db->{reads}-$before,2,'nested mutation invalidates the outer result');
+    });
+    $dispatch->(sub {
+        $lookup->();
+        $db->{match} = 1;
+        Mediabot::Helpers::clear_user_cache($bot,$msg->prefix);
+        my $user = $lookup->();
+        is($user && $user->id,42,'registration becomes visible on invalidation');
+        is(scalar $lookup->(),$user,'existing positive cache is retained');
+    });
+    is($autologins,1,'normal autologin path still runs once');
+}
+
 done_testing();

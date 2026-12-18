@@ -809,6 +809,7 @@ sub checkAuthByUser {
 
     $chk->finish;
 
+    Mediabot::Helpers::invalidate_hostmask_miss($self);
     my $sql_insert_hostmask = "INSERT INTO USER_HOSTMASK (id_user, hostmask) VALUES (?, ?)";
     my $ins = $dbh->prepare($sql_insert_hostmask);
 

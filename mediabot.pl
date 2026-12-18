@@ -3847,6 +3847,8 @@ sub on_message_PART {
 sub on_message_PRIVMSG {
     my ($self, $message, $hints) = @_;
 
+    # One confirmed guest miss per synchronous dispatch, including reentry.
+    local $mediabot->{_hostmask_event} = { message => $message };
     my $want_547 = wantarray;
     my (@ret_547, $ret_547);
     my $t0_548 = [ Time::HiRes::gettimeofday() ];

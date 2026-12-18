@@ -120,9 +120,16 @@ our @EXPORT = qw(
     versionCheck
 );
 
-# Get user object from message prefix (hostmask)
+# A nested command may change the account catalogue while an outer event
+# is suspended. Keep the revision outside the dynamically scoped event.
+sub invalidate_hostmask_miss {
+    my ($self) = @_;
+    ++$self->{_hostmask_revision};
+}
+
 sub clear_user_cache {
     my ($self, $fullmask) = @_;
+    invalidate_hostmask_miss($self);
     if (defined $fullmask) {
         delete $self->{_user_cache}{$fullmask};
         delete $self->{_user_cache_ts}{$fullmask};
@@ -159,6 +166,17 @@ sub get_user_from_message {
     }
     # ─────────────────────────────────────────────────────────────────────
 
+    my $event = $self->{_hostmask_event};
+    my $revision = $self->{_hostmask_revision} // 0;
+    my $scoped = $event && ref($message) && ref($event->{message})
+        && refaddr($message) == refaddr($event->{message}) && length($fullmask);
+    if ($scoped && (my $miss = $event->{miss})) {
+        return if $miss->{mask} eq $fullmask && $miss->{revision} == $revision
+            && ref($self->{dbh}) && refaddr($self->{dbh}) == refaddr($miss->{dbh})
+            && $self->{dbh}{AutoCommit};
+        delete $event->{miss};
+    }
+
     require Mediabot::Auth;
     require Mediabot::User;
 
@@ -185,9 +203,20 @@ sub get_user_from_message {
             sub { $self->{auth}->hostmask_matches(@_) },
         );
 
-    $sth->finish;
+    # finish can clear a fetch error. Never reuse an incomplete scan.
+    my $checked = $scoped && $sth->can('err');
+    my $fetch_error = $checked && defined($sth->err);
+    my $finished = $sth->finish;
+
+    if ($checked && ($fetch_error || !$finished || defined($sth->err))) {
+        $self->{logger}->log(1, 'Incomplete hostmask lookup');
+        return;
+    }
 
     unless ($best_row) {
+        if ($checked && $dbh->{AutoCommit}) {
+            $event->{miss} = {mask=>$fullmask, revision=>$revision, dbh=>$dbh};
+        }
         $self->{logger}->log(3, "🚫 No user matched hostmask '$fullmask'");
         return;
     }
@@ -717,6 +746,7 @@ sub _create_account {
     my ($id, $transaction_started, $committing);
     my $ok = eval {
         die "existing transaction\n" unless $dbh->{AutoCommit};
+        invalidate_hostmask_miss($self);
         $dbh->begin_work or die "begin_work failed: " . ($dbh->errstr || 'unknown DBI error');
         $transaction_started = 1;
         if ($bootstrap && !_first_owner_available($dbh)) {

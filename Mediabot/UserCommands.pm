@@ -819,6 +819,7 @@ sub addUserHost_ctx {
         return;
     }
 
+    Mediabot::Helpers::invalidate_hostmask_miss($self);
     # Recheck the account in the write itself in case it changed after lookup.
     my $ins;
     my $written = eval {
