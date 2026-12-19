@@ -1,5 +1,21 @@
 # MariaDB connection review • MB1767
 
+## MB1856 • Hailo exclusions before channel reads
+
+Public ingress still resolves the speaker once. An exclusion now stops
+context observation before channel policy lookup. A winning responder
+still runs. On a miss, the decision callback returns before mention,
+chatter ratio or ambient learning checks. The outer IRC handler continues
+with regular message processing. Eligible speakers retain the existing
+policy checks and command filters.
+
+In an isolated SQLite fixture with cold Hailo caches, Hailo disabled on
+the channel and a cached responder miss, a database-excluded nick went
+from ten pings and ten reads to one ping and one read. The remaining
+query checks HAILO_EXCLUSION_NICK. The fixture covers identity, context
+observation and responder fallback only. Other IRC work can still use SQL.
+These counts do not measure live MariaDB latency.
+
 ## MB1853 • Channel output rule counters
 
 Prometheus exports four unlabelled counters starting at zero for each

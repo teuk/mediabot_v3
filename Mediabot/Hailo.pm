@@ -381,6 +381,8 @@ sub hailo_post_edit_runtime {
 
 sub hailo_observe_public_line {
     my ($self, %args) = @_;
+    # PostEditRuntime rejects these lines regardless of channel policy.
+    return 0 if $args{from_bot};
     my $channel = $args{channel};
     my $policy = hailo_channel_policy($self, $channel);
     return 0 unless $policy->{master};

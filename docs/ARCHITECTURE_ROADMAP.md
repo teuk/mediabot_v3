@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1856 (2026-12-19) skips [Hailo policy and ratio reads](MARIADB_CONNECTION_REVIEW.md)
+for excluded speakers while preserving responder precedence.
+[Case 1027](../t/cases/1027_mb720e_hailo_ignore_nicks_self_output.t) exercises
+context isolation and the public decision callback. Live acceptance is pending.
+
 MB1853 (2026-12-19) exports four [output rule counters](MARIADB_CONNECTION_REVIEW.md)
 from startup. [Case 1306](../t/cases/1306_mb881_irc_output_policy.t) checks
 per-channel admission. The Debian fixture checks lock failures and recovery.
