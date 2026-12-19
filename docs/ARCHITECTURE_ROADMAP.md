@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1860 (2026-12-19) bounds the [Hailo speaker exclusion cache](HAILO_3.5.md).
+Case 1027 covers 10,000 speakers, incremental expiry, replacement and
+SQL failure at capacity. Live acceptance is pending.
+
 MB1859 (2026-12-19) skips Hailo for a message when the [speaker exclusion
 lookup](HAILO_3.5.md) is unavailable. Cases 1027, 1156 and 1358 cover
 read failures, policy decisions and public dispatch after recovery.

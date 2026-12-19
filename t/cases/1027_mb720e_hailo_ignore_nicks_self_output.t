@@ -153,6 +153,54 @@ return sub {
     $assert->is($dbh->{prepare_calls}, $queries_after_removal,
         'config reload path is independent from the SQL cache TTL');
 
+    {
+        my $db = MB720E::DBH->new({ user10000 => 1 });
+        my $b = { dbh => $db };
+        my $lookup = sub { Mediabot::Hailo::is_hailo_excluded_nick($b, $_[0]) };
+        $lookup->("User$_") for 1 .. 10_000;
+        my $cache = $b->{_hailo_excl_cache};
+        $assert->is(scalar keys %$cache, 4096, 'ten thousand speakers stay within the cache limit');
+        $assert->is(scalar @{$b->{_hailo_excl_fifo} || []}, 4096, 'eviction metadata stays bounded');
+        $assert->ok(!exists($cache->{user5904}) && exists($cache->{user5905}),
+            'oldest admissions leave first');
+        $assert->is($lookup->('USER10000'), 1, 'positive hit survives pressure');
+        $assert->is($lookup->('USER9999'), 0, 'negative hit survives pressure');
+        $assert->is($db->{prepare_calls}, 10_000, 'hits need no SQL');
+        {
+            local $b->{dbh} = undef;
+            $assert->ok(!defined($lookup->('Offline')), 'missing connection remains unknown at capacity');
+            $assert->ok(exists($cache->{user5905}) && !exists($cache->{offline}),
+                'failed admission preserves the oldest live decision');
+        }
+        $db->{rows}{user1} = 1;
+        $assert->is($lookup->('User1'), 1, 'evicted miss is rechecked against SQL');
+
+        $_->{ts} -= 31 for values %$cache;
+        $db->{rows}{user10000} = 0;
+        $assert->is($lookup->('User10000'), 0, 'expired tail entry never survives the cleanup budget');
+        $assert->is(scalar keys %$cache, 4096 - 8, 'one lookup removes only eight expired head entries');
+        $lookup->('User10000') for 1 .. 512;
+        $assert->is(scalar keys %$cache, 1, 'hits progressively clear expired entries');
+        $assert->is(scalar @{$b->{_hailo_excl_fifo} || []}, 1, 'obsolete slots also retire');
+        $assert->is($db->{prepare_calls}, 10_002, 'old slot cannot evict a refreshed decision');
+    }
+    {
+        my $db = MB720E::DBH->new({});
+        my $b = { dbh => $db };
+        my $lookup = sub { Mediabot::Hailo::is_hailo_excluded_nick($b, 'Target') };
+        Mediabot::Hailo::is_hailo_excluded_nick($b, 'First');
+        $assert->is($lookup->(), 0, 'negative decision primed');
+        # Reproduce the immediate invalidation used by both exclusion commands.
+        for my $value (1, 0, 1) {
+            $db->{rows}{target} = $value;
+            delete $b->{_hailo_excl_cache}{target};
+            $assert->is($lookup->(), $value, 'same-second replacement sees the new decision');
+        }
+        $b->{_hailo_excl_cache}{first}{ts} -= 31;
+        $assert->is($lookup->(), 1, 'discarding obsolete records keeps the newest decision');
+        $assert->is($db->{prepare_calls}, 5, 'retiring invalidated slots does not trigger a retry');
+    }
+
     my $without_db = bless {
         conf => MB720E::Conf->new({
             'hailo.HAILO_IGNORE_NICKS' => 'OfflineBot',
