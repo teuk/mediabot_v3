@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1836 (2026-12-19) runs timed ban reads and conditional updates in separate
+workers. IRC membership checks and MODE delivery stay in the parent. The
+disposable MariaDB fixture checks PONG during both locks and SQL-only retry.
+Live acceptance remains pending.
+
 MB1834 (2026-12-19) filters stale responder turns throughout each incoming
 batch before SQL dispatch. Delivery checks remain in place. The regression
 fixture covers mixed channel generations. Live savings remain unmeasured.

@@ -368,6 +368,39 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     die "unexpected expiry SQL" unless $reads == 4 && $writes == 4 && $checks == 8;
     die "wrong expiry audit" unless $peer->selectrow_array(q{SELECT COUNT(*) FROM CHANNEL_BAN
         WHERE id_channel=18140 AND active=0 AND removed_by_nick='system' AND remove_reason='expired'}) == 100;
+    # MB1836: the IRC transport must answer while each SQL operation is
+    # still blocked. Confirm the lock timeouts and retry the write alone.
+    $test->{loop} = $loop;
+    my $async_mask = '*!*mb1836@example.invalid';
+    $insert->execute($async_mask);
+    my $running = sub {
+        my ($label) = @_;
+        return scalar grep { $_->{label} eq $label } Mediabot::AsyncWorker->active_workers($loop);
+    };
+    $peer->do('LOCK TABLES CHANNEL_BAN WRITE');
+    $test->process_expired_channel_bans;
+    until_ready(sub { $running->('ban_expiry_read') });
+    my $read_ms = pong('expiry-read', sub {});
+    die "PONG waited for expiry read" unless $running->('ban_expiry_read');
+    until_ready(sub { !$test->{_expiry_worker} });
+    $peer->do('UNLOCK TABLES');
+    die "unexpected MODE on failed read" unless @{$test->{irc}{sent}} == 100;
+    $peer->do('LOCK TABLES CHANNEL_BAN READ');
+    $test->process_expired_channel_bans;
+    until_ready(sub { $running->('ban_expiry_write') });
+    my $write_ms = pong('expiry-write', sub {});
+    die "PONG waited for expiry update" unless $running->('ban_expiry_write');
+    until_ready(sub { !$test->{_expiry_worker} });
+    $peer->do('UNLOCK TABLES');
+    die "lost SQL retry" unless $test->{_expiry_batch} && $test->{irc}{sent}[100] eq $async_mask;
+    my $active = sub { $peer->selectrow_array(
+        'SELECT active FROM CHANNEL_BAN WHERE id_channel=18140 AND mask=?', undef, $async_mask) };
+    die "unexpected SQL success" unless $active->();
+    $test->process_expired_channel_bans;
+    until_ready(sub { !$test->{_expiry_batch} });
+    die "expiry recovery failed" if $active->() || @{$test->{irc}{sent}} != 101 || !$db->ping;
+    printf "MB1836_EXPIRY=OK read_pong_ms=%.2f write_pong_ms=%.2f modes=1 retry=sql_only\n",
+        $read_ms, $write_ms;
     delete $test->{channel_ban};
     print "MB1827_EXPIRY=OK bans=100 reads=$reads updates=$writes pings=$checks\n";
 }

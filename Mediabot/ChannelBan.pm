@@ -497,6 +497,8 @@ sub active_ban_for_mask {
 sub add_ban {
     my ($self, %args) = @_;
 
+    # Even an ambiguous write invalidates an in-flight expiry snapshot.
+    ++$self->{expiry_revision};
     my $id_channel = $args{id_channel};
     my $mask       = $args{mask};
     my $ban_level  = $args{ban_level} || MIN_BAN_LEVEL;
@@ -753,6 +755,8 @@ sub list_active_bans {
 sub mark_removed {
     my ($self, %args) = @_;
 
+    # Even an ambiguous write invalidates an in-flight expiry snapshot.
+    ++$self->{expiry_revision};
     my $id_channel = $args{id_channel};
     my $selector   = $args{selector};
 

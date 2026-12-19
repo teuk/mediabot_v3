@@ -616,5 +616,104 @@ for my $field (qw(mask expires_at id_channel active)) {
     is(scalar @{$b->{irc}{sent}},25,'SQL recovery never repeats MODE');
     release_1423($b);
 }
+# Exercise the parent state machine independently from the real MariaDB
+# workers in MB1814WriteRecovery. A late reply must not retire another job.
+{
+    require Mediabot::AsyncWorker;
+    no warnings 'redefine';
+    my (@jobs, $refuse);
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        if ($refuse) {
+            $args{on_done}->({ok=>0,error=>'worker_busy'});
+            return;
+        }
+        push @jobs, \%args;
+        return 1;
+    };
+    my $fixture = sub {
+        my $b = fixture_1423();
+        $b->{hChannelsNicks}{'#one'} = ['mediabot'];
+        $b->{loop} = bless {tasks=>[]}, 'MB1827::Loop';
+        $b->{db} = bless {}, 'MB1827::Owner';
+        my $state = $b->{wit_runtime_state} = Mediabot::AI::ConversationRuntimeState->new;
+        $state->mark_connected;
+        $state->mark_joined('#one');
+        return $b;
+    };
+    for my $case (qw(rejoin transport quit replace leave edit)) {
+        my $b = $fixture->();
+        my $page = [$b->{channel_ban}->expiry_page()];
+        my $original = $b->{irc};
+        $b->process_expired_channel_bans;
+        $b->process_expired_channel_bans;
+        is(scalar @jobs, 1, "$case one outstanding read");
+        my $read = shift @jobs;
+        is($read->{label}, 'ban_expiry_read', "$case delegated read");
+        if ($case eq 'rejoin') {
+            $b->{wit_runtime_state}->mark_left('#one');
+            $b->{wit_runtime_state}->mark_joined('#one');
+        }
+        $b->{irc} = bless {connected=>1,sent=>[]}, 'MB1050::IRC' if $case eq 'transport';
+        $b->{Quit} = 1 if $case eq 'quit';
+        $b->{channels}{'#one'} = Mediabot::Channel->new({id=>10,name=>'#one'}) if $case eq 'replace';
+        $b->{hChannelsNicks}{'#one'} = [] if $case eq 'leave';
+        $b->{channel_ban}->mark_removed(id_channel=>10,selector=>1) if $case eq 'edit';
+        $read->{on_done}->({ok=>1,value=>$page});
+        is(scalar(@{$original->{sent}})+scalar(@{$b->{irc}{sent}}),0,"$case invalidates dispatch");
+        ok(!@jobs && !$b->{_expiry_worker}, "$case settles without SQL update");
+        release_1423($b);
+    }
+    my $b = $fixture->();
+    my $page = [$b->{channel_ban}->expiry_page()];
+    $refuse = 1;
+    $b->process_expired_channel_bans;
+    ok(!$b->{_expiry_worker} && !@{$b->{irc}{sent}}, 'read refusal never falls back to inline SQL');
+    $refuse = 0;
+    $b->process_expired_channel_bans;
+    my $read = shift @jobs;
+    $refuse = 1;
+    $read->{on_done}->({ok=>1,value=>$page});
+    ok($b->{_expiry_batch} && !$b->{_expiry_worker}, 'write refusal preserves sent rows');
+    $refuse = 0;
+    $b->process_expired_channel_bans;
+    my $write = shift @jobs;
+    is($write->{label}, 'ban_expiry_write', 'only SQL is retried');
+    $b->process_expired_channel_bans;
+    ok(!@jobs, 'no second write during confirmation');
+    is($b->{channel_ban}->mark_expired_batch($b->{_expiry_batch}{sent}),1,'first update committed');
+    $write->{on_done}->({ok=>0,error=>'timeout'});
+    $b->process_expired_channel_bans;
+    my $retry = shift @jobs;
+    $write->{on_done}->({ok=>1,value=>1});
+    ok($b->{_expiry_worker} && $b->{_expiry_batch}, 'late reply ignored');
+    my $n = $b->{channel_ban}->mark_expired_batch($b->{_expiry_batch}{sent});
+    is($n,0,'retry of committed SQL is idempotent');
+    $retry->{on_done}->({ok=>1,value=>$n});
+    ok(!$b->{_expiry_worker} && !$b->{_expiry_batch}, 'zero affected rows completes retry');
+    is(scalar @{$b->{irc}{sent}},1,'lost reply does not repeat MODE');
+    is_deeply($b->{metrics}{events},[],'unconfirmed counts never inflate metrics');
+    release_1423($b);
+    # A late Future after the 30s settlement deadline cannot start a second
+    # SQL worker or add an unconfirmed mask to a batch already being written.
+    $b = $fixture->();
+    $b->{hChannelsNicks}{'#two'} = ['mediabot'];
+    $b->{wit_runtime_state}->mark_joined('#two');
+    my $late = Future->new;
+    my $irc = $b->{irc};
+    $irc->{before_send} = sub { $irc->{pending} = $late if @{$irc->{sent}} };
+    $b->process_expired_channel_bans;
+    (shift @jobs)->{on_done}->({ok=>1,value=>[$b->{channel_ban}->expiry_page()]});
+    ok(!@jobs && $b->{_expiry_batch}, 'confirmation waits for pending MODE');
+    $b->{_expiry_batch}{started} -= 31;
+    $b->process_expired_channel_bans;
+    $late->done;
+    is(scalar @jobs,1,'late Future does not start a parallel update');
+    is(scalar @{$b->{_expiry_batch}{sent}},1,'only confirmed MODE included');
+    (shift @jobs)->{on_done}->({ok=>1,value=>1});
+    is_deeply($b->{metrics}{events}, ['mediabot_channel_bans_expired_total'], 'count committed rows once');
+    delete $irc->{before_send};
+    release_1423($b);
+}
 is_deeply(\@warnings, [], 'normal, deferred and failed expiry paths are warning-free');
 done_testing;
