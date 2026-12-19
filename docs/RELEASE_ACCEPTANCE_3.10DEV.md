@@ -72,6 +72,21 @@ job compares the RSS rows before and after each run. Look for three
 The exercise leaves systemd unit switching and recovery on the target
 host open.
 
+### Reconnect resource sampling · MB1847
+
+The reconnect fixture records the immediate descriptor count after the
+command checks and the probe worker finish. Other workers can still own
+pipes at this point. The peer requests a fresh sample for that round.
+The bot samples its own descriptor table between loop callbacks, excluding
+only the directory handle it opened to count descriptors. Three equal
+counts at 50 ms intervals are required. Active workers and children still
+awaiting reap reset the window. The peer fails after 300 polls of 10 ms
+without a result.
+
+Compare `initial_fd`, `busy_polls` and `fd` in each `MB1847_IDLE` line.
+The stable second round remains the baseline. Any later increase fails
+the gate. A stable count alone cannot identify which files are open.
+
 ## Earlier measurements
 
 The maintainer's 2026-12-16 reports used [MB1759](https://github.com/teuk/mediabot_v3/commit/e9bede2dac145035eb1f188cd188c2787f34363d)

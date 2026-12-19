@@ -130,6 +130,37 @@ return sub {
     $assert->ok($replacement->acquire(), 'stale unlocked PID file is replaced');
     $assert->ok($replacement->release(), 'replacement PID lock releases cleanly');
     $assert->ok(!-e $pidfile, 'replacement removes its own PID file');
+    # MB1847: a live worker or a still-owned child invalidates the entire
+    # idle window. A persistent extra descriptor must remain in the count.
+    if ($^O eq 'linux' && -d '/proc/self/fd') {
+        require Mediabot::AsyncWorker;
+        my $fixture = _slurp_mb390('t/lib/MB1786Restart.pl');
+        my $idle = _extract_sub_mb390($fixture,'idle_fd') or die 'missing idle sampler';
+        my $read_fd = eval "package MB1847::Probe; $idle; \\&idle_fd" or die $@;
+        local %Mediabot::AsyncWorker::ACTIVE;
+        local %Mediabot::AsyncWorker::CHILDREN;
+        my $state = {busy=>0};
+        my $sample = sub { scalar $read_fd->($state) };
+        $assert->ok(!defined $sample->() && !defined $sample->(), 'two polls cannot confirm idle state');
+        my $baseline = $sample->();
+        $assert->ok($baseline >= 3, 'three idle polls establish the baseline');
+        open my $extra, '<', '/dev/null' or die $!;
+        $assert->ok(!defined $sample->(), 'descriptor change restarts sampling');
+        {
+            local $Mediabot::AsyncWorker::ACTIVE{probe} = {owner_pid=>$$};
+            $assert->ok(!defined $sample->(), 'active worker blocks sampling');
+        }
+        {
+            local $Mediabot::AsyncWorker::CHILDREN{probe} = {owner_pid=>$$};
+            $assert->ok(!defined $sample->(), 'child awaiting reap blocks sampling');
+        }
+        $assert->is($state->{busy},2,'busy polls recorded');
+        $assert->ok(!defined $sample->() && !defined $sample->(), 'idle window restarts after reap');
+        $assert->is($sample->(),$baseline+1,'persistent extra descriptor remains visible');
+        close $extra or die $!;
+        $assert->ok(!defined $sample->() && !defined $sample->(), 'close resets window');
+        $assert->is($sample->(),$baseline,'released descriptor returns to baseline');
+    }
     my $keepalive = do './t/lib/MB1277KeepaliveRecovery.pl' or die $@ || $!;
     $keepalive->($assert);
 };
