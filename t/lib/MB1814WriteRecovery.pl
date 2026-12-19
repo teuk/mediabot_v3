@@ -309,6 +309,35 @@ die "missing lookup durations" unless $metrics->render_prometheus =~
     /^mediabot_async_task_duration_seconds_count\{task="responder_lookup"\} 2$/m;
 print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=1\n";
 
+# The main connection must stay free while an exclusion lookup waits for a lock.
+{
+    require Mediabot::Hailo::ExclusionQueue;
+    my $test = { loop=>$loop, db=>$owner, dbh=>$owner->{dbh}, irc=>$irc, logger=>$log };
+    my @accepted;
+    my $submit = sub {
+        my ($speaker) = @_;
+        my $turn = Mediabot::Hailo::ExclusionQueue::request($test, $channel, $speaker);
+        Mediabot::Hailo::ExclusionQueue::when_allowed($test, $turn, sub { push @accepted, $speaker });
+    };
+    $peer->do("INSERT INTO HAILO_EXCLUSION_NICK(nick) VALUES('mb1861blocked')");
+    $peer->do('LOCK TABLES HAILO_EXCLUSION_NICK WRITE');
+    $submit->('mb1861guest');
+    until_ready(sub {
+        scalar grep { $_->{label} eq 'hailo_exclusion' } Mediabot::AsyncWorker->active_workers($loop);
+    });
+    my $latency = pong('hailo-exclusion-active', sub {});
+    die "exclusion blocked PONG" unless $test->{_hailo_excl_queue};
+    until_ready(sub { !$test->{_hailo_excl_queue} });
+    die "failed lookup admitted or cached" if @accepted || keys %{$test->{_hailo_excl_cache}};
+    $peer->do('UNLOCK TABLES');
+    $submit->($_) for qw(mb1861guest mb1861blocked MB1861Guest mb1861other);
+    until_ready(sub { !$test->{_hailo_excl_queue} });
+    die "exclusion recovery or order failed" unless "@accepted" eq 'mb1861guest MB1861Guest mb1861other'
+        && $test->{_hailo_excl_cache}{mb1861blocked}{val} && $owner->{dbh}->ping;
+    $peer->do("DELETE FROM HAILO_EXCLUSION_NICK WHERE nick='mb1861blocked'");
+    printf "MB1861_EXCLUSION=OK active_pong_ms=%.2f recovery=ok order=ok\n", $latency;
+}
+
 # Count real candidate scans on a guest prefix across two event scopes.
 {
     package MB1826::Message;

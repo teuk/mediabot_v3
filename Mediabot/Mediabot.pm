@@ -27,6 +27,7 @@ use Mediabot::PluginManager;
 use Mediabot::ScriptRunner;
 use Mediabot::ScriptActionRunner;
 use Mediabot::Hailo;
+use Mediabot::Hailo::ExclusionQueue ();
 use Mediabot::Quotes;
 use Mediabot::RSS::Commands;
 use Mediabot::RandomQuote::Commands;
@@ -3362,55 +3363,59 @@ sub mbHandleNickTriggered {
     else {
         # 🧠 Hailo fallback
         return if $self->{_hailo_ingress_blocked};
-        my $id_chanset_list = getIdChansetList($self, "Hailo");
-        my $id_channel_set  = getIdChannelSet($self, $sChannel, $id_chanset_list);
+        my $gate = $self->{_hailo_ingress_gate};
+        return if !$gate && (is_hailo_excluded_nick($self, $sNick) // 1);
+        return Mediabot::Hailo::ExclusionQueue::when_allowed($self, $gate, sub {
+            my ($self) = @_;
+            my $id_chanset_list = getIdChansetList($self, "Hailo");
+            my $id_channel_set  = getIdChannelSet($self, $sChannel, $id_chanset_list);
 
-        unless (
-            (is_hailo_excluded_nick($self, $sNick) // 1)
-            || $what =~ /^[!]/
-            || $what =~ /^@{[$self->{conf}->get('main.MAIN_PROG_CMD_CHAR')]}/
-        ) {
-            # mb361-B1: Hailo initialization is allowed to fail without taking
-            # IRC message handling down or incrementing the timeout metric.
-            my $hailo = get_hailo_runtime($self, $sChannel);
-            return unless $hailo;
+            unless (
+                $what =~ /^[!]/
+                || $what =~ /^@{[$self->{conf}->get('main.MAIN_PROG_CMD_CHAR')]}/
+            ) {
+                # mb361-B1: Hailo initialization is allowed to fail without taking
+                # IRC message handling down or incrementing the timeout metric.
+                my $hailo = get_hailo_runtime($self, $sChannel);
+                return unless $hailo;
 
-            # mb644-B1: normal path is already decoded in mediabot.pl; keep
-            # this direct-entry fallback idempotent for tests/internal callers.
-            $what = Mediabot::Helpers::decode_irc_text($what);
+                # mb644-B1: normal path is already decoded in mediabot.pl; keep
+                # this direct-entry fallback idempotent for tests/internal callers.
+                $what = Mediabot::Helpers::decode_irc_text($what);
 
-            # MegaHAL-compatible local turn: normalize and placeholder nicks,
-            # apply independent per-channel learn/respond policy, generate from
-            # prior training, then learn. Provider post-edit remains MB720-D.
-            $self->{metrics}->inc('mediabot_hailo_learn_reply_total') if $self->{metrics};
-            my $result = eval {
-                hailo_process_turn(
-                    $self,
-                    channel => $sChannel,
-                    speaker => $sNick,
-                    text    => $what,
-                    mode    => 'mention',
-                    brain   => $hailo,
-                    excluded => 0,
-                );
-            };
-            if ($@) {
-                $self->{logger}->log(1, "Hailo channel turn error: $@");
-            } elsif (ref($result) eq 'HASH'
-                && defined($result->{candidate})
-                && $result->{candidate} ne '') {
-                my $sAnswer = $result->{candidate};
-                $self->{logger}->log(4,
-                    'Hailo local candidate queued for bounded post-edit');
-                hailo_submit_candidate(
-                    $self,
-                    channel   => $sChannel,
-                    trigger   => $what,
-                    candidate => $sAnswer,
-                    mode      => 'mention',
-                );
+                # MegaHAL-compatible local turn: normalize and placeholder nicks,
+                # apply independent per-channel learn/respond policy, generate from
+                # prior training, then learn. Provider post-edit remains MB720-D.
+                $self->{metrics}->inc('mediabot_hailo_learn_reply_total') if $self->{metrics};
+                my $result = eval {
+                    hailo_process_turn(
+                        $self,
+                        channel => $sChannel,
+                        speaker => $sNick,
+                        text    => $what,
+                        mode    => 'mention',
+                        brain   => $hailo,
+                        excluded => 0,
+                    );
+                };
+                if ($@) {
+                    $self->{logger}->log(1, "Hailo channel turn error: $@");
+                } elsif (ref($result) eq 'HASH'
+                    && defined($result->{candidate})
+                    && $result->{candidate} ne '') {
+                    my $sAnswer = $result->{candidate};
+                    $self->{logger}->log(4,
+                        'Hailo local candidate queued for bounded post-edit');
+                    hailo_submit_candidate(
+                        $self,
+                        channel   => $sChannel,
+                        trigger   => $what,
+                        candidate => $sAnswer,
+                        mode      => 'mention',
+                    );
+                }
             }
-        }
+        });
     }
 }
 
