@@ -103,17 +103,47 @@ sub _flood_filter_source {
     return '' unless ref($options) eq 'HASH' && defined($options->{flood_source_text})
         && !ref($options->{flood_source_text});
     my $source = _sanitize_irc_text($options->{flood_source_text});
-    my $id = getIdChansetList($self, 'NoColors');
-    if (defined($id) && length($id)) {
-        my $enabled = getIdChannelSet($self, $target, $id);
-        $source = _strip_channel_formatting($source)
-            if defined($enabled) && length($enabled);
-    }
+    $source = _strip_channel_formatting($source) if _enabled($self, $target, 'NoColors', $_[3]);
     return lc $source;
 }
 
+sub _enabled {
+    my ($bot, $target, $name, $rules) = @_;
+    return $rules->{lc $name} if $rules;
+    my $id = getIdChansetList($bot, $name);
+    return unless defined $id && length $id;
+    my $set = getIdChannelSet($bot, $target, $id);
+    return defined($set) && length($set);
+}
+
+sub _dispatch {
+    my ($kind,$send,$bot,$to,$msg,$options) = @_;
+    if ($bot->{_output_rules_pid} && defined($to) && defined($msg) && length($msg)
+            && _is_irc_channel_target($to)) {
+        return if $bot->{_output_rules_pid} != $$;
+        require Mediabot::IRC::OutputRules;
+        return Mediabot::IRC::OutputRules::dispatch($bot,$kind,$send,$to,$msg,$options);
+    }
+    return $send->($bot,$to,$msg,$options);
+}
+
 sub botPrivmsg {
-    my ($self, $sTo, $sMsg, $send_options) = @_;
+    my ($self, $sTo, $sMsg, $options) = @_;
+    if (defined($sTo) && defined($sMsg) && length($sMsg)) {
+        $sMsg = _sanitize_irc_text($sMsg);
+    }
+    return _dispatch('privmsg', \&_privmsg, $self, $sTo, $sMsg, $options);
+}
+sub botAction {
+    my ($self, $sTo, $sMsg, $options) = @_;
+    if (defined($sTo) && defined($sMsg) && length($sMsg)) {
+        $sMsg = _sanitize_irc_text($sMsg);
+    }
+    return _dispatch('action', \&_action, $self, $sTo, $sMsg, $options);
+}
+
+sub _privmsg {
+    my ($self, $sTo, $sMsg, $send_options, $rules) = @_;
     my $irc = $self->{irc};
 
     return unless defined($sTo);
@@ -126,54 +156,32 @@ sub botPrivmsg {
         return;
     }
 
-    # mb386-B1: sanitise before logs, badword filtering, CHANNEL_LOG history
-    # and wire splitting so every representation is identical and log-line
-    # injection through CR/LF/NUL is impossible.
-    $sMsg = _sanitize_irc_text($sMsg);
-
     my $eventtype = "public";
 
     if (_is_irc_channel_target($sTo)) {
         # Channel mode
 
-        # NoColors chanset check
-        my $id_chanset_list = getIdChansetList($self, "NoColors");
-        if (defined($id_chanset_list) && $id_chanset_list ne "") {
-            $self->{logger}->log(4, "botPrivmsg() check chanset NoColors, id_chanset_list = $id_chanset_list");
-            my $id_channel_set = getIdChannelSet($self, $sTo, $id_chanset_list);
-            if (defined($id_channel_set) && $id_channel_set ne "") {
-                $self->{logger}->log(4, "botPrivmsg() channel $sTo has chanset +NoColors");
-                $sMsg = _strip_channel_formatting($sMsg);
-                return unless length $sMsg;
+        if (_enabled($self, $sTo, 'NoColors', $rules)) {
+            $sMsg = _strip_channel_formatting($sMsg);
+            return unless length $sMsg;
+        }
+        if (_enabled($self, $sTo, 'AntiFlood', $rules)) {
+            my @af_chunks = _split_text_for_irc($sMsg, 400);
+            my $af_cost = @af_chunks || 1;
+            # Only supply parameters. The parent still owns all rate budgets.
+            local $self->{_af_params}{$sTo} = {%{$rules->{params}}, ts=>time()} if $rules;
+            if (has_older_flood_output($self, $sTo, $send_options) || checkAntiFlood($self, $sTo, $af_cost)) {
+                return _defer_on_transport($self, $irc, 'privmsg', $sTo, $sMsg, $send_options);
             }
         }
-
-        # AntiFlood chanset check
-        $id_chanset_list = getIdChansetList($self, "AntiFlood");
-        if (defined($id_chanset_list) && $id_chanset_list ne "") {
-            $self->{logger}->log(4, "botPrivmsg() check chanset AntiFlood, id_chanset_list = $id_chanset_list");
-            my $id_channel_set = getIdChannelSet($self, $sTo, $id_chanset_list);
-            if (defined($id_channel_set) && $id_channel_set ne "") {
-                $self->{logger}->log(4, "botPrivmsg() channel $sTo has chanset +AntiFlood");
-                # mb568-B1: differe au lieu de jeter
-                my @af_chunks = _split_text_for_irc($sMsg, 400);
-                my $af_cost = @af_chunks || 1;
-                if (has_older_flood_output($self, $sTo, $send_options) || checkAntiFlood($self, $sTo, $af_cost)) {
-                    # Contextual replies expire with their conversation. Other
-                    # callers keep the historical bounded deferred-send queue.
-                    return _defer_on_transport($self, $irc, 'privmsg', $sTo, $sMsg, $send_options);
-                }
-            }
-        }
-
         # Badword filtering — B1/A1: cache per channel (TTL 5 min)
         # Avoids one SQL query per outgoing message on busy channels.
         {
-            my $words = _badwords_for_channel($self, $sTo);
+            my $words = $rules ? $rules->{words} : _badwords_for_channel($self, $sTo);
             $sMsg = _timed_ping_text($sMsg, $send_options);
 
             my $msg_lc = lc($sMsg);
-            my $source_lc = _flood_filter_source($self, $sTo, $send_options);
+            my $source_lc = _flood_filter_source($self, $sTo, $send_options, $rules);
             for my $bw (@$words) {
                 if (index($msg_lc, $bw) != -1 || index($source_lc, $bw) != -1) {
                     # mb387-B1: a rejected payload was never sent, therefore it
@@ -244,50 +252,36 @@ sub botPrivmsg {
     return 1;
 }
 
-sub botAction {
-	my ($self,$sTo,$sMsg,$send_options) = @_;
-	my $irc = $self->{irc};
+sub _action {
+	my ($self, $sTo, $sMsg, $send_options, $rules) = @_;
+    my $irc = $self->{irc};
 	if (defined($sTo)) {
 		unless (defined($sMsg) && $sMsg ne "") {
 			$self->{logger}->log(0,"botAction() ERROR no message specified to send to target");
 			return;
 		}
 
-		# mb386-B1: keep logs, CHANNEL_LOG history and the wire payload on the
-		# same sanitised text. This runs before channel/private classification.
-		$sMsg = _sanitize_irc_text($sMsg);
-
 		my $eventtype = "public";
 		if (_is_irc_channel_target($sTo)) {
-				my $id_chanset_list = getIdChansetList($self,"NoColors");
-				if (defined($id_chanset_list) && ($id_chanset_list ne "")) {
-					$self->{logger}->log(4,"botAction() check chanset NoColors, id_chanset_list = $id_chanset_list");
-					my $id_channel_set = getIdChannelSet($self,$sTo,$id_chanset_list);
-					if (defined($id_channel_set) && ($id_channel_set ne "")) {
-						$self->{logger}->log(4,"botAction() channel $sTo has chanset +NoColors");
-						$sMsg = _strip_channel_formatting($sMsg);
-						return unless length $sMsg;
-					}
-				}
-				$id_chanset_list = getIdChansetList($self,"AntiFlood");
-				if (defined($id_chanset_list) && ($id_chanset_list ne "")) {
-					$self->{logger}->log(4,"botAction() check chanset AntiFlood, id_chanset_list = $id_chanset_list");
-					my $id_channel_set = getIdChannelSet($self,$sTo,$id_chanset_list);
-					if (defined($id_channel_set) && ($id_channel_set ne "")) {
-						$self->{logger}->log(4,"botAction() channel $sTo has chanset +AntiFlood");
-						my @af_chunks = _split_text_for_irc($sMsg, 391);
-                        my $af_cost = @af_chunks || 1;
-                        if (has_older_flood_output($self, $sTo, $send_options) || checkAntiFlood($self,$sTo,$af_cost)) {
-							return _defer_on_transport($self, $irc, 'action', $sTo, $sMsg, $send_options);
-						}
-					}
-				}
+            if (_enabled($self, $sTo, 'NoColors', $rules)) {
+                $sMsg = _strip_channel_formatting($sMsg);
+                return unless length $sMsg;
+            }
+            if (_enabled($self, $sTo, 'AntiFlood', $rules)) {
+                my @af_chunks = _split_text_for_irc($sMsg, 391);
+                my $af_cost = @af_chunks || 1;
+                # Only supply parameters. The parent still owns all rate budgets.
+                local $self->{_af_params}{$sTo} = {%{$rules->{params}}, ts=>time()} if $rules;
+                if (has_older_flood_output($self, $sTo, $send_options) || checkAntiFlood($self, $sTo, $af_cost)) {
+                    return _defer_on_transport($self, $irc, 'action', $sTo, $sMsg, $send_options);
+                }
+            }
                 # Use the same confirmed rules as PRIVMSG output.
                 {
-                    my $words = _badwords_for_channel($self, $sTo);
+                    my $words = $rules ? $rules->{words} : _badwords_for_channel($self, $sTo);
 
 					my $sMsgLc = lc $sMsg;
-                    my $source_lc = _flood_filter_source($self, $sTo, $send_options);
+                    my $source_lc = _flood_filter_source($self, $sTo, $send_options, $rules);
 					for my $bw (@$words) {
 						if (index($sMsgLc, $bw) != -1 || index($source_lc, $bw) != -1) {
 							# mb387-B1: rejected ACTIONs are diagnostics, not sent

@@ -442,6 +442,58 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     printf "MB1839_DIGEST=OK policy_pong_ms=%.2f history_pong_ms=%.2f\n", $policy, $history;
 }
 
+# The sender must answer PING while each policy read waits in a real worker.
+{
+    package MB1844::IRC;
+    sub is_connected { 1 }
+    sub nick_folded { 'qualifier' }
+    sub do_PRIVMSG { my ($self,%args)=@_; push @{$self->{sent}}, $args{text}; 1 }
+}
+{
+    no warnings qw(once redefine);
+    require Mediabot::IRC::OutputRules;
+    local *Mediabot::Helpers::logBotAction = sub { 1 };
+    local *Mediabot::Helpers::noticeConsoleChan = sub { 1 };
+    my $sink = bless {sent=>[]}, 'MB1844::IRC';
+    my $test = bless { db=>$owner, logger=>$log, channels=>$bot->{channels},
+        loop=>$loop, irc=>$sink, _output_rules_pid=>$$ }, 'Mediabot';
+    $peer->do(q{INSERT INTO CHANNEL_SET(id_channel,id_chanset_list)
+        SELECT 18140,id_chanset_list FROM CHANSET_LIST WHERE chanset IN ('NoColors','AntiFlood')});
+    $peer->do(q{INSERT INTO CHANNEL_FLOOD(id_channel,nbmsg_max) VALUES(18140,10)});
+    $peer->do(q{INSERT INTO BADWORDS(id_channel,badword) VALUES(18140,'forbidden')});
+    my $pending = sub { $test->{_output_rules}{$channel}{pending} };
+    my $invalidate = sub { Mediabot::IRC::OutputRules::invalidate($test,$channel) };
+    my @times;
+    for my $table (qw(CHANSET_LIST CHANNEL_SET BADWORDS CHANNEL_FLOOD)) {
+        $invalidate->();
+        $peer->do("LOCK TABLES $table WRITE");
+        Mediabot::Helpers::botPrivmsg($test,$channel,'forbidden');
+        Mediabot::Helpers::botAction($test,$channel,'unverified');
+        until_ready(sub { scalar grep { $_->{label} eq 'output_rules' }
+            Mediabot::AsyncWorker->active_workers($loop) });
+        # Observe the actual lock wait before submitting the probe.
+        until_ready(sub {
+            my $rows = $owner->{dbh}->selectall_arrayref('SHOW FULL PROCESSLIST', {Slice=>{}});
+            return scalar grep { ($_->{Info} // '') =~ /\b$table\b/i
+                && ($_->{State} // '') =~ /lock/i } @$rows;
+        });
+        push @times, sprintf('%.2f',pong("rules-$table", sub {}));
+        die "PONG waited for rules" unless $pending->();
+        until_ready(sub { !$pending->() });
+        $peer->do('UNLOCK TABLES');
+        die "unexpected delivery after failed rule load" if @{$sink->{sent}};
+    }
+    $invalidate->();
+    Mediabot::Helpers::botPrivmsg($test,$channel,"\x02first\x02");
+    Mediabot::Helpers::botPrivmsg($test,$channel,'forbidden');
+    Mediabot::Helpers::botAction($test,$channel,'last');
+    until_ready(sub { !$pending->() });
+    die "lost or unfiltered output" unless @{$sink->{sent}} == 2
+        && $sink->{sent}[0] eq 'first' && $sink->{sent}[1] eq "\1ACTION last\1";
+    die "parent connection lost" unless $owner->{dbh}->ping;
+    print "MB1844_OUTPUT_RULES=OK locked_pong_ms=@times recovery=ok\n";
+}
+
 $owner->{dbh}->disconnect;
 $peer->disconnect;
 print "MB1814_WRITE_RECOVERY=OK tables=2 timeouts=2 reconnects=2\n";

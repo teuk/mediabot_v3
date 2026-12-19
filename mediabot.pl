@@ -2231,6 +2231,8 @@ $mediabot->init_hailo();
 # Initialize IO::Async loop
 my $loop = IO::Async::Loop->new;
 $mediabot->setLoop($loop);
+require Mediabot::IRC::OutputRules;
+$mediabot->{_output_rules_pid} = $$;
 $mediabot->setup_channel_nicklist_timers();
 
 # Initialize Metrics
@@ -2444,7 +2446,10 @@ $timer->start;
 $scheduler->add(
     name      => 'channel_cache_refresh',
     interval  => 60,
-    cb        => sub { $mediabot->refresh_channel_hashes },
+    cb        => sub {
+        $mediabot->refresh_channel_hashes;
+        Mediabot::IRC::OutputRules::warm($mediabot, keys %{$mediabot->{channels} // {}}) if $mediabot->{_output_rules_pid};
+    },
     autostart => 1,
 );
 
@@ -3436,6 +3441,7 @@ sub on_message_KICK {
     if ($self->is_nick_me($kicked_nick)) {
         eval { $mediabot->{fullop}->reset_channel($target_name) if $mediabot->{fullop}; };
         # mb701-B: invalidate the channel generation before requesting rejoin.
+        Mediabot::IRC::OutputRules::invalidate($mediabot, $target_name) if $mediabot->{_output_rules};
         eval { $mediabot->{wit_runtime_state}->mark_left($target_name) if $mediabot->{wit_runtime_state}; };
         if (defined($mediabot->{conf}->get('main.MAIN_PROG_LIVE')) && ($mediabot->{conf}->get('main.MAIN_PROG_LIVE') == 1)) {
             $mediabot->{logger}->log(0,"[LIVE] * you were kicked from $target_name by $kicker_nick ($text)");
@@ -3778,6 +3784,7 @@ sub on_message_PART {
     # mb701-B: self-PART revokes the generation immediately.
     if ($sNick eq $self->nick) {
         eval { $mediabot->{fullop}->reset_channel($target_name) if $mediabot->{fullop}; };
+        Mediabot::IRC::OutputRules::invalidate($mediabot, $target_name) if $mediabot->{_output_rules};
         eval { $mediabot->{wit_runtime_state}->mark_left($target_name) if $mediabot->{wit_runtime_state}; };
     }
 
@@ -4884,6 +4891,7 @@ sub on_message_JOIN {
         }
         # Deferred JOIN observers bind to the membership established here.
         eval { $mediabot->{wit_runtime_state}->mark_joined($target_name) if $mediabot->{wit_runtime_state}; };
+        Mediabot::IRC::OutputRules::warm($mediabot, $target_name) if $mediabot->{_output_rules_pid};
     }
 
     # mb529-B1: expose channel lifecycle to the EventBus (plugin bridge).

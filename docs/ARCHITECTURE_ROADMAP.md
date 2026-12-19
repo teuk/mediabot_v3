@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1844 (2026-12-19) loads [channel output rules](MARIADB_CONNECTION_REVIEW.md)
+on isolated workers. [Case 1306](../t/cases/1306_mb881_irc_output_policy.t)
+checks cold admission, filtering and stale delivery. The Debian fixture
+exercises four SQL lock waits. Live acceptance remains pending.
+
 MB1839-R2 (2026-12-19) isolates daily OnThisDayDigest subscription and
 history reads in one worker. The parent rejects stale channel results.
 [Case 706](../t/cases/706_mb496_onthisday_digest.t) covers delivery and
