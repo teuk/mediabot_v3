@@ -1101,6 +1101,10 @@ sub xLogin_ctx {
 sub _dbg_auth_snapshot {
     my ($self, $stage, $user, $nick, $fullmask) = @_;
 
+    # This read is diagnostic only. Keep log-only adapters working.
+    my $log = $self->{logger};
+    return if $log->can('is_level_enabled') && !$log->is_level_enabled(3);
+
     my $uid = eval { $user && $user->can('id') ? $user->id : undef } // ($user->{id_user} // $user->{id} // undef);
     my $user_auth = $user ? $user->{auth} : undef;
 

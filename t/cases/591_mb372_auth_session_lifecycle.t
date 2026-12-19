@@ -446,4 +446,62 @@ for my $mode (qw(last numeric skip_db)) {
     is($autologins,1,'normal autologin path still runs once');
 }
 
+{
+    package MB1846::DB;
+    sub ensure_connected { ++$_[0]{checks}; return $_[0] }
+    sub selectrow_array {
+        my ($db,$sql,undef,$id) = @_;
+        die 'unexpected SQL' unless $sql =~ /^SELECT auth FROM USER WHERE id_user=\?$/ && $id == 42;
+        ++$db->{reads};
+        die 'diagnostic read failed' if $db->{fault};
+        return $db->{active};
+    }
+}
+{
+    require Mediabot::Log;
+    require Mediabot::LoginCommands;
+    my $db = bless {active=>0}, 'MB1846::DB';
+    my $log = Mediabot::Log->new(debug_level=>0);
+    my $bot = {logger=>$log, db=>$db};
+    my $user = {id_user=>42, nickname=>'Known', auth=>0};
+    my @lines;
+    $log->add_console_hook('test',5,sub { push @lines, $_[0] });
+    my $probe = sub {
+        my ($level,$want) = @_;
+        $log->set_level($level);
+        @lines = ();
+        @$db{qw(checks reads)} = (0,0);
+        {
+            local *STDOUT;
+            open STDOUT, '>:encoding(UTF-8)', \my $out or die $!;
+            for my $stage (qw(pre-auto post-auto post-ensure return)) {
+                Mediabot::LoginCommands::_dbg_auth_snapshot($bot,$stage,$user,'Live','Live!id@host');
+            }
+        }
+        is_deeply([@$db{qw(checks reads)}],[$want,$want],"level $level connection checks and SQL reads");
+        is_deeply([map { /AUTH\[([^]]+)\]/ } @lines],
+            $want ? [qw(pre-auto post-auto post-ensure return)] : [], "level $level console diagnostics");
+    };
+    $probe->(0,0);
+    $probe->(3,4);
+    {
+        local $db->{fault} = 1;
+        $probe->(4,4);
+        like($lines[0],qr/db\.auth=err/,'failed diagnostic remains visible');
+    }
+    $probe->(2,0);
+    my $ensure = sub {
+        Mediabot::LoginCommands::_ensure_logged_in_state($bot,$user,'Live','Live!id@host');
+    };
+    $ensure->();
+    ok(!$bot->{sessions}{live}{auth},'inactive account stays logged out');
+    $db->{active} = 1;
+    $ensure->();
+    ok($bot->{sessions}{live}{auth},'confirmed active session restored with diagnostics off');
+    is($db->{reads},2,'both authoritative reads remain');
+    local $bot->{logger} = bless {}, 'MB1826::Log';
+    Mediabot::LoginCommands::_dbg_auth_snapshot($bot,'return',$user,'Live','Live!id@host');
+    is($db->{reads},3,'log-only adapters retain diagnostic behavior');
+}
+
 done_testing();

@@ -1,5 +1,14 @@
 # MariaDB connection review • MB1767
 
+## MB1846 • Authentication diagnostics
+
+Each of the four authentication snapshots for a matched account used to
+check the connection and read USER.auth even when the logger suppressed
+the line. The native logger now exposes its level check before these reads.
+Rehash takes effect on the next snapshot. At level 3 and above, or with a
+log-only adapter, the original diagnostics remain. Candidate matching,
+role reads, autologin and session confirmation still run synchronously.
+
 ## MB1844 • Channel output rules
 
 Live PRIVMSG and ACTION share one policy per registered channel. The parent

@@ -86,12 +86,17 @@ sub set_level {
     $self->{debug_level} = int($level // 0);
 }
 
+# Check before computing expensive log arguments. Rehash changes this live.
+sub is_level_enabled {
+    my ($self, $level) = @_;
+    return $level <= ($self->{debug_level} // 0);
+}
+
 sub log {
     my ($self, $level, $msg) = @_;
     return unless defined $msg && $msg ne '';
 
-    my $debug_level = $self->{debug_level} // 0;
-    return if $level > $debug_level;
+    return unless $self->is_level_enabled($level);
 
     my $timestamp = strftime("[%d/%m/%Y %H:%M:%S]", localtime);
 
