@@ -198,8 +198,60 @@ return sub {
     $assert->like($main,
         qr/hailo_record_activity\(\$where\)\s*\n\s*unless \$from_hailo_ignored/,
         'ignored and self nick lines do not influence chatter activity');
-    $assert->is(scalar(() = $main =~ /unless \(\$from_hailo_ignored \|\|/g), 3,
-        'mention, chatter and ambient learning share the same exclusion gate');
+    {
+        package MB1856::Probe;
+        sub submit { die 'unexpected post-edit request' }
+        sub log {}
+        sub getLastReponderTs { 0 }
+        sub scheduleResponder { push @{$_[0]{trace}}, 'responder' }
+        sub hailo_should_chatter { push @{$_[0]{trace}}, 'ratio'; return $_[0]{chatter} }
+        sub getIdChansetList { push @{$_[0]{trace}}, $_[1]; return undef }
+    }
+    {
+        no warnings 'redefine';
+        my $reads = 0;
+        local *Mediabot::Hailo::hailo_channel_policy = sub { ++$reads; return {master => 1} };
+        my $runtime = Mediabot::Hailo::PostEditRuntime->new(
+            post_editor => bless({}, 'MB1856::Probe'));
+        local $bot->{hailo_post_edit_runtime} = $runtime;
+        Mediabot::Hailo::hailo_observe_public_line($bot, channel => '#test', text => 'keep this line');
+        $assert->is($reads, 1, 'eligible line checks the channel policy');
+        $assert->is(Mediabot::Hailo::hailo_observe_public_line($bot,
+            channel => '#test', text => 'ignored line', from_bot => 1), 0, 'ignored line skipped');
+        $assert->is($reads, 1, 'ignored line skips policy reads');
+        $assert->is(join(',', @{$runtime->recent_context(channel => '#test')}), 'keep this line',
+            'ignored line leaves the eligible context intact');
+    }
+
+    # Exercise the actual callback after responder lookup with deterministic odds.
+    my ($source) = $main =~ /(my \$decide = sub \{\s+my \(\$mediabot, \$chance\).*?^            \};)/ms;
+    die 'missing public responder callback' unless defined $source;
+    my ($luckyShot, $message, $who, $where, @tArgs) = (1, undef, 'guest', '#test');
+    my ($original, $sCurrentNick, $from_hailo_ignored) = ('hello everyone', 'fixture', 1);
+    my $decision = eval $source . ' $decide;';
+    die $@ unless $decision;
+    my $probe = bless {logger => bless({}, 'MB1856::Probe')}, 'MB1856::Probe';
+    for my $case (
+        ['hello fixture', 0, 'Hailo'],
+        ['hello everyone', 1, 'ratio,HailoChatter'],
+        ['hello everyone', 0, 'ratio,Hailo'],
+    ) {
+        my ($text, $chatter, $expected) = @$case;
+        $original = $text;
+        $probe->{chatter} = $chatter;
+        $probe->{trace} = [];
+        $from_hailo_ignored = 1;
+        $decision->($probe, 100);
+        $assert->is(scalar @{$probe->{trace}}, 0, "excluded speaker skips $expected");
+        $probe->{trace} = [];
+        $from_hailo_ignored = 0;
+        $decision->($probe, 100);
+        $assert->is(join(',', @{$probe->{trace}}), $expected, "eligible speaker reaches $expected");
+    }
+    $probe->{trace} = [];
+    $from_hailo_ignored = 1;
+    $decision->($probe, 0);
+    $assert->is(join(',', @{$probe->{trace}}), 'responder', 'Hailo exclusion preserves responder wins');
     $assert->like($sample, qr/^HAILO_IGNORE_NICKS=$/m,
         'sample configuration exposes an empty safe default');
     $assert->like($sample,

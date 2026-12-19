@@ -4409,6 +4409,10 @@ sub _on_message_PRIVMSG_body {
                     $mediabot->{logger}->log(4,"time : " . time . " getLastReponderTs() " . $mediabot->getLastReponderTs() . " delta " . (time - $mediabot->getLastReponderTs()));
                     $mediabot->scheduleResponder($message,$who,$where,$what,@tArgs);
                 }
+                # Exclusions apply only to Hailo, after the responder gets its turn.
+                elsif ($from_hailo_ignored) {
+                    return;
+                }
                 # mb373-B1: match du pseudo LITTÉRAL (\Q..\E) — un pseudo IRC peut
                 # contenir des métacaractères regex ([ ] \ ` ^ { } |), qui faussaient
                 # la détection (ex. "bot|x" => match de "x" partout) ou la faisaient
@@ -4418,7 +4422,7 @@ sub _on_message_PRIVMSG_body {
                     if (defined($id_chanset_list)) {
                         my $id_channel_set = $mediabot->getIdChannelSet($where,$id_chanset_list);
                         if (defined($id_channel_set)) {
-                            unless ($from_hailo_ignored || (substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
+                            unless ((substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
                                 # mb361-B1: a failed Hailo initialization must not
                                 # crash this IRC callback. Skip the path cleanly.
                                 my $hailo = $mediabot->get_hailo_runtime($where);
@@ -4452,7 +4456,7 @@ sub _on_message_PRIVMSG_body {
                     if (defined($id_chanset_list)) {
                         my $id_channel_set = $mediabot->getIdChannelSet($where,$id_chanset_list);
                         if (defined($id_channel_set)) {
-                            unless ($from_hailo_ignored || (substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
+                            unless ((substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
                                 # mb361-B1: unavailable Hailo is a disabled feature,
                                 # not a fatal message-processing error.
                                 my $hailo = $mediabot->get_hailo_runtime($where);
@@ -4486,7 +4490,7 @@ sub _on_message_PRIVMSG_body {
                     if (defined($id_chanset_list)) {
                         my $id_channel_set = $mediabot->getIdChannelSet($where,$id_chanset_list);
                         if (defined($id_channel_set)) {
-                            unless ($from_hailo_ignored || (substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
+                            unless ((substr($what, 0, 1) eq "!") || (substr($what, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'))) {
                                 my $min_words = (defined($mediabot->{conf}->get('hailo.HAILO_LEARN_MIN_WORDS')) ? $mediabot->{conf}->get('hailo.HAILO_LEARN_MIN_WORDS') : 3);
                                 my $max_words = (defined($mediabot->{conf}->get('hailo.HAILO_LEARN_MAX_WORDS')) ? $mediabot->{conf}->get('hailo.HAILO_LEARN_MAX_WORDS') : 20);
                                 my $num;
