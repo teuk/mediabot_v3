@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1830 (2026-12-19) adds bounded worker task histograms and responder queue,
+batch, cache and error telemetry to the [instance dashboard](../contrib/grafana/INSTANCE_MINUTE.md).
+The Debian fixture checks lock recovery and repeated misses. Live attribution
+of worker costs remains pending deployment.
+
 MB1827 (2026-12-19) processes timed bans in pages of 25, ordered by expiry
 and ID with a fixed SQL time horizon. A continuation yields two seconds
 between pages. Absent channels and failed writes wait for a later sweep.

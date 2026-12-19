@@ -325,6 +325,13 @@ is_deeply([scalar(@active), $service->inflight_count('serialization-v3')], [0,0]
         like($drained,qr/^mediabot_async_worker_duration_seconds_bucket\{workload="$kind",le="\+Inf"\} $count$/m,
             "$kind cumulative histogram covers every sample");
     }
+    for my $pair (['plugin_http',9],['other',2],['rss_poll',2]) {
+        my ($task,$n) = @$pair;
+        like($drained,qr/^mediabot_async_task_duration_seconds_count\{task="$task"\} $n$/m,
+            "$task records completed children only");
+    }
+    unlike($drained,qr/^mediabot_async_task.*(?:rss poll 42|public\.example|load-\d)/m,
+        'task breakdown excludes dynamic worker labels');
     unlike($drained,qr/^mediabot_async_worker.*(?:rss poll 42|public\.example|load-\d)/m,
         'worker metrics expose no job names or request details');
     Mediabot::AsyncWorker->set_metrics(undef);

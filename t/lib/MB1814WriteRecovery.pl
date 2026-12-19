@@ -270,6 +270,8 @@ printf "MB1817_LOG=OK burst=1000 sync_pong_ms=%.2f async_pong_ms=%.2f active_pon
 
 # Run the real IRC transport while a responder worker waits on another session.
 require Mediabot::ResponderQueue;
+$bot->{metrics} = $metrics;
+Mediabot::AsyncWorker->set_metrics($metrics);
 $peer->do("INSERT INTO RESPONDERS(id_channel,responder,answer,chance) VALUES(18140,'mb1825','answer',25)");
 $peer->do('LOCK TABLES RESPONDERS WRITE');
 my @decisions;
@@ -291,6 +293,17 @@ until_ready(sub { !$bot->{_responder_queue} });
 die "responder recovery failed" unless "@decisions" eq '25 100 100 25'
     && $bot->{_responder_misses} && $owner->{dbh}->ping;
 printf "MB1825_RESPONDER=OK active_pong_ms=%.2f recovery=ok order=ok\n", $lookup_pong;
+
+my %expected = (lookups_total=>5, queries_total=>3, cache_hits_total=>1,
+    messages_total=>5, batches_total=>2, queue_depth=>0, sql_errors_total=>1,
+    worker_errors_total=>0, rejections_total=>0, expirations_total=>0);
+for my $key (sort keys %expected) {
+    die "unexpected responder metric $key" unless
+        ($metrics->get("mediabot_responder_$key") // -1) == $expected{$key};
+}
+die "missing lookup durations" unless $metrics->render_prometheus =~
+    /^mediabot_async_task_duration_seconds_count\{task="responder_lookup"\} 2$/m;
+print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=1\n";
 
 # Count real candidate scans on a guest prefix across two event scopes.
 {

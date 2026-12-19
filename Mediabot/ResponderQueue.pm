@@ -47,6 +47,19 @@ sub remember {
     $seen->{$key} = $start;
 }
 
+# Publish only in the parent. Telemetry must never affect the IRC decision.
+sub _count {
+    my ($bot, $name, $value) = @_;
+    return unless $bot->{metrics};
+    eval { $bot->{metrics}->add("mediabot_responder_${name}_total", $value // 1) };
+}
+
+sub _depth {
+    my ($bot, $rows) = @_;
+    return unless $bot->{metrics};
+    eval { $bot->{metrics}->set('mediabot_responder_queue_depth', scalar @$rows) };
+}
+
 sub _warn {
     my ($bot, $reason) = @_;
     eval { $bot->{logger}->log(1, "Responder: $reason") };
@@ -59,7 +72,12 @@ sub run {
     my $done = sub {
         my ($result) = @_;
         return if $finished++;
-        _warn($bot, "$label unavailable") unless $result->{ok};
+        unless ($result->{ok}) {
+            my $sql = ($result->{error} // '') eq 'worker_exception'
+                && ($result->{detail} // '') eq 'responder_sql_error';
+            _count($bot, $sql ? 'sql_errors' : 'worker_errors');
+            _warn($bot, "$label unavailable");
+        }
         eval { $callback->($result->{ok} ? $result->{value} : undef); 1 }
             or _warn($bot, "$label callback failed");
     };
@@ -69,8 +87,10 @@ sub run {
             child => sub {
                 $bot->{dbh}{InactiveDestroy} = 1 if $bot->{dbh};
                 $bot->{db}{dbh}{InactiveDestroy} = 1 if $bot->{db}{dbh};
-                my ($db) = $bot->{db}->connect_isolated_handle;
-                die "connection unavailable\n" unless $db;
+                my ($db) = eval { $bot->{db}->connect_isolated_handle };
+                die "responder_sql_error\n" unless $db;
+                # Send a fixed marker across the pipe, never the driver diagnostic.
+                $db->{HandleError} = sub { die "responder_sql_error\n" };
                 $db->{RaiseError} = 1;
                 $db->do('SET SESSION innodb_lock_wait_timeout=1, lock_wait_timeout=1');
                 my $value = $work->($db);
@@ -89,18 +109,22 @@ sub enqueue {
     return unless delivery_context_current($bot, $binding);
     my $q = $bot->{_responder_queue} ||= {rows => []};
     if (@{$q->{rows}} >= CAPACITY) {
+        _count($bot, 'rejections');
         _warn($bot, 'queue full, dropping new turns') unless $q->{full}++;
         return;
     }
+    _count($bot, 'lookups');
     my $key = key($channel, $text);
     my $start = now();
     if (!$q->{busy} && cached($bot, $key, $start)) {
+        _count($bot, 'cache_hits');
         return $callback->($bot, 100);
     }
     push @{$q->{rows}}, {
         channel => $channel, text => $text, key => $key, binding => $binding,
         callback => $callback, start => $start, epoch => $bot->{_responder_epoch} // 0,
     };
+    _depth($bot, $q->{rows});
     _arm($bot, $q) unless $q->{busy};
     return 1;
 }
@@ -118,6 +142,8 @@ sub _arm {
         1;
     } or do {
         delete $bot->{_responder_queue};
+        _count($bot, 'discards', scalar @{$q->{rows}});
+        _depth($bot, []);
         _warn($bot, 'timer unavailable');
     };
 }
@@ -129,20 +155,37 @@ sub _current {
         && delivery_context_current($bot, $row->{binding});
 }
 
+# Count only on removal. _current is also used to validate cache entries.
+sub _discard {
+    my ($bot, $row) = @_;
+    _count($bot, now() - $row->{start} >= MAX_AGE ? 'expirations' : 'invalidations');
+}
+
 sub _drain {
     my ($bot, $q) = @_;
     my $rows = $q->{rows};
-    shift @$rows while @$rows && !_current($bot, $rows->[0]);
+    while (@$rows && !_current($bot, $rows->[0])) {
+        my $row = shift @$rows;
+        _discard($bot, $row);
+    }
+    _depth($bot, $rows);
     return delete $bot->{_responder_queue} unless @$rows;
     my @batch = @$rows[0 .. (@$rows > BATCH ? BATCH : scalar @$rows) - 1];
     my $start = now();
     my @indices = grep { !cached($bot, $batch[$_]{key}, $start) } 0 .. $#batch;
     my @reads = @batch[@indices];
+    _count($bot, 'batches');
+    _count($bot, 'messages', scalar @batch);
+    _count($bot, 'cache_hits', @batch - @reads) if @batch > @reads;
     my $done = sub {
-        my ($values) = @_;
+        my ($report) = @_;
+        my $values = ref($report) eq 'HASH' ? $report->{values} : undef;
         return unless ($bot->{_responder_queue} // 0) == $q;
         my @answers;
         if (ref($values) eq 'ARRAY' && @$values == @reads) {
+            my $queries = $report->{queries};
+            _count($bot, 'queries', $queries);
+            _count($bot, 'cache_hits', @reads - $queries) if @reads > $queries;
             for my $index (@indices) {
                 my $row = $batch[$index];
                 my $value = $answers[$index] = shift @$values;
@@ -151,24 +194,30 @@ sub _drain {
             }
         }
         splice @$rows, 0, scalar @batch;
+        _depth($bot, $rows);
         delete $q->{full};
         for my $index (0 .. $#batch) {
             my $row = $batch[$index];
-            next unless _current($bot, $row);
+            unless (_current($bot, $row)) {
+                _discard($bot, $row);
+                next;
+            }
             eval { $row->{callback}->($bot, $answers[$index] // 100); 1 }
                 or _warn($bot, 'turn failed');
         }
         return _arm($bot, $q) if @$rows;
         delete $bot->{_responder_queue};
     };
-    return $done->([]) unless @reads;
+    return $done->(undef) unless @reads;
     run($bot, 'responder_lookup', sub {
         my ($db) = @_;
         my $sth = $db->prepare(LOOKUP);
         my (@values, %empty);
+        my $queries = 0;
         for my $row (@reads) {
             my $match;
             unless ($empty{$row->{key}}) {
+                ++$queries;
                 $sth->execute($row->{channel}, $row->{text});
                 $match = $sth->fetchrow_hashref;
                 $sth->finish or die "incomplete lookup\n";
@@ -176,7 +225,7 @@ sub _drain {
             }
             push @values, $match ? $match->{chance} : undef;
         }
-        return \@values;
+        return {values => \@values, queries => $queries};
     }, $done);
 }
 
