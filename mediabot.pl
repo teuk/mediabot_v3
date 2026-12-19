@@ -4078,7 +4078,7 @@ sub _on_message_PRIVMSG_body {
         # echo-message can therefore never feed Mediabot's own RSS output back
         # into a channel brain.
         my $from_hailo_ignored = $from_conversation_bot
-            || $mediabot->is_hailo_excluded_nick($who);
+            || ($mediabot->is_hailo_excluded_nick($who) // 1);
 
         # MB720-D: retain only a bounded, in-memory, payload-only context for
         # channels where Hailo is enabled. Commands and known bots never enter
@@ -4357,6 +4357,8 @@ sub _on_message_PRIVMSG_body {
             $sCommand = shift @tArgs;
             if (defined($sCommand) && ($sCommand ne "")) {
                 $sCommand =~ tr/A-Z/a-z/ unless $botNickTriggered;
+                # Keep the ingress veto through synchronous nick-command fallback.
+                local $mediabot->{_hailo_ingress_blocked} = $from_hailo_ignored;
                 $mediabot->mbCommandPublic($message,$where,$who,$botNickTriggered,$sCommand,@tArgs);
             }
         }

@@ -3361,11 +3361,12 @@ sub mbHandleNickTriggered {
     }
     else {
         # 🧠 Hailo fallback
+        return if $self->{_hailo_ingress_blocked};
         my $id_chanset_list = getIdChansetList($self, "Hailo");
         my $id_channel_set  = getIdChannelSet($self, $sChannel, $id_chanset_list);
 
         unless (
-            is_hailo_excluded_nick($self, $sNick)
+            (is_hailo_excluded_nick($self, $sNick) // 1)
             || $what =~ /^[!]/
             || $what =~ /^@{[$self->{conf}->get('main.MAIN_PROG_CMD_CHAR')]}/
         ) {

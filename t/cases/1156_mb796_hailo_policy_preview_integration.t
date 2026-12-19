@@ -82,4 +82,15 @@ is($own_command->{learn_reason}, 'command',
 is($own_command->{reply_reason}, 'command',
     'normalizer excludes Mediabot public commands from replies');
 
+{
+    local *Mediabot::Hailo::is_hailo_excluded_nick = sub { undef };
+    my %turn = (%base, text => 'bonjour tout le monde');
+    is(Mediabot::Hailo::hailo_preview_turn($bot, %turn)->{reason},
+        'exclusion_unavailable', 'preview reports an unavailable exclusion');
+    for my $extra ({}, { excluded => undef }) {
+        is(Mediabot::Hailo::hailo_process_turn($bot, %turn, %$extra)->{reason},
+            'exclusion_unavailable', 'unknown exclusion stops the live turn before policy');
+    }
+    is($draws, 0, 'unavailable turns leave the random stream intact');
+}
 done_testing;

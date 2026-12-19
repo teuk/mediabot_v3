@@ -470,6 +470,36 @@ for my $entry ('Mediabot::Karma') {
     is_deeply(\@commands,['help','custom'],'registered and dynamic commands keep precedence');
     is_deeply([@meta[3..$#meta]],[['Reader','#test','Bonjour','Toi','?']],
         'nick command fallback preserves the original first word for MetaAI');
+    {
+        my ($activity, $responses, $brains, $logged) = (0, 0, 0, 0);
+        my $legacy = { dbh => $peer };
+        my @context;
+        local *MB1126::Bot::is_hailo_excluded_nick = sub {
+            Mediabot::Hailo::is_hailo_excluded_nick($legacy, $_[1])
+        };
+        local *MB1126::Bot::hailo_observe_public_line = sub {
+            my ($self, %line) = @_;
+            push @context, $line{text} unless $line{from_bot};
+        };
+        local *MB1126::Bot::hailo_record_activity = sub { ++$activity };
+        local *MB1126::Bot::checkResponder = sub { ++$responses; 100 };
+        local *MB1126::Bot::logBotAction = sub { ++$logged };
+        local *Mediabot::AI::MetaRuntime::handle_bare = sub { 0 };
+        local *Mediabot::getIdChansetList = sub { 1 };
+        local *Mediabot::getIdChannelSet = sub { 1 };
+        local *Mediabot::is_hailo_excluded_nick = sub { 0 };
+        local *Mediabot::get_hailo_runtime = sub { ++$brains; undef };
+        $say->('Reader','#test','ordinary message');
+        $say->('Reader','#test','mediabot unknown turn');
+        is_deeply([scalar @context, $activity, $brains], [0,0,0],
+            'unknown exclusion blocks context, activity and same-message mention retry');
+        is_deeply([$responses, $logged], [1,2], 'responder and history paths remain available');
+        $peer->do('CREATE TABLE HAILO_EXCLUSION_NICK (nick TEXT)');
+        $say->('Reader','#test','another message');
+        $say->('Reader','#test','mediabot another turn');
+        is_deeply([scalar @context, $activity, $brains], [2,1,1],
+            'the next confirmed messages can use Hailo again');
+    }
 }
 # MB1338: keep channel reports scoped; retain the private global view.
 {

@@ -501,8 +501,9 @@ sub hailo_process_turn {
     return { ok => 0, reason => 'policy_unavailable' }
         unless $policy && eval { $policy->can('decide') };
 
-    my $excluded = exists($args{excluded}) ? ($args{excluded} ? 1 : 0)
+    my $excluded = exists($args{excluded}) ? $args{excluded}
         : is_hailo_excluded_nick($self, $speaker);
+    return { ok => 0, reason => 'exclusion_unavailable' } unless defined $excluded;
     my $decision = $policy->decide(
         channel          => $channel,
         speaker          => $speaker,
@@ -618,7 +619,7 @@ sub hailo_preview_turn {
     }
 
     my $excluded = eval { is_hailo_excluded_nick($self, $speaker) };
-    return { ok => 0, reason => 'exclusion_unavailable' } if $@;
+    return { ok => 0, reason => 'exclusion_unavailable' } if $@ || !defined $excluded;
     my $normalized = normalize_hailo_input(
         channel          => $channel,
         speaker          => $speaker,
@@ -816,17 +817,18 @@ sub _hailo_statement {
 
 # Check whether Hailo should ignore a nick. The live bot identity, BOT_NICKS
 # and HAILO_IGNORE_NICKS are authoritative even if the database is unavailable.
+# Only a defined zero permits Hailo. An unavailable decision is retryable.
 sub is_hailo_excluded_nick {
     my ($self, $nick) = @_;
 
     my $identity_key = _hailo_irc_nick_key($nick);
-    return 0 unless defined $identity_key;
+    return undef unless defined $identity_key;
     return 1 if _hailo_config_ignores_nick($self, $identity_key);
 
     # mb122-B1: cache TTL 30s. La table HAILO_EXCLUSION_NICK utilise
     # utf8mb4_unicode_ci, so its cache remains lowercase and literal.
     my $cache_key = _hailo_sql_cache_key($nick);
-    return 0 unless defined $cache_key;
+    return undef unless defined $cache_key;
     my $now       = time();
     my $ttl       = 30;
     if (exists $self->{_hailo_excl_cache}{$cache_key}) {
@@ -836,9 +838,9 @@ sub is_hailo_excluded_nick {
         }
     }
 
-    my $dbh = Mediabot::Helpers::current_dbh($self) or return 0;
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
     my $sQuery = "SELECT 1 FROM HAILO_EXCLUSION_NICK WHERE nick = ?";
-    my $result = _hailo_statement($self, $dbh, 'select', $sQuery, $nick) or return 0;
+    my $result = _hailo_statement($self, $dbh, 'select', $sQuery, $nick) or return undef;
     my $excluded = $result->{row} ? 1 : 0;
 
     $self->{_hailo_excl_cache}{$cache_key} = { val => $excluded, ts => $now };
