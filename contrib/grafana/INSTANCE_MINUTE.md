@@ -212,3 +212,27 @@ refusals. Neither error counter measures lost messages.
 
 To verify the generated queries with Prometheus 3, run
 `python3 -B contrib/grafana/test_worker_panels.py` with `promtool` on PATH.
+
+## Hailo speaker exclusions (MB1862)
+
+Reimport the instance dashboard for 16 Hailo indicators. The Prometheus
+prefix is `mediabot_hailo_exclusion_`. Labels contain no nicknames, channel
+names or message text. Depth includes the active batch. Capacity is 128
+messages and each batch handles up to 16. Scrapes can miss short spikes.
+
+The cache hit ratio covers initial SQL cache probes, including cached
+exclusions. Local rules and internal rechecks do not count as probes.
+Repeated speakers can share a read within one batch. A previous batch
+can also populate the cache while a message waits. Only complete reports
+confirm SQL read counts. Batch counts and sizes include stale messages
+and batches served without a worker.
+
+Full queues, expirations, invalidations and timer discards count messages.
+SQL errors and other worker errors count batches. Queue duration runs from
+enqueue to decision or discard, including failures. It excludes immediate
+answers and subsequent Hailo processing. Compare it with the duration of
+the `hailo_exclusion` worker.
+
+Rates, averages and estimated p95 use five minutes. Older builds, failed
+scrapes or too few samples can produce a dash. Ratios with no denominator
+and latencies with no observations stay blank. Counters and depth start at zero.

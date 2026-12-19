@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1862 (2026-12-19) exposes Hailo queue pressure, cache probes, grouped
+reads, failures and settlement time in the [instance dashboard](../contrib/grafana/INSTANCE_MINUTE.md).
+Case 1437 checks accounting and the Debian fixture checks the SQL error
+and recovery counters. Live acceptance is pending.
+
 MB1861 (2026-12-19) moves automatic public [Hailo exclusion reads](HAILO_3.5.md)
 to a bounded worker queue. Cases 1358 and 1437 cover IRC dispatch and
 worker ordering. The Debian fixture checks PONG during a MariaDB lock

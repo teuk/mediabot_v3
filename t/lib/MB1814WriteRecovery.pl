@@ -312,7 +312,7 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
 # The main connection must stay free while an exclusion lookup waits for a lock.
 {
     require Mediabot::Hailo::ExclusionQueue;
-    my $test = { loop=>$loop, db=>$owner, dbh=>$owner->{dbh}, irc=>$irc, logger=>$log };
+    my $test = { loop=>$loop, db=>$owner, dbh=>$owner->{dbh}, irc=>$irc, logger=>$log, metrics=>$metrics };
     my @accepted;
     my $submit = sub {
         my ($speaker) = @_;
@@ -335,6 +335,16 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     die "exclusion recovery or order failed" unless "@accepted" eq 'mb1861guest MB1861Guest mb1861other'
         && $test->{_hailo_excl_cache}{mb1861blocked}{val} && $owner->{dbh}->ping;
     $peer->do("DELETE FROM HAILO_EXCLUSION_NICK WHERE nick='mb1861blocked'");
+    my %checks = (queue_depth=>0, queue_capacity=>128, batches_total=>2, messages_total=>5,
+        cache_lookups_total=>5, cache_hits_total=>0, queries_total=>3, coalesced_total=>1,
+        sql_errors_total=>1, worker_errors_total=>0);
+    for my $key (sort keys %checks) {
+        die "unexpected Hailo exclusion metric $key" unless
+            ($metrics->get("mediabot_hailo_exclusion_$key") // -1) == $checks{$key};
+    }
+    die "missing exclusion durations" unless $metrics->render_prometheus =~
+        /^mediabot_hailo_exclusion_queue_duration_seconds_count 5$/m;
+    print "MB1862_METRICS=OK batches=2 queries=3 coalesced=1 sql_errors=1 durations=5\n";
     printf "MB1861_EXCLUSION=OK active_pong_ms=%.2f recovery=ok order=ok\n", $latency;
 }
 
