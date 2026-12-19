@@ -164,13 +164,20 @@ sub _discard {
 sub _drain {
     my ($bot, $q) = @_;
     my $rows = $q->{rows};
-    while (@$rows && !_current($bot, $rows->[0])) {
-        my $row = shift @$rows;
-        _discard($bot, $row);
+    # Different channels can lose membership independently. Keep the active
+    # prefix in the queue for capacity accounting until the worker returns.
+    my @batch;
+    while (@batch < BATCH && @batch < @$rows) {
+        my $row = $rows->[scalar @batch];
+        if (_current($bot, $row)) {
+            push @batch, $row;
+        } else {
+            splice @$rows, scalar(@batch), 1;
+            _discard($bot, $row);
+        }
     }
     _depth($bot, $rows);
-    return delete $bot->{_responder_queue} unless @$rows;
-    my @batch = @$rows[0 .. (@$rows > BATCH ? BATCH : scalar @$rows) - 1];
+    return delete $bot->{_responder_queue} unless @batch;
     my $start = now();
     my @indices = grep { !cached($bot, $batch[$_]{key}, $start) } 0 .. $#batch;
     my @reads = @batch[@indices];
