@@ -138,7 +138,16 @@ sub verify_credentials {
 }
 
 
-# maybe_autologin($user_like, $fullmask) returns (boolean, reason_string)
+# Undernet cloak login is independent of the #AUTOLOGIN# flag.
+sub _cloak_matches {
+    my ($nick, $fullmask) = @_;
+    my ($host) = ($fullmask // '') =~ /@(.+)$/;
+    $host = lc($host // '');
+    return 0 unless $host =~ /(^|\.)users\.undernet\.org\z/i;
+    my ($leftmost) = split /\./, $host, 2;
+    return length($nick // '') && lc($leftmost) eq lc($nick);
+}
+
 # maybe_autologin($user_like, $fullmask) returns (boolean, reason_string)
 sub maybe_autologin {
     my ($self, $user_like, $fullmask) = @_;
@@ -148,14 +157,13 @@ sub maybe_autologin {
         return (0, "no_dbh");
     }
 
-    my ($user, $err) = $self->_resolve_user($user_like, $dbh);
+    my ($user, $err) = $self->_resolve_user($user_like, $dbh, autologin_for => $fullmask);
     if (!$user) {
         return (0, "resolve_user_failed: $err");
     }
 
     my $uid      = $user->{id_user};
     my $nick     = $user->{nickname} // '';
-    my $nick_lc  = lc($nick);
     my $username = $user->{username} // '';
 
     # Already authenticated in the current row/object state
@@ -163,33 +171,19 @@ sub maybe_autologin {
         return (0, "already_authenticated");
     }
 
-    my ($host) = ($fullmask // '') =~ /@(.+)$/;
-    $host = lc($host // '');
+    my $cloak_ok = _cloak_matches($nick, $fullmask);
+    return (0, "autologin_disabled") unless $username eq '#AUTOLOGIN#' || $cloak_ok;
 
-    # A) Regular DB autologin via USER_HOSTMASK, but only when username='#AUTOLOGIN#'
     my ($mask_ok, $matched_mask) = $self->hostmask_matches($user, $fullmask);
-
-    # B) Undernet cloak autologin: "<nickname>.users.undernet.org"
-    my $cloak_ok = 0;
-    if ($host =~ /(^|\.)users\.undernet\.org\z/i) {
-        my ($leftmost) = split(/\./, $host, 2);
-        if (defined $leftmost && $leftmost ne '' && $nick_lc ne '' && lc($leftmost) eq $nick_lc) {
-            $cloak_ok = 1;
-        }
-    }
-
     my $reason;
-    if ($mask_ok && defined $username && $username eq '#AUTOLOGIN#') {
+    if ($mask_ok && $username eq '#AUTOLOGIN#') {
         $reason = "flag+hostmask:$matched_mask";
     }
     elsif ($cloak_ok) {
         $reason = "undernet_cloak";
     }
     else {
-        if (defined $username && $username eq '#AUTOLOGIN#') {
-            return (0, "no_mask_matched");
-        }
-        return (0, "autologin_disabled");
+        return (0, "no_mask_matched");
     }
 
     my $sql_update = "UPDATE USER SET auth=1, last_login=NOW() WHERE id_user=?";
@@ -631,7 +625,7 @@ sub _update_auth_session_metric {
 
 # Resolve both reads on the same connection. Never attach a partial mask list.
 sub _resolve_user {
-    my ($self, $user_like, $dbh) = @_;
+    my ($self, $user_like, $dbh, %options) = @_;
     if (ref $user_like eq 'HASH' && exists $user_like->{id_user}) {
         return ($user_like, undef);
     }
@@ -659,6 +653,15 @@ sub _resolve_user {
     return (undef, $err) if defined $err;
     return (undef, "not_found:$label") unless $row;
     return (undef, "invalid_user_row") unless ($row->{id_user} // '') =~ /\A[1-9][0-9]*\z/;
+
+    # Only a freshly read account can rule out a login before the mask
+    # query. Every possible login, including a cloak, still needs a complete
+    # read on this handle. Ordinary resolution always includes the masks.
+    if (exists $options{autologin_for}) {
+        return ($row, undef) if $row->{auth}
+            || (($row->{username} // '') ne '#AUTOLOGIN#'
+                && !_cloak_matches($row->{nickname}, $options{autologin_for}));
+    }
 
     my ($masks, $mask_err) = $self->_read_user_data($dbh,
         "SELECT hostmask FROM USER_HOSTMASK WHERE id_user = ? ORDER BY id_user_hostmask",

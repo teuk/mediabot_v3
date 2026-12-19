@@ -1,5 +1,19 @@
 # MariaDB connection review • MB1767
 
+## MB1848 • Autologin mask reads
+
+After candidate matching, autologin reads the current account again. An
+authenticated account needs no second mask query. The same applies when
+the account lacks the autologin flag and its nickname does not match an
+Undernet cloak. In those cases a mask table outage no longer changes the
+denial reason to a lookup error. The initial candidate scan still needs
+the mask table.
+
+Possible logins still require a complete ordered mask read on the same
+connection, including cloak logins. A failed read prevents the write.
+General account resolution, preloaded hash inputs, session confirmation
+and cache lifetimes retain their existing behavior.
+
 ## MB1846 • Authentication diagnostics
 
 Each of the four authentication snapshots for a matched account used to

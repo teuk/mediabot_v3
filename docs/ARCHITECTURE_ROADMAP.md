@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1848 (2026-12-19) skips the second mask query when a fresh account read
+rules out autologin. [Case 54](../t/cases/54_auth_resolve_user_db_safety.t)
+covers stale user objects, cloak login and mask read failures. Live
+acceptance remains pending.
+
 MB1846 (2026-12-19) skips diagnostic authentication reads below log level 3.
 [Case 591](../t/cases/591_mb372_auth_session_lifecycle.t) checks live level
 changes, console output and authoritative session reads. Live acceptance
