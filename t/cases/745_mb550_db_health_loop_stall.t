@@ -114,13 +114,77 @@ return sub {
             'mort: reconnect failed compte');
         $assert->ok($m3->{sets}{mediabot_db_up} == 0, 'mort: db_up=0 (pas de faux succes)');
 
+        # Simulate completed network calls with a monotonic clock. Only the
+        # timer may defer. Commands still validate the very same handle.
+        {
+            no warnings qw(redefine once);
+            my ($now, $duration, $pings, $attempts) = (100, 0.25, 0, 0);
+            local *Mediabot::DB::_monotonic = sub { $now };
+            local *DBH745::ping = sub {
+                ++$pings;
+                $now += $duration;
+                return $_[0]{alive};
+            };
+            my $next;
+            local *Mediabot::DB::_connect = sub {
+                ++$attempts;
+                return $_[0]{dbh} = $next;
+            };
+            my $handle = DBH745->new(alive=>1);
+            my $owner = bless {dbh=>$handle, logger=>L745->new}, 'Mediabot::DB';
+            my $bot = {auth=>{}};
+            $owner->bind_legacy_bot($bot);
+            require Mediabot::Metrics;
+            my $metrics = Mediabot::Metrics->new(enabled=>1);
+            $owner->set_metrics($metrics);
+            my $skips = sub { $metrics->get('mediabot_db_keepalive_skips_total') };
+            my $healthy = sub {
+                my ($expected) = @_;
+                return !grep { ($metrics->get($_) // -1) != $expected }
+                    qw(mediabot_db_connected mediabot_db_up);
+            };
+            $assert->ok($owner->keepalive_tick == $handle && !$skips->(), 'threshold is inclusive for normal checks');
+            $duration = 0.5;
+            for my $delay (10,20,30,30) {
+                my $before = $pings;
+                $assert->ok($owner->keepalive_tick == $handle && $pings == $before+1,
+                    "due tick probes once before $delay second pause");
+                $now += $delay - 0.125;
+                $assert->ok(!defined($owner->keepalive_tick) && $pings == $before+1 && $healthy->(1),
+                    "no early ping or synthetic status before $delay seconds");
+                $now += 0.125;
+            }
+            $assert->ok($skips->() == 4 && $metrics->get('mediabot_db_slow_pings_total') == 4,
+                'deferrals and observed slow pings counted separately');
+            $duration = 0;
+            $assert->ok($owner->ensure_connected == $handle && $owner->keepalive_tick == $handle
+                && $pings == 7, 'fast foreground check resets backoff');
+            $handle->{alive} = 0;
+            $assert->ok(!defined($owner->keepalive_tick) && !$owner->dbh && $healthy->(0),
+                'failed reconnect clears both health gauges');
+            $now += 5;
+            $assert->ok(!defined($owner->keepalive_tick) && $attempts == 1 && $skips->() == 5 && $healthy->(0),
+                'offline tick skips reconnect without claiming recovery');
+            $next = DBH745->new(alive=>1);
+            $assert->ok($owner->ensure_connected == $next && $attempts == 2 && $healthy->(1)
+                && $bot->{dbh} == $next && $bot->{auth}{dbh} == $next,
+                'foreground recovery bypasses pause and republishes initialized handles');
+            $duration = 0.5;
+            $owner->ensure_connected;
+            $now += 5;
+            $duration = 0;
+            $assert->ok(!defined($owner->keepalive_tick) && $owner->ensure_connected == $next
+                && $pings == 10, 'on-demand checks also report slow calls and never use the timer shortcut');
+            $assert->like($metrics->render_prometheus,qr/^mediabot_db_keepalive_skips_total 6$/m,
+                'Prometheus counts skipped timer probes');
+        }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');
         $assert->like($main_src, qr/\$mediabot->\{db\}->set_metrics\(\$mediabot->\{metrics\}\)/,
             'mediabot.pl: injection metrics -> DB apres creation');
         my ($health) = $main_src =~ /name\s*=>\s*'health_check'(.*?)autostart/s;
-        $assert->like($health // '', qr/my \$db_ok = eval \{ \$mediabot->\{db\}->ensure_connected \} \? 1 : 0;/,
-            'MB1654 health_check reports the returned handle, not just a completed eval');
+        $assert->like($health // '', qr/my \$db_ok = eval \{ \$mediabot->\{db\}->dbh \} \? 1 : 0;/,
+            'health_check reports the last owner state without probing twice');
         for my $task (qw(karma_log_purge reminder_purge daily_channel_report weekly_channel_report)) {
             my ($body) = $main_src =~ /name\s*=>\s*'\Q$task\E'(.*?)autostart/s;
             $assert->like($body // '', qr/Mediabot::Helpers::current_dbh\(\$mediabot\)/,

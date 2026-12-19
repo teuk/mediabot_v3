@@ -191,7 +191,7 @@ return sub {
     # ------------------------------------------------------------------
     {
         my $src = _slurp_744('mediabot.pl');
-        my $tick_db_checks = () = $src =~ /my \$live_dbh = eval \{ \$mediabot->\{db\}->ensure_connected\(\) \};/g;
+        my $tick_db_checks = () = $src =~ /my \$live_dbh = eval \{ \$mediabot->\{db\}->keepalive_tick\(\) \};/g;
         $assert->ok($tick_db_checks == 1,
             'tick: un seul health check DB canonique');
         $assert->like($src, qr/^\s*\$mediabot->\{db\}->bind_legacy_bot\(\$mediabot\);/m,
