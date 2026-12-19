@@ -97,6 +97,7 @@ sub v3_runtime {
 
 sub shutdown_v3_scripts {
     my ($self) = @_;
+    $self->_cancel_sidecar($_) for keys %{$self->{sidecars} || {}};
     return !$self->{v3_runtime} || $self->{v3_runtime}->shutdown_scripts;
 }
 
@@ -1621,6 +1622,7 @@ sub register_plugin {
         push @{ $self->{order} }, $name;
     }
 
+    $self->_cancel_sidecar($name) if $previous_entry;
     $self->{plugins}{$name} = $entry;
 
     # mb248-B1: a same-object replace is a metadata refresh, not an unload.
@@ -1672,6 +1674,7 @@ sub unregister_plugin {
     return 0 unless defined $key;
     return 0 unless exists $self->{plugins}{$key};
 
+    $self->_cancel_sidecar($key);
     my $entry = $self->{plugins}{$key};
 
     # MB742: API v3 teardown is lifecycle-scoped and receives only its bounded
@@ -1797,6 +1800,7 @@ sub disable {
 
     my $api = ref($entry->{metadata}) eq 'HASH'
         ? ($entry->{metadata}{api} // 1) : 1;
+    $self->_cancel_sidecar($entry->{name});
     $entry->{enabled} = 0;
     if ($api == 3) {
         delete $entry->{metadata}{channel_policy_epoch};
@@ -2445,6 +2449,7 @@ sub clear_plugin_data {
 
     my ($path, $err) = $self->_plugin_data_path($key);
     return (0, 0, $err) if defined $err && length $err;
+    $self->_cancel_sidecar($key);
     unless (defined $path && -f $path && !-l $path) {
         _pm_gauge($self->{bot}, 'mediabot_plugin_storage_bytes', 0,
             { plugin => $key });
@@ -3597,6 +3602,89 @@ sub _script_event_apply_error {
     return @errors ? join('; ', @errors) : 'action apply failed';
 }
 
+# Commands and events from a single sidecar share a FIFO. Build the input
+# only at the head so a preceding store action is visible to the next turn.
+sub _sidecar_input {
+    my ($self, $key, $entry, $event, $data) = @_;
+    my $st = $self->_read_plugin_data($key);
+    return ($entry->{metadata}{script_path}, $event, %$data,
+        (ref($entry->{plugin_config}) eq 'HASH' && %{$entry->{plugin_config}}
+            ? (config => $entry->{plugin_config}) : ()),
+        (defined $st ? (storage => $st) : ()));
+}
+
+sub _cancel_sidecar {
+    my ($self, $key) = @_;
+    my $queue = delete $self->{sidecars}{$key} or return;
+    $queue->{processes}->cancel($queue);
+}
+
+sub _run_sidecar {
+    my ($self, $key, $entry, $runner, $event, $data, $ctx, $finish) = @_;
+    my $bot = $self->{bot};
+    # Offline tools without an IRC loop retain the immediate result contract.
+    unless (eval { $bot->getLoop } || eval { $bot->{loop} }) {
+        my $result = eval { $runner->run_script($self->_sidecar_input($key, $entry, $event, $data)) };
+        return $finish->($result, $@);
+    }
+    my $binding = capture_delivery_context($bot, $data->{channel});
+    my $valid = sub {
+        return 0 unless ($self->{plugins}{$key} // 0) == $entry && $entry->{enabled}
+            && delivery_context_current($bot, $binding);
+        if ($ctx) {
+            my $spec = $entry->{manifest}{commands}{$data->{command}} or return 0;
+            my ($allowed) = _plugin_command_authorized($bot, $ctx, $spec->{level});
+            return 0 unless $allowed;
+        }
+        return 1;
+    };
+    my $processes = eval { $self->v3_runtime->script_processes }
+        or return $finish->(undef, 'script process manager unavailable');
+    my $queue = $self->{sidecars}{$key} ||= { processes => $processes, turns => [] };
+    my $turns = $queue->{turns};
+    return $finish->(undef, 'script queue full') if @$turns >= 8;
+    push @$turns, { valid => $valid, finish => $finish, runner => $runner,
+        input => sub { $self->_sidecar_input($key, $entry, $event, $data) } };
+    $self->_start_sidecar($key, $queue) if @$turns == 1;
+    return 1;
+}
+
+sub _start_sidecar {
+    my ($self, $key, $queue) = @_;
+    my $turn = $queue->{turns}[0];
+    my $runner = $turn->{runner};
+    my ($settled, $started);
+    my $done = sub {
+        my ($error, $stdout) = @_;
+        return if $settled++ || ($self->{sidecars}{$key} // 0) != $queue;
+        if ($started && eval { $turn->{valid}->() }) {
+            my $response = !$error && eval { $runner->decode_script_response($stdout) };
+            my $result = ref($response) eq 'HASH'
+                ? {ok => $response->{ok}, response => $response, exit_code => 0}
+                : {ok => 0, error => $error || 'invalid script response'};
+            eval { $turn->{finish}->($result, $error); 1 } or do {
+                eval { $self->{bot}{logger}->log(1, "plugin '$key' script completion failed") };
+            };
+        }
+        return unless ($self->{sidecars}{$key} // 0) == $queue;
+        shift @{$queue->{turns}};
+        if (@{$queue->{turns}}) {
+            $self->_start_sidecar($key, $queue);
+        } else {
+            delete $self->{sidecars}{$key};
+        }
+    };
+    my $admission = eval {
+        die "stale script turn\n" unless $turn->{valid}->();
+        $started = 1;
+        my $plan = $runner->run_dry($turn->{input}->());
+        die "invalid script plan\n" if defined $runner->_validate_execution_plan_for_run($plan)
+            || Mediabot::ScriptRunner::_validate_stdin_json_object($plan->{stdin});
+        $queue->{processes}->start($queue, $plan, $done);
+    };
+    $done->('script could not start') unless ($admission // '') eq 'accepted';
+}
+
 # mb593-B1: dispatch d'un EVENEMENT vers un plugin SCRIPT. Meme protocole
 # et memes gates que les commandes (apply + allow_irc seulement) ; en
 # revanche PAS de notice en cas d'echec — un evenement n'a pas d'appelant
@@ -3613,14 +3701,14 @@ sub _dispatch_script_event {
 
     my $data = _script_event_data($ctx);
 
-    my $result = eval {
-        my $st = $self->_read_plugin_data($key);
-        $runner->run_script($entry->{metadata}{script_path}, $event, %$data,
-            (ref($entry->{plugin_config}) eq 'HASH' && %{ $entry->{plugin_config} }
-                ? (config => $entry->{plugin_config}) : ()),
-            (defined $st ? (storage => $st) : ()));
-    };
-    my $run_error = $@;
+    return $self->_run_sidecar($key, $entry, $runner, $event, $data, undef, sub {
+        $self->_finish_script_event($key, $event, $data, $ar, @_);
+    });
+}
+
+sub _finish_script_event {
+    my ($self, $key, $event, $data, $ar, $result, $run_error) = @_;
+    my $bot = $self->{bot};
     unless (ref($result) eq 'HASH' && $result->{ok}) {
         my $why = _script_result_error($result, $run_error);
         _pm_metric($bot, 'mediabot_plugin_script_failure_total',
@@ -3682,24 +3770,17 @@ sub _dispatch_script_command {
     }
 
     my @args = eval { @{ $ctx->args || [] } };
-    my $result = eval {
-        $runner->run_script(
-            $entry->{metadata}{script_path},
-            'public_command',
-            channel => $channel,
-            target  => $channel,
-            nick    => $nick,
-            command => $cmd,
-            args    => \@args,
-            # mb600-B1: la config effective du plugin voyage dans data.config
-            # (le runner la normalise deja — _normalize_config_map).
-            (ref($entry->{plugin_config}) eq 'HASH' && %{ $entry->{plugin_config} }
-                ? (config => $entry->{plugin_config}) : ()),
-            do { my $st = $self->_read_plugin_data($key);
-                 defined $st ? (storage => $st) : () },
-        );
-    };
-    my $run_error = $@;
+    my $data = {channel => $channel, target => $channel, nick => $nick,
+                command => $cmd, args => \@args};
+    return $self->_run_sidecar($key, $entry, $runner, 'public_command', $data, $ctx, sub {
+        $self->_finish_script_command($key, $data, $ar, @_);
+    });
+}
+
+sub _finish_script_command {
+    my ($self, $key, $data, $ar, $result, $run_error) = @_;
+    my $bot = $self->{bot};
+    my ($cmd, $nick) = @$data{qw(command nick)};
     unless (ref($result) eq 'HASH' && $result->{ok}) {
         my $why = _script_result_error($result, $run_error);
         eval { $bot->{logger}->log(1,
@@ -3711,9 +3792,7 @@ sub _dispatch_script_command {
         return;
     }
 
-    my $context = { event => 'public_command', channel => $channel,
-                    target => $channel, nick => $nick,
-                    command => $cmd, args => \@args };
+    my $context = { event => 'public_command', %$data };
     my $plan;
     my $applied = eval {
         $plan = $ar->apply_actions($result, $context,
