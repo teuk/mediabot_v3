@@ -273,11 +273,17 @@ for my $stage (qw(add start callback)) {
     local *Mediabot::DBCommands::botPrivmsg = sub { push @sent, [@_[1,2]] };
     my $b = fixture_1437();
     $b->{db} = {};
+    require Mediabot::Metrics;
+    my $metrics = $b->{metrics} = Mediabot::Metrics->new(enabled=>1);
+    my $metric = sub { $metrics->get("mediabot_responder_$_[0]") };
+    is($metric->('queue_depth'),0,'idle responder queue is visible');
+    is($metric->('queries_total'),0,'idle SQL count is zero');
     my $drain = sub { Mediabot::ResponderQueue::_drain($b, $b->{_responder_queue}) };
     my $finish = sub {
         my ($label, $value) = @_;
         my $j = shift @jobs;
         is($j->{label}, $label, "expected worker $label");
+        $value = {values=>$value, queries=>scalar @$value} if $label eq 'responder_lookup';
         $j->{on_done}->({ok=>1, value=>$value});
         $j->{on_done}->({ok=>1, value=>$value});
     };
@@ -286,7 +292,10 @@ for my $stage (qw(add start callback)) {
     $drain->();
     is(scalar @jobs, 1, 'one lookup worker for the burst');
     ok(!$b->{_responder_pending}, 'nothing delivered inline');
+    is($metric->('queue_depth'),2,'active batch included');
     $finish->('responder_lookup', [0,0]);
+    is_deeply([map {$metric->($_)} qw(queue_depth messages_total batches_total queries_total)],
+        [0,2,1,2],'one batch settled once despite duplicate callback');
     my ($timer) = timers_1437($b);
     $timer->invoke_event('on_expire');
     ok($b->{_responder_pending}, 'reservation survives timer until delivery read completes');
@@ -302,6 +311,7 @@ for my $stage (qw(add start callback)) {
     $drain->();
     $finish->('responder_lookup', [undef]);
     invoke_1437($b);
+    is($metric->('cache_hits_total'),1,'immediate hit counted once');
     is($b->{fallback}, 2, 'empty and cached empty both pass to Hailo');
     is(scalar @jobs, 0, 'cached miss needs no worker');
     delete $b->{_responder_misses};
@@ -332,6 +342,9 @@ for my $stage (qw(add start callback)) {
     };
     invoke_1437($b);
     $drain->();
+    is($metric->('worker_errors_total'),1,'single admission failure');
+    is($metric->('sql_errors_total'),0,'no spurious SQL error');
+    is($metric->('invalidations_total'),2,'edit and rejoin are not timeouts');
     is($b->{fallback}, 3, 'worker refusal settles once with Hailo fallback');
     ok(!$b->{_responder_misses}, 'worker failure never caches an absence');
     my $clock = 5;
@@ -342,6 +355,8 @@ for my $stage (qw(add start callback)) {
     is($b->{fallback}, 19, 'one batch handles at most sixteen turns');
     $clock += 3;
     $drain->();
+    is_deeply([map {$metric->($_)} qw(rejections_total expirations_total queue_depth)],
+        [32,112,0],'saturation and expiration use separate counters');
     ok(!$b->{_responder_queue} && $b->{fallback} == 19, 'expired backlog is discarded');
 }
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');

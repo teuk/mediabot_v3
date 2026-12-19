@@ -92,6 +92,30 @@ sub _available_slots {
     return capacity_snapshot()->{$rss ? 'rss_poll' : 'ordinary'};
 }
 
+# Worker labels can contain nicknames, URLs and arbitrary plugin identifiers.
+# Only fixed task names reach the exporter. Keep the admission pools separate.
+my %TASK = map { $_ => $_ } qw(
+    responder_lookup responder_delivery responder_hits channel_log_write
+    seen_write reminder_lookup channel_cache_refresh birthday_check
+);
+my %CALLER_TASK = (
+    'Mediabot::Plugin::HTTPServiceV3'       => 'plugin_http',
+    'Mediabot::Plugin::DictionaryServiceV3' => 'dictionary',
+    'Mediabot::AI::Client'                  => 'ai_request',
+    'Mediabot::AI::MetaRuntime'             => 'meta_ai',
+    'Mediabot::ChannelReport'               => 'channel_report',
+    'Mediabot::Retention'                   => 'retention',
+    'Mediabot::Radio::Public'               => 'radio',
+    'Mediabot::Games::Trivia'               => 'trivia',
+    'Mediabot::Version::Remote'             => 'version_check',
+);
+sub _task {
+    my ($caller, $args) = @_;
+    return 'rss_poll' if ($args->{workload} // '') eq 'rss_poll';
+    return $TASK{$args->{label} // ''} // $CALLER_TASK{$caller}
+        // ($caller =~ /\AMediabot::External::/ ? 'external' : 'other');
+}
+
 sub start {
     my ($class, %args) = @_;
 
@@ -104,6 +128,7 @@ sub start {
         child         => $args{child},
         on_done       => $done,
         on_progress   => ref($args{on_progress}) eq 'CODE' ? $args{on_progress} : undef,
+        task          => _task(scalar caller, \%args),
         label         => _clean_scalar($args{label}, 'worker', 80),
         timeout       => _bounded_number($args{timeout},
             $DEFAULT_TIMEOUT, 0.01, 3600),
@@ -789,7 +814,10 @@ sub _complete {
             if (($result->{error} // '') eq 'worker_busy' && !$self->{pid}) {
                 $exporter->inc('mediabot_async_worker_rejections_total', $labels);
             } elsif (($self->{owner_pid} // 0) == $$ && $self->{pid}) {
-                $exporter->observe('mediabot_async_worker_duration_seconds', $self->_elapsed_s, $labels);
+                my $elapsed = $self->_elapsed_s;
+                $exporter->observe('mediabot_async_worker_duration_seconds', $elapsed, $labels);
+                $exporter->observe('mediabot_async_task_duration_seconds', $elapsed,
+                    {task => $self->{task} // 'other'});
             }
         };
     }

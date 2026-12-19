@@ -183,3 +183,31 @@ par la file. Un arrêt brutal peut échapper à la collecte.
 Les débits sont des moyennes par minute sur cinq minutes. Les versions
 antérieures à MB1819 et les cibles injoignables affichent « No data ».
 Les métriques ne contiennent aucun identifiant IRC.
+
+## Workers par tâche et responders (MB1830)
+
+Réimportez le tableau d’instance pour afficher trois courbes par tâche et
+douze indicateurs des responders. Les panneaux de capacité conservent leurs
+groupes habituels. Le nouvel histogramme `mediabot_async_task_duration_seconds`
+répartit les mêmes fins de traitement par famille prédéfinie. Comparez
+`responder_lookup`, `responder_delivery` et `responder_hits` à `seen_write`,
+`channel_log_write`, `reminder_lookup` et `rss_poll`. Les autres tâches non
+classées apparaissent sous `other`. Les courbes indiquent les fins par minute,
+la durée moyenne et le p95 estimé sur cinq minutes. Les processus lancés puis
+terminés en erreur sont inclus. Une tâche apparaît à sa première fin et le
+calcul du débit exige deux collectes. Le p95 est peu fiable à faible volume.
+
+Les compteurs `mediabot_responder_` couvrent le traitement asynchrone.
+Les admissions incluent les réponses immédiates du cache. La taille moyenne
+des lots exclut ces réponses. Le taux de lectures évitées rapporte les accès
+économisés à la somme des accès économisés et des SELECT initiaux signalés
+par les lots réussis. Il inclut le cache négatif d’une seconde et les doublons
+évités dans un lot. Les lectures des lots en échec peuvent manquer. La relecture
+avant envoi est distincte. La profondeur inclut le lot actif et peut manquer
+les pics entre collectes. Les expirations, changements de contexte, refus et
+pannes du minuteur sont séparés. Les erreurs SQL incluent les échecs de
+connexion. Les autres échecs incluent les délais dépassés et les refus de
+lancement. Ces deux compteurs ne mesurent pas les pertes de messages.
+
+Pour vérifier les requêtes avec Prometheus 3, lancez
+`python3 -B contrib/grafana/test_worker_panels.py` avec `promtool` dans le PATH.

@@ -237,11 +237,61 @@ def build():
         stat(45, 18, 62, "File abandonnée", per_minute("mediabot_user_seen_discards_total"),
              "Activités retirées si le minuteur échoue ou si la file détecte un arrêt.", field("#F87171", "suffix: /min", 2)),
     ])
+    # MB1830: keep task breakdowns separate from the workload histogram.
+    duration = "mediabot_async_task_duration_seconds"
+
+    def by_task(suffix, labels="task"):
+        return f"sum by ({labels}) (rate({selector(duration + suffix)}[5m]))"
+
+    count = by_task("_count")
+    panels.append(note(46, 66, 2, "### Workers · activité et latence par tâche"))
+    for i, (title, expr, unit) in enumerate([
+        ("Fins par minute", f"60 * {count}", "suffix: /min"),
+        ("Durée moyenne", f'{by_task("_sum")} / ({count} > 0)', "s"),
+        ("Durée p95", f'histogram_quantile(0.95, {by_task("_bucket", "task, le")}) and on(task) ({count} > 0)', "s"),
+    ]):
+        panels.append(panel(47+i, "timeseries", title, 8*i, 68, 8, 9,
+            description="Workers natifs terminés sur cinq minutes, y compris les échecs après lancement. Le p95 est une estimation par histogramme.",
+            datasource=DATASOURCE, targets=[target(f"({expr}) and on() {HEALTHY}", "{{task}}", "A", False)],
+            fieldConfig={"defaults": field(unit=unit, decimals=3), "overrides": []},
+            options={"legend": {"displayMode": "list", "placement": "bottom", "showLegend": True},
+                     "tooltip": {"mode": "multi", "sort": "desc"}}))
+
+    def responder_rate(key):
+        return f"sum(rate({selector('mediabot_responder_' + key + '_total')}[5m]))"
+
+    hits, queries, batches = map(responder_rate, ("cache_hits", "queries", "batches"))
+    panels.extend([
+        note(50, 77, 2, "### Responders · recherches, cache et file d’attente"),
+        stat(51, 0, 79, "File sur 128", gauge("mediabot_responder_queue_depth"),
+             "Messages en attente, lot actif compris. Les pics entre collectes peuvent passer inaperçus.", field("#60A5FA", decimals=0)),
+        stat(52, 6, 79, "Messages par lot",
+             f'{responder_rate("messages")} / ({batches} > 0) and on() {HEALTHY}',
+             "Moyenne des lots traités sur cinq minutes, de 1 à 16, hors réponses immédiates du cache.", field("#A78BFA", decimals=2)),
+        stat(53, 12, 79, "Lectures évitées",
+             f"{hits} / (({hits} + {queries}) > 0) and on() {HEALTHY}",
+             "Part du cache négatif et des doublons évités parmi les décisions de lecture connues.", field("#2DD4BF", "percentunit", 1)),
+        stat(54, 18, 79, "Recherches admises", per_minute("mediabot_responder_lookups_total"),
+             "Messages acceptés, y compris les réponses immédiates du cache.", field("#60A5FA", "suffix: /min", 2)),
+    ])
+    for i, (key, title, description) in enumerate([
+        ("queries", "Lectures SQL", "SELECT initiaux rapportés par les lots réussis, hors relecture avant envoi."),
+        ("batches", "Lots traités", "Lots soumis au traitement, y compris ceux servis entièrement par le cache."),
+        ("rejections", "File pleine", "Messages refusés quand les 128 places sont occupées."),
+        ("expirations", "Expirations", "Messages écartés après trois secondes."),
+        ("invalidations", "Contexte périmé", "Messages écartés après une modification de règle ou de contexte IRC."),
+        ("discards", "File abandonnée", "Messages perdus si le minuteur de traitement ne démarre pas."),
+        ("sql_errors", "Erreurs MariaDB", "Connexion ou opération SQL en échec lors de la recherche, de la livraison ou du comptage."),
+        ("worker_errors", "Autres échecs", "Échecs de workers des responders, dont refus de lancement et délais dépassés."),
+    ]):
+        panels.append(stat(55+i, 6*(i % 4), 83+4*(i // 4), title,
+            per_minute("mediabot_responder_" + key + "_total"), description,
+            field("#60A5FA" if i < 2 else "#F87171", "suffix: /min", 2)))
     return {
         "id": None, "uid": "mediabot-instance-minute", "title": "Mediabot · En direct",
         "description": "Une seule instance Mediabot : état du bot, rythme des conversations, commandes publiques et analyses de liens.",
         "tags": ["mediabot", "irc", "instance"], "schemaVersion": 41,
-        "version": 5, "editable": True, "timezone": "browser", "style": "dark",
+        "version": 6, "editable": True, "timezone": "browser", "style": "dark",
         "time": {"from": "now-6h", "to": "now"}, "refresh": "30s",
         "timepicker": {"refresh_intervals": ["30s", "1m", "5m"],
                        "time_options": ["15m", "1h", "6h", "12h", "24h", "7d"]},

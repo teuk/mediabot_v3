@@ -40,6 +40,27 @@ sub new {
         'Monotonic seconds from native worker launch attempt to terminal result',
         buckets => [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600]);
 
+    $self->_declare('mediabot_async_task_duration_seconds', 'histogram',
+        'Native worker completion time in seconds by bounded task family',
+        buckets => [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800, 3600]);
+    $self->_declare('mediabot_responder_queue_depth', 'gauge',
+        'Responder turns queued including the active batch');
+    my %responder = (
+        lookups      => 'Responder turns admitted including immediate cache hits',
+        queries      => 'Initial responder SELECTs reported by successful lookup batches',
+        cache_hits   => 'Responder SELECTs avoided by negative cache or same-batch reuse',
+        batches      => 'Responder queue batches dispatched including cache-only batches',
+        messages     => 'Responder turns in dispatched batches',
+        rejections   => 'New responder turns refused by the full queue',
+        expirations  => 'Responder turns discarded at the age limit',
+        invalidations=> 'Responder turns discarded after rule or IRC context changes',
+        sql_errors   => 'Reported responder database errors including connection failures',
+        worker_errors=> 'Other responder worker failures including timeouts and refusals',
+        discards     => 'Responder turns lost when the drain timer could not start',
+    );
+    $self->_declare("mediabot_responder_${_}_total", 'counter', $responder{$_})
+        for keys %responder;
+
     $self->_declare('mediabot_user_seen_queue_depth', 'gauge',
         'Outstanding USER_SEEN nicknames including active writes');
     $self->_declare('mediabot_user_seen_replacements_total', 'counter',
@@ -293,6 +314,8 @@ sub new {
 
     # Defaults
     if ($self->enabled) {
+        $self->set('mediabot_responder_queue_depth', 0);
+        $self->set("mediabot_responder_${_}_total", 0) for keys %responder;
         $self->set('mediabot_user_seen_queue_depth', 0);
         $self->set("mediabot_user_seen_${_}_total", 0)
             for qw(replacements deferrals retries expirations rejections exhausted discards);

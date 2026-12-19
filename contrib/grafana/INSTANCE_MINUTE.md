@@ -186,3 +186,29 @@ shutdown. Abrupt exits may escape collection.
 
 Rates are per-minute averages over five minutes. Older versions and unreachable
 targets show “No data”. These metrics contain no IRC identifiers.
+
+## Worker tasks and responders (MB1830)
+
+Reimport the instance dashboard for three task charts and twelve responder
+indicators. The existing capacity panels still group workers by admission
+pool. The new `mediabot_async_task_duration_seconds` histogram groups the
+same completions by a fixed task family. Compare `responder_lookup`,
+`responder_delivery` and `responder_hits` with `seen_write`, `channel_log_write`,
+`reminder_lookup` and `rss_poll`. Unclassified jobs use `other`. The charts
+show completions per minute, mean duration and estimated p95 over five minutes.
+Duration includes unsuccessful launches that produced a child. A task first
+appears on completion and rates need two scrapes. A low-volume p95 is noisy.
+
+The `mediabot_responder_` counters cover the asynchronous path. Admitted turns
+include immediate cache hits. Batch size divides dispatched messages by
+batches, excluding immediate hits. Cache share divides avoided reads by
+avoided reads plus initial SELECTs reported by successful workers. This counts
+both the one-second negative cache and duplicates skipped within a batch.
+Failed batches can leave unreported reads. Delivery rechecks are separate.
+Depth includes active work and can miss short spikes. Expired turns, stale
+contexts, full queues and timer failures are distinct. SQL errors include
+connection failures. Other worker errors include timeouts and admission
+refusals. Neither error counter measures lost messages.
+
+To verify the generated queries with Prometheus 3, run
+`python3 -B contrib/grafana/test_worker_panels.py` with `promtool` on PATH.
