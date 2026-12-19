@@ -312,6 +312,8 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
 # The main connection must stay free while an exclusion lookup waits for a lock.
 {
     require Mediabot::Hailo::ExclusionQueue;
+    # The responder scrape above is cached for five seconds. Give this scenario its own exporter.
+    my $metrics = Mediabot::Metrics->new(enabled=>1);
     my $test = { loop=>$loop, db=>$owner, dbh=>$owner->{dbh}, irc=>$irc, logger=>$log, metrics=>$metrics };
     my @accepted;
     my $submit = sub {
