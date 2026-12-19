@@ -4111,114 +4111,117 @@ sub purge_user_seen {
     return $rows;
 }
 
+# Keep at most one page in flight. A regular timer tick also recovers a
+# stalled transport or an unconfirmed database update.
 sub process_expired_channel_bans {
     my ($self) = @_;
+    my $bans = $self->{channel_ban} or return 0;
+    return 0 if $self->{_expiry_running};
+    local $self->{_expiry_running} = 1;
 
-    return 0 unless $self->{channel_ban};
-    return 0 unless $self->{irc};
-    # A nick list can survive a disconnect. Do not retire persistent bans
-    # while the transport cannot deliver their IRC removal.
-    return 0 unless eval { $self->{irc}->is_connected };
-
-    my @expired = eval { $self->{channel_ban}->expired_bans(1) };
-    if ($@) {
-        my $err = $@;
-        $err =~ s/\s+/ /g;
-        $self->{logger}->log(1, "channelban: failed to fetch expired bans: $err");
+    if (my $batch = $self->{_expiry_batch}) {
+        return $self->_finish_expiry_batch($batch);
+    }
+    my $irc = $self->{irc} or return 0;
+    return 0 unless eval { $irc->is_connected };
+    my ($rows, $cursor) = eval { $bans->expiry_page($self->{_expiry_cursor}) };
+    unless ($rows) {
+        $self->{logger}->log(1, 'channelban: failed to fetch expired bans');
         return 0;
     }
+    # Advance past unavailable channels too. Start over at the next sweep.
+    $self->{_expiry_cursor} = $cursor;
+    return 0 unless @$rows;
 
-    return 0 unless @expired;
+    my %names;
+    for my $name (sort keys %{$self->{channels} || {}}) {
+        my $ch = $self->{channels}{lc $name} or next;
+        my $id = eval { $ch->get_id } or next;
+        $names{$id} //= eval { $ch->get_name } || $name;
+    }
+    my $batch = $self->{_expiry_batch} = {
+        started => Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()),
+        sent => [], pending => [],
+    };
+    for my $ban (@$rows) {
+        my ($id, $channel_id, $mask) = @$ban{qw(id_channel_ban id_channel mask)};
+        my $channel = $names{$channel_id // ''};
+        next unless $channel && $id && defined($mask) && length($mask)
+            && $mask !~ /[\x00-\x20\x7f]/;
+        last unless $self->{irc} && refaddr($self->{irc}) == refaddr($irc)
+            && eval { $irc->is_connected };
+        my $nick = eval { $irc->nick_folded };
+        next unless defined($nick) && length($nick)
+            && grep { lc($_) eq lc($nick) } $self->gethChannelsNicksOnChan($channel);
 
-    my $done = 0;
-
-    BAN:
-    for my $ban (@expired) {
-        my $id_channel = $ban->{id_channel};
-        my $mask       = $ban->{mask};
-        my $id_ban     = $ban->{id_channel_ban};
-
-        unless ($id_channel && $mask && $id_ban) {
-            $self->{logger}->log(1, "channelban: invalid expired ban row, skipping");
-            next BAN;
+        my $write = eval { $irc->send_message('MODE', undef, $channel, '-b', $mask) };
+        if (ref($write) && eval { $write->isa('Future') }) {
+            push @{$batch->{pending}}, [$write, $ban];
+        } elsif ($write) {
+            push @{$batch->{sent}}, $ban;
+        } else {
+            $self->{logger}->log(1, "channelban: MODE -b failed for expired ban #$id");
         }
-
-        my $channel_name = '';
-
-        for my $name (sort keys %{ $self->{channels} || {} }) {
-            my $ch = $self->{channels}{lc $name} || next;
-            my $ch_id = eval { $ch->get_id };
-            if (defined $ch_id && $ch_id == $id_channel) {
-                $channel_name = eval { $ch->get_name } || $name;
-                last;
-            }
-        }
-
-        unless ($channel_name) {
-            $self->{logger}->log(1, "channelban: expired ban #$id_ban references unknown channel id=$id_channel");
-            next BAN;
-        }
-
-        # Absence does not prove that the IRC ban has gone. Keep this row
-        # pending so a later tick after rejoining can still remove it.
-        my $bot_nick = eval { $self->{irc}->nick_folded } // '';
-        my @chan_nicks = $self->gethChannelsNicksOnChan($channel_name);
-        my $bot_on_chan = grep { lc($_) eq lc($bot_nick) } @chan_nicks;
-
-        unless ($bot_on_chan) {
-            $self->{logger}->log(3, "channelban: bot not on $channel_name -- deferring expired ban #$id_ban");
-            next BAN;
-        }
-
-        $self->{logger}->log(2, "channelban: expiring ban #$id_ban on $channel_name mask=$mask");
-
-        my $mode_ok = eval {
-            $self->{irc}->send_message("MODE", undef, ($channel_name, "-b", $mask));
-            1;
-        };
-        unless ($mode_ok) {
-            my $err = $@ || 'unknown error';
-            $err =~ s/\s+/ /g;
-            $self->{logger}->log(1, "channelban: MODE -b failed for expired ban #$id_ban on $channel_name $mask: $err");
-            next BAN;
-        }
-
-        my ($rows, $err) = eval {
-            $self->{channel_ban}->mark_removed(
-                id_channel      => $id_channel,
-                selector        => $id_ban,
-                removed_by      => undef,
-                removed_by_nick => 'system',
-                remove_reason   => 'expired',
-            );
-        };
-
-        if ($@) {
-            my $e = $@;
-            $e =~ s/\s+/ /g;
-            $self->{logger}->log(1, "channelban: DB mark_removed failed for expired ban #$id_ban: $e");
-            next BAN;
-        }
-
-        if ($err) {
-            $self->{logger}->log(1, "channelban: DB mark_removed error for expired ban #$id_ban: $err");
-            next BAN;
-        }
-
-        # DBI's successful zero-row value can be the truthy string "0E0".
-        # Count a removal only when an active row actually changed.
-        next BAN unless defined($rows) && $rows > 0;
-
-        $done++;
-        if ($self->{metrics}) {
-            $self->{metrics}->inc('mediabot_channel_bans_expired_total');
-        }
-        $self->{logger}->log(2, "channelban: expired ban #$id_ban removed from $channel_name ($mask)");
     }
 
-    return $done;
+    # Register only after dispatch, so synchronous completions cannot flush
+    # a partial page. The batch owns its Futures until settlement or timeout.
+    my ($weak, $job) = ($self, $batch);
+    Scalar::Util::weaken($weak);
+    Scalar::Util::weaken($job);
+    for my $entry (@{$batch->{pending}}) {
+        next if $entry->[0]->is_ready;
+        $entry->[0]->on_ready(sub {
+            return unless $weak && $job && !$weak->{_expiry_running}
+                && ($weak->{_expiry_batch} // 0) == $job;
+            local $weak->{_expiry_running} = 1;
+            $weak->_finish_expiry_batch($job);
+        });
+    }
+    return $self->_finish_expiry_batch($batch);
 }
 
+sub _finish_expiry_batch {
+    my ($self, $batch) = @_;
+    my $pending = $batch->{pending};
+    my $age = Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) - $batch->{started};
+    return 0 if $age < 30 && grep { !$_->[0]->is_ready } @$pending;
+    my $sent = $batch->{sent};
+    for my $entry (@$pending) {
+        my ($write, $ban) = @$entry;
+        if ($write->is_done) {
+            push @$sent, $ban;
+        } else {
+            $write->failure if $write->is_failed;
+            $self->{logger}->log(1, "channelban: unconfirmed MODE -b for #$ban->{id_channel_ban}");
+        }
+    }
+    @$pending = ();
+    my $count = @$sent ? eval { $self->{channel_ban}->mark_expired_batch($sent) } : 0;
+    unless (defined $count) {
+        $self->{logger}->log(1, 'channelban: expiry update unconfirmed, retrying SQL next tick');
+        return 0;
+    }
+    delete $self->{_expiry_batch};
+    if ($self->{metrics}) {
+        $self->{metrics}->inc('mediabot_channel_bans_expired_total') for 1 .. $count;
+    }
+
+    # Yield between pages. A superseded continuation must not start a new sweep.
+    my $cursor = $self->{_expiry_cursor};
+    if ($cursor && $self->{loop}) {
+        my $bot = $self;
+        Scalar::Util::weaken($bot);
+        eval {
+            $self->{loop}->watch_time(after => 2, code => sub {
+                return unless $bot && !$bot->{Quit} && !$bot->{_expiry_batch}
+                    && ($bot->{_expiry_cursor} // 0) == $cursor;
+                $bot->process_expired_channel_bans;
+            });
+        };
+    }
+    return $count;
+}
 
 # ---------------------------------------------------------------------------
 # _fetch_user_for_dcc($nick)

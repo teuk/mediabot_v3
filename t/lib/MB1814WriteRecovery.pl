@@ -314,6 +314,51 @@ printf "MB1825_RESPONDER=OK active_pong_ms=%.2f recovery=ok order=ok\n", $lookup
     print "MB1826_HOSTMASK=OK events=2 calls=6 scans=$reads\n";
 }
 
+# Use the disposable upgrade database and a local MODE sink. Four equal-time
+# pages exercise MariaDB's DATETIME comparison and real affected-row counts.
+{
+    package MB1827::IRC;
+    sub is_connected { 1 }
+    sub nick_folded { 'qualifier' }
+    sub send_message {
+        my ($self, $cmd, undef, $target, $mode, $mask) = @_;
+        die "unexpected MODE" unless $cmd eq 'MODE' && $mode eq '-b' && $target eq '#mb1814';
+        push @{$self->{sent}}, $mask;
+        return 1;
+    }
+}
+{
+    require Mediabot::Mediabot;
+    require Mediabot::ChannelBan;
+    my @masks = map { "*!*mb1827-$_\@example.invalid" } 1..100;
+    my $insert = $peer->prepare(q{INSERT INTO CHANNEL_BAN(id_channel,mask,expires_at,active)
+        VALUES(18140,?,'2001-01-01 00:00:00',1)});
+    $insert->execute($_) for @masks;
+    my $test = bless { db=>$owner, logger=>$log, channels=>$bot->{channels},
+        irc=>bless({sent=>[]},'MB1827::IRC'), hChannelsNicks=>{$channel=>['qualifier']} }, 'Mediabot';
+    my $db = $owner->{dbh};
+    $test->{channel_ban}=Mediabot::ChannelBan->new(dbh=>$db,bot=>$test,logger=>$log);
+    my ($reads,$writes,$checks) = (0,0,0);
+    $db->{Callbacks} = {
+        ping => sub { ++$checks; return },
+        prepare => sub {
+            ++$reads if $_[1] =~ /FROM CHANNEL_BAN/;
+            ++$writes if $_[1] =~ /UPDATE CHANNEL_BAN/;
+            return;
+        },
+    };
+    for (1..4) {
+        die "wrong expiry count" unless $test->process_expired_channel_bans == 25;
+    }
+    $db->{Callbacks} = {};
+    die "wrong expiry order" unless "@masks" eq "@{$test->{irc}{sent}}";
+    die "unexpected expiry SQL" unless $reads == 4 && $writes == 4 && $checks == 8;
+    die "wrong expiry audit" unless $peer->selectrow_array(q{SELECT COUNT(*) FROM CHANNEL_BAN
+        WHERE id_channel=18140 AND active=0 AND removed_by_nick='system' AND remove_reason='expired'}) == 100;
+    delete $test->{channel_ban};
+    print "MB1827_EXPIRY=OK bans=100 reads=$reads updates=$writes pings=$checks\n";
+}
+
 $owner->{dbh}->disconnect;
 $peer->disconnect;
 print "MB1814_WRITE_RECOVERY=OK tables=2 timeouts=2 reconnects=2\n";

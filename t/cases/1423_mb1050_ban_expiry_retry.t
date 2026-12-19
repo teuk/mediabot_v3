@@ -29,6 +29,12 @@ use Future ();
     }
     package MB1050::Bans;
     our @ISA = ('Mediabot::ChannelBan');
+    sub mark_expired_batch {
+        my ($self, $rows) = @_;
+        die "write failed\n" if $self->{write_error};
+        return 0 if $self->{zero_rows};
+        return $self->SUPER::mark_expired_batch($rows);
+    }
     sub mark_removed {
         my ($self, %args) = @_;
         return (0, 'database execute error') if $self->{write_error};
@@ -502,6 +508,112 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
     is_deeply($result,{sanctioned=>($case eq 'success' ? 1 : 0)},"$case settled result");
     like(join(' ',@{$b->{logger}{rows}}),qr/correction unconfirmed/,"$case explicit correction failure")
         if $case eq 'zero' || $case eq 'db_error';
+    release_1423($b);
+}
+{
+    package MB1827::Owner;
+    sub ensure_connected { ++$_[0]{pings}; $_[0]{dbh} }
+    package MB1827::Loop;
+    sub watch_time { my ($s,%args)=@_; push @{$s->{tasks}}, $args{code} }
+}
+sub burst_1827 {
+    my ($absent) = @_;
+    my $b = fixture_1423();
+    $b->{hChannelsNicks}{'#one'} = ['mediabot'];
+    $b->{dbh}->do('DELETE FROM CHANNEL_BAN');
+    my $insert = $b->{dbh}->prepare(q{INSERT INTO CHANNEL_BAN
+        (id_channel_ban,id_channel,mask,expires_at,active)
+        VALUES(?,?,?,'2026-10-31 22:00:00',1)});
+    $insert->execute($_, $_ <= $absent ? 20 : 10, "*!*$_\@example.org") for 1..100;
+    return $b;
+}
+{
+    my $b = burst_1827(0);
+    $b->{loop} = bless {tasks=>[]}, 'MB1827::Loop';
+    my $db = bless {dbh=>$b->{dbh}}, 'MB1827::Owner';
+    $b->{channel_ban}{bot} = {db=>$db};
+    my @sql;
+    $b->{dbh}{Callbacks} = {prepare=>sub { push @sql, $_[1]; return }};
+    is($b->process_expired_channel_bans,25,'one tick handles a bounded prefix');
+    is(scalar @{$b->{irc}{sent}},25,'next page yields to the loop');
+    for (1..3) {
+        my $resume = shift @{$b->{loop}{tasks}};
+        ok($resume,'continuation scheduled');
+        $resume->();
+    }
+    is(scalar @{$b->{loop}{tasks}},0,'no empty continuation for an exact multiple');
+    is(scalar(grep {/SELECT/} @sql),4,'four reads for 100 expirations');
+    is(scalar(grep {/UPDATE/} @sql),4,'one update per page');
+    is($db->{pings},8,'one connection check per read and per write');
+    is_deeply([map {$_->[-1]} @{$b->{irc}{sent}}],
+        [map {"*!*$_\@example.org"} 1..100], 'stable tie order without duplicates');
+    is(scalar @{$b->{metrics}{events}},100,'metrics use confirmed row count');
+    is_deeply(active_1423($b),[],'burst completed');
+    release_1423($b);
+}
+{
+    my $b = burst_1827(25);
+    is_deeply([map { $b->process_expired_channel_bans } 1..4], [0,25,25,25],
+        'a full page of absent channels does not starve later rows');
+    $b->{hChannelsNicks}{'#two'} = ['mediabot'];
+    is($b->process_expired_channel_bans,25,'next sweep revisits deferred prefix');
+    release_1423($b);
+}
+for my $result (qw(false failed cancelled done stalled)) {
+    my $b = fixture_1423();
+    $b->{hChannelsNicks}{'#one'} = ['mediabot'];
+    my $future = Future->new;
+    $b->{irc}{pending} = $result eq 'false' ? 0 : $future;
+    is($b->process_expired_channel_bans,0,"$result is not an immediate confirmation");
+    if ($result ne 'false') {
+        is($b->process_expired_channel_bans,0,'overlap suppressed');
+        is(scalar @{$b->{irc}{sent}},1,'only one MODE while pending');
+        $future->fail('write failed') if $result eq 'failed';
+        $future->cancel if $result eq 'cancelled';
+        $future->done if $result eq 'done';
+        if ($result eq 'stalled') {
+            $b->{_expiry_batch}{started} -= 61;
+            $b->process_expired_channel_bans;
+            $future->done;
+        }
+    }
+    is_deeply(active_1423($b), $result eq 'done' ? [2,3,4] : [1,2,3,4],
+        "$result only confirmed writes retire a ban");
+    release_1423($b);
+}
+{
+    my $b = fixture_1423();
+    $b->{hChannelsNicks}{'#one'} = $b->{hChannelsNicks}{'#two'} = ['mediabot'];
+    my $f = Future->new;
+    my @writes = (1,$f);
+    $b->{irc}{before_send} = sub { $b->{irc}{pending} = shift @writes };
+    is($b->process_expired_channel_bans,0,'mixed batch waits for final write');
+    $f->fail('second failed');
+    is_deeply(active_1423($b),[2,3,4],'only completed MODE included');
+    delete $b->{irc}{before_send};
+    release_1423($b);
+}
+for my $field (qw(mask expires_at id_channel active)) {
+    my $b = fixture_1423();
+    $b->{hChannelsNicks}{'#one'} = ['mediabot'];
+    my %new = (mask=>'*!*ONE@host.example', expires_at=>'2026-11-02 00:00:00',
+               id_channel=>20, active=>0);
+    $b->{irc}{before_send} = sub {
+        $b->{dbh}->do("UPDATE CHANNEL_BAN SET $field=? WHERE id_channel_ban=1",undef,$new{$field});
+    };
+    is($b->process_expired_channel_bans,0,"concurrent $field change is preserved");
+    is_deeply($b->{metrics}{events},[],'no stale metric');
+    delete $b->{irc}{before_send};
+    release_1423($b);
+}
+{
+    my $b=burst_1827(0);
+    $b->{dbh}->do(q{CREATE TRIGGER blocked BEFORE UPDATE ON CHANNEL_BAN
+        BEGIN SELECT RAISE(ABORT, 'locked'); END});
+    is($b->process_expired_channel_bans,0,'failed SQL batch remains uncounted');
+    $b->{dbh}->do('DROP TRIGGER blocked');
+    is($b->process_expired_channel_bans,25,'recovery retries the SQL batch');
+    is(scalar @{$b->{irc}{sent}},25,'SQL recovery never repeats MODE');
     release_1423($b);
 }
 is_deeply(\@warnings, [], 'normal, deferred and failed expiry paths are warning-free');

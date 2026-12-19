@@ -817,6 +817,65 @@ sub mark_removed {
 }
 
 
+# The legacy reader below still returns the complete list. The timer only
+# needs a bounded keyset page and one lookahead row, never an OFFSET.
+use constant EXPIRY_BATCH => 25;
+
+sub expiry_page {
+    my ($self, $cursor) = @_;
+    my ($after, @bind) = ('');
+    if ($cursor) {
+        $after = 'AND (expires_at > ? OR (expires_at = ? AND id_channel_ban > ?)) AND expires_at <= ?';
+        @bind = ($cursor->[0], @$cursor);
+    }
+    my $limit = EXPIRY_BATCH + 1;
+    my @rows = $self->_read_ban_rows(1, qq{
+        SELECT id_channel_ban, id_channel, mask, expires_at, NOW() AS cutoff
+        FROM CHANNEL_BAN
+        WHERE active = 1 AND expires_at IS NOT NULL AND expires_at <= NOW()
+          $after
+        ORDER BY expires_at, id_channel_ban LIMIT $limit
+    }, @bind);
+    my $next;
+    if (@rows > EXPIRY_BATCH) {
+        pop @rows;
+        # Freeze the horizon so continuous arrivals cannot postpone retries.
+        my $cutoff = $cursor ? $cursor->[2] : $rows[0]{cutoff};
+        $next = [ @{$rows[-1]}{qw(expires_at id_channel_ban)}, $cutoff ];
+    }
+    return (\@rows, $next);
+}
+
+# Only update the exact rows dispatched to IRC. HEX avoids the default
+# case-insensitive mask comparison. Replaying a lost reply is idempotent.
+sub mark_expired_batch {
+    my ($self, $rows) = @_;
+    return 0 unless @$rows;
+    die "invalid expiry batch\n" if @$rows > EXPIRY_BATCH;
+    my $dbh = $self->_current_dbh or die "expiry connection unavailable\n";
+    die "expiry requires AutoCommit\n" unless $dbh->{AutoCommit};
+    my $match = join ' OR ', map {
+        '(id_channel_ban=? AND id_channel=? AND expires_at=? AND HEX(mask)=HEX(?))'
+    } @$rows;
+    my @bind = map { @$_{qw(id_channel_ban id_channel expires_at mask)} } @$rows;
+    my $sth = $dbh->prepare(qq{
+        UPDATE CHANNEL_BAN
+        SET active=0, removed_by=NULL, removed_by_nick='system',
+            removed_at=NOW(), remove_reason='expired'
+        WHERE active=1 AND expires_at <= NOW() AND ($match)
+    }) or die "expiry prepare failed\n";
+    my $changed = eval {
+        $sth->execute(@bind) or die "expiry write failed\n";
+        my $n = $sth->rows;
+        die "expiry count unavailable\n" if $sth->err || !defined($n)
+            || "$n" !~ /\A[0-9]+\z/ || $n > @$rows;
+        0 + $n;
+    };
+    my $finished = eval { $sth->finish };
+    die "expiry update unconfirmed\n" unless defined($changed) && $finished;
+    return $changed;
+}
+
 # -----------------------------------------------------------------------------
 # expired_bans()
 # -----------------------------------------------------------------------------

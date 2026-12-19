@@ -5,6 +5,15 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1827 (2026-12-19) processes timed bans in pages of 25, ordered by expiry
+and ID with a fixed SQL time horizon. A continuation yields two seconds
+between pages. Absent channels and failed writes wait for a later sweep.
+Each page updates only matching, still-due rows after local MODE completion.
+The regular minute tick retries unconfirmed SQL without repeating MODE and
+retires writes still pending after 30 seconds. Recovery state lives in memory.
+A local write does not confirm server acceptance. SQL remains synchronous.
+The Debian fixture checks 100 expirations. Live IRC pacing remains unverified.
+
 MB1826 (2026-12-18) shares a confirmed guest lookup only within the current
 PRIVMSG dispatch. The Debian probe counts six calls across two events.
 The first lookup remains synchronous. Live performance is unverified.
