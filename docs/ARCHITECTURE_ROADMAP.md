@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1838 (2026-12-19) routes live V2 script commands and events through the
+shared asynchronous script process manager. [Case 1414](../t/cases/1414_mb1041_script_signal_failure.t)
+checks local PING/PONG, ordered storage and cancellation. Live acceptance
+remains pending.
+
 MB1837 (2026-12-19) backs off periodic checks of the primary MariaDB session
 after a slow check or failed reconnect. Foreground checks remain immediate.
 The Debian fixture exercises recovery during a pause. Live timings remain

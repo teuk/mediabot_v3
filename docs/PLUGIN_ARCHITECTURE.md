@@ -40,6 +40,28 @@ the registry entry also owns each executable built-in handler; the duplicate
 public/private dispatch tables are gone. The operational rules are in
 [`COMMAND_CATALOGUE.md`](COMMAND_CATALOGUE.md).
 
+## Live V2 scripts and the IRC loop
+
+With an IRC loop, PluginManager sends V2 commands and events through
+the same process manager as V3. A plugin runs one script at a time and
+can hold eight requests including the active one. The next request reads
+storage after the previous actions complete. The runtime shares four
+process slots across V2 and V3. A full queue or unavailable slot fails the
+request through the existing script error path. Queue wait is additional
+to each script's execution timeout.
+
+A successful process exit and a valid response are required before actions
+can run. Timeout, signal and oversized output invalidate the response.
+Check registration, enabled state, IRC context and applicable command
+permissions both before execution and before applying results. Disabling,
+replacing or unloading a plugin, clearing its data or shutting down retires
+queued work and cancels its active process. These checks cannot undo side
+effects a trusted script already performed outside the action protocol.
+
+Storage file access and command authorization still happen in the parent.
+Offline calls without a loop and the separate ScriptDryRun bridge keep
+their existing execution paths.
+
 ## Decision
 
 Mediabot will evolve toward a small, stable core with first-party product
