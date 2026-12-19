@@ -114,5 +114,43 @@ return sub {
     $assert->ok(!defined($recovery) && $again->{hostmasks} eq 'first,second',
         'a later request can use the current connection');
     $assert->ok(!grep(/private diagnostic/, @$log), 'database exception text stays out of logs');
+    # MB1848: use the fresh account, even when the object has stale flags.
+    {
+        my $object = bless {id=>7,auth=>1,username=>'#AUTOLOGIN#'}, 'MB1710::User';
+        my @queries;
+        local $db->{Callbacks} = {prepare=>sub {
+            push @queries, $_[1] =~ /FROM USER_HOSTMASK/ ? 'masks'
+                : $_[1] =~ /^UPDATE/ ? 'write' : 'user';
+            return;
+        }};
+        my $try = sub {
+            my ($input,$host,$expected,$reads) = @_;
+            @queries = ();
+            my ($ok,$reason) = $auth->maybe_autologin($input,'Live!ident@'.$host);
+            $assert->ok(!$ok && $reason eq $expected,"$host returns $expected");
+            $assert->is(join(',',@queries),$reads,"$host uses only required statements");
+        };
+        $try->($object,'one.example','autologin_disabled','user');
+        $try->('Example','Other.users.undernet.org','autologin_disabled','user');
+        $try->(7,'Example.users.undernet.org.invalid','autologin_disabled','user');
+        $db->do("UPDATE USER SET auth=1,username='#AUTOLOGIN#'");
+        $try->(7,'Example.users.undernet.org','already_authenticated','user');
+        $db->do("UPDATE USER SET auth=0");
+        $try->($object,'other.example','no_mask_matched','user,masks');
+        $assert->ok(!$auth->is_logged_in_id(7),'denials never establish a session');
+        $db->do('UPDATE USER SET username=NULL');
+        $db->do('ALTER TABLE USER_HOSTMASK RENAME TO unavailable_masks');
+        $try->($object,'one.example','autologin_disabled','user');
+        $try->($object,'eXaMpLe.users.undernet.org','resolve_user_failed: prepare_failed:hostmasks','user,masks');
+        $assert->ok(!$auth->is_logged_in_id(7),'mask query failure blocks cloak login');
+        $db->do('ALTER TABLE unavailable_masks RENAME TO USER_HOSTMASK');
+        $db->do('ALTER TABLE USER ADD COLUMN last_login TEXT');
+        $db->sqlite_create_function('NOW',0,sub { '2026-12-19' });
+        @queries = ();
+        my ($ok,$reason) = $auth->maybe_autologin($object,'Live!ident@eXaMpLe.users.undernet.org');
+        $assert->ok($ok && $reason eq 'undernet_cloak','valid cloak works after recovery');
+        $assert->is(join(',',@queries),'user,masks,write','cloak login still reads masks before writing');
+        $assert->ok($auth->is_logged_in_id(7),'confirmed login records the session');
+    }
     $db->disconnect;
 };
