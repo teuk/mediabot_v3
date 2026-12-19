@@ -1832,6 +1832,7 @@ sub setIrc {
         my $old_irc = $self->{irc};
         my $notices = delete $self->{_notice_queue_timers};
         my $flood = delete $self->{_flood_outq};
+        delete @{$self}{qw(_output_rules _output_rules_batch)};
         my $privmsg = delete $self->{_external_ai_output_queues};
         # Membership, partial NAMES and completion markers describe the old
         # transport. Retire them before cleanup can publish successor state.

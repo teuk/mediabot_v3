@@ -34,6 +34,12 @@ sub new {
         'Native worker slots occupied, including draining or unreaped tasks');
     $self->_declare('mediabot_async_worker_slots_available', 'gauge',
         'Additional worker admissions possible for each workload (overlapping capacities)');
+    $self->_declare('mediabot_output_rule_immediate_misses_total', 'counter',
+        'Immediate-only sends refused while channel output rules load');
+    $self->_declare('mediabot_output_rule_errors_total', 'counter',
+        'Failed channel output rule loads');
+    $self->_declare('mediabot_output_rule_discards_total', 'counter',
+        'Messages refused or retired while waiting for channel output rules');
     $self->_declare('mediabot_async_worker_rejections_total', 'counter',
         'Native worker launches refused because process capacity was exhausted');
     $self->_declare('mediabot_async_worker_duration_seconds', 'histogram',

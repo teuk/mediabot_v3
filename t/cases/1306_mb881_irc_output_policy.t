@@ -645,5 +645,96 @@ MB881OutputFixture::with_policy(sub {
     is_deeply(\@actual,\@expected,
         'ping obeys channel/nick/cooldown/badword guards; malformed stamps and clock regressions cannot alter ordinary output or emit negative durations');
 });
+# MB1844: only the connection-owning process may admit live channel output.
+{
+    require Mediabot::IRC::OutputRules;
+    require Mediabot::Metrics;
+    no warnings qw(once redefine);
+    local *MB881::IRC::is_connected = sub { 1 };
+    local *MB1844::Loop::watch_time = sub {
+        my ($loop,%args) = @_;
+        push @$loop, $args{code};
+        return 1;
+    };
+    my @jobs;
+    local *Mediabot::AsyncWorker::start = sub { shift; push @jobs, {@_}; 1 };
+    local *Mediabot::Helpers::logBotAction = sub { 1 };
+    local *Mediabot::Helpers::noticeConsoleChan = sub { 1 };
+    my $reads = 0;
+    local *Mediabot::Helpers::current_dbh = sub { ++$reads; die "parent SQL" };
+    my $bot = MB881OutputFixture::new_bot();
+    $bot->{loop} = bless [], 'MB1844::Loop';
+    $bot->{metrics} = Mediabot::Metrics->new(enabled=>1);
+    $bot->{channels}{'#test'} = Mediabot::Channel->new({id=>12,name=>'#Test'});
+    $bot->{_output_rules_pid} = $$;
+    my $invalidate = sub { Mediabot::IRC::OutputRules::invalidate($bot,'#TEST') };
+    my $flush = sub { shift(@{$bot->{loop}})->() };
+    my $wire = $bot->{irc}{wire};
+    my $rules = {nocolors=>1, antiflood=>1, words=>['blocked'],
+        params=>{nbmsg_max=>10,duration=>30,timetowait=>60}};
+    my $reply = {ok=>1,value=>{'#test'=>$rules}};
+    ok(!privmsg($bot,'#test','rss',{no_defer=>1}), 'cold RSS has no acknowledgement');
+    ok(privmsg($bot,'#Test',"\x02first\x02"), 'ordinary cold message queued');
+    action($bot,'#Test','second');
+    privmsg($bot,'#test','blocked');
+    is(scalar @{$bot->{loop}},1,'one load shared across casing and message types');
+    $flush->();
+    is(scalar @jobs,1,'one worker');
+    is_deeply($wire,[],'no delivery before confirmation');
+    my $done = shift(@jobs)->{on_done};
+    $done->($reply) for 1..2;
+    is_deeply([map {$_->{text}} @$wire],['first',"\1ACTION second\1"],
+        'ordered delivery with NoColors, badword filtering and no duplicate completion');
+    ok(privmsg($bot,'#test','rss',{no_defer=>1}), 'warm RSS writes immediately');
+    is($wire->[-1]{text},'rss','exactly the caller retry reached transport');
+    $bot->{_output_rules}{'#test'}{expires}=0;
+    privmsg($bot,'#test','blocked');
+    privmsg($bot,'#test','fallback');
+    $flush->();
+    shift(@jobs)->{on_done}->({ok=>0});
+    is_deeply([map {$_->{text}} @$wire],['first',"\1ACTION second\1",'rss','fallback'],
+        'failed refresh keeps previously confirmed filters and budgets');
+    @$wire=();
+    for my $mode (qw(failure invalidate expired reconnect)) {
+        $invalidate->();
+        privmsg($bot,'#test','blocked');
+        $flush->();
+        my $finish = shift(@jobs)->{on_done};
+        $invalidate->() if $mode eq 'invalidate';
+        $bot->{_output_rules}{'#test'}{queue}[0][0]=0 if $mode eq 'expired';
+        $bot->{irc}=bless({wire=>$wire},'MB881::IRC') if $mode eq 'reconnect';
+        $finish->($mode eq 'failure' ? {ok=>0} : {ok=>1,value=>{'#test'=>{%$rules,words=>[]}}});
+        is(scalar @$wire,0,"no output after $mode");
+    }
+    $invalidate->();
+    privmsg($bot,'#test','bounded') for 1..30;
+    ok(!privmsg($bot,'#test','overflow'),'per-channel queue is bounded');
+    {
+        local *Mediabot::AsyncWorker::start = sub { undef };
+        $flush->();
+    }
+    is(scalar @$wire,0,'refusal cannot fall back to SQL or unfiltered delivery');
+    is($bot->{metrics}->get('mediabot_output_rule_errors_total'),3,'failed refreshes counted');
+    is($bot->{metrics}->get('mediabot_output_rule_discards_total'),35,'retirements and overflow counted');
+    is($reads,0,'no parent database lookup');
+    my $db = DBI->connect('dbi:SQLite:dbname=:memory:','','',{RaiseError=>1,PrintError=>0});
+    $db->do($_) for split /;/,q{
+        CREATE TABLE CHANNEL(id_channel INTEGER,name TEXT);
+        INSERT INTO CHANNEL VALUES (12,'#Test');
+        CREATE TABLE CHANSET_LIST(id_chanset_list INTEGER,chanset TEXT);
+        INSERT INTO CHANSET_LIST VALUES (5,'NoColors'),(6,'AntiFlood');
+        CREATE TABLE CHANNEL_SET(id_channel INTEGER,id_chanset_list INTEGER,id_channel_set INTEGER);
+        INSERT INTO CHANNEL_SET VALUES(12,5,1),(12,6,2);
+        CREATE TABLE CHANNEL_FLOOD(id_channel INTEGER,nbmsg_max,duration,timetowait);
+        INSERT INTO CHANNEL_FLOOD VALUES(12,10,30,60);
+        CREATE TABLE BADWORDS(id_channel INTEGER,badword TEXT);
+        INSERT INTO BADWORDS VALUES(12,'BLOCKED')};
+    my $read = sub { Mediabot::IRC::OutputRules::_read($db,12,'#Test') };
+    is_deeply($read->(),$rules,'complete policy collected for matching channel');
+    $db->do('DELETE FROM BADWORDS');
+    is_deeply($read->()->{words},[],'confirmed empty word list');
+    $db->do('DROP TABLE BADWORDS');
+    ok(!eval { $read->(); 1 },'missing word table cannot masquerade as an empty list');
+}
 is_deeply(\@warnings_1073,[],'native badword reads and output paths are warning-free');
 done_testing;

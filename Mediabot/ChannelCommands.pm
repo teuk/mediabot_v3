@@ -877,6 +877,8 @@ sub channelSet_ctx {
         my $id_channel_set = $state->{id_channel_set};
         # Discard stale delivery decisions even on a no-op or a lost write reply.
         _invalidate_chanset_cache($self, $target_channel, $id_chanset_list);
+        Mediabot::IRC::OutputRules::invalidate($self, $target_channel)
+            if $self->{_output_rules} && $chanset =~ /^(?:NoColors|AntiFlood)$/i;
         if ($op eq '+' && $id_channel_set) {
             botNotice($self, $nick, "Chanset +$chanset is already set");
             return;
@@ -1086,6 +1088,7 @@ sub purgeChannel_ctx {
     my @purged_channel_keys = ($sChannel, lc($sChannel));
 
     # mb407-B1: clé canonique lc — un seul delete suffit désormais.
+    Mediabot::IRC::OutputRules::invalidate($self, $sChannel) if $self->{_output_rules};
     delete $self->{channels}{lc($sChannel)};
 
     if (my $hn = eval { $self->gethChannelNicks }) {
@@ -3837,6 +3840,7 @@ sub channelAddBadword_ctx {
     # mb162-B1: invalider le cache botPrivmsg APRES l'insertion reussie, pour
     # que le nouveau badword soit filtre immediatement (au lieu d'attendre
     # l'expiration du TTL 5 min).
+    Mediabot::IRC::OutputRules::invalidate($self, $canon_chan) if $self->{_output_rules};
     delete $self->{_badword_cache}{lc($canon_chan)};
     delete $self->{_badword_cache}{$canon_chan};
     delete $self->{_badword_cache}{$chan} if $chan ne $canon_chan;
@@ -3962,6 +3966,7 @@ sub channelRemBadword_ctx {
     # Invalidate the shared identity after a confirmed deletion, while
     # retaining cleanup of the historical display/typed spellings.
     my $canon_chan = eval { $channel_obj->get_name } || $chan;
+    Mediabot::IRC::OutputRules::invalidate($self, $canon_chan) if $self->{_output_rules};
     delete $self->{_badword_cache}{lc($canon_chan)};
     delete $self->{_badword_cache}{$canon_chan};
     delete $self->{_badword_cache}{$chan} if $chan ne $canon_chan;
@@ -4109,6 +4114,7 @@ sub setChannelAntiFloodParams_ctx {
         # toutes les casses du meme canal, plus _chan_flood_conf (overrides
         # per-channel de checkChanFlood) par coherence.
         my $canon_chan = eval { $channel_obj->get_name } || $target_channel;
+        Mediabot::IRC::OutputRules::invalidate($self, $canon_chan) if $self->{_output_rules};
         my %channel_keys = map { lc($_) => 1 } ($canon_chan, $target_channel);
         for my $cache (qw(_af_params _chan_flood_conf)) {
             next unless $self->{$cache};

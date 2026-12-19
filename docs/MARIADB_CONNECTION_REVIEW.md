@@ -1,5 +1,32 @@
 # MariaDB connection review • MB1767
 
+## MB1844 • Channel output rules
+
+Live PRIVMSG and ACTION share one policy per registered channel. The parent
+preloads on self-JOIN and refreshes near expiry on the channel timer. A
+miss schedules an isolated worker on the next loop turn. Each batch covers
+at most 16 channels, with a four-second timeout and 256 KiB output budget.
+The worker checks channel identity, NoColors, AntiFlood, BADWORDS and, if
+needed, CHANNEL_FLOOD. Only a complete policy replaces the previous one.
+The parent owns filtering, rate budgets, logging and delivery.
+
+Ordinary cold sends may queue up to 30 messages per channel, each at most
+16,384 characters, with a five-second delivery deadline. No confirmed policy
+means no delivery on failure. A failed refresh retains the last confirmed
+policy for that channel and retries on demand after two seconds. Local policy
+changes retire outstanding decisions. Direct SQL edits become visible on
+refresh, which may take longer during an outage.
+
+Immediate-only callers, including RSS and write-future users, receive
+failure on a cold miss. No copy of their payload is queued. The caller
+owns any retry. The ordinary return value can mean queue admission, as
+with deferred AntiFlood output. Private targets and NOTICE are unchanged.
+
+Monitor worker task `output_rules`, `mediabot_output_rule_errors_total`,
+`mediabot_output_rule_discards_total` and
+`mediabot_output_rule_immediate_misses_total`. A discard is not an IRC
+delivery receipt. Unregistered channel targets are refused.
+
 ## MB1839-R2 • Daily history digest
 
 The calendar callback starts at most one `onthisday_digest` worker (60 s,
