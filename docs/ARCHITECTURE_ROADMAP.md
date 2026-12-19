@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1846 (2026-12-19) skips diagnostic authentication reads below log level 3.
+[Case 591](../t/cases/591_mb372_auth_session_lifecycle.t) checks live level
+changes, console output and authoritative session reads. Live acceptance
+remains pending.
+
 MB1844 (2026-12-19) loads [channel output rules](MARIADB_CONNECTION_REVIEW.md)
 on isolated workers. [Case 1306](../t/cases/1306_mb881_irc_output_policy.t)
 checks cold admission, filtering and stale delivery. The Debian fixture
