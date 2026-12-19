@@ -4077,18 +4077,25 @@ sub _on_message_PRIVMSG_body {
         # bot nick, HAILO_IGNORE_NICKS and the historical SQL exclusions. IRC
         # echo-message can therefore never feed Mediabot's own RSS output back
         # into a channel brain.
+        my $hailo_gate = !$from_conversation_bot && $mediabot->{loop} && $mediabot->{db}
+            ? Mediabot::Hailo::ExclusionQueue::request($mediabot, $where, $who)
+            : undef;
         my $from_hailo_ignored = $from_conversation_bot
-            || ($mediabot->is_hailo_excluded_nick($who) // 1);
+            || (!$hailo_gate && ($mediabot->is_hailo_excluded_nick($who) // 1));
 
         # MB720-D: retain only a bounded, in-memory, payload-only context for
         # channels where Hailo is enabled. Commands and known bots never enter
         # the provider context, and no nick or channel name is sent with it.
+        my $hailo_line = $line;
         eval {
-            $mediabot->hailo_observe_public_line(
-                channel  => $where,
-                text     => $line,
-                from_bot => $from_hailo_ignored,
-            );
+            Mediabot::Hailo::ExclusionQueue::when_allowed($mediabot, $hailo_gate, sub {
+                my ($mediabot) = @_;
+                $mediabot->hailo_observe_public_line(
+                    channel  => $where,
+                    text     => $hailo_line,
+                    from_bot => $from_hailo_ignored,
+                );
+            });
         };
         if ($@) {
             my $error = $@;
@@ -4358,6 +4365,7 @@ sub _on_message_PRIVMSG_body {
             if (defined($sCommand) && ($sCommand ne "")) {
                 $sCommand =~ tr/A-Z/a-z/ unless $botNickTriggered;
                 # Keep the ingress veto through synchronous nick-command fallback.
+                local $mediabot->{_hailo_ingress_gate} = $hailo_gate;
                 local $mediabot->{_hailo_ingress_blocked} = $from_hailo_ignored;
                 $mediabot->mbCommandPublic($message,$where,$who,$botNickTriggered,$sCommand,@tArgs);
             }
@@ -4397,8 +4405,11 @@ sub _on_message_PRIVMSG_body {
             my $sCurrentNick = $self->nick_folded;
             # mb370-B1: enregistre le débit de conversation du canal (en mémoire)
             # pour piloter le taux de chatter HailoChatter adaptatif.
-            $mediabot->hailo_record_activity($where)
-                unless $from_hailo_ignored;
+            Mediabot::Hailo::ExclusionQueue::when_allowed($mediabot, $hailo_gate, sub {
+                my ($mediabot) = @_;
+                $mediabot->hailo_record_activity($where)
+                    unless $from_hailo_ignored;
+            });
             my $luckyShot = rand(100);
             # Capture text before the ACTION logging path normalizes it.
             my $original = $what;
@@ -4527,7 +4538,17 @@ sub _on_message_PRIVMSG_body {
                }
             };
             if ($mediabot->{loop} && $mediabot->{db}) {
-                Mediabot::ResponderQueue::enqueue($mediabot, $where, $what, $decide);
+                my $epoch = $mediabot->{_responder_epoch} // 0;
+                Mediabot::ResponderQueue::enqueue($mediabot, $where, $what, sub {
+                    my ($bot, $chance) = @_;
+                    # A winning responder never waits for the Hailo worker.
+                    return $decide->($bot, $chance) if $luckyShot >= $chance;
+                    Mediabot::Hailo::ExclusionQueue::when_allowed($bot, $hailo_gate, sub {
+                        my ($bot) = @_;
+                        return unless ($bot->{_responder_epoch} // 0) == $epoch;
+                        $decide->($bot, $chance);
+                    });
+                });
             } else {
                 $decide->($mediabot, $mediabot->checkResponder($message,$who,$where,$what,@tArgs));
             }

@@ -833,7 +833,7 @@ sub _hailo_drop_exclusion_head {
 # and HAILO_IGNORE_NICKS are authoritative even if the database is unavailable.
 # Only a defined zero permits Hailo. An unavailable decision is retryable.
 sub is_hailo_excluded_nick {
-    my ($self, $nick) = @_;
+    my ($self, $nick, %opts) = @_;
 
     my $identity_key = _hailo_irc_nick_key($nick);
     return undef unless defined $identity_key;
@@ -857,11 +857,20 @@ sub is_hailo_excluded_nick {
     my $entry = $cache->{$cache_key};
     return $entry->{val} if $entry && $now - $entry->{ts} < HAILO_EXCLUSION_TTL;
 
+    return undef if $opts{cache_only};
+
     my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
     my $sQuery = "SELECT 1 FROM HAILO_EXCLUSION_NICK WHERE nick = ?";
     my $result = _hailo_statement($self, $dbh, 'select', $sQuery, $nick) or return undef;
     my $excluded = $result->{row} ? 1 : 0;
 
+    return _remember_exclusion($self, $cache_key, $excluded, $now);
+}
+
+sub _remember_exclusion {
+    my ($self, $cache_key, $excluded, $now) = @_;
+    my $cache = $self->{_hailo_excl_cache} ||= {};
+    my $fifo = $self->{_hailo_excl_fifo} ||= [];
     # Only a successful read can displace a live decision.
     _hailo_drop_exclusion_head($cache, $fifo) if @$fifo >= HAILO_EXCLUSION_LIMIT;
     my $new = { key => $cache_key, val => $excluded, ts => $now };
@@ -942,6 +951,7 @@ sub hailo_ignore_ctx {
 
     # mb122-B1: invalidate cache after INSERT
     my $cache_key = _hailo_sql_cache_key($target_nick);
+    ++$self->{_hailo_excl_epoch}; # Discard earlier in-flight reads.
     delete $self->{_hailo_excl_cache}{$cache_key} if defined $cache_key;
 
     botNotice($self, $caller, "Hailo will now ignore nick $target_nick.");
@@ -1026,6 +1036,7 @@ sub hailo_unignore_ctx {
 
     # mb122-B1: invalidate cache after DELETE
     my $cache_key = _hailo_sql_cache_key($target_nick);
+    ++$self->{_hailo_excl_epoch}; # Discard earlier in-flight reads.
     delete $self->{_hailo_excl_cache}{$cache_key} if defined $cache_key;
 
     botNotice($self, $caller, "Hailo will no longer ignore nick $target_nick.");

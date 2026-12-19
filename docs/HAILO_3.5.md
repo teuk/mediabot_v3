@@ -138,6 +138,29 @@ turn. It is evaluated before the historical SQL exclusion cache, so a
 output into training: the live bot identity is excluded even when it is absent
 from both configuration lists and the SQL table.
 
+MB1861 moves speaker exclusion lookups for automatic public messages off
+the IRC loop when the native loop and database owner are present. Local
+exclusions and idle cache hits need no worker. Other decisions enter a
+per-bot FIFO with room for 128 messages including the active batch. After
+20 ms the bot takes up to 16 messages, groups uncached nicknames by their
+existing SQL cache key and uses one isolated connection. Worker duration
+is reported under the fixed task label `hailo_exclusion`.
+
+Context observations stay in arrival order, even when a later speaker
+is cached. Responder selection and history logging proceed independently.
+Only Hailo waits for clearance. A winning responder can run immediately.
+A direct mention reuses the same decision. The bot checks current local
+exclusions and connection and channel generations before deferred work.
+Successful ignore or unignore edits invalidate the affected key and
+cancel pending Hailo decisions across the bot to prevent stale publication.
+
+The worker timeout is two seconds and turns expire after three seconds.
+A full queue, expired turn or failed lookup suppresses the affected Hailo
+work. No synchronous SQL retry runs on that path. The next message can
+retry. Explicit policy previews, administrative commands, callers without
+a native loop or database owner, and channel policy reads retain their
+existing synchronous paths.
+
 MB1860 limits each bot to 4,096 SQL exclusion cache entries, including
 confirmed misses. Decisions are reusable for up to 30 seconds from lookup.
 A hit does not extend that lifetime. Each cache lookup can retire up to

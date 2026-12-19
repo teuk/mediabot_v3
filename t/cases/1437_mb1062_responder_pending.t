@@ -10,6 +10,7 @@ use IO::Async::Timer::Countdown;
 use Scalar::Util qw(weaken);
 use Time::HiRes ();
 use Mediabot::DBCommands;
+use Mediabot::Hailo::ExclusionQueue ();
 use Mediabot::AI::ConversationRuntimeState;
 
 {
@@ -43,6 +44,7 @@ my $start=index($main,'my $luckyShot = rand(100);');
 my $end=index($main,'if ((ord(substr($what,0,1))',$start);
 die 'native responder branch missing' unless $start>=0 && $end>$start;
 my $branch=eval 'sub {my ($mediabot,$loop,$message,$who,$where,$what,@tArgs)=@_;
+    my $hailo_gate;
     my ($sCurrentNick,$from_hailo_ignored)=("bot",0);'.substr($main,$start,$end-$start);
 die $@ unless $branch;
 
@@ -410,6 +412,95 @@ for my $stage (qw(add start callback)) {
     is_deeply([map { $metric->($_) } qw(queries_total cache_hits_total invalidations_total queue_depth)],
         [2,1,3,0], 'no phantom SQL or cache hits for discarded turns');
     is_deeply(\@delivered, [qw(first last first)], 'only the cached survivor runs');
+}
+{
+    no warnings qw(redefine once);
+    my (@jobs, @seen);
+    my $b = fixture_1437();
+    $b->{db} = {};
+    local *Mediabot::Hailo::ExclusionQueue::_arm = sub {};
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        push @jobs, \%args;
+        return 1;
+    };
+    my $request = sub {
+        my ($nick) = @_;
+        my $gate = Mediabot::Hailo::ExclusionQueue::request($b, '#test', $nick);
+        Mediabot::Hailo::ExclusionQueue::when_allowed($b, $gate, sub { push @seen, $nick });
+        return $gate;
+    };
+    my $drain = sub { Mediabot::Hailo::ExclusionQueue::_drain($b) };
+    my $complete = sub {
+        my $job = shift @jobs;
+        is($job->{label}, 'hailo_exclusion', 'fixed task label');
+        $job->{on_done}->({ok=>1, value=>[@_]});
+        $job->{on_done}->({ok=>1, value=>[@_]});
+    };
+    local *Mediabot::Helpers::current_dbh = sub { die 'unexpected parent SQL' };
+    $request->('Warm');
+    $drain->();
+    $complete->(0);
+    $request->($_) for qw(Alice Warm ALICE Ignored);
+    is_deeply(\@seen, ['Warm'], 'a hit waits behind an earlier miss');
+    $drain->();
+    $complete->(0, 1);
+    is_deeply(\@seen, [qw(Warm Alice Warm ALICE)], 'one read per literal folded key, in order');
+    $request->('ignored');
+    $request->('alice');
+    is(scalar @jobs, 0, 'idle cache hits need no worker');
+    is_deeply(\@seen, [qw(Warm Alice Warm ALICE alice)], 'positive and negative hits retain meaning');
+    @seen = ();
+    $request->('Edited');
+    $drain->();
+    ++$b->{_hailo_excl_epoch};
+    $complete->(0);
+    ok(!exists $b->{_hailo_excl_cache}{edited}, 'ignore edits invalidate in-flight reads');
+    $request->('Rejoined');
+    $drain->();
+    $b->{wit_runtime_state}->mark_left('#test');
+    $b->{wit_runtime_state}->mark_joined('#test');
+    $complete->(0);
+    my $late = $request->('Late');
+    $drain->();
+    $late->{start} -= 4;
+    $complete->(0);
+    $request->('NewBot');
+    $drain->();
+    {
+        local *Mediabot::Hailo::_hailo_config_ignores_nick = sub { 1 };
+        $complete->(0);
+    }
+    $request->('Malformed');
+    $drain->();
+    $complete->(undef);
+    {
+        local *Mediabot::AsyncWorker::start = sub {
+            my ($class,%args) = @_;
+            $args{on_done}->({ok=>0});
+            return undef;
+        };
+        $request->('Refused');
+        $drain->();
+    }
+    ok(!$b->{_hailo_excl_queue} && !exists($b->{_hailo_excl_cache}{refused}),
+        'inline refusal settles once without a cache entry');
+    is_deeply(\@seen, [], 'stale, unavailable and malformed turns are silent');
+    $request->('Refused');
+    $drain->();
+    $complete->(0);
+    is_deeply(\@seen, ['Refused'], 'next message retries');
+    @seen = ();
+    $request->("Guest$_") for 1..129;
+    is(scalar @{$b->{_hailo_excl_queue}}, 128, 'queue has a hard capacity');
+    $drain->();
+    $request->('During');
+    is(scalar @{$b->{_hailo_excl_queue}}, 128, 'active batch counts toward capacity');
+    $complete->((0) x 16);
+    is_deeply(\@seen, [map { "Guest$_" } 1..16], 'one batch handles sixteen messages');
+    $_->{start} -= 4 for @{$b->{_hailo_excl_queue}};
+    $drain->() while $b->{_hailo_excl_queue};
+    is(scalar @jobs, 0, 'expired backlog opens no connection');
 }
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;

@@ -500,6 +500,48 @@ for my $entry ('Mediabot::Karma') {
         is_deeply([scalar @context, $activity, $brains], [2,1,1],
             'the next confirmed messages can use Hailo again');
     }
+    {
+        my (@work, @events, @respond);
+        local $bot->{loop} = {};
+        local $bot->{db} = {};
+        local *MB1126::IRC::is_connected = sub { 1 };
+        local *Mediabot::Hailo::ExclusionQueue::_arm = sub {};
+        local *Mediabot::AsyncWorker::start = sub {
+            my ($class, %args) = @_;
+            push @work, $args{on_done};
+            return 1;
+        };
+        local *Mediabot::ResponderQueue::enqueue = sub { push @respond, $_[3] };
+        local *MB1126::Bot::getLastReponderTs = sub { 0 };
+        local *MB1126::Bot::scheduleResponder = sub { push @events, 'responder' };
+        local *MB1126::Bot::hailo_observe_public_line = sub { push @events, 'context' };
+        local *MB1126::Bot::hailo_record_activity = sub { push @events, 'activity' };
+        local *MB1126::Bot::hailo_should_chatter = sub { push @events, 'ratio'; 0 };
+        local *Mediabot::Helpers::chanset_enabled = sub { $_[2] eq 'Hailo' };
+        local *Mediabot::AI::MetaRuntime::handle_bare = sub { 0 };
+        local *Mediabot::getIdChansetList = sub { 1 };
+        local *Mediabot::getIdChannelSet = sub { 1 };
+        local *Mediabot::get_hailo_runtime = sub { push @events, 'mention'; undef };
+        local *Mediabot::is_hailo_excluded_nick = sub { die 'synchronous nick fallback' };
+        local *MB1126::Bot::is_hailo_excluded_nick = sub { die 'synchronous ingress' };
+        $say->('First','#test','ordinary message');
+        $say->('Second','#test','second message');
+        $say->('Third','#test','mediabot unknown turn');
+        is(scalar @respond, 2, 'responders submitted before identity results');
+        shift(@respond)->($bot,0);
+        shift(@respond)->($bot,100);
+        is_deeply(\@events, ['responder'], 'a winner proceeds while a miss waits');
+        Mediabot::Hailo::ExclusionQueue::_drain($bot);
+        shift(@work)->({ok=>1, value=>[1,0,0]});
+        is_deeply(\@events, [qw(responder context activity ratio context mention)],
+            'SQL exclusions suppress only Hailo and direct mentions reuse the decision');
+        @events = ();
+        $say->('Fourth','#test','another message');
+        Mediabot::Hailo::ExclusionQueue::_drain($bot);
+        shift(@work)->({ok=>1, value=>[0]});
+        shift(@respond)->($bot,100);
+        is_deeply(\@events, [qw(context activity ratio)], 'identity can finish before responder');
+    }
 }
 # MB1338: keep channel reports scoped; retain the private global view.
 {
