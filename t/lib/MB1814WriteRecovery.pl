@@ -409,6 +409,39 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     print "MB1827_EXPIRY=OK bans=100 reads=$reads updates=$writes pings=$checks\n";
 }
 
+# The daily digest must leave the transport responsive even before opt-in
+# has been established. Use a real child and intercept only final delivery.
+{
+    no warnings 'redefine';
+    my @sent;
+    local *Mediabot::Helpers::botPrivmsg = sub { push @sent, $_[2]; 1 };
+    my $test = bless { db=>$owner, logger=>$log, channels=>$bot->{channels},
+        loop=>$loop, irc=>bless({}, 'MB1827::IRC') }, 'Mediabot';
+    my $ready = sub { !$test->{_daily_digest_pending} };
+    my $probe = sub {
+        my ($table) = @_;
+        $peer->do("LOCK TABLES $table WRITE");
+        my $ms = pong("digest-$table", sub { $test->post_onthisday_digest });
+        die "missing digest worker" unless grep { $_->{label} eq 'onthisday_digest' }
+            Mediabot::AsyncWorker->active_workers($loop);
+        until_ready($ready);
+        $peer->do('UNLOCK TABLES');
+        die "unexpected digest after lock timeout" if @sent;
+        return $ms;
+    };
+    my $policy = $probe->('CHANNEL_SET');
+    $peer->do(q{INSERT INTO CHANNEL_SET(id_channel,id_chanset_list)
+        SELECT 18140,id_chanset_list FROM CHANSET_LIST WHERE chanset='OnThisDayDigest'});
+    $peer->do(q{INSERT INTO CHANNEL_LOG(id_channel,ts,event_type,nick,userhost,publictext)
+        VALUES(18140,DATE_SUB(CURDATE(), INTERVAL 4 YEAR),'public','tester','fixture','digest')});
+    my $history = $probe->('CHANNEL_LOG');
+    $test->post_onthisday_digest;
+    $test->post_onthisday_digest;
+    until_ready($ready);
+    die "missing or duplicate digest" unless @sent == 3 && $sent[2] =~ /most active: tester/;
+    printf "MB1839_DIGEST=OK policy_pong_ms=%.2f history_pong_ms=%.2f\n", $policy, $history;
+}
+
 $owner->{dbh}->disconnect;
 $peer->disconnect;
 print "MB1814_WRITE_RECOVERY=OK tables=2 timeouts=2 reconnects=2\n";

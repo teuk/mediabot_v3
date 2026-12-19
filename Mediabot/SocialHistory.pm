@@ -2685,13 +2685,17 @@ sub _onthisday_lines {
             GROUP BY YEAR(ts)
             ORDER BY y DESC
         }) };
-        return unless $q && eval { $q->execute($id_channel, @md_bind) };
+        unless ($q && eval { $q->execute($id_channel, @md_bind) }) {
+            die "daily digest read failed\n" if $opts{strict_live} && $src eq 'live';
+            return;
+        }
         while (my $r = $q->fetchrow_hashref) {
             my $slot = $by_year{ $r->{y} } //= { y => $r->{y}, msgs => 0, people => 0, src => {} };
             $slot->{msgs}  += $r->{msgs};
             $slot->{people} = $r->{people} if $r->{people} > $slot->{people};
             $slot->{src}{$src} = 1;
         }
+        die "daily digest read failed\n" if $opts{strict_live} && $src eq 'live' && $q->err;
         $q->finish;
         return;
     };
@@ -2734,11 +2738,15 @@ sub _onthisday_lines {
                   AND $day_range_sql
                 GROUP BY nick ORDER BY c DESC
             }) };
-            next unless $tq && eval { $tq->execute($id_channel,
-                $day_range_binds->($r->{y}), $day_range_binds->($r->{y})) };
+            unless ($tq && eval { $tq->execute($id_channel,
+                $day_range_binds->($r->{y}), $day_range_binds->($r->{y})) }) {
+                die "daily digest read failed\n" if $opts{strict_live} && $t eq 'CHANNEL_LOG';
+                next;
+            }
             while (my $row = $tq->fetchrow_hashref) {
                 $nick_counts{ $row->{nick} } += $row->{c};
             }
+            die "daily digest read failed\n" if $opts{strict_live} && $t eq 'CHANNEL_LOG' && $tq->err;
             $tq->finish;
         }
         my $topnick = '?';
@@ -2770,9 +2778,13 @@ sub _onthisday_lines {
             ORDER BY CHAR_LENGTH(publictext) DESC
             LIMIT 8
         }) };
-        next unless $rm && eval { $rm->execute($id_channel,
-            $day_range_binds->($ry), $day_range_binds->($ry)) };
+        unless ($rm && eval { $rm->execute($id_channel,
+            $day_range_binds->($ry), $day_range_binds->($ry)) }) {
+            die "daily digest read failed\n" if $opts{strict_live} && $qt eq 'CHANNEL_LOG';
+            next;
+        }
         while (my $mr = $rm->fetchrow_hashref) { push @cand, $mr; }
+        die "daily digest read failed\n" if $opts{strict_live} && $qt eq 'CHANNEL_LOG' && $rm->err;
         $rm->finish;
     }
     {

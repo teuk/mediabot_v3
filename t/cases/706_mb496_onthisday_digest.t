@@ -150,6 +150,48 @@ return sub {
     }
 
     # -------------------------------------------------------------------------
+    # MB1839: capture the real callbacks and race them against parent changes.
+    {
+        require Mediabot::AsyncWorker;
+        @SENT = ();
+        my $bot = $mk->('#x' => Chan706->new(name => '#x', id => 1));
+        $bot->{loop} = {};
+        $bot->{irc} = bless {}, 'IRC706';
+        local *IRC706::is_connected = sub { 1 };
+        my @jobs;
+        local *Mediabot::AsyncWorker::start = sub { shift; push @jobs, { @_ }; 1 };
+        my $row = { channel => '#x', lines => ['history'] };
+        $bot->post_onthisday_digest for 1..2;
+        $assert->is(scalar @jobs, 1, 'one calendar job at a time');
+        my $first = shift @jobs;
+        $first->{on_progress}->($row) for 1..2;
+        $assert->is(scalar @SENT, 2, 'one header and one line, no duplicate');
+        $first->{on_done}->({ok => 1});
+        @SENT = ();
+        for my $change (qw(reconnect replace revoke)) {
+            $bot->post_onthisday_digest;
+            my $job = shift @jobs;
+            $bot->{irc} = bless {}, 'IRC706' if $change eq 'reconnect';
+            $bot->{channels}{'#x'} = Chan706->new(name => '#x', id => 2) if $change eq 'replace';
+            if ($change eq 'revoke') {
+                $bot->{_chansetlist_cache}{onthisdaydigest} = 21;
+                Mediabot::ChannelCommands::_invalidate_chanset_cache($bot, '#X', 21);
+            }
+            $job->{on_progress}->($row);
+            $job->{on_done}->({ok => 1});
+            $job->{on_progress}->($row);
+            $assert->is(scalar @SENT, 0, "discard stale result after $change");
+        }
+        local *Mediabot::AsyncWorker::start = sub { undef };
+        $bot->post_onthisday_digest;
+        $assert->ok(!$bot->{_daily_digest_pending} && !@SENT, 'refusal releases slot without inline fallback');
+        my $reads = 0;
+        local *Mediabot::Helpers::chanset_enabled = sub { ++$reads == 1 };
+        $LINES = ['summary'];
+        $bot->_collect_daily_digest(sub { die 'unexpected delivery' }, {'#x'=>1});
+        $assert->is($reads, 2, 'subscription checked again after reading history');
+    }
+
     # [2] refactor : commande ET digest utilisent _onthisday_lines
     # -------------------------------------------------------------------------
     {
@@ -159,7 +201,7 @@ return sub {
         $assert->like($uc, qr/Mediabot::UserCommands::_onthisday_lines\(\$self, \$id_channel, \$channel, %date_opts, dbh => \$dbh\)/,
             '[2] la commande délègue à _onthisday_lines (avec date optionnelle)');
         my $med = _slurp_706(File::Spec->catfile('.', 'Mediabot', 'Mediabot.pm'));
-        $assert->like($med, qr/Mediabot::UserCommands::_onthisday_lines\(\$self, \$id_channel, \$channel, dbh => \$dbh\)/,
+        $assert->like($med, qr/Mediabot::UserCommands::_onthisday_lines\(\$self, \$id_channel, \$channel,\s+dbh => \$dbh, strict_live => !!\$emit\)/,
             '[2] le digest délègue à _onthisday_lines');
         # garde projet : pas de publictext IS NOT NULL dans la fonction partagée
         my ($otd) = $uc =~ /(sub _onthisday_lines \{.*?\n\})/s; $otd //= '';

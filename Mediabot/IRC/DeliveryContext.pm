@@ -36,6 +36,13 @@ sub delivery_context_current {
         # to a connection that appeared after submission.
         return 0 if defined $current;
     }
+    # A local opt-out also revokes lines awaiting AntiFlood admission.
+    if (my $target = $binding->{digest_target}) {
+        my ($key, $id, $token) = @$target;
+        return 0 unless ($self->{_daily_digest_targets}{$key} // 0) == $token;
+        my $current_id = eval { $self->{channels}{lc $key}->get_id };
+        return 0 unless defined $current_id && "$current_id" eq "$id";
+    }
     if ($binding->{runtime}) {
         my $state = $self->{wit_runtime_state};
         return 0 unless ref($state) && refaddr($state) == refaddr($binding->{runtime});

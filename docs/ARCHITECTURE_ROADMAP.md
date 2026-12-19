@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1839-R2 (2026-12-19) isolates daily OnThisDayDigest subscription and
+history reads in one worker. The parent rejects stale channel results.
+[Case 706](../t/cases/706_mb496_onthisday_digest.t) covers delivery and
+the Debian fixture probes both SQL locks. Live acceptance remains pending.
+
 MB1838 (2026-12-19) routes live V2 script commands and events through the
 shared asynchronous script process manager. [Case 1414](../t/cases/1414_mb1041_script_signal_failure.t)
 checks local PING/PONG, ordered storage and cancellation. Live acceptance
