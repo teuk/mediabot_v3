@@ -1,5 +1,28 @@
 # MariaDB connection review • MB1767
 
+## MB1837 • Adaptive primary connection checks
+
+The five-second IRC timer calls `keepalive_tick`. A failed reconnect or
+a check taking more than 250 ms defers periodic checks for 10, 20, then
+30 seconds after completion. The first tick on or after the monotonic
+deadline checks again. Tick alignment and loop delays can extend the gap.
+A fast successful check restores the normal cadence. The six-hour report
+logs the last DB owner state without initiating another ping.
+
+Commands calling `ensure_connected` always check the primary connection
+immediately. Their results also update the timer policy. A ping or reconnect
+that runs can still block the IRC loop for the configured driver timeouts.
+During a pause, detecting loss or recovery on an idle bot can take longer.
+Do not infer the health of this session from a separate worker connection.
+
+Prometheus counts skipped timer checks in `mediabot_db_keepalive_skips_total`.
+Both `mediabot_db_up` and `mediabot_db_connected` retain the last observed
+state until an actual check. A skip does not count as a ping or reconnect.
+[Case 745](../t/cases/745_mb550_db_health_loop_stall.t) exercises the boundaries
+with a controlled clock. The [Debian probe](../t/lib/MB1814WriteRecovery.pl)
+kills a disposable connection, checks the pause after a failed reconnect and
+verifies both gauges after foreground recovery.
+
 ## MB1836 • Timed ban expiry
 
 The live timer uses one ordinary worker at a time. Each page opens an

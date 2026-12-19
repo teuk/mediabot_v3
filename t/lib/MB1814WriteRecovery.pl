@@ -120,7 +120,10 @@ for my $table (qw(USER_SEEN CHANNEL_LOG)) {
     $owner->{fail_once} = 1;
     write_event($table,'offline');
     die "$table failed connection retained" if $owner->{dbh}
-        || ($metrics->get('mediabot_db_up') // -1) != 0;
+        || ($metrics->get('mediabot_db_up') // -1) != 0
+        || ($metrics->get('mediabot_db_connected') // -1) != 0;
+    die "$table timer bypassed reconnect pause" if $owner->keepalive_tick || $owner->{dbh}
+        || $metrics->get('mediabot_db_keepalive_skips_total') != $count + 1;
     verify($table,@expected);
     write_event($table,'after-reconnect');
     verify($table,($seen ? () : @expected),'after-reconnect');
@@ -128,7 +131,8 @@ for my $table (qw(USER_SEEN CHANNEL_LOG)) {
     die "$table stale connection" unless $new && $new != $old
         && $bot->{dbh} == $owner->{dbh} && $bot->{auth}{dbh} == $owner->{dbh};
     ++$count;
-    die "$table database health not restored" unless $metrics->get('mediabot_db_up') == 1;
+    die "$table database health not restored" unless $metrics->get('mediabot_db_up') == 1
+        && $metrics->get('mediabot_db_connected') == 1;
     for my $result (qw(failed ok)) {
         die "$table wrong reconnect count" unless
             $metrics->get('mediabot_db_reconnects_total',{result=>$result}) == $count;

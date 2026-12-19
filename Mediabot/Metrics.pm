@@ -111,6 +111,7 @@ sub new {
     $self->_declare('mediabot_db_up',                  'gauge',   'Whether the DB connection is currently usable (1/0)');
     $self->_declare('mediabot_db_reconnects_total',    'counter', 'DB reconnect attempts by result (ok/failed)');
     $self->_declare('mediabot_db_slow_pings_total',    'counter', 'DB pings slower than the slow threshold');
+    $self->_declare('mediabot_db_keepalive_skips_total', 'counter', 'Periodic DB checks deferred after a slow check or failed connection');
     $self->_declare('mediabot_loop_stalls_total',      'counter', 'Event-loop stalls detected by the periodic tick');
     # mb551-B1: end-to-end PRIVMSG processing latency distribution.
     $self->_declare('mediabot_privmsg_processing_seconds', 'histogram',
@@ -332,6 +333,7 @@ sub new {
         $self->set('mediabot_irc_connected', 0);
         $self->set('mediabot_current_channels', 0);
         $self->set('mediabot_db_connected', 0);
+        $self->set('mediabot_db_keepalive_skips_total', 0);
         $self->set('mediabot_partyline_sessions_current', 0);
     }
 

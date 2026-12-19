@@ -293,7 +293,7 @@ sub _refresh_legacy_handles {
 sub set_metrics {
     my ($self, $metrics) = @_;
     $self->{metrics} = $metrics;
-    $self->_health_metric('set', 'mediabot_db_up', ($self->{dbh} ? 1 : 0));
+    $self->_publish_health($self->{dbh} ? 1 : 0);
     return 1;
 }
 
@@ -303,6 +303,36 @@ sub _health_metric {
     return 0 unless $metrics && eval { $metrics->can($method) };
     eval { $metrics->$method(@args); 1 } or return 0;
     return 1;
+}
+
+sub _publish_health {
+    my ($self, $up) = @_;
+    $self->_health_metric('set', $_, $up) for qw(mediabot_db_up mediabot_db_connected);
+}
+
+sub _monotonic { Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) }
+
+# Only the periodic check may be skipped. Never hand a cached connection to
+# callers asking for a live handle. Deadlines start after the blocking call.
+sub keepalive_tick {
+    my ($self) = @_;
+    if (defined $self->{probe_after} && _monotonic() < $self->{probe_after}) {
+        $self->_health_metric('inc', 'mediabot_db_keepalive_skips_total');
+        return;
+    }
+    return $self->ensure_connected;
+}
+
+sub _record_check {
+    my ($self, $up, $elapsed) = @_;
+    if (!$up || $elapsed > 0.25) {
+        my $delay = 2 * ($self->{probe_delay} // 5);
+        $self->{probe_delay} = $delay > 30 ? 30 : $delay;
+        $self->{probe_after} = _monotonic() + $self->{probe_delay};
+    } else {
+        delete @{$self}{qw(probe_delay probe_after)};
+    }
+    $self->_publish_health($up);
 }
 
 # mb548-B1: bounded numeric timeout with default (0 or garbage -> default).
@@ -325,9 +355,9 @@ sub ensure_connected {
     my ($self) = @_;
     my $dbh = $self->{dbh};
 
-    my $t0 = [ Time::HiRes::gettimeofday() ];
+    my $t0 = _monotonic();
     my $alive = $dbh && eval { $dbh->ping };
-    my $ping_s = Time::HiRes::tv_interval($t0);
+    my $ping_s = _monotonic() - $t0;
 
     if ($alive) {
         if ($ping_s > 0.25) {
@@ -335,12 +365,12 @@ sub ensure_connected {
                 if $self->{logger};
             $self->_health_metric('inc', 'mediabot_db_slow_pings_total');
         }
-        $self->_health_metric('set', 'mediabot_db_up', 1);
+        $self->_record_check(1, $ping_s);
         return $dbh;
     }
 
     $self->{logger}->log(1, 'DB connection lost, reconnecting...') if $self->{logger};
-    my $t1 = [ Time::HiRes::gettimeofday() ];
+    my $t1 = _monotonic();
 
     # mb549-B1: discard the known-dead handle before reconnecting. Otherwise a
     # dying _connect can leave a truthy stale object behind and produce a false
@@ -355,11 +385,11 @@ sub ensure_connected {
     $self->{dbh} = undef unless $reconnect_ok;
     $self->_refresh_legacy_handles if $reconnect_ok;
 
-    my $reconnect_s = Time::HiRes::tv_interval($t1);
+    my $reconnect_s = _monotonic() - $t1;
     # mb550-B1: reconnects and availability become Prometheus series.
     $self->_health_metric('inc', 'mediabot_db_reconnects_total',
         { result => ($reconnect_ok ? 'ok' : 'failed') });
-    $self->_health_metric('set', 'mediabot_db_up', ($reconnect_ok ? 1 : 0));
+    $self->_record_check($reconnect_ok ? 1 : 0, $ping_s + $reconnect_s);
     if ($self->{logger}) {
         my $state = $reconnect_ok ? 'ok' : 'FAILED';
         $self->{logger}->log(1, sprintf('DB reconnect %s in %.2fs (ping wait was %.2fs)',

@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1837 (2026-12-19) backs off periodic checks of the primary MariaDB session
+after a slow check or failed reconnect. Foreground checks remain immediate.
+The Debian fixture exercises recovery during a pause. Live timings remain
+unmeasured.
+
 MB1836 (2026-12-19) runs timed ban reads and conditional updates in separate
 workers. IRC membership checks and MODE delivery stay in the parent. The
 disposable MariaDB fixture checks PONG during both locks and SQL-only retry.

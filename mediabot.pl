@@ -2525,7 +2525,8 @@ $scheduler->add(
         my $uptime_str = "${d}d ${h}h ${m}m";
         my $hist_count = scalar keys %{ $mediabot->{_claude_history} // {} };
         my $cd_count   = scalar keys %{ $mediabot->{_karma_cooldown}  // {} };
-        my $db_ok = eval { $mediabot->{db}->ensure_connected } ? 1 : 0;
+        # Report the last owner state without a second network round trip.
+        my $db_ok = eval { $mediabot->{db}->dbh } ? 1 : 0;
         # FF10: update uptime gauge outside the log string construction.
         eval {
             my $up = time() - ($mediabot->{_start_time} // time());
@@ -2534,7 +2535,7 @@ $scheduler->add(
         };
 
         $mediabot->{logger}->log(3,
-            "[health_check] uptime=$uptime_str db=" . ($db_ok ? 'ok' : 'FAIL')
+            "[health_check] uptime=$uptime_str last_db=" . ($db_ok ? 'ok' : 'FAIL')
             . " claude_sessions=$hist_count karma_cooldowns=$cd_count"
         ) if $mediabot->{logger};
     },
@@ -3166,7 +3167,7 @@ sub on_timer_tick {
     # when a command restores the connection between ticks.
     if ($mediabot->{db}) {
         my $previous_dbh = $mediabot->{dbh};
-        my $live_dbh = eval { $mediabot->{db}->ensure_connected() };
+        my $live_dbh = eval { $mediabot->{db}->keepalive_tick() };
         if ($live_dbh && (!$previous_dbh || $live_dbh != $previous_dbh)) {
             $mediabot->{logger}->log(2, "on_timer_tick: dbh refreshed after DB reconnect");
         }
