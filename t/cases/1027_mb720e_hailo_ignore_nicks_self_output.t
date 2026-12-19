@@ -223,6 +223,27 @@ return sub {
             'ignored line leaves the eligible context intact');
     }
 
+    {
+        no warnings 'redefine';
+        my (@reads, $master);
+        local *Mediabot::Helpers::chanset_enabled = sub {
+            push @reads, $_[2];
+            die 'unavailable' unless defined $master;
+            return $master;
+        };
+        local *Mediabot::Hailo::getIdChansetList = sub { push @reads, $_[1]; return undef };
+        my $channel_bot = {};
+        for my $state (0, undef, 1) {
+            $master = $state;
+            @reads = ();
+            my $policy = Mediabot::Hailo::hailo_channel_policy($channel_bot, '#test');
+            $assert->is(join('', @{$policy}{qw(master learn respond chatter)}),
+                $master ? '1111' : '0000', 'disabled or failed master closes all gates and can recover');
+            $assert->is(join(',', @reads), $master ? 'Hailo,HailoLearn,HailoRespond,HailoChatter' : 'Hailo',
+                'only enabled channels check optional flags with legacy inheritance');
+        }
+    }
+
     # Exercise the actual callback after responder lookup with deterministic odds.
     my ($source) = $main =~ /(my \$decide = sub \{\s+my \(\$mediabot, \$chance\).*?^            \};)/ms;
     die 'missing public responder callback' unless defined $source;
@@ -231,6 +252,12 @@ return sub {
     my $decision = eval $source . ' $decide;';
     die $@ unless $decision;
     my $probe = bless {logger => bless({}, 'MB1856::Probe')}, 'MB1856::Probe';
+    no warnings 'redefine';
+    my $enabled = 0;
+    local *Mediabot::Helpers::chanset_enabled = sub {
+        push @{$_[0]{trace}}, "master:$_[2]";
+        return $enabled;
+    };
     for my $case (
         ['hello fixture', 0, 'Hailo'],
         ['hello everyone', 1, 'ratio,HailoChatter'],
@@ -246,7 +273,12 @@ return sub {
         $probe->{trace} = [];
         $from_hailo_ignored = 0;
         $decision->($probe, 100);
-        $assert->is(join(',', @{$probe->{trace}}), $expected, "eligible speaker reaches $expected");
+        $assert->is(join(',', @{$probe->{trace}}), 'master:Hailo', "disabled channel skips $expected");
+        $probe->{trace} = [];
+        $enabled = 1;
+        $decision->($probe, 100);
+        $enabled = 0;
+        $assert->is(join(',', @{$probe->{trace}}), "master:Hailo,$expected", "eligible speaker reaches $expected");
     }
     $probe->{trace} = [];
     $from_hailo_ignored = 1;

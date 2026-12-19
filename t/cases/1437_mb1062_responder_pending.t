@@ -268,6 +268,8 @@ for my $stage (qw(add start callback)) {
         push @jobs, \%args;
         return 1;
     };
+    my $hailo_active = 0;
+    local *Mediabot::Helpers::chanset_enabled = sub { $hailo_active };
     local *MB1062::Bot::hailo_should_chatter = sub { ++$_[0]{fallback}; 0 };
     local *MB1062::Bot::getIdChansetList = sub { undef };
     local *Mediabot::DBCommands::botPrivmsg = sub { push @sent, [@_[1,2]] };
@@ -309,11 +311,20 @@ for my $stage (qw(add start callback)) {
     ok(!$b->{fallback} && !$b->{_responder_pending}, 'winning draw during cooldown suppresses Hailo');
     invoke_1437($b);
     $drain->();
+    $hailo_active = 1; # Enabled while the lookup is pending.
     $finish->('responder_lookup', [undef]);
     invoke_1437($b);
     is($metric->('cache_hits_total'),1,'immediate hit counted once');
     is($b->{fallback}, 2, 'empty and cached empty both pass to Hailo');
     is(scalar @jobs, 0, 'cached miss needs no worker');
+    delete $b->{_responder_misses};
+    invoke_1437($b);
+    $drain->();
+    $hailo_active = 0;
+    $finish->('responder_lookup', [undef]);
+    invoke_1437($b);
+    is($b->{fallback}, 2, 'disable during lookup suppresses both deferred and cached fallback');
+    $hailo_active = 1;
     delete $b->{_responder_misses};
     invoke_1437($b);
     $drain->();

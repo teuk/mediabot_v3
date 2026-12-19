@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1857 (2026-12-19) skips [secondary Hailo reads](MARIADB_CONNECTION_REVIEW.md)
+on disabled channels. Cases 1027 and 1437 cover legacy inheritance and
+channel changes during responder lookup. Live acceptance is pending.
+
 MB1856 (2026-12-19) skips [Hailo policy and ratio reads](MARIADB_CONNECTION_REVIEW.md)
 for excluded speakers while preserving responder precedence.
 [Case 1027](../t/cases/1027_mb720e_hailo_ignore_nicks_self_output.t) exercises

@@ -191,16 +191,15 @@ sub _hailo_optional_chanset {
 
 sub hailo_channel_policy {
     my ($self, $channel, %opts) = @_;
+    my $master = defined($channel) && !ref($channel) && $channel =~ /^#/ && eval {
+        Mediabot::Helpers::chanset_enabled($self, $channel, 'Hailo', default => 0)
+    };
     return {
         master  => 0,
         learn   => 0,
         respond => 0,
         chatter => 0,
-    } unless defined($channel) && !ref($channel) && $channel =~ /^#/;
-
-    my $master = eval {
-        Mediabot::Helpers::chanset_enabled($self, $channel, 'Hailo', default => 0)
-    } ? 1 : 0;
+    } unless $master;
 
     # HailoLearn and HailoRespond are data-only additions. Before their
     # migration exists, both inherit the historical +Hailo switch so an
@@ -217,10 +216,10 @@ sub hailo_channel_policy {
     } ? 1 : 0;
 
     return {
-        master  => $master,
-        learn   => $master && $learn ? 1 : 0,
-        respond => $master && $respond ? 1 : 0,
-        chatter => $master && $chatter ? 1 : 0,
+        master  => 1,
+        learn   => $learn,
+        respond => $respond,
+        chatter => $chatter,
     };
 }
 
