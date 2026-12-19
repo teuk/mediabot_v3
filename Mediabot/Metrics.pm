@@ -69,6 +69,30 @@ sub new {
     $self->_declare("mediabot_responder_${_}_total", 'counter', $responder{$_})
         for keys %responder;
 
+    $self->_declare('mediabot_hailo_exclusion_queue_depth', 'gauge',
+        'Queued Hailo speaker checks including the active batch');
+    $self->_declare('mediabot_hailo_exclusion_queue_capacity', 'gauge',
+        'Maximum outstanding Hailo speaker checks per bot');
+    my %exclusion = (
+        cache_lookups => 'Initial SQL cache probes excluding local exclusions and internal rechecks',
+        cache_hits    => 'Initial SQL cache probes with a live positive or negative decision',
+        batches       => 'Hailo queue batches drained including cache-only and stale batches',
+        messages      => 'Queued turns in Hailo batches including stale turns',
+        queries       => 'Hailo exclusion SELECTs confirmed by complete worker reports',
+        coalesced     => 'Duplicate uncached speakers sharing a lookup within a batch',
+        rejections    => 'Hailo turns refused by the full queue',
+        expirations   => 'Queued Hailo turns discarded at the age limit',
+        invalidations => 'Hailo turns discarded at admission or settlement after IRC or exclusion changes',
+        discards      => 'Queued Hailo turns abandoned when the drain timer failed',
+        sql_errors    => 'Hailo exclusion batches reporting a connection or SQL failure',
+        worker_errors => 'Other failed Hailo batches including refusals, timeouts and malformed reports',
+    );
+    $self->_declare("mediabot_hailo_exclusion_${_}_total", 'counter', $exclusion{$_})
+        for keys %exclusion;
+    $self->_declare('mediabot_hailo_exclusion_queue_duration_seconds', 'histogram',
+        'Monotonic seconds from enqueue to settlement per Hailo turn including failures',
+        buckets => [0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1, 1.5, 2, 2.5, 3, 5, 10, 30]);
+
     $self->_declare('mediabot_user_seen_queue_depth', 'gauge',
         'Outstanding USER_SEEN nicknames including active writes');
     $self->_declare('mediabot_user_seen_replacements_total', 'counter',
@@ -325,6 +349,9 @@ sub new {
     if ($self->enabled) {
         $self->set("mediabot_output_rule_${_}_total", 0)
             for qw(successes errors discards immediate_misses);
+        $self->set('mediabot_hailo_exclusion_queue_depth', 0);
+        $self->set('mediabot_hailo_exclusion_queue_capacity', 128);
+        $self->set("mediabot_hailo_exclusion_${_}_total", 0) for keys %exclusion;
         $self->set('mediabot_responder_queue_depth', 0);
         $self->set("mediabot_responder_${_}_total", 0) for keys %responder;
         $self->set('mediabot_user_seen_queue_depth', 0);

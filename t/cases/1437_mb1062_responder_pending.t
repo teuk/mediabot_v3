@@ -418,6 +418,15 @@ for my $stage (qw(add start callback)) {
     my (@jobs, @seen);
     my $b = fixture_1437();
     $b->{db} = {};
+    my $metrics = $b->{metrics} = Mediabot::Metrics->new(enabled=>1);
+    my $metric = sub { $metrics->get("mediabot_hailo_exclusion_$_[0]") };
+    is($metric->('queue_capacity'), Mediabot::Hailo::ExclusionQueue::CAPACITY(), 'advertised capacity matches queue');
+    is($metric->('queue_depth'), 0, 'idle queue is visible');
+    for my $key (qw(cache_lookups cache_hits queries batches messages coalesced rejections
+                    expirations invalidations discards sql_errors worker_errors)) {
+        is($metric->($key.'_total'), 0, "$key starts at zero");
+    }
+    my $arm = \&Mediabot::Hailo::ExclusionQueue::_arm;
     local *Mediabot::Hailo::ExclusionQueue::_arm = sub {};
     local *Mediabot::AsyncWorker::start = sub {
         my ($class, %args) = @_;
@@ -438,18 +447,29 @@ for my $stage (qw(add start callback)) {
         $job->{on_done}->({ok=>1, value=>[@_]});
     };
     local *Mediabot::Helpers::current_dbh = sub { die 'unexpected parent SQL' };
+    {
+        local *Mediabot::Hailo::_hailo_config_ignores_nick = sub { 1 };
+        $request->('LocalBot');
+        is($metric->('cache_lookups_total'), 0, 'local exclusions do not probe the SQL cache');
+    }
     $request->('Warm');
     $drain->();
     $complete->(0);
     $request->($_) for qw(Alice Warm ALICE Ignored);
     is_deeply(\@seen, ['Warm'], 'a hit waits behind an earlier miss');
     $drain->();
+    is($metric->('queue_depth'), 4, 'active batch included until settlement');
     $complete->(0, 1);
     is_deeply(\@seen, [qw(Warm Alice Warm ALICE)], 'one read per literal folded key, in order');
     $request->('ignored');
     $request->('alice');
     is(scalar @jobs, 0, 'idle cache hits need no worker');
     is_deeply(\@seen, [qw(Warm Alice Warm ALICE alice)], 'positive and negative hits retain meaning');
+    is_deeply([map { $metric->($_) } qw(cache_lookups_total cache_hits_total queries_total
+        batches_total messages_total coalesced_total queue_depth)], [7,3,3,2,5,1,0],
+        'no extra cache probes from callbacks, repeated nick shares one SQL read');
+    like($metrics->render_prometheus, qr/^mediabot_hailo_exclusion_queue_duration_seconds_count 5$/m,
+        'one duration per queued turn despite duplicate callbacks');
     @seen = ();
     $request->('Edited');
     $drain->();
@@ -501,6 +521,30 @@ for my $stage (qw(add start callback)) {
     $_->{start} -= 4 for @{$b->{_hailo_excl_queue}};
     $drain->() while $b->{_hailo_excl_queue};
     is(scalar @jobs, 0, 'expired backlog opens no connection');
+    is_deeply([map { $metric->($_) } qw(rejections_total expirations_total invalidations_total
+        worker_errors_total sql_errors_total queue_depth)], [2,113,2,2,0,0],
+        'refusal, malformed reply, stale generation and expiry counted once');
+    $request->('SqlFault');
+    $drain->();
+    my $job = shift @jobs;
+    $job->{on_done}->({ok=>0,error=>'worker_exception',detail=>"hailo_exclusion_sql_error\n"}) for 1..2;
+    is($metric->('sql_errors_total'), 1, 'one SQL error for duplicate notification');
+    {
+        local $b->{loop} = bless {}, 'MB1862::UnavailableTimer';
+        $request->('NoTimer');
+        $arm->($b);
+        is($metric->('discards_total'), 1, 'timer failure counts discarded messages');
+        is($metric->('queue_depth'), 0, 'timer failure releases depth');
+    }
+    {
+        local $b->{metrics} = bless {}, 'MB1862::BrokenMetrics';
+        $request->('Survivor');
+        $drain->();
+        $complete->(0);
+        is($seen[-1], 'Survivor', 'missing telemetry methods cannot disrupt admission or dispatch');
+    }
+    unlike($metrics->render_prometheus, qr/^mediabot_hailo_exclusion_.*(?:Alice|Guest|#test)/m,
+        'no nicknames or channel labels in exclusion series');
 }
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;

@@ -9,7 +9,7 @@
     "instance"
   ],
   "schemaVersion": 41,
-  "version": 6,
+  "version": 7,
   "editable": true,
   "timezone": "browser",
   "style": "dark",
@@ -3234,6 +3234,902 @@
             "fixedColor": "#F87171"
           },
           "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 63,
+      "type": "text",
+      "title": "",
+      "gridPos": {
+        "x": 0,
+        "y": 91,
+        "w": 24,
+        "h": 2
+      },
+      "transparent": true,
+      "options": {
+        "mode": "markdown",
+        "content": "### Hailo · vérification des exclusions par pseudo"
+      }
+    },
+    {
+      "id": 64,
+      "type": "stat",
+      "title": "Messages en file",
+      "gridPos": {
+        "x": 0,
+        "y": 93,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Lot actif inclus. Les pics entre collectes peuvent passer inaperçus.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "max(mediabot_hailo_exclusion_queue_depth{job=\"$job\",instance=\"$instance\"}) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Messages en file",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 65,
+      "type": "stat",
+      "title": "Capacité de la file",
+      "gridPos": {
+        "x": 6,
+        "y": 93,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Nombre maximal de messages en attente par instance.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "max(mediabot_hailo_exclusion_queue_capacity{job=\"$job\",instance=\"$instance\"}) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Capacité de la file",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 66,
+      "type": "stat",
+      "title": "Succès du cache",
+      "gridPos": {
+        "x": 12,
+        "y": 93,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Part des consultations initiales avec décision SQL en cache, hors exclusions locales et contrôles internes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(rate(mediabot_hailo_exclusion_cache_hits_total{job=\"$job\",instance=\"$instance\"}[5m])) / (sum(rate(mediabot_hailo_exclusion_cache_lookups_total{job=\"$job\",instance=\"$instance\"}[5m])) > 0) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Succès du cache",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#2DD4BF"
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 67,
+      "type": "stat",
+      "title": "Consultations du cache",
+      "gridPos": {
+        "x": 18,
+        "y": 93,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Une consultation initiale par message vérifié, hors contrôles internes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_hailo_exclusion_cache_lookups_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Consultations du cache",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 68,
+      "type": "stat",
+      "title": "Lectures SQL",
+      "gridPos": {
+        "x": 0,
+        "y": 97,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Lectures confirmées par les rapports complets, hors lots en échec.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_hailo_exclusion_queries_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Lectures SQL",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 69,
+      "type": "stat",
+      "title": "Lots traités",
+      "gridPos": {
+        "x": 6,
+        "y": 97,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Lots retirés de la file, même sans lecture SQL.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_hailo_exclusion_batches_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Lots traités",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 70,
+      "type": "stat",
+      "title": "Messages par lot",
+      "gridPos": {
+        "x": 12,
+        "y": 97,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Taille moyenne des lots, y compris les messages périmés et les résultats en cache.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(rate(mediabot_hailo_exclusion_messages_total{job=\"$job\",instance=\"$instance\"}[5m])) / (sum(rate(mediabot_hailo_exclusion_batches_total{job=\"$job\",instance=\"$instance\"}[5m])) > 0) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Messages par lot",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#A78BFA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 71,
+      "type": "stat",
+      "title": "Doublons regroupés",
+      "gridPos": {
+        "x": 18,
+        "y": 97,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Messages pour lesquels un autre message du lot demande la même lecture.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_hailo_exclusion_coalesced_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Doublons regroupés",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 72,
+      "type": "stat",
+      "title": "File pleine",
+      "gridPos": {
+        "x": 0,
+        "y": 101,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Messages refusés faute de place.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_hailo_exclusion_rejections_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "File pleine",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 73,
+      "type": "stat",
+      "title": "Expirations",
+      "gridPos": {
+        "x": 6,
+        "y": 101,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Messages écartés après trois secondes en file.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_hailo_exclusion_expirations_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Expirations",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 74,
+      "type": "stat",
+      "title": "Contexte périmé",
+      "gridPos": {
+        "x": 12,
+        "y": 101,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Changement de connexion, de présence sur le salon ou des exclusions.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_hailo_exclusion_invalidations_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Contexte périmé",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 75,
+      "type": "stat",
+      "title": "File abandonnée",
+      "gridPos": {
+        "x": 18,
+        "y": 101,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Messages perdus si le minuteur de traitement échoue.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_hailo_exclusion_discards_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "File abandonnée",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 76,
+      "type": "stat",
+      "title": "Erreurs MariaDB",
+      "gridPos": {
+        "x": 0,
+        "y": 105,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Lots en échec de connexion ou de lecture SQL.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_hailo_exclusion_sql_errors_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Erreurs MariaDB",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 77,
+      "type": "stat",
+      "title": "Autres échecs de worker",
+      "gridPos": {
+        "x": 6,
+        "y": 105,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Lots refusés, hors délai ou avec un rapport invalide.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_hailo_exclusion_worker_errors_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Autres échecs de worker",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 78,
+      "type": "stat",
+      "title": "Temps moyen en file",
+      "gridPos": {
+        "x": 12,
+        "y": 105,
+        "w": 6,
+        "h": 4
+      },
+      "description": "De la mise en file à la décision ou à l’abandon, attente et worker inclus.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(rate(mediabot_hailo_exclusion_queue_duration_seconds_sum{job=\"$job\",instance=\"$instance\"}[5m])) / (sum(rate(mediabot_hailo_exclusion_queue_duration_seconds_count{job=\"$job\",instance=\"$instance\"}[5m])) > 0) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Temps moyen en file",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#A78BFA"
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 79,
+      "type": "stat",
+      "title": "Temps en file p95",
+      "gridPos": {
+        "x": 18,
+        "y": 105,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Estimation sur cinq minutes, peu fiable à faible volume. Inclut les échecs.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le)(rate(mediabot_hailo_exclusion_queue_duration_seconds_bucket{job=\"$job\",instance=\"$instance\"}[5m]))) and on() (sum(rate(mediabot_hailo_exclusion_queue_duration_seconds_count{job=\"$job\",instance=\"$instance\"}[5m])) > 0) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Temps en file p95",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#A78BFA"
+          },
+          "decimals": 3
         },
         "overrides": []
       },

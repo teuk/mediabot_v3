@@ -287,11 +287,58 @@ def build():
         panels.append(stat(55+i, 6*(i % 4), 83+4*(i // 4), title,
             per_minute("mediabot_responder_" + key + "_total"), description,
             field("#60A5FA" if i < 2 else "#F87171", "suffix: /min", 2)))
+
+    prefix = "mediabot_hailo_exclusion_"
+
+    def exclusion_rate(suffix, group=""):
+        return f"sum{group}(rate({selector(prefix + suffix)}[5m]))"
+
+    probes = exclusion_rate("cache_lookups_total")
+    hits = exclusion_rate("cache_hits_total")
+    batches = exclusion_rate("batches_total")
+    messages = exclusion_rate("messages_total")
+    elapsed = exclusion_rate("queue_duration_seconds_sum")
+    count = exclusion_rate("queue_duration_seconds_count")
+    buckets = exclusion_rate("queue_duration_seconds_bucket", " by (le)")
+    panels.extend([
+        note(63, 91, 2, "### Hailo · vérification des exclusions par pseudo"),
+        stat(64, 0, 93, "Messages en file", gauge(prefix + "queue_depth"),
+             "Lot actif inclus. Les pics entre collectes peuvent passer inaperçus.", field("#60A5FA", decimals=0)),
+        stat(65, 6, 93, "Capacité de la file", gauge(prefix + "queue_capacity"),
+             "Nombre maximal de messages en attente par instance.", field("#60A5FA", decimals=0)),
+        stat(66, 12, 93, "Succès du cache", f"{hits} / ({probes} > 0) and on() {HEALTHY}",
+             "Part des consultations initiales avec décision SQL en cache, hors exclusions locales et contrôles internes.",
+             field("#2DD4BF", "percentunit", 1)),
+        stat(67, 18, 93, "Consultations du cache", per_minute(prefix + "cache_lookups_total"),
+             "Une consultation initiale par message vérifié, hors contrôles internes.", field("#60A5FA", "suffix: /min", 2)),
+        stat(70, 12, 97, "Messages par lot", f"{messages} / ({batches} > 0) and on() {HEALTHY}",
+             "Taille moyenne des lots, y compris les messages périmés et les résultats en cache.", field("#A78BFA", decimals=2)),
+        stat(78, 12, 105, "Temps moyen en file", f"{elapsed} / ({count} > 0) and on() {HEALTHY}",
+             "De la mise en file à la décision ou à l’abandon, attente et worker inclus.", field("#A78BFA", "s", 3)),
+        stat(79, 18, 105, "Temps en file p95",
+             f"histogram_quantile(0.95, {buckets}) and on() ({count} > 0) and on() {HEALTHY}",
+             "Estimation sur cinq minutes, peu fiable à faible volume. Inclut les échecs.", field("#A78BFA", "s", 3)),
+    ])
+    for number, key, title, description in [
+        (68, "queries", "Lectures SQL", "Lectures confirmées par les rapports complets, hors lots en échec."),
+        (69, "batches", "Lots traités", "Lots retirés de la file, même sans lecture SQL."),
+        (71, "coalesced", "Doublons regroupés", "Messages pour lesquels un autre message du lot demande la même lecture."),
+        (72, "rejections", "File pleine", "Messages refusés faute de place."),
+        (73, "expirations", "Expirations", "Messages écartés après trois secondes en file."),
+        (74, "invalidations", "Contexte périmé", "Changement de connexion, de présence sur le salon ou des exclusions."),
+        (75, "discards", "File abandonnée", "Messages perdus si le minuteur de traitement échoue."),
+        (76, "sql_errors", "Erreurs MariaDB", "Lots en échec de connexion ou de lecture SQL."),
+        (77, "worker_errors", "Autres échecs de worker", "Lots refusés, hors délai ou avec un rapport invalide."),
+    ]:
+        panels.append(stat(number, 6*((number-64) % 4), 93+4*((number-64) // 4), title,
+            per_minute(prefix + key + "_total"), description,
+            field("#60A5FA" if number < 72 else "#F87171", "suffix: /min", 2)))
+    panels.sort(key=lambda item: item["id"])
     return {
         "id": None, "uid": "mediabot-instance-minute", "title": "Mediabot · En direct",
         "description": "Une seule instance Mediabot : état du bot, rythme des conversations, commandes publiques et analyses de liens.",
         "tags": ["mediabot", "irc", "instance"], "schemaVersion": 41,
-        "version": 6, "editable": True, "timezone": "browser", "style": "dark",
+        "version": 7, "editable": True, "timezone": "browser", "style": "dark",
         "time": {"from": "now-6h", "to": "now"}, "refresh": "30s",
         "timepicker": {"refresh_intervals": ["30s", "1m", "5m"],
                        "time_options": ["15m", "1h", "6h", "12h", "24h", "7d"]},

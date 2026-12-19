@@ -855,7 +855,10 @@ sub is_hailo_excluded_nick {
 
     # Always check the requested entry, even when the sweep budget ran out.
     my $entry = $cache->{$cache_key};
-    return $entry->{val} if $entry && $now - $entry->{ts} < HAILO_EXCLUSION_TTL;
+    my $hit = $entry && $now - $entry->{ts} < HAILO_EXCLUSION_TTL;
+    # A local ignore returns above, before any probe of the SQL cache.
+    ${$opts{cache_hit}} = $hit ? 1 : 0 if $opts{cache_hit};
+    return $entry->{val} if $hit;
 
     return undef if $opts{cache_only};
 

@@ -211,3 +211,30 @@ lancement. Ces deux compteurs ne mesurent pas les pertes de messages.
 
 Pour vérifier les requêtes avec Prometheus 3, lancez
 `python3 -B contrib/grafana/test_worker_panels.py` avec `promtool` dans le PATH.
+
+## Exclusions Hailo (MB1862)
+
+Réimportez le tableau d’instance pour afficher les 16 indicateurs Hailo.
+Le préfixe Prometheus est `mediabot_hailo_exclusion_`. Aucune série ne
+contient de pseudo, de salon ou de texte. La profondeur inclut le lot
+actif. La capacité est de 128 messages et les lots en traitent jusqu’à 16.
+Les pics entre deux collectes peuvent passer inaperçus.
+
+Le taux de succès divise les décisions déjà en cache par les consultations
+initiales de ce cache, y compris les décisions d’exclusion. Les règles
+locales et les vérifications internes sont exclues du calcul. Plusieurs
+messages peuvent partager une lecture dans un lot. Un lot précédent peut
+aussi remplir le cache pendant l’attente. Seuls les rapports complets
+confirment le nombre de lectures SQL. Les lots et leur taille incluent
+les messages périmés et les lots servis sans worker.
+
+Les refus, expirations, invalidations et abandons du minuteur comptent
+des messages. Les erreurs SQL et les autres erreurs de worker comptent
+des lots. La durée va de la mise en file à la décision ou à l’abandon,
+échecs compris. Elle exclut les réponses immédiates et le traitement
+Hailo ultérieur. Comparez-la à la durée du worker `hailo_exclusion`.
+
+Les débits, moyennes et p95 estimés utilisent cinq minutes. Un tiret peut
+indiquer une ancienne version, une cible indisponible ou un historique
+insuffisant. Les ratios sans dénominateur et les durées sans observation
+restent vides. Les compteurs et la profondeur démarrent à zéro.
