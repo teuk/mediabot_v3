@@ -88,6 +88,7 @@ sub _finish {
             && ref($rules->{params}) eq 'HASH' && defined $rules->{antiflood}
             && defined $rules->{nocolors}) {
         $s->{rules} = $rules;
+        eval { $bot->{metrics}->inc('mediabot_output_rule_successes_total') if $bot->{metrics} };
         my $ttl = Mediabot::Helpers::_af_conf_int($bot, 'OUTPUT_PARAMS_CACHE_TTL', 60, 5, 86400);
         $s->{expires} = _now() + ($rules->{antiflood} && $ttl < 120 ? $ttl : 120);
     } else {

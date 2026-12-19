@@ -34,6 +34,8 @@ sub new {
         'Native worker slots occupied, including draining or unreaped tasks');
     $self->_declare('mediabot_async_worker_slots_available', 'gauge',
         'Additional worker admissions possible for each workload (overlapping capacities)');
+    $self->_declare('mediabot_output_rule_successes_total', 'counter',
+        'Complete output rule sets accepted per channel, including refreshes');
     $self->_declare('mediabot_output_rule_immediate_misses_total', 'counter',
         'Immediate-only sends refused while channel output rules load');
     $self->_declare('mediabot_output_rule_errors_total', 'counter',
@@ -321,6 +323,8 @@ sub new {
 
     # Defaults
     if ($self->enabled) {
+        $self->set("mediabot_output_rule_${_}_total", 0)
+            for qw(successes errors discards immediate_misses);
         $self->set('mediabot_responder_queue_depth', 0);
         $self->set("mediabot_responder_${_}_total", 0) for keys %responder;
         $self->set('mediabot_user_seen_queue_depth', 0);

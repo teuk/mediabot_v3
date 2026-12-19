@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1853 (2026-12-19) exports four [output rule counters](MARIADB_CONNECTION_REVIEW.md)
+from startup. [Case 1306](../t/cases/1306_mb881_irc_output_policy.t) checks
+per-channel admission. The Debian fixture checks lock failures and recovery.
+Live acceptance remains pending.
+
 MB1850 (2026-12-19) rejects incompatible literal ASCII hosts before
 compiling authentication masks. [Case 08](../t/cases/08_auth_module.t)
 checks fallback matching, first ties and scoring across prefix variants.

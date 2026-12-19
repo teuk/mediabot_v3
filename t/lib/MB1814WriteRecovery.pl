@@ -456,7 +456,7 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     local *Mediabot::Helpers::noticeConsoleChan = sub { 1 };
     my $sink = bless {sent=>[]}, 'MB1844::IRC';
     my $test = bless { db=>$owner, logger=>$log, channels=>$bot->{channels},
-        loop=>$loop, irc=>$sink, _output_rules_pid=>$$ }, 'Mediabot';
+        loop=>$loop, irc=>$sink, metrics=>Mediabot::Metrics->new(enabled=>1), _output_rules_pid=>$$ }, 'Mediabot';
     $peer->do(q{INSERT INTO CHANNEL_SET(id_channel,id_chanset_list)
         SELECT 18140,id_chanset_list FROM CHANSET_LIST WHERE chanset IN ('NoColors','AntiFlood')});
     $peer->do(q{INSERT INTO CHANNEL_FLOOD(id_channel,nbmsg_max) VALUES(18140,10)});
@@ -491,6 +491,10 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     die "lost or unfiltered output" unless @{$sink->{sent}} == 2
         && $sink->{sent}[0] eq 'first' && $sink->{sent}[1] eq "\1ACTION last\1";
     die "parent connection lost" unless $owner->{dbh}->ping;
+    my $counts = join ',', map { $test->{metrics}->get("mediabot_output_rule_${_}_total") // 'absent' }
+        qw(successes errors discards immediate_misses);
+    die "unexpected rule counts $counts" unless $counts eq '1,4,8,0';
+    print "MB1853_OUTPUT_METRICS=OK successes=1 errors=4 discards=8 immediate_misses=0\n";
     print "MB1844_OUTPUT_RULES=OK locked_pong_ms=@times recovery=ok\n";
 }
 

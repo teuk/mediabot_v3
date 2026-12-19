@@ -1,5 +1,25 @@
 # MariaDB connection review • MB1767
 
+## MB1853 • Channel output rule counters
+
+Prometheus exports four unlabelled counters starting at zero for each
+enabled exporter. On older builds the error, discard and immediate miss
+series may be absent until their first event. Treat missing data separately
+from a measured zero.
+
+| Counter | Increment |
+| --- | --- |
+| `mediabot_output_rule_successes_total` | One complete policy accepted for a current channel, including background refresh and a confirmed empty word list |
+| `mediabot_output_rule_errors_total` | One failed load for a current channel, even when a previous policy remains usable |
+| `mediabot_output_rule_discards_total` | Number of messages refused or retired by the output rule gate |
+| `mediabot_output_rule_immediate_misses_total` | Immediate-only send refused while loading rules |
+
+One worker can load multiple channels. Cache hits, duplicate completions
+and stale results do not count as successful loads. A successful load can
+outlive a queued message and does not confirm delivery. For a load success
+ratio, divide the increase in successes by the combined increase in successes
+and errors over the same period. Leave idle periods undefined.
+
 ## MB1850 • Mask selection during candidate scans
 
 The ordered account query and every row still participate in selection.

@@ -667,6 +667,15 @@ MB881OutputFixture::with_policy(sub {
     $bot->{metrics} = Mediabot::Metrics->new(enabled=>1);
     $bot->{channels}{'#test'} = Mediabot::Channel->new({id=>12,name=>'#Test'});
     $bot->{_output_rules_pid} = $$;
+    my @names = map { "mediabot_output_rule_${_}_total" }
+        qw(successes errors discards immediate_misses);
+    my $counters = sub { [map { scalar $bot->{metrics}->get($_) } @names] };
+    my $initial = $bot->{metrics}->render_prometheus;
+    for my $name (@names) {
+        like($initial,qr/^# TYPE \Q$name\E counter$/m,"$name is a counter");
+        is_deeply([grep { /^\Q$name\E(?: |\{)/ } split /\n/, $initial],
+            ["$name 0"], "$name starts at zero without labels");
+    }
     my $invalidate = sub { Mediabot::IRC::OutputRules::invalidate($bot,'#TEST') };
     my $flush = sub { shift(@{$bot->{loop}})->() };
     my $wire = $bot->{irc}{wire};
@@ -687,6 +696,7 @@ MB881OutputFixture::with_policy(sub {
         'ordered delivery with NoColors, badword filtering and no duplicate completion');
     ok(privmsg($bot,'#test','rss',{no_defer=>1}), 'warm RSS writes immediately');
     is($wire->[-1]{text},'rss','exactly the caller retry reached transport');
+    is_deeply($counters->(),[1,0,0,1],'shared load counts once despite duplicate reply and warm sends');
     $bot->{_output_rules}{'#test'}{expires}=0;
     privmsg($bot,'#test','blocked');
     privmsg($bot,'#test','fallback');
@@ -694,6 +704,7 @@ MB881OutputFixture::with_policy(sub {
     shift(@jobs)->{on_done}->({ok=>0});
     is_deeply([map {$_->{text}} @$wire],['first',"\1ACTION second\1",'rss','fallback'],
         'failed refresh keeps previously confirmed filters and budgets');
+    is_deeply($counters->(),[1,1,0,1],'using fallback rules does not count as a successful refresh');
     @$wire=();
     for my $mode (qw(failure invalidate expired reconnect)) {
         $invalidate->();
@@ -716,6 +727,15 @@ MB881OutputFixture::with_policy(sub {
     is(scalar @$wire,0,'refusal cannot fall back to SQL or unfiltered delivery');
     is($bot->{metrics}->get('mediabot_output_rule_errors_total'),3,'failed refreshes counted');
     is($bot->{metrics}->get('mediabot_output_rule_discards_total'),35,'retirements and overflow counted');
+    is_deeply($counters->(),[2,3,35,1],
+        'expired payload still allows a valid load, invalidation and reconnect do not');
+    $invalidate->();
+    $bot->{channels}{'#other'} = Mediabot::Channel->new({id=>13,name=>'#Other'});
+    Mediabot::IRC::OutputRules::warm($bot,'#Test','#Other');
+    $flush->();
+    is(scalar @jobs,1,'one worker warms two channels');
+    shift(@jobs)->{on_done}->({ok=>1,value=>{'#test'=>$rules,'#other'=>{%$rules,words=>[]}}});
+    is_deeply($counters->(),[4,3,35,1],'two accepted policies including an empty list count separately');
     is($reads,0,'no parent database lookup');
     my $db = DBI->connect('dbi:SQLite:dbname=:memory:','','',{RaiseError=>1,PrintError=>0});
     $db->do($_) for split /;/,q{
