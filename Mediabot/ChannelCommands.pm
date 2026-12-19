@@ -552,6 +552,8 @@ sub channelSetSyntax_ctx {
 # Context-based chanset command (Administrator OR channel-level >= 450)
 sub _invalidate_chanset_cache {
     my ($bot, $channel, $id) = @_;
+    delete $bot->{_daily_digest_targets}{lc $channel}
+        if $bot->{_daily_digest_targets} && ($bot->{_chansetlist_cache}{onthisdaydigest} // '') eq $id;
     my $cache = $bot->{_chanset_cache} or return;
     my $changed = lc($channel) . "\x00$id";
     # The channel name in a settings command may have different casing from

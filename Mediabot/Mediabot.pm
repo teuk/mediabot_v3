@@ -4040,45 +4040,118 @@ sub purge_channel_log {
 # ---------------------------------------------------------------------------
 sub post_onthisday_digest {
     my ($self) = @_;
-    my $dbh = Mediabot::Helpers::current_dbh($self);
-    return unless $dbh;
+    # Keep the synchronous API for offline callers only.
+    return $self->_collect_daily_digest unless $self->{loop};
+    return if $self->{_daily_digest_pending} || !$self->{irc} || $self->getQuit;
 
+    my %targets;
+    my $token = {};
+    for my $obj (values %{ $self->{channels} // {} }) {
+        my $name = eval { $obj->get_name };
+        next unless defined $name && $name =~ /^#/;
+        my $id = eval { $obj->get_id };
+        next unless defined $id;
+        my $ctx = Mediabot::IRC::DeliveryContext::capture_delivery_context($self, $name);
+        next unless Mediabot::IRC::DeliveryContext::delivery_context_current($self, $ctx);
+        $ctx->{digest_target} = [lc($name), $id, $token];
+        $targets{lc $name} = $ctx;
+    }
+    return unless keys %targets;
+    $self->{_daily_digest_targets} = { map { $_ => $token } keys %targets };
+    $self->{_daily_digest_pending} = $token;
+    my $finish = sub {
+        my ($result) = @_;
+        return unless ($self->{_daily_digest_pending} // 0) == $token;
+        delete $self->{_daily_digest_pending};
+        $self->{logger}->log(1, 'Daily digest worker failed or unavailable') unless $result->{ok};
+    };
+    my %delivered;
+    my $worker = eval {
+        require Mediabot::AsyncWorker;
+        Mediabot::AsyncWorker->start(
+            loop => $self->{loop}, label => 'onthisday_digest',
+            timeout => 60, max_output => 262144,
+            child => sub {
+                my ($emit) = @_;
+                my $owner = $self->{db};
+                for my $handle ($self->{dbh}, $owner->{dbh}) {
+                    $handle->{InactiveDestroy} = 1 if $handle;
+                }
+                my ($dbh) = $owner->connect_isolated_handle;
+                die "digest connection unavailable\n" unless $dbh;
+                local $self->{db};
+                local $self->{dbh} = $dbh;
+                local $self->{_chanset_cache} = {};
+                local $self->{_chansetlist_cache} = {};
+                my $ok = eval {
+                    $dbh->do('SET SESSION innodb_lock_wait_timeout=1, lock_wait_timeout=1')
+                        or die "digest timeout setup failed\n";
+                    $self->_collect_daily_digest($emit, \%targets);
+                    1;
+                };
+                eval { $dbh->disconnect };
+                die "digest collection failed\n" unless $ok;
+                return 1;
+            },
+            on_progress => sub {
+                my ($row) = @_;
+                return unless ($self->{_daily_digest_pending} // 0) == $token && ref($row) eq 'HASH';
+                my ($name, $lines) = @$row{qw(channel lines)};
+                return unless defined $name && !ref($name) && ref($lines) eq 'ARRAY'
+                    && @$lines && @$lines <= 8 && !grep { !defined || ref } @$lines;
+                my $ctx = $targets{lc $name} or return;
+                return if $delivered{lc $name}++;
+                $self->_deliver_daily_digest($name, $lines, $ctx);
+            },
+            on_done => $finish,
+        );
+    };
+    $finish->({ok => 0}) unless $worker;
+    return;
+}
+
+sub _collect_daily_digest {
+    my ($self, $emit, $targets) = @_;
+    my $dbh = Mediabot::Helpers::current_dbh($self) or return;
     my $posted = 0;
-    for my $chan_obj (values %{ $self->{channels} // {} }) {
-        next unless $chan_obj;
-
-        # canonical channel name for display + chanset lookup
-        my $channel = eval { $chan_obj->get_name };
-        next unless defined $channel && $channel =~ /^[#&]/;
-
-        # opt-IN only
+    for my $obj (values %{ $self->{channels} // {} }) {
+        my $channel = eval { $obj->get_name };
+        next unless defined $channel && $channel =~ /^#/;
+        next if $emit && !$targets->{lc $channel};
+        my $id_channel = eval { $obj->get_id };
+        next unless defined $id_channel;
         next unless eval {
             Mediabot::Helpers::chanset_enabled($self, $channel, 'OnThisDayDigest', default => 0)
         };
-
-        my $id_channel = eval { $chan_obj->get_id };
-        next unless defined $id_channel;
-
-        my @lines = Mediabot::UserCommands::_onthisday_lines($self, $id_channel, $channel, dbh => $dbh);
-        next unless @lines;   # nothing on this calendar day: stay quiet
-
-        # Post to the channel (bounded), with a small header so it reads as a
-        # daily feature rather than an answer to someone.
-        Mediabot::Helpers::botPrivmsg($self, $channel, "\x02On this day\x02 — a look back at $channel:");
-        my $sent = 0;
-        for my $line (@lines) {
-            last if $sent >= 8;   # hard cap, _onthisday_lines already bounds itself
-            Mediabot::Helpers::botPrivmsg($self, $channel, $line);
-            $sent++;
+        my @lines = eval {
+            Mediabot::UserCommands::_onthisday_lines($self, $id_channel, $channel,
+                dbh => $dbh, strict_live => !!$emit)
+        };
+        if ($@) {
+            $self->{logger}->log(1, "Daily digest history unavailable for $channel");
+            next;
+        }
+        next unless @lines;
+        splice @lines, 8 if @lines > 8;
+        if ($emit) {
+            # Recheck after aggregation, independent of the child's first lookup.
+            local $self->{_chanset_cache} = {};
+            next unless Mediabot::Helpers::chanset_enabled($self, $channel, 'OnThisDayDigest', default => 0);
+            $emit->({channel => $channel, lines => \@lines}) or die "digest output failed\n";
+        } else {
+            $self->_deliver_daily_digest($channel, \@lines);
         }
         $posted++;
-        $self->{logger}->log(3, "post_onthisday_digest: posted to $channel ($sent line(s))")
-            if $self->{logger};
     }
-
-    $self->{logger}->log(3, "post_onthisday_digest: done, $posted channel(s)")
-        if $self->{logger} && $posted;
     return $posted;
+}
+
+sub _deliver_daily_digest {
+    my ($self, $channel, $lines, $ctx) = @_;
+    for my $line ("\x02On this day\x02 — a look back at $channel:", @$lines) {
+        return if $ctx && !Mediabot::IRC::DeliveryContext::delivery_context_current($self, $ctx);
+        Mediabot::Helpers::botPrivmsg($self, $channel, $line, {delivery_context => $ctx});
+    }
 }
 # ---------------------------------------------------------------------------
 sub purge_user_seen {

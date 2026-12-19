@@ -1,5 +1,19 @@
 # MariaDB connection review • MB1767
 
+## MB1839-R2 • Daily history digest
+
+The calendar callback starts at most one `onthisday_digest` worker (60 s,
+256 KiB combined output). It checks opt-in before and after aggregation on
+an isolated connection. Failed live reads suppress that channel even if the
+optional archive responds. The manual command keeps its existing behavior.
+A refused or interrupted run has no automatic replay. Previously emitted
+channels may already have received their summaries.
+
+The parent retains normal IRC output checks, including possible SQL on
+cold sender caches. Local chanset changes invalidate pending delivery.
+An external SQL edit after the worker's final check cannot revoke a message
+already handed to the parent. The lock probes measure collection only.
+
 ## MB1837 • Adaptive primary connection checks
 
 The five-second IRC timer calls `keepalive_tick`. A failed reconnect or
