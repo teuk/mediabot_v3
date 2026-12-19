@@ -160,6 +160,41 @@ sub pipe_count {
     my @pipes = grep { (readlink($_) // '') =~ /^pipe:/ } glob('/proc/self/fd/*');
     return scalar @pipes;
 }
+# Sample between loop callbacks, after the peer has verified account state.
+# Physical worker ownership can outlive delivery of a worker's result.
+my $generation = 0;
+sub idle_fd {
+    my ($state) = @_;
+    if (Mediabot::AsyncWorker->capacity_snapshot->{occupied}) {
+        ++$state->{busy};
+        delete $state->{last};
+        return;
+    }
+    opendir my $dir, '/proc/self/fd' or die "open fd table: $!";
+    my $own = fileno($dir) // die "missing directory descriptor";
+    my $fd = grep { /^\d+$/ && $_ != $own } readdir $dir;
+    closedir $dir or die "close fd table: $!";
+    $state->{same} = defined($state->{last}) && $state->{last} == $fd
+        ? $state->{same} + 1 : 1;
+    $state->{last} = $fd;
+    return $state->{same} >= 3 ? $fd : undef;
+}
+
+sub wait_sample {
+    my ($loop,$round,$state) = @_;
+    my $path = "run/sample-$round";
+    if (-e "$path.request") {
+        my $fd = idle_fd($state);
+        if (defined $fd) {
+            open my $fh, '>', "$path.tmp" or die $!;
+            print {$fh} "$fd $state->{busy}\n" or die $!;
+            close $fh or die $!;
+            rename "$path.tmp", "$path.ready" or die $!;
+            return;
+        }
+    }
+    $loop->watch_time(after=>0.05, code=>sub { wait_sample($loop,$round,$state) });
+}
 no warnings 'redefine';
 *IO::Async::Loop::add = sub {
     my ($loop,$item) = @_;
@@ -168,6 +203,7 @@ no warnings 'redefine';
             push @timers, $item;
             weaken($timers[-1]);
         } elsif ($item->isa('Mediabot::IRC::Transport')) {
+            my $round = ++$generation;
             my @attached = grep { defined($_) && $_->loop } @timers;
             my $ticks = grep { $_->isa('IO::Async::Timer::Periodic') } @attached;
             my $delays = grep { $_->isa('IO::Async::Timer::Countdown') } @attached;
@@ -188,6 +224,7 @@ no warnings 'redefine';
                             open my $fh, '>>', 'run/workers' or die $!;
                             print {$fh} "$ok $before $after\n" or die $!;
                             close $fh or die $!;
+                            wait_sample($loop,$round,{busy=>0});
                         });
                     },
                 );
@@ -325,12 +362,25 @@ my $sample = sub {
     die "missing or failed worker at round $round\n"
         unless @workers == $round && $workers[-1] =~ /^1 (\d+) (\d+)$/;
     print "MB1805_WORKER round=$round pipes_before=$1 pipes_after=$2\n";
+    my $path = "run/sample-$round";
+    opendir my $dir, "/proc/$pid/fd" or die $!;
+    my $initial = grep { /^\d+$/ } readdir $dir;
+    closedir $dir or die $!;
+    die "stale resource sample" if -e "$path.ready" || -e "$path.request";
+    open my $request, '>', "$path.request" or die $!;
+    close $request or die $!;
+    for (1..300) {
+        last if -e "$path.ready";
+        select undef, undef, undef, 0.01;
+    }
+    open my $ready, '<', "$path.ready" or die "no stable idle sample at round $round\n";
+    my $line = <$ready> // '';
+    die "invalid idle sample" unless $line =~ /\A([1-9]\d*) (\d+)\n\z/;
+    my ($fd,$busy) = ($1,$2);
+    print "MB1847_IDLE round=$round initial_fd=$initial busy_polls=$busy fd=$fd\n";
     open my $status, '<', "/proc/$pid/status" or die $!;
     my ($kb) = map { /^VmRSS:\s+(\d+)/ } <$status>;
     die "missing VmRSS\n" unless $kb;
-    opendir my $dir, "/proc/$pid/fd" or die $!;
-    my $fd = grep { /^\d+$/ } readdir $dir;
-    closedir $dir;
     print "MB1795_SAMPLE round=$round pid=$pid fd=$fd rss_KiB=$kb timers(tick,delay)=$timers\n";
     die "unexpected main timers at round $round\n" unless $timers eq '1 0';
     # Compare like-for-like after DB recovery, allowing allocator headroom.
