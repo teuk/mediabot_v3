@@ -4413,6 +4413,10 @@ sub _on_message_PRIVMSG_body {
                 elsif ($from_hailo_ignored) {
                     return;
                 }
+                # A pending responder lookup can outlive a channel setting change.
+                elsif (!eval { Mediabot::Helpers::chanset_enabled($mediabot, $where, 'Hailo', default => 0) }) {
+                    return;
+                }
                 # mb373-B1: match du pseudo LITTÉRAL (\Q..\E) — un pseudo IRC peut
                 # contenir des métacaractères regex ([ ] \ ` ^ { } |), qui faussaient
                 # la détection (ex. "bot|x" => match de "x" partout) ou la faisaient

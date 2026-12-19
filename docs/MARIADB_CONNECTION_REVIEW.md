@@ -1,5 +1,24 @@
 # MariaDB connection review • MB1767
 
+## MB1857 • Disabled Hailo channels
+
+Channel policy returns four disabled flags when the master switch is off
+or its lookup fails. Only an enabled channel needs the learning, reply
+and chatter settings. Older catalogues still inherit the master setting
+for missing HailoLearn and HailoRespond options.
+
+After a responder miss, the public callback checks Hailo again through
+the existing channel cache before reading the chatter ratio or opening
+a brain. A settings command can invalidate the cache while the responder
+worker is running. External edits still follow the existing 120-second
+membership TTL. A failed master lookup creates no negative cache entry.
+
+With cold caches, a non-excluded speaker, a disabled channel and a cached
+responder miss, the local SQLite fixture recorded three pings and three
+reads instead of ten of each. The remaining reads cover nick exclusion,
+the master catalogue ID and channel membership. This fixture measures
+the Hailo path only. Live MariaDB latency remains unmeasured.
+
 ## MB1856 • Hailo exclusions before channel reads
 
 Public ingress still resolves the speaker once. An exclusion now stops
