@@ -221,5 +221,39 @@ return sub {
         result=>[1,'flag+hostmask:'.$specific,91,1,0,'no_mask_matched',0,
             [[91,1,'2026-11-02 12:00:00'],[92,0,undef]]]}),
         'native autologin still authenticates the matching account and leaves a nonmatching account and session untouched');
+    # MB1850: only disjoint literal ASCII hosts can bypass the full matcher.
+    {
+        no warnings 'redefine';
+        my ($compile,$score) = (\&Mediabot::Auth::_glob_to_re,\&Mediabot::Auth::_mask_specificity);
+        my (@compiled,@scored);
+        local *Mediabot::Auth::_glob_to_re = sub { push @compiled,$_[0]; return $compile->(@_) };
+        local *Mediabot::Auth::_mask_specificity = sub { push @scored,$_[0]; return $score->(@_) };
+        my $prefix = 'Live!~ident@node.example';
+        my @masks = ('*!*@other.example','Wrong!*@node.example','*!*@*.example',
+            'Live!ident@NODE.example','live!ident@node.example');
+        my ($ok,$mask,$rx,$rank) = $native->hostmask_matches(
+            {id_user=>91,hostmasks=>join(',',@masks)},$prefix);
+        $assert->is(join(',',@compiled),join(',',@masks[1..4]),'only the different fixed host skips compilation');
+        $assert->is(join(',',@scored),join(',',@masks[2..4]),'each matching mask scored once across all candidates');
+        $assert->ok($ok && $mask eq $masks[3] && $rank == $score->($mask)
+            && 'live!ident@node.example' =~ $rx,'specificity, first tie, regex and tilde variants survive');
+        for my $case (
+            ['Wrong!*@node.example',$prefix,0],
+            ['Live!ident@?ode.example',$prefix,1],
+            ['ident@node.example',$prefix,1],
+            ['Live!ident@2001:db8::1','Live!ident@2001:db8::1',1],
+            ['Live!ident@gateway/irc','Live!ident@gateway/irc',1],
+            ['Live!ident@é.test','Live!ident@É.test',1],
+            ['Live!ident@k.test','Live!ident@K.test',1],
+            ['Live!ident@a@b','Live!ident@a@b',1],
+            ['Live!~ident@node.example',"Live!~ident\@node.example\n",0],
+            ['Live!ident*',$prefix,1],
+        ) {
+            my ($pattern,$input,$want) = @$case;
+            @compiled = ();
+            my ($got) = $native->hostmask_matches({id_user=>91,hostmasks=>$pattern},$input);
+            $assert->ok($got == $want && @compiled == 1,"full matcher handles $pattern");
+        }
+    }
     $db->disconnect;
 };
