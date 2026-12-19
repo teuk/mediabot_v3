@@ -815,6 +815,20 @@ sub _hailo_statement {
     return $operation eq 'select' ? { row => $row } : 1;
 }
 
+use constant HAILO_EXCLUSION_LIMIT => 4096;
+use constant HAILO_EXCLUSION_TTL   => 30;
+use constant HAILO_EXCLUSION_SWEEP => 8;
+
+# The FIFO and lookup table share entry references. An ignore/unignore
+# command may invalidate and replace a key before its old slot reaches
+# the head, even within the same second.
+sub _hailo_drop_exclusion_head {
+    my ($cache, $fifo) = @_;
+    my $old = shift @$fifo;
+    my $current = $cache->{$old->{key}};
+    delete $cache->{$old->{key}} if $current && $current == $old;
+}
+
 # Check whether Hailo should ignore a nick. The live bot identity, BOT_NICKS
 # and HAILO_IGNORE_NICKS are authoritative even if the database is unavailable.
 # Only a defined zero permits Hailo. An unavailable decision is retryable.
@@ -829,21 +843,30 @@ sub is_hailo_excluded_nick {
     # utf8mb4_unicode_ci, so its cache remains lowercase and literal.
     my $cache_key = _hailo_sql_cache_key($nick);
     return undef unless defined $cache_key;
-    my $now       = time();
-    my $ttl       = 30;
-    if (exists $self->{_hailo_excl_cache}{$cache_key}) {
-        my $entry = $self->{_hailo_excl_cache}{$cache_key};
-        if (($now - $entry->{ts}) < $ttl) {
-            return $entry->{val};
-        }
+    my $now = time();
+    my $cache = $self->{_hailo_excl_cache} ||= {};
+    my $fifo = $self->{_hailo_excl_fifo} ||= [];
+    for (1 .. HAILO_EXCLUSION_SWEEP) {
+        my $head = $fifo->[0] or last;
+        my $current = $cache->{$head->{key}};
+        last if $current && $current == $head && $now - $head->{ts} < HAILO_EXCLUSION_TTL;
+        _hailo_drop_exclusion_head($cache, $fifo);
     }
+
+    # Always check the requested entry, even when the sweep budget ran out.
+    my $entry = $cache->{$cache_key};
+    return $entry->{val} if $entry && $now - $entry->{ts} < HAILO_EXCLUSION_TTL;
 
     my $dbh = Mediabot::Helpers::current_dbh($self) or return undef;
     my $sQuery = "SELECT 1 FROM HAILO_EXCLUSION_NICK WHERE nick = ?";
     my $result = _hailo_statement($self, $dbh, 'select', $sQuery, $nick) or return undef;
     my $excluded = $result->{row} ? 1 : 0;
 
-    $self->{_hailo_excl_cache}{$cache_key} = { val => $excluded, ts => $now };
+    # Only a successful read can displace a live decision.
+    _hailo_drop_exclusion_head($cache, $fifo) if @$fifo >= HAILO_EXCLUSION_LIMIT;
+    my $new = { key => $cache_key, val => $excluded, ts => $now };
+    $cache->{$cache_key} = $new;
+    push @$fifo, $new;
 
     return $excluded;
 }

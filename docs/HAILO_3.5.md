@@ -138,6 +138,19 @@ turn. It is evaluated before the historical SQL exclusion cache, so a
 output into training: the live bot identity is excluded even when it is absent
 from both configuration lists and the SQL table.
 
+MB1860 limits each bot to 4,096 SQL exclusion cache entries, including
+confirmed misses. Decisions are reusable for up to 30 seconds from lookup.
+A hit does not extend that lifetime. Each cache lookup can retire up to
+eight expired or superseded records from the front of the queue. The
+requested record must still pass its own expiry check. Cleanup runs on
+demand and stops when the bot is idle.
+
+At capacity, a successful admission replaces the oldest queued record.
+A speaker evicted early needs a new SQL check on their next message.
+The ignore and unignore commands invalidate the affected key immediately.
+An old queue record cannot remove a newer result for that same speaker.
+The queue itself is limited to 4,096 records, including invalidated ones.
+
 MB1859 distinguishes a confirmed empty lookup from an unavailable decision.
 If Hailo cannot check a speaker after a cache miss or expiry, the message
 does not enter Hailo context, activity, learning or replies. A direct mention
