@@ -1,5 +1,18 @@
 # MariaDB connection review • MB1767
 
+## MB1834 • Mixed-channel responder batches
+
+A departure and rejoin can invalidate a turn behind a valid head. Check
+membership, rule generation and age before selecting each of the 16 slots.
+Only surviving turns enter the cache check and SQL lookup. Keep them queued
+until completion and check again before delivery. A cached survivor can now
+avoid the entire worker and its connection. [Case 1437](../t/cases/1437_mb1062_responder_pending.t)
+covers both a stale middle turn and a cached turn between two stale ones.
+
+Channel refresh still uses one isolated read per minute when channels exist.
+Startup loads all configured channels. Filtering by those same IDs offers
+no general reduction and skipping reads could hide external edits.
+
 ## MB1825 • Responder decisions
 
 The [queue](../Mediabot/ResponderQueue.pm) admits 128 turns per bot including

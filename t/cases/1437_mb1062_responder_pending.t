@@ -359,5 +359,46 @@ for my $stage (qw(add start callback)) {
         [32,112,0],'saturation and expiration use separate counters');
     ok(!$b->{_responder_queue} && $b->{fallback} == 19, 'expired backlog is discarded');
 }
+{
+    no warnings qw(redefine once);
+    my $b = fixture_1437();
+    my $metrics = $b->{metrics} = Mediabot::Metrics->new(enabled=>1);
+    my $metric = sub { $metrics->get("mediabot_responder_$_[0]") };
+    my $db = DBI->connect('dbi:SQLite:dbname=:memory:', '', '', {RaiseError=>1});
+    $db->do('CREATE TABLE CHANNEL (id_channel INTEGER, name TEXT)');
+    $db->do('CREATE TABLE RESPONDERS (id_channel INTEGER, responder TEXT, chance INTEGER, answer TEXT)');
+    my (@delivered, $workers);
+    local *Mediabot::ResponderQueue::now = sub { 5 };
+    local *Mediabot::ResponderQueue::_arm = sub { $_[1]{busy} = 1 };
+    local *Mediabot::ResponderQueue::run = sub {
+        my ($bot, $label, $work, $done) = @_;
+        ++$workers;
+        $done->($work->($db));
+    };
+    my $turn = sub {
+        my ($channel, $text) = @_;
+        Mediabot::ResponderQueue::enqueue($b, $channel, $text, sub { push @delivered, $text });
+    };
+    $turn->('#test', 'first');
+    $turn->('#other', 'stale');
+    $turn->('#test', 'last');
+    $b->{wit_runtime_state}->mark_left('#other');
+    $b->{wit_runtime_state}->mark_joined('#other');
+    Mediabot::ResponderQueue::_drain($b, $b->{_responder_queue});
+    is_deeply(\@delivered, [qw(first last)], 'valid turns retain their order across a stale middle turn');
+    is_deeply([map { $metric->($_) } qw(queries_total messages_total invalidations_total queue_depth)],
+        [2,2,1,0], 'rejoined channel excluded from SQL and batch metrics exactly once');
+
+    # A cached miss at the head must not open a connection for a stale tail.
+    $turn->('#other', 'old');
+    $turn->('#test', 'first');
+    $turn->('#other', 'tail');
+    $b->{wit_runtime_state}->mark_left('#other');
+    Mediabot::ResponderQueue::_drain($b, $b->{_responder_queue});
+    is($workers, 1, 'cached survivor needs no second lookup worker');
+    is_deeply([map { $metric->($_) } qw(queries_total cache_hits_total invalidations_total queue_depth)],
+        [2,1,3,0], 'no phantom SQL or cache hits for discarded turns');
+    is_deeply(\@delivered, [qw(first last first)], 'only the cached survivor runs');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;

@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1834 (2026-12-19) filters stale responder turns throughout each incoming
+batch before SQL dispatch. Delivery checks remain in place. The regression
+fixture covers mixed channel generations. Live savings remain unmeasured.
+
 MB1830 (2026-12-19) adds bounded worker task histograms and responder queue,
 batch, cache and error telemetry to the [instance dashboard](../contrib/grafana/INSTANCE_MINUTE.md).
 The Debian fixture checks lock recovery and repeated misses. Live attribution
