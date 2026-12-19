@@ -1,5 +1,29 @@
 # MariaDB connection review • MB1767
 
+## MB1836 • Timed ban expiry
+
+The live timer uses one ordinary worker at a time. Each page opens an
+isolated connection for the read, even when empty. Only confirmed MODE
+sends require a second connection for the conditional update. Track
+`ban_expiry_read` and `ban_expiry_write` in the task duration histogram.
+Each operation has a five-second worker deadline and one-second session
+lock timeouts. Standalone callers without a loop or DB owner stay synchronous.
+
+A local ban edit invalidates the pending read. Before dispatch the parent
+checks the transport, channel object, available join generation and current
+membership. External database edits can still race IRC delivery. The SQL
+guard protects changed rows but cannot retract a MODE already sent.
+
+On refusal or timeout the next tick retries the pending operation. After a
+confirmed send, the in-memory batch retries only SQL. A lost commit reply
+can undercount expirations when the retry affects zero rows. A process
+restart loses pending state. There is no durable exactly-once IRC guarantee.
+
+[Case 1423](../t/cases/1423_mb1050_ban_expiry_retry.t) covers stale callbacks,
+rejoins, lost replies and admission failures. The [Debian probe](../t/lib/MB1814WriteRecovery.pl)
+holds read and write locks in a disposable database and checks a single
+MODE across update recovery.
+
 ## MB1834 • Mixed-channel responder batches
 
 A departure and rejoin can invalidate a turn behind a valid head. Check

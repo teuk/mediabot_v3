@@ -13,6 +13,7 @@ use Mediabot::Conf;
 use Mediabot::NetworkStats qw(parse_numeric);
 use Mediabot::XAuth;
 use Mediabot::IRC::JoinSchedule ();
+use Mediabot::IRC::DeliveryContext ();
 use Mediabot::Log;
 use Mediabot::Context;
 use Mediabot::Command;
@@ -4113,10 +4114,54 @@ sub purge_user_seen {
 
 # Keep at most one page in flight. A regular timer tick also recovers a
 # stalled transport or an unconfirmed database update.
+# Only the parent owns the IRC batch. A refused start may call on_done
+# synchronously, so retire the token before admitting the next operation.
+sub _expiry_worker {
+    my ($self, $label, $work, $accept) = @_;
+    my $token = $self->{_expiry_worker} = {};
+    my $done = sub {
+        my ($result) = @_;
+        return unless ($self->{_expiry_worker} // 0) == $token;
+        delete $self->{_expiry_worker};
+        return if $self->getQuit;
+        local $self->{_expiry_running} = 1;
+        unless ($result->{ok}) {
+            $self->{logger}->log(1, "channelban: $label unconfirmed, retrying next tick");
+            return;
+        }
+        $accept->($result->{value});
+    };
+    my $worker = eval {
+        require Mediabot::AsyncWorker;
+        Mediabot::AsyncWorker->start(
+            loop => $self->{loop}, label => $label, timeout => 5, max_output => 131072,
+            child => sub {
+                my $owner = $self->{db};
+                for my $handle ($self->{dbh}, $owner->{dbh}, $self->{channel_ban}{dbh}) {
+                    $handle->{InactiveDestroy} = 1 if $handle;
+                }
+                my ($db) = $owner->connect_isolated_handle;
+                die "expiry connection unavailable
+" unless $db;
+                $db->do('SET SESSION innodb_lock_wait_timeout=1, lock_wait_timeout=1')
+                    or die "expiry timeout setup failed
+";
+                my $store = Mediabot::ChannelBan->new(dbh => $db);
+                my $value = $work->($store);
+                $db->disconnect;
+                return $value;
+            },
+            on_done => $done,
+        );
+    };
+    $done->({ok => 0}) unless $worker;
+    return 0;
+}
+
 sub process_expired_channel_bans {
     my ($self) = @_;
     my $bans = $self->{channel_ban} or return 0;
-    return 0 if $self->{_expiry_running};
+    return 0 if $self->{_expiry_running} || $self->{_expiry_worker} || $self->getQuit;
     local $self->{_expiry_running} = 1;
 
     if (my $batch = $self->{_expiry_batch}) {
@@ -4124,11 +4169,36 @@ sub process_expired_channel_bans {
     }
     my $irc = $self->{irc} or return 0;
     return 0 unless eval { $irc->is_connected };
+    if ($self->{loop} && $self->{db}) {
+        my $after = $self->{_expiry_cursor};
+        my $revision = $bans->{expiry_revision} // 0;
+        my %snapshot;
+        for my $name (keys %{$self->{channels} || {}}) {
+            my $ch = $self->{channels}{lc $name} or next;
+            my $target = eval { $ch->get_name } || $name;
+            $snapshot{$target} = [$ch, Mediabot::IRC::DeliveryContext::capture_delivery_context($self, $target)];
+        }
+        return $self->_expiry_worker('ban_expiry_read', sub {
+            return [$_[0]->expiry_page($after)];
+        }, sub {
+            my ($page) = @_;
+            return unless ref($page) eq 'ARRAY' && ref($page->[0]) eq 'ARRAY';
+            return unless $self->{irc} && refaddr($self->{irc}) == refaddr($irc)
+                && eval { $irc->is_connected } && $self->{channel_ban} == $bans
+                && ($bans->{expiry_revision} // 0) == $revision;
+            $self->_dispatch_expiry_page($irc, @$page, \%snapshot);
+        });
+    }
     my ($rows, $cursor) = eval { $bans->expiry_page($self->{_expiry_cursor}) };
     unless ($rows) {
         $self->{logger}->log(1, 'channelban: failed to fetch expired bans');
         return 0;
     }
+    return $self->_dispatch_expiry_page($irc, $rows, $cursor);
+}
+
+sub _dispatch_expiry_page {
+    my ($self, $irc, $rows, $cursor, $snapshot) = @_;
     # Advance past unavailable channels too. Start over at the next sweep.
     $self->{_expiry_cursor} = $cursor;
     return 0 unless @$rows;
@@ -4140,6 +4210,7 @@ sub process_expired_channel_bans {
         $names{$id} //= eval { $ch->get_name } || $name;
     }
     my $batch = $self->{_expiry_batch} = {
+        async => defined $snapshot,
         started => Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()),
         sent => [], pending => [],
     };
@@ -4150,6 +4221,12 @@ sub process_expired_channel_bans {
             && $mask !~ /[\x00-\x20\x7f]/;
         last unless $self->{irc} && refaddr($self->{irc}) == refaddr($irc)
             && eval { $irc->is_connected };
+        if ($snapshot) {
+            my $entry = $snapshot->{$channel} or next;
+            my $live = $self->{channels}{lc $channel} or next;
+            next unless refaddr($live) == refaddr($entry->[0])
+                && Mediabot::IRC::DeliveryContext::delivery_context_current($self, $entry->[1]);
+        }
         my $nick = eval { $irc->nick_folded };
         next unless defined($nick) && length($nick)
             && grep { lc($_) eq lc($nick) } $self->gethChannelsNicksOnChan($channel);
@@ -4172,7 +4249,7 @@ sub process_expired_channel_bans {
     for my $entry (@{$batch->{pending}}) {
         next if $entry->[0]->is_ready;
         $entry->[0]->on_ready(sub {
-            return unless $weak && $job && !$weak->{_expiry_running}
+            return unless $weak && $job && !$weak->{_expiry_running} && !$weak->{_expiry_worker}
                 && ($weak->{_expiry_batch} // 0) == $job;
             local $weak->{_expiry_running} = 1;
             $weak->_finish_expiry_batch($job);
@@ -4197,11 +4274,30 @@ sub _finish_expiry_batch {
         }
     }
     @$pending = ();
+    # Keep the settled rows until SQL confirms the conditional update.
+    # A timeout or lost reply retries only this update, never MODE.
+    if (@$sent && $batch->{async}) {
+        return 0 unless $self->{loop} && $self->{db} && !$self->getQuit;
+        return $self->_expiry_worker('ban_expiry_write', sub {
+            return $_[0]->mark_expired_batch($sent);
+        }, sub {
+            my ($count) = @_;
+            return unless ($self->{_expiry_batch} // 0) == $batch
+                && defined($count) && $count =~ /\A[0-9]+\z/ && $count <= @$sent;
+            $self->_complete_expiry_batch($count);
+            $self->{logger}->log(2, "channelban: expiration timer removed $count ban(s)") if $count;
+        });
+    }
     my $count = @$sent ? eval { $self->{channel_ban}->mark_expired_batch($sent) } : 0;
     unless (defined $count) {
         $self->{logger}->log(1, 'channelban: expiry update unconfirmed, retrying SQL next tick');
         return 0;
     }
+    return $self->_complete_expiry_batch($count);
+}
+
+sub _complete_expiry_batch {
+    my ($self, $count) = @_;
     delete $self->{_expiry_batch};
     if ($self->{metrics}) {
         $self->{metrics}->inc('mediabot_channel_bans_expired_total') for 1 .. $count;
