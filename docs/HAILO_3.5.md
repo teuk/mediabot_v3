@@ -138,6 +138,18 @@ turn. It is evaluated before the historical SQL exclusion cache, so a
 output into training: the live bot identity is excluded even when it is absent
 from both configuration lists and the SQL table.
 
+MB1859 distinguishes a confirmed empty lookup from an unavailable decision.
+If Hailo cannot check a speaker after a cache miss or expiry, the message
+does not enter Hailo context, activity, learning or replies. A direct mention
+cannot bypass that decision during command dispatch. Responders and channel
+logging keep their own rules. A preview reports `exclusion_unavailable`.
+
+Confirmed results retain their 30-second lifetime. A failed lookup adds
+no cache entry, so the next message can retry immediately. A legacy database
+without `HAILO_EXCLUSION_NICK` will suppress Hailo for unverified speakers
+until the table is available. The installation schema includes this table.
+No messages are replayed after recovery.
+
 MB765 adds an earlier, per-channel boundary for shared automation. A sender in
 `conversation.CHANNEL_BOTS`, a direct leading address to that sender, or an
 exact command in `conversation.CHANNEL_COMMANDS` returns before Hailo context,

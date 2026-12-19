@@ -162,6 +162,24 @@ return sub {
         $without_db, 'offlinebot'
     ), 'configured exclusions remain authoritative while DB is unavailable');
 
+    $assert->ok(!defined(Mediabot::Hailo::is_hailo_excluded_nick($without_db, 'Guest')),
+        'an unavailable connection cannot confirm a guest');
+    $without_db->{dbh} = MB720E::DBH->new({});
+    $assert->is(Mediabot::Hailo::is_hailo_excluded_nick($without_db, 'Guest'), 0,
+        'confirmed empty result permits the next message after reconnect');
+    {
+        my $db = bless { fault => 'finish', sql => [] }, 'MB720E::FaultDB';
+        my $b = { dbh => $db };
+        $assert->is(Mediabot::Hailo::is_hailo_excluded_nick($b, 'Known'), 1, 'positive cache primed');
+        $b->{_hailo_excl_cache}{known}{ts} -= 31;
+        $db->{fault} = 'prepare';
+        $assert->ok(!defined(Mediabot::Hailo::is_hailo_excluded_nick($b, 'Known')),
+            'expired exclusion and failed refresh leave the decision unknown');
+        $db->{fault} = 'finish';
+        $assert->is(Mediabot::Hailo::is_hailo_excluded_nick($b, 'Known'), 1,
+            'retry immediately restores an expired exclusion');
+    }
+
     for my $fault (qw(prepare execute fetch partial)) {
         my $db = bless { fault => $fault, sql => [] }, 'MB720E::FaultDB';
         my $b = { dbh => $db, channels => { '#one' => bless({}, 'MB720E::Channel') } };
@@ -172,7 +190,7 @@ return sub {
         my $rv = Mediabot::Hailo::set_hailo_channel_ratio($b, '#One', 21);
         $assert->ok(!defined($rv) && !grep(/INSERT|UPDATE/, @{$db->{sql}}),
             "$fault: failed lookup cannot trigger a ratio write");
-        $assert->ok(!Mediabot::Hailo::is_hailo_excluded_nick($b, 'ProbeNick')
+        $assert->ok(!defined(Mediabot::Hailo::is_hailo_excluded_nick($b, 'ProbeNick'))
             && !exists($b->{_hailo_excl_cache}{probenick}),
             "$fault: no exclusion cached on failed read");
         $db->{fault} = 'finish';
