@@ -227,20 +227,25 @@ sub hostmask_matches {
     my $best_rx;
     my $best_score = -1;
 
+    # All candidates retain a trailing literal @host. Only reject a known
+    # ASCII mismatch. Equal or ambiguous hosts still need the full glob.
+    my $host = defined($fullmask) && $fullmask =~ /\@([A-Za-z0-9._-]+)\z/
+        ? lc($1) : undef;
     for my $mask (@stored_masks) {
+        next if defined($host) && $mask =~ /\@([A-Za-z0-9._-]+)\z/ && lc($1) ne $host;
         my $rx = _glob_to_re($mask);
-        my $score = _mask_specificity($mask);
-
         for my $candidate (@candidates) {
             next unless defined $candidate && $candidate ne '';
+            next unless $candidate =~ $rx;
 
-            if ($candidate =~ $rx) {
-                if ($score > $best_score) {
-                    $best_mask  = $mask;
-                    $best_rx    = $rx;
-                    $best_score = $score;
-                }
+            my $score = _mask_specificity($mask);
+            if ($score > $best_score) {
+                $best_mask  = $mask;
+                $best_rx    = $rx;
+                $best_score = $score;
             }
+            # Specificity belongs to this mask, independent of the variant.
+            last;
         }
     }
 

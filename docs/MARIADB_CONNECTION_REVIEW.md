@@ -1,5 +1,18 @@
 # MariaDB connection review • MB1767
 
+## MB1850 • Mask selection during candidate scans
+
+The ordered account query and every row still participate in selection.
+When both the IRC prefix and the stored mask end with a literal ASCII
+`@host` (letters, digits, dot, underscore or hyphen), different hosts
+rule out a match before glob compilation. Equal hosts still require the
+full match. Wildcard hosts, IPv6 and non-ASCII suffixes use the existing
+matcher. Each matching mask is scored once, even when several forms of the
+prefix match. Higher scores win and the first equal score stays selected.
+
+This reduces CPU work on literal host mismatches. It adds no cache and
+does not reduce SQL time or change the Undernet cloak fallback.
+
 ## MB1848 • Autologin mask reads
 
 After candidate matching, autologin reads the current account again. An

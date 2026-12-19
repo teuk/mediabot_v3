@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1850 (2026-12-19) rejects incompatible literal ASCII hosts before
+compiling authentication masks. [Case 08](../t/cases/08_auth_module.t)
+checks fallback matching, first ties and scoring across prefix variants.
+The full account scan remains synchronous. Live acceptance is pending.
+
 MB1848 (2026-12-19) skips the second mask query when a fresh account read
 rules out autologin. [Case 54](../t/cases/54_auth_resolve_user_db_safety.t)
 covers stale user objects, cloak login and mask read failures. Live
