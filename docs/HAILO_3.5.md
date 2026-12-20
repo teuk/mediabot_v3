@@ -50,6 +50,12 @@ historic force prefixes (`&`, `%`, `~`, `$`) exist in the local policy engine
 but are not accepted from the public runtime until an authenticated privilege
 bridge is delivered; treating them as public controls would be unsafe.
 
+On older installations, a successful catalogue lookup with no matching
+row lets that option inherit the channel's Hailo switch for 30 seconds.
+If the lookup fails or returns ambiguous data, the affected option stays
+off for that decision. The next check retries immediately. A failed
+pre-send refresh also clears any earlier fallback for that option.
+
 ## Pipeline
 
 ```text

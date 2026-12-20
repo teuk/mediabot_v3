@@ -1,5 +1,15 @@
 # MariaDB connection review • MB1767
 
+## MB1865 • Optional Hailo catalogue lookups
+
+A catalogue failure used to look like an older installation without
+HailoLearn or HailoRespond. With Hailo active, this could allow learning
+or reply generation even after a channel opted out. The existing ID lookup
+now reports confirmed absence separately to Hailo. Only that result can
+populate a legacy fallback. A failed refresh evicts the fallback for that
+option. Positive IDs and the 120-second channel membership cache retain
+their existing lifetimes. These reads still run synchronously on cache misses.
+
 ## MB1857 • Disabled Hailo channels
 
 Channel policy returns four disabled flags when the master switch is off

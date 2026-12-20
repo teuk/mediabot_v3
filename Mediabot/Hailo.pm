@@ -181,10 +181,16 @@ sub _hailo_optional_chanset {
         $id = $cache->{$name}{id};
     }
     else {
-        $id = eval { getIdChansetList($self, $name) };
+        my $missing;
+        $id = eval { getIdChansetList($self, $name, \$missing) };
+        if ($@ || (!defined($id) && !$missing)) {
+            # A failed forced refresh must also retire an earlier legacy miss.
+            delete $cache->{$name};
+            return 0;
+        }
         $cache->{$name} = { ts => $now, id => $id };
     }
-    return $fallback ? 1 : 0 unless defined($id) && $id ne '';
+    return $fallback ? 1 : 0 unless defined $id;
     my $enabled = eval { getIdChannelSet($self, $channel, $id) };
     return $enabled ? 1 : 0;
 }

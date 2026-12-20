@@ -350,6 +350,24 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     printf "MB1861_EXCLUSION=OK active_pong_ms=%.2f recovery=ok order=ok\n", $latency;
 }
 
+# A failed catalogue read must never inherit an enabled Hailo master.
+{
+    my $test = {db=>$owner, logger=>$log};
+    my $lookup = sub {
+        return Mediabot::Hailo::_hailo_optional_chanset($test, $channel, 'HailoLearn', 1, 0);
+    };
+    my $before = scalar @{$owner->{errors}};
+    $peer->do('LOCK TABLES CHANSET_LIST WRITE');
+    my $learn = $lookup->();
+    $peer->do('UNLOCK TABLES');
+    die "catalogue timeout enabled learning" if $learn;
+    die "expected a real catalogue lock timeout" unless @{$owner->{errors}} > $before
+        && $owner->{errors}[-1] == 1205;
+    die "stale Hailo fallback after recovery" if $lookup->();
+    die "Hailo catalogue not retried" unless $test->{_chansetlist_cache}{hailolearn};
+    print "MB1865_POLICY=OK lock_error=1205 learn=off recovery=immediate\n";
+}
+
 # Count real candidate scans on a guest prefix across two event scopes.
 {
     package MB1826::Message;

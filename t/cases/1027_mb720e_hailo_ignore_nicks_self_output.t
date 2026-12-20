@@ -297,7 +297,7 @@ return sub {
             die 'unavailable' unless defined $master;
             return $master;
         };
-        local *Mediabot::Hailo::getIdChansetList = sub { push @reads, $_[1]; return undef };
+        local *Mediabot::Hailo::getIdChansetList = sub { push @reads, $_[1]; ${$_[2]} = 1 if $_[2]; return undef };
         my $channel_bot = {};
         for my $state (0, undef, 1) {
             $master = $state;
@@ -308,6 +308,57 @@ return sub {
             $assert->is(join(',', @reads), $master ? 'Hailo,HailoLearn,HailoRespond,HailoChatter' : 'Hailo',
                 'only enabled channels check optional flags with legacy inheritance');
         }
+    }
+
+    # MB1865: exercise the real catalogue reader. Prime one independent option
+    # so the other is the only SQL request exposed to the injected failure.
+    {
+        package MB1865::Catalogue;
+        sub prepare {
+            my ($self) = @_;
+            ++$self->{calls};
+            die "catalogue unavailable\n" if $self->{fault} eq 'prepare';
+            $self->{rows} = 0;
+            return $self;
+        }
+        sub execute { $_[0]{fault} ne 'execute' }
+        sub fetchrow_hashref {
+            my ($self) = @_;
+            return if $self->{fault} eq 'empty' || $self->{fault} eq 'fetch';
+            return if $self->{rows}++ && $self->{fault} ne 'duplicate';
+            return {id_chanset_list => $self->{fault} eq 'invalid' ? 0 : 29};
+        }
+        sub err { $_[0]{fault} eq 'fetch' }
+        sub finish { 1 }
+    }
+    {
+        no warnings 'redefine';
+        local *Mediabot::Helpers::chanset_enabled = sub { $_[2] eq 'Hailo' };
+        local *Mediabot::Hailo::getIdChannelSet = sub { $_[2] == 30 };
+        for my $fault (qw(prepare execute fetch duplicate invalid)) {
+            my $db = bless {fault => $fault}, 'MB1865::Catalogue';
+            my $b = {dbh => $db, _chansetlist_cache => {hailorespond => 30}};
+            my $p = Mediabot::Hailo::hailo_channel_policy($b, '#test');
+            $assert->is("$p->{learn}/$p->{respond}", '0/1', "$fault closes only the unresolved flag");
+            $assert->ok(!exists $b->{_hailo_optional_chanset_ids}{HailoLearn},
+                "$fault never caches a legacy fallback");
+            $db->{fault} = '';
+            $p = Mediabot::Hailo::hailo_channel_policy($b, '#test');
+            $assert->is("$p->{learn}/$db->{calls}", '0/2', "$fault retries on the next decision");
+        }
+        my $db = bless {fault => 'empty'}, 'MB1865::Catalogue';
+        my $b = {dbh => $db, _chansetlist_cache => {hailolearn => 30}};
+        my $respond = sub {
+            return Mediabot::Hailo::hailo_channel_policy($b, '#test', @_)->{respond};
+        };
+        $assert->is($respond->(), 1, 'confirmed legacy absence inherits the master');
+        $assert->is($respond->(), 1, 'legacy absence can be reused');
+        $assert->is($db->{calls}, 1, 'confirmed absence avoids a repeat catalogue read');
+        $db->{fault} = 'execute';
+        $assert->is($respond->(fresh => 1), 0, 'failed pre-send refresh blocks a reply');
+        $db->{fault} = '';
+        $assert->is($respond->(), 0, 'no stale inheritance after a failed forced refresh');
+        $assert->is($db->{calls}, 3, 'ordinary decision retries immediately after refresh failure');
     }
 
     # Exercise the actual callback after responder lookup with deterministic odds.

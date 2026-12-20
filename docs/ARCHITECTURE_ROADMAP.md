@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1865 (2026-12-20) restricts Hailo policy inheritance to confirmed
+catalogue misses. Case 1027 covers independent switches and forced refresh
+failures. The Debian fixture checks immediate recovery after a MariaDB
+lock timeout. Live acceptance is pending.
+
 MB1862 (2026-12-19) exposes Hailo queue pressure, cache probes, grouped
 reads, failures and settlement time in the [instance dashboard](../contrib/grafana/INSTANCE_MINUTE.md).
 Case 1437 checks accounting and the Debian fixture checks the SQL error
