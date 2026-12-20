@@ -1375,7 +1375,7 @@ sub _spark_observe_public_line {
     return 0 unless $bot && defined($channel) && $channel =~ /^#/;
 
     my $enabled = eval {
-        Mediabot::Helpers::chanset_enabled($bot, $channel, 'Spark', default => 0)
+        Mediabot::Helpers::chanset_enabled($bot, $channel, 'Spark', default => 0, _reads => {})
     } ? 1 : 0;
     return 0 unless $enabled;
 

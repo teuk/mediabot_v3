@@ -181,12 +181,12 @@ return sub {
     $db->do("INSERT INTO CHANSET_LIST VALUES(2,'Quip')");
     $check->('#test','1/1/2','new Quip row becomes visible independently');
     $check->('#test','1/1/0','warm mixed mode requires no reads');
-    $check->('#other','0/1/2','membership is channel specific');
+    $check->('#other','0/1/1','membership is channel specific');
     $b = {dbh=>$db};
-    $check->('#test','1/1/3','cold mixed mode uses one catalogue and two membership reads');
+    $check->('#test','1/1/2','cold mixed mode uses one catalogue and one membership read');
     delete $b->{_chanset_cache};
     $db->do('DELETE FROM CHANNEL_SET WHERE id_channel_set=2');
-    $check->('#test','1/0/2','membership invalidation observes Quip revocation');
+    $check->('#test','1/0/1','membership invalidation observes Quip revocation');
     $b = {dbh=>$db};
     $db->do("INSERT INTO CHANSET_LIST VALUES(3,'Wit')");
     $check->('#other','0/1/2','duplicate Wit cannot suppress valid Quip');
@@ -196,7 +196,7 @@ return sub {
     $db->do('ALTER TABLE CHANSET_LIST RENAME TO unavailable');
     $check->('#test','0/0/0','failed prepare closes both switches');
     $db->do('ALTER TABLE unavailable RENAME TO CHANSET_LIST');
-    $check->('#test','1/0/3','next observation retries after catalogue failure');
+    $check->('#test','1/0/2','next observation retries after catalogue failure');
 
     # MB1875: count driver calls independently of actual SQL. Keep the
     # positive Quip grant to prove a failed Wit read cannot poison its peer.
@@ -206,12 +206,12 @@ return sub {
     my $pings = 0;
     $db->{Callbacks} = {ping=>sub { ++$pings; return }};
     $b = {db=>$owner};
-    $check->('#test','1/1/3','cold flags keep all three queries');
+    $check->('#test','1/1/2','cold flags share membership read');
     $assert->is($pings,1,'cold admission checks the connection once');
     $check->('#test','1/1/0','warm flags keep both permissions');
     $assert->is($pings,1,'no eager ping on cache hit');
     delete $b->{_chanset_cache};
-    $check->('#test','1/1/2','both memberships refreshed');
+    $check->('#test','1/1/1','both memberships refreshed');
     $assert->is($pings,2,'a new decision starts with a new ping');
 
     $pings = 0;
@@ -237,6 +237,19 @@ return sub {
         $assert->ok(Mediabot::Helpers::chanset_enabled($b,'#test',$flag),'direct gate still reads membership');
     }
     $assert->is($pings,2,'independent delivery gates keep independent checks');
+
+    delete $b->{_chanset_cache};
+    $db->do('INSERT INTO CHANNEL_SET VALUES(4,1,1)');
+    $check->('#test','0/1/1','duplicate Wit grant closes only Wit');
+    $db->do('DELETE FROM CHANNEL_SET WHERE id_channel_set=4');
+    $check->('#test','1/1/1','ambiguous grant was not cached');
+    $db->do("INSERT INTO CHANSET_LIST VALUES(3,'LangFR'),(4,'LangES'),(5,'Spark')");
+    $db->do('INSERT INTO CHANNEL_SET VALUES(5,1,4)');
+    $pings = 0;
+    $assert->is(Mediabot::Helpers::channel_lang($b,'#test'),'es','Spanish after negative French');
+    $assert->is($pings,1,'language decision checks the owner once');
+    $assert->ok(!Mediabot::Helpers::chanset_enabled($b,'#test','Spark',_reads=>{}),'Spark disabled');
+    $assert->is($pings,2,'independent Spark lookup checks owner once');
 
     # Replace the live handle between successful reads, leaving the old
     # handle active. The second database has no Quip grant.
