@@ -534,6 +534,75 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     printf "MB1874_ACK=OK locked_pong_ms=%.2f recovery=ok repeat=ok sent=1\n", $latency;
 }
 
+# MB1891: hold each delivery read separately. RSS_FEED also participates
+# in the paced join, so lock only on entry to the method under test.
+{
+    no warnings qw(once redefine);
+    my $dir = File::Temp::tempdir(CLEANUP=>1);
+    my $id = 20010;
+    for my $plan (
+        # method, table, paced, retained in memory after timeout
+        ['exclusion_rules',     'RSS_EXCLUSION', 1, 0],
+        ['paced_delivery_keys', 'RSS_ITEM',      1, 1],
+        ['is_feed_enabled',     'RSS_FEED',      1, 1],
+        ['is_feed_enabled',     'RSS_FEED',      0, 0],
+    ) {
+        my ($method,$table,$paced,$retain) = @$plan;
+        my $read = Mediabot::RSS::Repository->can($method) or die "missing $method";
+        for my $trial (1..3) {
+            ++$id;
+            my $label = "$method paced=$paced trial=$trial";
+            my ($key) = $peer->selectrow_array(
+                'SELECT item_key FROM RSS_ITEM WHERE id_rss_feed=? AND announced_at IS NULL',undef,$id);
+            die "missing article for $label" unless $key;
+            my $marked = sub { $peer->selectrow_array(
+                'SELECT announced_at IS NOT NULL FROM RSS_ITEM WHERE id_rss_feed=? AND item_key=?',undef,$id,$key) };
+            my $policy = Mediabot::RSS::Pacing->new(path=>"$dir/$id.json");
+            $policy->configure('#mb1787',gap=>5) if $paced;
+            my $rt = Mediabot::RSS::Runtime->new(loop=>$loop,pacing=>$policy,
+                bot=>{_start_time=>1,db=>$owner,dbh=>$owner->{dbh},irc=>$irc,logger=>$log});
+            my $sent = 0;
+            local *Mediabot::Helpers::botPrivmsg = sub { ++$sent; return 1 };
+            my $offer = sub {
+                $rt->_enqueue_announcements(channel=>'#mb1787',feed_id=>$id,id_channel=>17870,
+                    exclusion_signature=>'',items=>[{item_key=>$key,line=>'fixture'}]);
+            };
+            my $before = scalar @{$owner->{errors}};
+            my ($locked,$latency) = (0,undef);
+            {
+                no strict 'refs';
+                local *{"Mediabot::RSS::Repository::$method"} = sub {
+                    $peer->do("LOCK TABLES $table WRITE");
+                    ++$locked;
+                    goto &$read;
+                };
+                $latency = eval { pong("rss-read-$id",$offer) };
+                my $error = $@;
+                $peer->do('UNLOCK TABLES') if $locked;
+                die $error if $error;
+            }
+            die "expected one lock timeout for $label" unless $locked == 1
+                && @{$owner->{errors}} == $before + 1 && $owner->{errors}[-1] == 1205;
+            die "unsafe timeout for $label" unless !$sent && !$marked->()
+                && !$rt->{ack_active} && !@{$rt->{ack_order}} && !keys %{$rt->{unconfirmed}}
+                && $rt->queued_count == $retain && !$policy->status('#mb1787')->{used};
+
+            # A discarded copy must be offered afresh from the pending row.
+            my $recovery = pong("rss-retry-$id",sub {
+                if ($retain) { $rt->_drain_ready_channels }
+                else { $offer->() }
+            });
+            until_ready(sub { !$rt->{ack_active} });
+            $rt->_drain_ready_channels;
+            die "failed recovery for $label" unless $sent == 1 && $marked->()
+                && !$rt->queued_count && !@{$rt->{ack_order}} && !keys %{$rt->{unconfirmed}}
+                && $policy->status('#mb1787')->{used} == $paced;
+            printf "MB1891_RSS_READ=OK method=%s table=%s paced=%d trial=%d locked_pong_ms=%.2f recovery_pong_ms=%.2f retained=%d sent=1\n",
+                $method,$table,$paced,$trial,$latency,$recovery,$retain;
+        }
+    }
+}
+
 # Exercise the real discovery child with a temporary schedule and without
 # publishing a quote. Only the test channel is joined in this IRC session.
 {

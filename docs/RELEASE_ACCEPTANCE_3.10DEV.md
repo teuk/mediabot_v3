@@ -149,6 +149,29 @@ timings within a run. Runner load and allocator retention affect these
 measurements. This bounded probe does not establish hours-long stability
 or remote network latency.
 
+### RSS delivery read locks · MB1891
+
+The [recovery fixture](../t/lib/MB1814WriteRecovery.pl) records three
+`MB1891_RSS_READ=OK` samples per row, each with a fresh pending article.
+
+| Read | Locked table | Mode | Recovery |
+| --- | --- | --- | --- |
+| Exclusion rules | RSS_EXCLUSION | Paced | Fresh offer |
+| Pending key selection | RSS_ITEM | Paced | Retry queued copy |
+| Final feed check | RSS_FEED | Paced | Retry queued copy |
+| Final feed check | RSS_FEED | Legacy | Fresh offer |
+
+A second session locks the table at method entry so the paced join
+can finish before the final feed check is tested. Each trial requires
+MariaDB error 1205 with a one-second lock timeout, no output, no receipt
+and no quota use. After unlock, the collector must accept exactly once
+and the isolated worker must confirm the SQL row.
+
+Compare `locked_pong_ms` and `recovery_pong_ms` within each pair. The
+first includes lock acquisition. Both measure local PING to PONG around
+dispatch, with receipt completion checked separately. These timings
+describe the synchronous baseline and have no runner-specific cutoff.
+
 ### MB1790 measurements
 
 | Phase | PONG p95 (ms) | PONG p99 (ms) | Maximum (ms) |
