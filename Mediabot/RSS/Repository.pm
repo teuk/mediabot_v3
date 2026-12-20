@@ -666,6 +666,26 @@ sub record_not_modified {
     return $self->_record_poll_success($id_feed, 1, %meta);
 }
 
+# Only the fallback task uses this compare-and-set. A poll may have
+# committed before losing its reply. Never advance that clock twice.
+sub record_discovered_error {
+    my ($self, $id, $stamp, $text) = @_;
+    die "invalid RSS feed id" unless defined($id) && $id =~ /\A[1-9][0-9]*\z/;
+    my $dbh = $self->dbh;
+    die "RSS poll error requires AutoCommit\n" unless $dbh->{AutoCommit};
+    return 1 if _feed_write($dbh, 'deferred poll error', q{
+        UPDATE RSS_FEED SET last_poll_at = NOW(), last_error_at = NOW(), last_error = ?
+         WHERE id_rss_feed = ? AND (last_poll_at = ? OR (last_poll_at IS NULL AND ? IS NULL))
+    }, $text, $id, $stamp, $stamp);
+    # A missing or superseded row needs no retry. A silently ignored
+    # UPDATE of a still-current row does.
+    my $rows = $self->_read_rows('poll clock', q{
+        SELECT id_rss_feed FROM RSS_FEED
+         WHERE id_rss_feed = ? AND (last_poll_at = ? OR (last_poll_at IS NULL AND ? IS NULL))
+    }, $id, $stamp, $stamp);
+    return @$rows ? 0 : 1;
+}
+
 sub record_poll_error {
     my ($self, $id_feed, $error) = @_;
     die "invalid RSS feed id" unless defined($id_feed) && $id_feed =~ /^\d+$/;

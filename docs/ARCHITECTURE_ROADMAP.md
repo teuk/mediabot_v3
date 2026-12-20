@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1888 (2026-12-20) moves fallback RSS poll error writes to isolated
+workers. Cases 902, 1182 and 1235 cover clock ownership, rotation and
+bounded recovery. The Debian fixture compares PONG during a locked RSS
+row with the synchronous baseline. Live acceptance remains separate.
+
 MB1884 (2026-12-20) measures RSS and RandomQuote discovery outcomes,
 downstream starts and parent callback duration. Cases 1235 and 1237
 cover ownership and timing. The Debian fixture checks MariaDB lock
