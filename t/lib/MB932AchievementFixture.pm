@@ -56,6 +56,8 @@ use Mediabot::Achievements;
     our @ISA = ('DBI::st');
     sub execute {
         my ($sth,@bind) = @_;
+        $sth->{Database}{private_alias_reads}++
+            if $sth->{Statement} =~ /FROM ACHIEVEMENT_IDENTITY\s+WHERE id_channel = \? AND (?:userhost|nick) =/;
         my $table = $sth->{private_touch_table};
         $sth->{Database}{private_touch_bind}{$table} = \@bind if $table;
         return $sth->set_err(1,'injected execute') if ($sth->{Database}{private_mb1877}//'') eq 'execute'
@@ -185,6 +187,20 @@ sub run_checks {
         my $ok=eval {$body->();1};
         push @results,{name=>$name,ok=>$ok?1:0,detail=>$ok?'':"$@"};
     };
+    $group->('MB1899: host priority, ambiguous hosts and channel isolation in one alias read',sub {
+        for my $raise (0,1) {
+            my ($a,$db)=setup($raise);
+            $db->do(q{INSERT INTO ACHIEVEMENT_IDENTITY VALUES (4,1,1,'Old','k@h',1,1),(5,3,2,'Else','k@h',1,1)});
+            $db->{private_alias_reads}=0;
+            check($a->observe_identity('Drop','#one','k@h')==1,'unique host lost priority');
+            check($db->{private_alias_reads}==1,'expected one host and nick statement');
+            $db->do(q{INSERT INTO ACHIEVEMENT_IDENTITY VALUES (NULL,2,1,'Shared','k@h',1,1)});
+            check($a->observe_identity('New','#one','k@h')>3,'ambiguous host accepted');
+            check($a->observe_identity('Keep','#one','other@h')==1,'compatible nick lost');
+            check($a->observe_identity('Keep','#one','')==1,'legacy nick lost');
+            check($db->{private_alias_reads}==4,'expected one read per cold alias');
+        }
+    });
     $group->('MB1877: uncertain account and profile reads cannot publish a guest or consume another nick profile',sub {
         require Mediabot::Helpers;
         for my $raise (0,1) {
