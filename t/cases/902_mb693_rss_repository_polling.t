@@ -231,6 +231,10 @@ sub _seed_validators1111 {
 
 return sub {
     my ($assert) = @_;
+    require MB907RSSTimerFixture;
+    no warnings qw(once redefine);
+    local *Mediabot::RSS::Runtime::_launch_ack = \&MB907RSSTimerFixture::inline_ack;
+    use warnings qw(once redefine);
 
     my %seen;
     my $rss = '<rss><channel><title>x</title><item><title>A</title><link>https://example.org/a</link><guid>a</guid></item></channel></rss>';

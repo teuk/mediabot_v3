@@ -98,7 +98,7 @@ my %TASK = map { $_ => $_ } qw(
     responder_lookup responder_delivery responder_hits channel_log_write
     seen_write reminder_lookup channel_cache_refresh birthday_check
     ban_expiry_read ban_expiry_write onthisday_digest output_rules hailo_exclusion rss_discovery randomquote_discovery
-    achievement_activity
+    achievement_activity rss_ack
 );
 my %CALLER_TASK = (
     'Mediabot::Plugin::HTTPServiceV3'       => 'plugin_http',

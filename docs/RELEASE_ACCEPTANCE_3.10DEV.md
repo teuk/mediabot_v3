@@ -130,6 +130,12 @@ synchronous drain and waits for the matching PONG on a local socket pair.
 The IRC transport, pacing, SQL reads and acknowledgements run normally.
 An in-memory collector accepts the announcement instead of publishing it.
 
+From MB1874 onward, the probe warms the process watcher before recording
+the baseline. PONG latency is sampled before waiting for the isolated
+receipt worker. Each winning sample must confirm the SQL row before reset.
+The separate MB1814 fixture holds an RSS_ITEM write lock, verifies PONG
+while the UPDATE waits and checks recovery and replay with one acceptance.
+
 Each phase has 100 samples. Idle and recovery bracket three workloads of
 1,000 enabled feeds. Only the first, last or no queued key matches SQL.
 The probe checks one, ten and ten batch reads respectively, verifies the

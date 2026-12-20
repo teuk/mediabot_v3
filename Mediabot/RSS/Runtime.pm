@@ -18,6 +18,7 @@ use Mediabot::RSS::Repository;
 use Mediabot::URLShortener qw(make_bot_shortener format_event);
 
 our $VERSION = '1.0';
+use constant MAX_RECEIPTS => 1000;
 use constant MAX_QUEUED_PER_MODE => 1000;
 
 sub new {
@@ -122,10 +123,76 @@ sub _child_due {
     return $due;
 }
 
+# One ordinary worker owns a receipt at a time. Never pass IRC text or the
+# pacing reservation to the child. A retry can outlive the IRC generation.
+sub _child_ack {
+    my ($self, $qid, $retry) = @_;
+    my ($id,$key) = split /:/, $qid, 2;
+    my $bot = $self->{bot};
+    my $db = $bot->{db} or die "RSS database unavailable\n";
+    for my $h ($bot->{dbh}, $db->{dbh}) {
+        $h->{InactiveDestroy} = 1 if $h;
+    }
+    my ($dbh) = $db->connect_isolated_handle;
+    die "RSS receipt connection failed\n" unless $dbh;
+    my $ok = eval {
+        $dbh->do('SET SESSION lock_wait_timeout=1, innodb_lock_wait_timeout=1')
+            or die "session setup failed\n";
+        my $repo = Mediabot::RSS::Repository->new(dbh=>$dbh);
+        # A purged article has no remaining work. Only a successful read
+        # can distinguish deletion from a lost connection or a failed write.
+        my $gone = $retry && $repo->article_absent($id, $key);
+        $gone || $repo->mark_announced($id, [$key]) == 1;
+    };
+    eval { $dbh->disconnect };
+    die "RSS receipt unconfirmed\n" unless $ok;
+    return {qid=>$qid};
+}
+
+sub _launch_ack {
+    my ($self, $qid, $retry, $done) = @_;
+    return $self->{worker_class}->start(
+        loop=>$self->{loop}, label=>'rss_ack', timeout=>4,
+        child=>sub { $self->_child_ack($qid, $retry) },
+        on_done=>$done,
+    );
+}
+
+sub _pump_ack {
+    my ($self) = @_;
+    return if $self->{ack_active} || !@{$self->{ack_order}};
+    my $qid = $self->{ack_order}[0];
+    my ($id) = split /:/, $qid;
+    my $ticket = $self->{ack_active} = {};
+    my $finish = sub {
+        my ($r) = @_;
+        return unless $self->{ack_active} && refaddr($self->{ack_active}) == refaddr($ticket);
+        delete $self->{ack_active};
+        shift @{$self->{ack_order}};
+        unless (ref($r) eq 'HASH' && $r->{ok} && ref($r->{value}) eq 'HASH'
+            && ($r->{value}{qid} // '') eq $qid) {
+            # Rotate and wait for a tick or a new admission. A synchronous
+            # capacity refusal must never recursively relaunch itself.
+            push @{$self->{ack_order}}, $qid;
+            $self->{ack_retry}{$qid} = 1;
+            $self->_log(1, "rss_poll_dispatch: acknowledgement pending feed=$id");
+            return;
+        }
+        # A concurrent poll may already have read the former pending row.
+        $self->{inflight}{$id}{confirmed}{$qid} = 1 if $self->{inflight}{$id};
+        delete $self->{ack_retry}{$qid};
+        delete $self->{unconfirmed}{$qid};
+        $self->_pump_ack if @{$self->{ack_order}};
+    };
+    my $job = eval { $self->_launch_ack($qid, $self->{ack_retry}{$qid}, $finish) };
+    $finish->({ok=>0}) unless $job;
+}
+
 sub tick {
     my ($self) = @_;
     my $bot = $self->{bot};
     return 0 unless $bot->{_start_time};
+    $self->_pump_ack;
     return 0 if $bot->{irc_reconnect_in_progress} || $self->{discovery};
     if ($self->inflight_count >= $self->{max_workers}) {
         $self->_drain_ready_channels;
@@ -279,7 +346,7 @@ sub _start_feed_worker {
         return if ref($result) eq 'HASH' && ($result->{error} // '') eq 'worker_busy';
         my $handled = eval {
             local $self->{dispatching} = 1;
-            $self->_worker_done($feed, $result);
+            $self->_worker_done($feed, $result, $ticket);
             1;
         };
         $self->_log(1, "rss_poll_dispatch: completion failed feed=$id") unless $handled;
@@ -333,7 +400,7 @@ sub _record_parent_error {
 }
 
 sub _worker_done {
-    my ($self, $feed, $result) = @_;
+    my ($self, $feed, $result, $ticket) = @_;
     my $id = 0 + $feed->{id_rss_feed};
     # A failed/empty/new-baseline poll must not leave an old prepared candidate.
     $self->_drop_feed_candidate(lc($feed->{channel} // ""), $id);
@@ -388,6 +455,7 @@ sub _worker_done {
             channel => $feed->{channel},
             label   => $feed->{label},
             items   => $ann,
+            confirmed => $ticket && $ticket->{confirmed},
             id_channel => $feed->{id_channel},
             exclusion_signature => $value->{exclusion_signature},
         );
@@ -459,6 +527,7 @@ sub _enqueue_announcements {
         }
     }
     my $added = 0;
+    my $retried;
     for my $item (@{ $args{items} }) {
         next unless ref($item) eq 'HASH';
         my $key = $item->{item_key};
@@ -467,7 +536,12 @@ sub _enqueue_announcements {
         next unless defined($line) && !ref($line) && length($line);
         next if $paced && _utf8_text_bytes($line) > 400;
         my $qid = $feed_id . ':' . lc($key);
-        next if $self->{queued}{$qid};
+        next if $self->{queued}{$qid} || $self->{sending}{$qid};
+        next if $args{confirmed} && $args{confirmed}{$qid};
+        if ($self->{unconfirmed}{$qid}) {
+            $self->_pump_ack unless $retried++;
+            next;
+        }
         last if $added >= $room;
         $self->{queued}{$qid} = 1;
         push @{ $q->{items} }, {
@@ -669,17 +743,19 @@ sub _drain_channel {
         }
     }
     elsif ($enabled && $self->{unconfirmed}{$item->{qid}}) {
-        # The parent already accepted this article. Retry only the idempotent
-        # SQL acknowledgement, before reserving another IRC delivery slot.
-        my $confirmed = eval { $repo->mark_announced($item->{feed_id}, [ $item->{item_key} ]) };
-        if (defined($confirmed) && "$confirmed" eq '1') {
-            delete $self->{unconfirmed}{$item->{qid}};
-            @{$self->{ack_order}} = grep { $_ ne $item->{qid} } @{$self->{ack_order}};
-        } else {
-            $self->_log(1, "rss_poll_dispatch: acknowledgement still pending feed=$item->{feed_id}");
-        }
+        $self->_pump_ack;
     }
     elsif ($enabled) {
+        # Reserve space before consuming quota or calling a reentrant sender.
+        # Never evict an accepted receipt to make room for an unsent article.
+        if (@{$self->{ack_order}} + keys(%{$self->{sending}}) >= MAX_RECEIPTS) {
+            unshift @{$q->{items}}, $item;
+            $self->{queued}{$item->{qid}} = 1;
+            $q->{draining} = 0;
+            $self->_arm_next($ckey) unless $paced;
+            return 0;
+        }
+        local $self->{sending}{$item->{qid}} = 1;
         my $allowed = !$paced;
         if ($paced) {
             my $slot = eval { $self->{pacing}->reserve($q->{channel}, feed_id => $item->{feed_id}) };
@@ -694,20 +770,9 @@ sub _drain_channel {
                 : 0
         };
         if ($accepted) {
-            my $marked = eval {
-                $repo->mark_announced($item->{feed_id}, [ $item->{item_key} ])
-            };
-            if (!defined($marked) || "$marked" ne '1') {
-                # Bound memory even if failed rows are deleted or superseded.
-                if (@{$self->{ack_order}} >= 1000) {
-                    my $oldest = shift @{$self->{ack_order}};
-                    delete $self->{unconfirmed}{$oldest};
-                    $self->_log(1, 'rss_poll_dispatch: acknowledgement cache full; oldest entry evicted');
-                }
-                push @{$self->{ack_order}}, $item->{qid};
-                $self->{unconfirmed}{$item->{qid}} = $ckey;
-                $self->_log(1, "rss_poll_dispatch: sent but could not mark announced feed=$item->{feed_id} key=$item->{item_key}");
-            }
+            $self->{unconfirmed}{$item->{qid}} = $ckey;
+            push @{$self->{ack_order}}, $item->{qid};
+            $self->_pump_ack;
         }
         else {
             $self->_log(2, "rss_poll_dispatch: output rejected; item remains pending feed=$item->{feed_id} key=$item->{item_key}");

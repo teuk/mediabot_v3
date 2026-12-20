@@ -38,8 +38,18 @@ sub summary {
     return join ',', map { sprintf '%.3f', $_ } @ms[49,94,98,99];
 }
 
+{
+    package MB1787RSSLatency::DB;
+    sub connect_isolated_handle {
+        my ($self) = @_;
+        die "parent receipt" if $$ == $self->{parent};
+        return DBI->connect("DBI:MariaDB:database=mediabot_rc311_upgrade;mariadb_socket=$self->{socket}",
+            'root','',{RaiseError=>1,PrintError=>0,AutoCommit=>1});
+    }
+}
+
 sub run {
-    my ($dbh) = @_;
+    my ($dbh,$socket) = @_;
     die "disposable database required" unless $ENV{GITHUB_ACTIONS} && $ENV{CI}
         && $dbh->selectrow_array('SELECT DATABASE()') eq 'mediabot_rc311_upgrade';
     my $channel = '#mb1787';
@@ -76,7 +86,8 @@ sub run {
     my $pacing = Mediabot::RSS::Pacing->new(path=>$path);
     $pacing->configure($channel,gap=>180,daily=>6);
     copy($path,"$dir/initial") or die $!;
-    my $rt = Mediabot::RSS::Runtime->new(bot=>{irc=>$irc},loop=>$loop,pacing=>$pacing);
+    my $db = bless {dbh=>$dbh, parent=>$$, socket=>$socket}, 'MB1787RSSLatency::DB';
+    my $rt = Mediabot::RSS::Runtime->new(bot=>{irc=>$irc,db=>$db},loop=>$loop,pacing=>$pacing);
     my $repo = Mediabot::RSS::Repository->new(dbh=>$dbh);
     my ($batches,@sent);
     my $lookup = $repo->can('paced_delivery_keys');
@@ -88,6 +99,15 @@ sub run {
     # Prepare each workload once through admission. Only the selected feed
     # still has the queued key. All others have a newer pending SQL article.
     my @plans = ([idle=>0,0],[first=>20001,1],[last=>21000,10],[none=>0,10],[recovery=>0,0]);
+    # IO::Async installs a persistent SIGCHLD watcher on the first fork.
+    # Establish that fixed loop cost before sampling every phase.
+    my $warm;
+    my $deadline = now()+5;
+    Mediabot::AsyncWorker->start(loop=>$loop, label=>'fixture', timeout=>3,
+        child=>sub { return {ready=>1} }, on_done=>sub { $warm=shift })
+        or die "worker warmup refused";
+    $loop->loop_once(0.01) while !$warm && now()<$deadline;
+    die "worker warmup failed" unless $warm && $warm->{ok} && $warm->{value}{ready};
     my $notifiers = scalar($loop->notifiers);
     my $baseline_fd;
     for my $plan (@plans) {
@@ -133,6 +153,9 @@ sub run {
             my $left = $phase eq 'first' ? 900 : 0;
             die "queue depth $token" unless $rt->queued_count == $left;
             if ($winner) {
+                # Sample the PONG before waiting for the real isolated receipt.
+                $loop->loop_once(0.01) while $rt->{ack_active} && now()-$start < 5;
+                die "unconfirmed receipt $token" if keys %{$rt->{unconfirmed}};
                 my $reset = $dbh->do('UPDATE RSS_ITEM SET announced_at=NULL WHERE id_rss_feed=? AND announced_at IS NOT NULL',undef,$winner);
                 die "acknowledgement $token" unless $reset == 1;
             }

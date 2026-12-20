@@ -190,4 +190,149 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     ok($responsive,'loop timer fires while the discovery child is busy');
     is(scalar @{$r->{completed}},1,'real asynchronous discovery dispatches exactly one poll');
 }
+# MB1874: the receipt is independent of poll tickets and IRC generations.
+{
+    package MB1874::Policy;
+    sub observe {{}}
+    sub status {{active=>$_[0]{paced},wait=>0}}
+    sub rotation_order { $_[2] }
+    sub reserve { ++$_[0]{used}; return {allowed=>1} }
+    package MB1874::Repo;
+    sub is_feed_enabled {1}
+    sub paced_delivery_keys { return {7=>'a'x64} }
+    sub mark_announced {die "acknowledgement in parent"}
+    package MB1874::IRC;
+    sub is_connected {1}
+}
+{
+    no warnings qw(once redefine);
+    local *Mediabot::RSS::Runtime::_parent_repo=sub {bless {},'MB1874::Repo'};
+    my @sent;
+    local *Mediabot::Helpers::botPrivmsg=sub {push @sent,$_[2];1};
+    local @MB844RSSWorker::jobs;
+    local $MB844RSSWorker::mode='defer';
+    my $loop=IO::Async::Loop->really_new;
+    my $policy=bless {paced=>0,used=>0},'MB1874::Policy';
+    my $r=Mediabot::RSS::Runtime->new(loop=>$loop,pacing=>$policy,
+        bot=>{irc=>bless({},'MB1874::IRC'),_start_time=>1},worker_class=>'MB844RSSWorker');
+    my $add=sub {
+        my ($letter)=@_;
+        $r->_enqueue_announcements(channel=>'#i/o',feed_id=>7,
+            items=>[{item_key=>$letter x 64,line=>$letter}]);
+    };
+    my $next=sub {shift @MB844RSSWorker::jobs};
+    my $ok=sub {+{ok=>1,value=>{qid=>'7:'.($_[0] x 64)}}};
+    $add->('a');
+    my $first=$next->();
+    is($first->{label},'rss_ack','dedicated receipt task');
+    $add->('a'); $add->('b');
+    is_deeply(\@sent,[qw(a b)],'send order preserved without duplicating a pending key');
+    is(scalar @MB844RSSWorker::jobs,0,'only one active receipt');
+    $r->retire_irc_output;
+    $first->{on_done}->({ok=>0,error=>'timeout'});
+    is(scalar @{$r->{ack_order}},2,'timeout retains receipts across IRC retirement');
+    $r->_pump_ack;
+    my $second=$next->();
+    $first->{on_done}->($ok->('a'));
+    is(scalar @{$r->{ack_order}},2,'stale completion cannot release successor');
+    $second->{on_done}->($ok->('b'));
+    my $retry=$next->();
+    $retry->{on_done}->($ok->('b'));
+    is($r->diagnostic_status('#i/o')->{unconfirmed_acks},1,'wrong key cannot confirm a receipt');
+    for my $mode (qw(refuse throw)) {
+        local $MB844RSSWorker::mode=$mode;
+        $r->_pump_ack;
+        $next->();
+        ok(!$r->{ack_active} && @{$r->{ack_order}}==1,"$mode defers without losing the key");
+    }
+    $r->_start_feed_worker($feed);
+    my $old_poll=$next->();
+    $r->_pump_ack;
+    $next->()->{on_done}->($ok->('a'));
+    $old_poll->{on_done}->({ok=>1,value=>{ok=>1,announcements=>[{item_key=>'a'x64,line=>'late'}]}});
+    is_deeply(\@sent,[qw(a b)],'late pre-confirmation poll cannot republish the accepted article');
+    ok(!$r->{ack_active} && !keys %{$r->{unconfirmed}} && !$r->queued_count,'receipt state drained');
+
+    $policy->{paced}=1;
+    my @full=map { '8:'.sprintf('%064x',$_) } 1..1000;
+    $r->{ack_order}=[@full];
+    $r->{unconfirmed}={map {$_=>'#other'} @full};
+    $add->('a');
+    is($policy->{used},0,'saturation consumes no quota');
+    is($r->queued_count,1,'hold the unsent candidate');
+    is_deeply($r->{ack_order},\@full,'no unconfirmed key evicted');
+    $r->_pump_ack;
+    $next->()->{on_done}->({ok=>1,value=>{qid=>$full[0]}});
+    $r->_drain_ready_channels;
+    is($policy->{used},1,'one free slot admits a new send');
+    is_deeply(\@sent,[qw(a b a)],'one additional acceptance');
+    is(scalar @{$r->{ack_order}},1000,'receipt count stays bounded');
+    @MB844RSSWorker::jobs=();
+}
+# Exercise the real child boundary with a private SQLite file. Only replace
+# MariaDB's SET SESSION statement. All receipt SQL uses the real repository.
+{
+    package MB1874::DB;
+    sub connect_isolated_handle {
+        my ($self)=@_;
+        die 'parent connection' if $$ == $self->{parent};
+        my $db=DBI->connect($self->{dsn},'','',{RaiseError=>1,PrintError=>0});
+        $db->{Callbacks}={do=>sub {
+            if ($_[1] =~ /^SET SESSION /) { undef $_; return 1 }
+            return;
+        }};
+        $db->sqlite_busy_timeout(200);
+        $db->sqlite_create_function('NOW',0,sub {1});
+        return $db;
+    }
+}
+{
+    require DBI;
+    require File::Temp;
+    my $dir=File::Temp::tempdir(CLEANUP=>1);
+    my $dsn="dbi:SQLite:dbname=$dir/receipt.sqlite";
+    my $db=DBI->connect($dsn,'','',{RaiseError=>1,PrintError=>0});
+    $db->do('CREATE TABLE RSS_ITEM(id_rss_feed INTEGER,item_key TEXT,announced_at INTEGER)');
+    my $key='d'x64;
+    my $qid="7:$key";
+    $db->do('INSERT INTO RSS_ITEM VALUES (7,?,NULL)',undef,$key);
+    my $owner=bless {parent=>$$,dbh=>$db,dsn=>$dsn},'MB1874::DB';
+    my $loop=IO::Async::Loop->really_new;
+    my $r=Mediabot::RSS::Runtime->new(loop=>$loop,bot=>{db=>$owner,dbh=>$db});
+    my $wait=sub {
+        my $deadline=time()+5;
+        $loop->loop_once(.01) while $r->{ack_active} && time()<$deadline;
+        die 'stuck receipt' if $r->{ack_active};
+    };
+    $r->{unconfirmed}{$qid}='#test';
+    push @{$r->{ack_order}},$qid;
+    $db->do('BEGIN IMMEDIATE');
+    $r->_pump_ack;
+    my $responsive;
+    $loop->later(sub { $responsive=1 if $r->{ack_active} });
+    $wait->();
+    ok($responsive && $r->{ack_retry}{$qid},'locked child leaves loop responsive and receipt retryable');
+    $db->do('ROLLBACK');
+    $r->_pump_ack;
+    $wait->();
+    ok(!$r->{unconfirmed}{$qid} && $db->selectrow_array('SELECT announced_at FROM RSS_ITEM'),
+        'isolated retry updates SQL and leaves parent handle usable');
+    $db->do('DROP TABLE RSS_ITEM');
+    $r->{unconfirmed}{$qid}='#test';
+    push @{$r->{ack_order}},$qid;
+    $r->{ack_retry}{$qid}=1;
+    $r->_pump_ack;
+    $wait->();
+    ok($r->{unconfirmed}{$qid},'failed existence read cannot discard a receipt');
+    $db->do('CREATE TABLE RSS_ITEM(id_rss_feed INTEGER,item_key TEXT,announced_at INTEGER)');
+    $r->_pump_ack;
+    $wait->();
+    ok(!keys %{$r->{unconfirmed}},'confirmed deletion retires a receipt');
+    $r->{unconfirmed}{$qid}='#test';
+    push @{$r->{ack_order}},$qid;
+    $r->_pump_ack;
+    my $stop=Mediabot::AsyncWorker->shutdown_loop($loop);
+    ok($stop->{ok} && !$stop->{remaining} && $r->{unconfirmed}{$qid},
+        'shutdown reaps the child without fabricating a confirmation');
+}
 done_testing;

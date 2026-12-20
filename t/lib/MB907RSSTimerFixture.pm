@@ -30,6 +30,17 @@ use Mediabot::RSS::Runtime;
     sub add {my ($s,$t)=@_;push @{$s->{timers}},$t;die "fixture add failure\n" if $s->{add_fail};1}
     sub remove {my ($s,$t)=@_;push @{$s->{removed}},$t;die "fixture remove failure\n" if $s->{remove_fail};my $hook=delete $s->{remove_hook};$hook->() if $hook;1}
 }
+# In-memory repositories cannot cross a fork. Only these synchronous
+# delivery fixtures substitute the launch boundary. See case 1235 for
+# deferred completions and MB1814 for the real MariaDB worker.
+sub inline_ack {
+    my ($runtime,$qid,$retry,$done) = @_;
+    my ($id,$key) = split /:/,$qid;
+    my $ok = eval { $runtime->_parent_repo->mark_announced($id,[$key]) };
+    $done->({ok=>defined($ok) && "$ok" eq '1',value=>{qid=>$qid}});
+    return 1;
+}
+
 sub _context {
     my ($native)=@_;
     my $loop=$native ? IO::Async::Loop->new : bless({timers=>[],removed=>[]},'MB907::Loop');
@@ -55,6 +66,7 @@ sub _one {
     my ($r,$loop,$policy)=_context($case eq 'native');
     my (@sent,@times,@timers,@warnings,$error,$ok);my $fail='';my $inline=0;
     no warnings qw(redefine once);
+    local *Mediabot::RSS::Runtime::_launch_ack=\&inline_ack;
     local *Mediabot::Helpers::botPrivmsg=sub {push @sent,$_[2];push @times,Time::HiRes::time();1};
     my $original=IO::Async::Timer::Countdown->can('new');
     local *IO::Async::Timer::Countdown::new=sub {

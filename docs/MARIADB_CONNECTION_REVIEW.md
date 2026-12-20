@@ -1,5 +1,30 @@
 # MariaDB connection review • MB1767
 
+## MB1874 • RSS receipts after IRC acceptance
+
+The parent retains exclusion checks, candidate selection, feed status,
+pacing reservations and immediate IRC output. An accepted announcement
+claims a receipt keyed by feed ID and normalized article key. Up to 1,000
+receipts including active work survive IRC retirement within this runtime.
+When full, the parent holds the unsent candidate before spending quota.
+An article observed again while pending can trigger a retry without a send.
+A poll already running when confirmation arrives also ignores that key.
+
+One ordinary `rss_ack` worker at a time opens a fresh AutoCommit connection
+with one-second metadata and InnoDB lock waits and a four-second worker
+timeout. Each worker handles one article. A matching reply releases the
+receipt and starts the next. On refusal, failure or ambiguous completion,
+the parent rotates the receipt to the tail and waits for another tick or
+admission. SQL completion order can therefore differ from IRC send order.
+Retries check for purged articles and use the repository's existing
+idempotent confirmation when the original UPDATE may already have committed.
+The per-channel unconfirmed count includes queued and running receipts.
+
+Pending receipts are volatile. A crash or restart between IRC acceptance
+and SQL commit can still cause a duplicate. This change does not guarantee
+end-to-end delivery. Pre-send reads and poll error tracking can still
+block the parent. There is no synchronous receipt fallback or schema change.
+
 ## MB1870 • Wit and Quip catalogue reads
 
 When both IDs are unknown, public admission issues one statement with two

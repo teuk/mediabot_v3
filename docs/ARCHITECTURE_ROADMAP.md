@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1874 (2026-12-20) moves post-acceptance RSS receipts to a single
+ordinary worker per runtime. Case 1235 covers stale polls, launch failures,
+saturation and SQL recovery. Debian exercises the lock and rotation paths.
+Live acceptance is pending.
+
 MB1870 (2026-12-20) pairs cold Wit and Quip catalogue lookups on public
 lines. Case 940 counts SQL calls and checks live catalogue additions.
 Case 1049 exercises routing and late revocation. The Debian fixture checks
