@@ -3595,7 +3595,7 @@ sub get_user_from_whois {
         info1         => $best->{info1},
         info2         => $best->{info2},
         id_user_level => $best->{id_user_level},
-        auth          => $best->{auth},
+        auth          => $self->{auth}{expired_uids}{$best->{id_user}} ? 0 : $best->{auth},
         dbh           => $dbh,
     });
     $user->{level}      = $best->{level};
@@ -3826,6 +3826,7 @@ sub handle_user_whois {
                 $self->botNotice($caller, "Authentication not confirmed. Use verify $target.");
                 return;
             }
+            delete $self->{auth}{expired_uids}{$user->id} if $self->{auth};
             push @notices, "$target has been authenticated. User $account";
         }
     }

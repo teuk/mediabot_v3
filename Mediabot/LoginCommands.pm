@@ -142,6 +142,7 @@ sub checkAuth {
         return 0;
     }
     $sth2->finish;
+    delete $self->{auth}{expired_uids}{$iUserId} if $self->{auth};
     return 1;
 }
 
@@ -1151,6 +1152,11 @@ sub _ensure_logged_in_state {
     my $uid = eval { $user->can('id') ? $user->id : undef } // ($user->{id_user} // $user->{id} // undef);
     return unless $uid;
 
+    # Never rebuild a session from an unconfirmed expired database flag.
+    if ($self->{auth} && $self->{auth}{expired_uids}{$uid}) {
+        $user->{auth} = 0;
+        return;
+    }
     my $dbh = Mediabot::Helpers::current_dbh($self) or return;
     my ($auth_db) = $dbh->selectrow_array('SELECT auth FROM USER WHERE id_user=?', undef, $uid);
     return unless $auth_db;
