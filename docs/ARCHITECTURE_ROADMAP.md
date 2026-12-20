@@ -5,6 +5,8 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1898 (2026-12-20) reads cold Wit and Quip channel memberships together under AutoCommit. A lock timeout disables both for that decision without caching an error. Mixed caches retain the single-switch path. Spark and channel language reads reuse a checked handle within each decision.
+
 MB1897 (2026-12-20) tracks unconfirmed hourly expirations in memory.
 One synchronous batch of up to 100 accounts retries per sweep. Fresh
 local logins cancel pending work and IRC retirement takes over on

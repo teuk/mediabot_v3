@@ -1563,8 +1563,9 @@ sub channel_lang {
     my ($self, $channel) = @_;
     my $global = eval { $self->{conf}->get('main.LANG') } // 'en';
     return $global unless defined $channel && $channel =~ /^#/;
-    return 'fr' if eval { chanset_enabled($self, $channel, 'LangFR', default => 0) };
-    return 'es' if eval { chanset_enabled($self, $channel, 'LangES', default => 0) };
+    my $reads = {};
+    return 'fr' if eval { chanset_enabled($self, $channel, 'LangFR', default => 0, _reads => $reads) };
+    return 'es' if eval { chanset_enabled($self, $channel, 'LangES', default => 0, _reads => $reads) };
     return $global;
 }
 
@@ -1625,14 +1626,70 @@ sub _chanset_dbh {
     return current_dbh($self);
 }
 
-# Wit and Quip share one admission decision. Batch only the cold catalogue
-# lookup. Keep misses retryable and reuse the normal channel membership TTL.
+# Only group two known, distinct IDs with simultaneous membership misses.
+# An empty return delegates to the existing per-switch checks, including
+# warm, mixed, partially migrated and caller-owned transaction paths.
+sub _paired_memberships {
+    my ($self, $channel, $reads, $first, $second) = @_;
+    for ($first, $second) {
+        return unless defined && !ref && /\A[1-9][0-9]*\z/;
+    }
+    return if $first eq $second;
+    my $now = time();
+    my $cache = $self->{_chanset_cache} ||= {};
+    for ($first, $second) {
+        my $entry = $cache->{"$channel\x00$_"};
+        return if $entry && $now - $entry->{ts} < 120;
+    }
+    my $owner = eval { $self->{db} ? $self->{db}{dbh} : $self->{dbh} };
+    return unless eval { $owner && $owner->{AutoCommit} };
+    my ($dbh, $sth, %values, %seen);
+    my $ok = eval {
+        $dbh = _chanset_dbh($self,$reads) or die 'connection';
+        $sth = $dbh->prepare(q{
+            SELECT cs.id_chanset_list, COUNT(*), MIN(cs.id_channel_set)
+              FROM CHANNEL_SET cs JOIN CHANNEL c ON c.id_channel = cs.id_channel
+             WHERE c.name = ? AND cs.id_chanset_list IN (?,?)
+             GROUP BY cs.id_chanset_list
+        }) or die 'prepare';
+        $sth->execute($channel,$first,$second) or die 'execute';
+        while (my $row = $sth->fetchrow_arrayref) {
+            my ($key,$count,$value) = @$row;
+            die 'unexpected membership' unless defined($key) && ($key eq $first || $key eq $second);
+            $seen{$key}++;
+            $values{$key} = $value if $count == 1 && defined($value) && $value =~ /\A[1-9][0-9]*\z/;
+        }
+        die 'fetch' if $sth->err;
+        $reads->{dbh} = $dbh;
+        1;
+    };
+    my $error = !$ok && $dbh ? eval { ($sth && $sth->err) || $dbh->err } : 0;
+    eval { $sth->finish } if $sth;
+    unless ($ok) {
+        # The previous path still checked the second flag after a failed
+        # first read. Do not retry a known lock timeout on the same table.
+        return (0,0) if ($error // 0) == 1205
+            || (($error // 0) == 5 && eval { $dbh->{Driver}{Name} eq 'SQLite' });
+        return (0, eval { getIdChannelSet($self,$channel,$second,$reads) } ? 1 : 0);
+    }
+    for my $id ($first,$second) {
+        if ($seen{$id} && ($seen{$id} != 1 || !exists $values{$id})) {
+            delete $values{$id};
+            next;
+        }
+        $cache->{"$channel\x00$id"} = {ts=>$now,val=>$values{$id}};
+    }
+    return map { $values{$_} ? 1 : 0 } ($first,$second);
+}
+
 sub wit_quip_enabled {
     my ($self, $channel) = @_;
     return (0, 0) unless defined($channel) && !ref($channel) && $channel =~ /^#/;
     my $reads = {};
     my $cache = $self->{_chansetlist_cache} ||= {};
     if (exists $cache->{wit} || exists $cache->{quip}) {
+        my @pair = _paired_memberships($self,$channel,$reads,map { $cache->{$_} // undef } qw(wit quip));
+        return @pair if @pair;
         return map { eval { chanset_enabled($self, $channel, $_, default => 0, _reads => $reads) } ? 1 : 0 }
             qw(Wit Quip);
     }
@@ -1664,6 +1721,8 @@ sub wit_quip_enabled {
         next unless $count == 1 && defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]*\z/;
         $cache->{$key} = $id;
     }
+    my @pair = _paired_memberships($self,$channel,$reads,map { $cache->{$_} // undef } qw(wit quip));
+    return @pair if @pair;
     return map {
         my $id = $cache->{$_};
         defined($id) && eval { getIdChannelSet($self, $channel, $id, $reads) } ? 1 : 0

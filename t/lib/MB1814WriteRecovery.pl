@@ -1018,13 +1018,22 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
         die "unexpected admission" unless join('',Mediabot::Helpers::wit_quip_enabled($test,$room)) eq '01';
     };
     $check->();
-    die "cold reads=$reads pings=$pings" unless $reads==12 && $pings==3;
+    die "cold reads=$reads pings=$pings" unless $reads==11 && $pings==3;
     ($reads,$pings)=(0,0);
     $check->();
     die "warm reads=$reads pings=$pings" if $reads || $pings;
     delete @$test{qw(_chanset_cache _hailo_ratio_cache _hailo_optional_chanset_ids)};
     $check->();
-    die "refresh reads=$reads pings=$pings" unless $reads==7 && $pings==3;
+    die "refresh reads=$reads pings=$pings" unless $reads==6 && $pings==3;
+    delete $test->{_chanset_cache};
+    ($reads,$pings)=(0,0);
+    $peer->do('LOCK TABLES CHANNEL_SET WRITE');
+    my @blocked = Mediabot::Helpers::wit_quip_enabled($test,$room);
+    $peer->do('UNLOCK TABLES');
+    die "paired membership timeout reads=$reads" unless join('',@blocked) eq '00'
+        && $reads == 1 && $db->{errors}[-1] == 1205;
+    die "membership recovery" unless join('',Mediabot::Helpers::wit_quip_enabled($test,$room)) eq '01';
+    print "MB1898_MEMBERSHIP=OK timeout=1205 reads=1 recovery=immediate\n";
     $h->{Callbacks}={};
     my $scope={};
     my $probe={db=>$db};
@@ -1035,7 +1044,7 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     die "failed to recover membership" unless Mediabot::Helpers::getIdChannelSet($probe,$room,$id,$scope);
     die "stale session" if $db->{dbh}->selectrow_array('SELECT CONNECTION_ID()') == $old;
     $db->{dbh}->disconnect;
-    print "MB1875_CHECKS=OK SQL/ping cold=12/3 warm=0/0 refresh=7/3 reconnect=ok\n";
+    print "MB1875_CHECKS=OK SQL/ping cold=11/3 warm=0/0 refresh=6/3 reconnect=ok\n";
 }
 
 # MB1897: fail one grouped revocation, then retry after a fresh login.
