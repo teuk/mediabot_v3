@@ -4120,16 +4120,8 @@ sub _on_message_PRIVMSG_body {
         # mb700-G: +Wit remains explicit opt-in; MB732 shares this existing
         # asynchronous request budget and sender with +Quip. Both flags select
         # one mixed-tone request, never two independent conversational lanes.
-        my $wit_enabled = eval {
-            Mediabot::Helpers::chanset_enabled(
-                $mediabot, $where, 'Wit', default => 0
-            );
-        } ? 1 : 0;
-        my $quip_enabled = eval {
-            Mediabot::Helpers::chanset_enabled(
-                $mediabot, $where, 'Quip', default => 0
-            );
-        } ? 1 : 0;
+        my ($wit_enabled, $quip_enabled) =
+            Mediabot::Helpers::wit_quip_enabled($mediabot, $where);
         if ($wit_enabled || $quip_enabled) {
             # A dedicated ignore list can exclude a game bot from context
             # without classifying it as a bot for every unrelated feature.

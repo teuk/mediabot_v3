@@ -50,6 +50,10 @@ return sub {
 
     no warnings 'redefine';
     local *Mediabot::Helpers::chanset_enabled=sub { my($bot,$channel,$flag)=@_;return $bot->{flags}{$flag} || 0 };
+    local *Mediabot::Helpers::wit_quip_enabled=sub {
+        my ($bot,$channel)=@_;
+        return map { Mediabot::Helpers::chanset_enabled($bot,$channel,$_) } qw(Wit Quip);
+    };
     local *Mediabot::Helpers::channel_lang=sub { 'en' };
     local *Mediabot::Helpers::botPrivmsg=sub {
         my($bot,$channel,$text,$options)=@_;

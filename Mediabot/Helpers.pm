@@ -1563,6 +1563,49 @@ sub register_preview_chanset {
     return $ok ? 1 : undef;
 }
 
+# Wit and Quip share one admission decision. Batch only the cold catalogue
+# lookup. Keep misses retryable and reuse the normal channel membership TTL.
+sub wit_quip_enabled {
+    my ($self, $channel) = @_;
+    return (0, 0) unless defined($channel) && !ref($channel) && $channel =~ /^#/;
+    my $cache = $self->{_chansetlist_cache} ||= {};
+    if (exists $cache->{wit} || exists $cache->{quip}) {
+        return map { eval { chanset_enabled($self, $channel, $_, default => 0) } ? 1 : 0 }
+            qw(Wit Quip);
+    }
+
+    # Let the database compare names using its own collation. A duplicate
+    # disables only its switch. Publish neither ID until the read completes.
+    my ($sth, $rows);
+    my $ok = eval {
+        my $dbh = current_dbh($self) or die 'connection';
+        $sth = $dbh->prepare(q{
+            SELECT CASE WHEN chanset=? THEN 'wit' ELSE 'quip' END AS switch_name,
+                   COUNT(*), MIN(id_chanset_list)
+            FROM CHANSET_LIST WHERE chanset IN (?,?)
+            GROUP BY switch_name
+        }) or die 'prepare';
+        $sth->execute('Wit', 'Wit', 'Quip') or die 'execute';
+        $rows = $sth->fetchall_arrayref;
+        die 'fetch' if $sth->err || !$rows || @$rows > 2;
+        1;
+    };
+    eval { $sth->finish } if $sth;
+    unless ($ok) {
+        $self->{logger}->log(1, 'Wit/Quip catalogue lookup failed') if $self->{logger};
+        return (0, 0);
+    }
+    for my $row (@$rows) {
+        my ($key, $count, $id) = @$row;
+        next unless $count == 1 && defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]*\z/;
+        $cache->{$key} = $id;
+    }
+    return map {
+        my $id = $cache->{$_};
+        defined($id) && eval { getIdChannelSet($self, $channel, $id) } ? 1 : 0
+    } qw(wit quip);
+}
+
 sub chanset_enabled {
     my ($self, $channel, $chanset_name, %opts) = @_;
     return 0 unless defined $channel && $channel =~ /^#/ && defined $chanset_name;
