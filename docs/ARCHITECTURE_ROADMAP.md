@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1891 (2026-12-20) measures PONG latency during individual RSS
+delivery read timeouts and recovery in the disposable Debian fixture.
+It checks queue retention, quota and eventual SQL acknowledgement
+without changing delivery behavior.
+
 MB1890 (2026-12-20) skips parent repository access while an RSS channel
 is waiting for its gap or rolling quota. Case 1172 covers the exact
 deadline and edits during the wait. The Debian fixture disables a feed
