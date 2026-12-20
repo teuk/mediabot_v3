@@ -43,6 +43,7 @@ sub new {
         dispatch_limit => int($args{dispatch_limit} // 20),
         worker_timeout => 0 + ($args{worker_timeout} // 60),
         output_delay  => $delay,
+        poll_errors   => {},
         inflight      => {},
         inflight_channels => {},
         outq          => {},
@@ -193,8 +194,10 @@ sub tick {
     my $bot = $self->{bot};
     return 0 unless $bot->{_start_time};
     $self->_pump_ack;
+    # A deferred write retains its poll slot until confirmed or abandoned.
+    $self->_pump_poll_error($_) for keys %{$self->{poll_errors}};
     return 0 if $bot->{irc_reconnect_in_progress} || $self->{discovery};
-    if ($self->inflight_count >= $self->{max_workers}) {
+    if ($self->_poll_slots_used >= $self->{max_workers}) {
         $self->_drain_ready_channels;
         return 0;
     }
@@ -204,7 +207,7 @@ sub tick {
     my $ticket = $self->{discovery} = {};
     # A poll may finish after the SELECT takes its snapshot but before the
     # parent receives the list. Never restart that feed from this snapshot.
-    my %skip = map { $_ => 1 } keys %{$self->{inflight}};
+    my %skip = map { $_ => 1 } (keys %{$self->{inflight}}, keys %{$self->{poll_errors}});
     my $started = 0;
     my $finish = sub {
         my ($result) = @_;
@@ -220,11 +223,11 @@ sub tick {
             return;
         }
         $sample->{result} = @$due ? 'nonempty' : 'empty' if $sample;
-        my $capacity = $self->{max_workers} - $self->inflight_count;
+        my $capacity = $self->{max_workers} - $self->_poll_slots_used;
         {
             local $self->{dispatching} = 1;
             for my $feed (@$due) {
-                last if $started >= $capacity || $self->inflight_count >= $self->{max_workers};
+                last if $started >= $capacity || $self->_poll_slots_used >= $self->{max_workers};
                 next unless ref($feed) eq 'HASH';
                 my $id = $feed->{id_rss_feed};
                 next unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]*\z/;
@@ -330,7 +333,7 @@ sub _child_poll {
 sub _start_feed_worker {
     my ($self, $feed) = @_;
     my $id = 0 + $feed->{id_rss_feed};
-    return 0 if $self->{inflight}{$id};
+    return 0 if $self->{inflight}{$id} || $self->{poll_errors}{$id};
 
     my $ticket = {};
     $self->{inflight}{$id} = $ticket;
@@ -392,17 +395,65 @@ sub _start_feed_worker {
     return 1;
 }
 
-sub _record_parent_error {
-    my ($self, $feed_id, $text) = @_;
-    $text = 'RSS worker failure' unless defined($text) && length($text);
-    $text =~ s/[\r\n\0]+/ /g;
-    my $recorded = eval {
-        my $repo = $self->_parent_repo or die "RSS database unavailable\n";
-        $repo->record_poll_error($feed_id, substr($text, 0, 255));
+sub _poll_slots_used {
+    my ($self) = @_;
+    return $self->inflight_count + scalar keys %{$self->{poll_errors}};
+}
+
+sub _child_poll_error {
+    my ($self, $id, $stamp, $text) = @_;
+    my $bot = $self->{bot};
+    my $db = $bot->{db} or die "RSS database unavailable\n";
+    for my $h ($bot->{dbh}, $db->{dbh}) {
+        $h->{InactiveDestroy} = 1 if $h;
+    }
+    my ($dbh) = $db->connect_isolated_handle;
+    die "RSS error connection failed\n" unless $dbh;
+    my $ok = eval {
+        $dbh->do('SET SESSION lock_wait_timeout=1, innodb_lock_wait_timeout=1')
+            or die "session setup failed\n";
+        Mediabot::RSS::Repository->new(dbh=>$dbh)->record_discovered_error($id,$stamp,$text);
     };
-    return 1 if defined($recorded) && "$recorded" eq '1';
-    $self->_log(1, "rss_poll_dispatch: error tracking unconfirmed feed=$feed_id");
-    return 0;
+    eval { $dbh->disconnect };
+    die "RSS error write unconfirmed\n" unless $ok;
+    return {id=>$id};
+}
+
+sub _pump_poll_error {
+    my ($self, $id) = @_;
+    my $entry = $self->{poll_errors}{$id} or return;
+    return if $entry->{active};
+    my $ticket = $entry->{active} = {};
+    my $done = sub {
+        my ($r) = @_;
+        my $current = $self->{poll_errors}{$id} or return;
+        return unless $current->{active} && refaddr($current->{active}) == refaddr($ticket);
+        delete $current->{active};
+        my $ok = ref($r) eq 'HASH' && $r->{ok} && ref($r->{value}) eq 'HASH'
+            && ($r->{value}{id} // '') eq "$id";
+        # Retry once on the next timer tick, never recursively on refusal.
+        return if !$ok && !$current->{retried}++;
+        delete $self->{poll_errors}{$id};
+        $self->_log(1, "rss_poll_dispatch: error tracking unconfirmed feed=$id") unless $ok;
+    };
+    my $job = eval {
+        $self->{worker_class}->start(
+            loop=>$self->{loop}, label=>'rss_poll_error', timeout=>4,
+            child=>sub { $self->_child_poll_error($id,$entry->{stamp},$entry->{text}) },
+            on_done=>$done,
+        );
+    };
+    $done->({ok=>0}) unless $job;
+}
+
+sub _queue_poll_error {
+    my ($self, $feed, $text) = @_;
+    my $id = $feed->{id_rss_feed};
+    return if $self->{poll_errors}{$id};
+    return $self->_log(1, "rss_poll_dispatch: error tracking full feed=$id")
+        if $self->_poll_slots_used >= $self->{max_workers};
+    $self->{poll_errors}{$id} = {stamp=>$feed->{last_poll_at}, text=>$text};
+    $self->_pump_poll_error($id);
 }
 
 sub _worker_done {
@@ -415,7 +466,10 @@ sub _worker_done {
         my $detail = ref($result) eq 'HASH'
             ? ($result->{detail} // $result->{error} // 'worker failure')
             : 'invalid worker result';
-        $self->_record_parent_error($id, $detail);
+        my $code = ref($result) eq 'HASH' ? $result->{error} : undef;
+        $code = 'worker_failure' unless defined($code) && !ref($code)
+            && $code =~ /\A[a-z][a-z0-9_]{0,47}\z/;
+        $self->_queue_poll_error($feed, "RSS worker failed ($code)");
         $self->_log(1, "rss_poll_dispatch: worker failed feed=$id: $detail");
         return 0;
     }
@@ -424,13 +478,13 @@ sub _worker_done {
     unless ($value->{ok}) {
         # A worker can complete its protocol successfully without recording
         # a poll attempt (for example if its isolated DB connection failed).
-        # Advance the same due-feed clock from the parent, without copying a
+        # Advance the due-feed clock in an isolated worker, without copying a
         # raw child diagnostic into the database or recording the error twice.
         unless ($value->{error_recorded}) {
             my $code = $value->{error};
             $code = 'unknown' unless defined($code) && !ref($code)
                 && $code =~ /\A[a-z][a-z0-9_]{0,47}\z/;
-            $self->_record_parent_error($id, "RSS poll failed ($code)");
+            $self->_queue_poll_error($feed, "RSS poll failed ($code)");
         }
         my $detail = $value->{detail} // $value->{error} // 'poll failed';
         $self->_log(2, "rss_poll_dispatch: poll failed feed=$id: $detail");

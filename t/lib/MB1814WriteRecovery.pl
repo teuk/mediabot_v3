@@ -417,6 +417,52 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     printf "MB1866_DISCOVERY=OK locked_pong_ms=%.2f recovery=ok distinct_polls=4\n", $latency;
 }
 
+# MB1888: compare the former synchronous fallback with an isolated writer
+# against the same locked row. The poll itself never opens a network socket.
+{
+    my $id = 20999;
+    my $feed = {id_rss_feed=>$id, channel=>'#mb1787', last_poll_at=>undef};
+    my $rt = Mediabot::RSS::Runtime->new(loop=>$loop,
+        bot=>{_start_time=>1, db=>$owner, dbh=>$owner->{dbh}, irc=>$irc, logger=>$log});
+    my $repo = Mediabot::RSS::Repository->new(dbh=>$owner->{dbh});
+    $peer->do('UPDATE RSS_FEED SET last_poll_at=NULL WHERE id_rss_feed=?',undef,$id);
+    $peer->begin_work;
+    die "missing RSS lock fixture" unless $peer->selectrow_array(
+        'SELECT id_rss_feed FROM RSS_FEED WHERE id_rss_feed=? FOR UPDATE',undef,$id);
+    my $before = @{$owner->{errors}};
+    my $baseline = pong('rss-error-sync', sub {
+        eval { $repo->record_poll_error($id,'baseline') };
+    });
+    die "RSS baseline did not hit lock timeout" unless @{$owner->{errors}} > $before
+        && $owner->{errors}[-1] == 1205;
+    my $dispatch = pong('rss-error-dispatch', sub {
+        $rt->_worker_done($feed,{ok=>0,error=>'timeout'});
+    });
+    until_ready(sub {
+        my $rows = $owner->{dbh}->selectall_arrayref('SHOW FULL PROCESSLIST', {Slice=>{}});
+        return scalar grep { ($_->{Info} // '') =~ /UPDATE\s+RSS_FEED\b/i } @$rows;
+    });
+    my $active = pong('rss-error-active', sub {});
+    die "RSS failure blocked PONG" unless $rt->{poll_errors}{$id}{active}
+        && $dispatch < $baseline && $active < $baseline;
+    until_ready(sub { !$rt->{poll_errors}{$id}{active} });
+    die "lost RSS retry" unless $rt->{poll_errors}{$id}{retried};
+    $peer->rollback;
+    $rt->_pump_poll_error($id);
+    until_ready(sub { !$rt->{poll_errors}{$id} });
+    die "RSS failure not recorded" unless $peer->selectrow_array(q{
+        SELECT last_error='RSS worker failed (timeout)' AND last_poll_at=last_error_at
+        FROM RSS_FEED WHERE id_rss_feed=?},undef,$id);
+    $peer->do('UPDATE RSS_FEED SET last_poll_at=NOW(),last_success_at=NOW(),last_error=NULL WHERE id_rss_feed=?',undef,$id);
+    $rt->_worker_done($feed,{ok=>0,error=>'timeout'});
+    until_ready(sub { !$rt->{poll_errors}{$id} });
+    die "late error replaced RSS success" unless $peer->selectrow_array(q{
+        SELECT last_error IS NULL AND last_poll_at=last_success_at FROM RSS_FEED WHERE id_rss_feed=?},undef,$id)
+        && $owner->{dbh}->ping;
+    printf "MB1888_RSS_ERROR=OK sync_ms=%.2f dispatch_ms=%.2f locked_pong_ms=%.2f retry=ok stale=ok\n",
+        $baseline,$dispatch,$active;
+}
+
 # Use one MB1787 article. Accept it locally while its SQL receipt is locked.
 {
     require File::Temp;

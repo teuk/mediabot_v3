@@ -233,6 +233,13 @@ return sub {
     my ($assert) = @_;
     require MB907RSSTimerFixture;
     no warnings qw(once redefine);
+    # The inline worker models a fresh connection after the first one failed.
+    local *Mediabot::RSS::Runtime::_child_poll_error = sub {
+        my ($self,$id,$stamp,$text)=@_;
+        my $repo=Mediabot::RSS::Repository->new(dbh=>$self->{bot}{db}{parent_handle});
+        die 'write failed' unless $repo->record_discovered_error($id,$stamp,$text);
+        return {id=>$id};
+    };
     local *Mediabot::RSS::Runtime::_launch_ack = \&MB907RSSTimerFixture::inline_ack;
     use warnings qw(once redefine);
 
@@ -580,7 +587,7 @@ return sub {
         $assert->is($json902->encode([$started,$retry,$runtime->inflight_count,$runtime->queued_count,$failed,\@due]),
             $json902->encode([1,0,0,0,['2026-11-03 12:00:00','2026-11-03 12:00:00',
                 'RSS poll failed (isolated_db)','old','saved','prior'],[2,1]]),
-            'MB1111: child DB failure is recorded by the parent, waits the feed interval and preserves the accepted body');
+            'MB1111: child DB failure is recorded by the fallback worker, waits the feed interval and preserves the accepted body');
     }
     {
         my @observed;
@@ -700,10 +707,13 @@ return sub {
         $response={ok=>0,error=>'http_status',detail=>'503'};
         my $failure=$poller->poll_feed($feed);
         $assert->is($failure->{error_recorded},0,"$label ignored error allows parent fallback");
-        $assert->is($runtime->_record_parent_error(1,'fallback'),0,"$label ignored parent write fails");
+        $assert->is($r->record_discovered_error(1,$feed->{last_poll_at},'fallback'),0,"$label ignored fallback write fails");
         $db->do('DROP TRIGGER refused');
-        $assert->is($runtime->_record_parent_error(1,'fallback'),1,"$label parent recovery");
+        $assert->is($r->record_discovered_error(1,$feed->{last_poll_at},'fallback'),1,"$label fallback recovery");
         $ignore->();
+        $assert->ok($r->record_discovered_error(1,$feed->{last_poll_at},'obsolete')
+            && $db->selectrow_array('SELECT last_error FROM RSS_FEED WHERE id_rss_feed=1') eq 'fallback',
+            "$label lost reply does not overwrite a newer error");
         $assert->is($r->record_poll_error(1,'fallback'),1,"$label same-second error confirmed");
         $assert->ok(!eval { $r->record_poll_error(1,'FALLBACK') },"$label error case must match");
         $assert->ok(!eval { $r->record_not_modified(1) },"$label old failure cannot confirm 304");

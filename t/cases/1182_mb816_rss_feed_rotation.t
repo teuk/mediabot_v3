@@ -118,7 +118,10 @@ return sub {
     $now+=10800;
     $r->tick;$complete->(1);$complete->(2);$complete->(3);$complete->(4,failed=>1);
     $a->like($sent[-1],qr/^Feed 1 /,'mb816: failed next feed loses stale candidate and cannot block healthy feeds');
-    $a->is(scalar @{$repo->{errors}},1,'mb816: worker failure keeps existing durable error path');
+    my $error=shift @MB816::Worker::jobs;
+    $a->is($error->{label},'rss_poll_error','mb816: failure hands off to an isolated writer');
+    $error->{on_done}->({ok=>1,value=>{id=>4}});
+    $a->is(scalar @{$repo->{errors}},0,'mb816: no parent error write');
     $now+=10800;$repo->{enabled}{2}=0;
     $r->tick;$complete->(1);$complete->(2);$complete->(3,empty=>1);$complete->(4);
     $a->like($sent[-1],qr/^Feed 4 /,'mb816: disabled and empty feeds skipped without wasting their turns');

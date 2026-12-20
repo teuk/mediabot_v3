@@ -1,5 +1,26 @@
 # MariaDB connection review • MB1767
 
+## MB1888 • Deferred RSS poll errors
+
+On a poll timeout or unrecorded failure, an ordinary rss_poll_error worker
+uses a fresh connection with one-second row and metadata lock limits.
+The parent keeps the feed ID, discovery clock and a bounded error code.
+Driver details are excluded from the deferred write. A capacity refusal
+reported as worker_busy by the poll still leaves its deadline untouched.
+
+Each pending write retains one logical poll slot (four by default).
+The next scheduler tick retries an unconfirmed write once, including a
+refused launch. A second failure releases capacity and logs the loss of
+confirmation. Pending work is in memory only. If all slots are held,
+discovery waits while receipt and paced output handling remain available.
+The 15-second scheduler interval is unchanged.
+
+The conditional update requires the original last_poll_at, including NULL.
+A committed attempt with a lost reply advances that clock, so a retry
+cannot overwrite it. A zero-row result requires checking for a missing
+or superseded row. An ignored update of a current row stays retryable.
+The existing final pre-delivery SQL checks are outside this change.
+
 ## MB1883 • RandomQuote discovery completion
 
 The discovery worker still runs the same MariaDB query every 30 seconds.

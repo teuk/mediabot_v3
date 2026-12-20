@@ -364,4 +364,64 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     ok($stop->{ok} && !$stop->{remaining} && $r->{unconfirmed}{$qid},
         'shutdown reaps the child without fabricating a confirmation');
 }
+# MB1888: delayed callbacks never release a successor, even on refusal.
+{
+    my ($r)=runtime844();
+    @MB844RSSWorker::jobs=();
+    local $MB844RSSWorker::mode='defer';
+    $r->{max_workers}=1;
+    $r->_queue_poll_error($feed,'failure');
+    my $job=shift @MB844RSSWorker::jobs;
+    is($job->{label},'rss_poll_error','dedicated error task');
+    is($r->_start_feed_worker($feed),0,'same feed excluded during error write');
+    $r->tick;
+    is(scalar @MB844RSSWorker::jobs,0,'error task retains bounded capacity');
+    $job->{on_done}->({ok=>0});
+    $r->tick;
+    my $retry=shift @MB844RSSWorker::jobs;
+    $job->{on_done}->({ok=>1,value=>{id=>7}});
+    ok($r->{poll_errors}{7}{active},'old completion cannot retire retry');
+    $retry->{on_done}->({ok=>0});
+    is($r->_poll_slots_used,0,'second failure frees slot');
+    for my $mode (qw(refuse throw inline_refuse)) {
+        local $MB844RSSWorker::mode=$mode;
+        $r->_queue_poll_error($feed,'failure');
+        is($r->_poll_slots_used,1,"$mode defers retry");
+        $r->_pump_poll_error(7);
+        is($r->_poll_slots_used,0,"$mode bounded retry");
+    }
+    @MB844RSSWorker::jobs=();
+}
+{
+    my $dir=File::Temp::tempdir(CLEANUP=>1);
+    my $dsn="dbi:SQLite:dbname=$dir/errors.sqlite";
+    my $db=DBI->connect($dsn,'','',{RaiseError=>1,PrintError=>0});
+    $db->do('CREATE TABLE RSS_FEED(id_rss_feed INTEGER PRIMARY KEY,last_poll_at,last_error_at,last_error)');
+    $db->do('INSERT INTO RSS_FEED(id_rss_feed) VALUES(7)');
+    my $owner=bless {parent=>$$,dbh=>$db,dsn=>$dsn},'MB1874::DB';
+    my $loop=IO::Async::Loop->really_new;
+    my $r=Mediabot::RSS::Runtime->new(loop=>$loop,bot=>{db=>$owner,dbh=>$db});
+    my $wait=sub {
+        my $end=time()+5;
+        $loop->loop_once(.01) while $r->{poll_errors}{7} && $r->{poll_errors}{7}{active} && time()<$end;
+        die 'stuck poll error' if $r->{poll_errors}{7} && $r->{poll_errors}{7}{active};
+    };
+    $db->do('BEGIN IMMEDIATE');
+    $r->_worker_done($feed,{ok=>0,error=>'timeout',detail=>'private detail'});
+    my $responsive;
+    $loop->later(sub { $responsive=1 if $r->{poll_errors}{7}{active} });
+    $wait->();
+    ok($responsive && $r->{poll_errors}{7}{retried},'locked error writer leaves loop responsive');
+    $db->do('ROLLBACK');
+    $r->_pump_poll_error(7);
+    $wait->();
+    is($db->selectrow_array('SELECT last_error FROM RSS_FEED'),'RSS worker failed (timeout)',
+        'retry advances first poll and omits driver details');
+    $db->do('UPDATE RSS_FEED SET last_poll_at=2,last_error=NULL');
+    $r->_worker_done({%$feed,last_poll_at=>1},{ok=>0,error=>'timeout'});
+    $wait->();
+    ok(!$r->_poll_slots_used && $db->selectrow_array('SELECT last_poll_at=2 AND last_error IS NULL FROM RSS_FEED'),
+        'newer poll survives late error');
+    Mediabot::AsyncWorker->shutdown_loop($loop);
+}
 done_testing;
