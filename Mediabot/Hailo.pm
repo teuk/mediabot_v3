@@ -231,7 +231,7 @@ sub _hailo_master_enabled {
 sub hailo_channel_policy {
     my ($self, $channel, %opts) = @_;
     # Forced checks (operator commands and delayed delivery) stay independent.
-    my $reads = $opts{fresh} ? undef : {};
+    my $reads = $opts{fresh} ? undef : { stop_on_membership_timeout => 1 };
     my $master = _hailo_master_enabled($self, $channel, $reads);
     return {
         master  => 0,
