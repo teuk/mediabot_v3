@@ -221,7 +221,7 @@ sub hostmask_matches {
     my @stored_masks = grep { length } map { _trim($_) } split /,/, ($user->{hostmasks} // '');
     return (0, undef, undef, -1) unless @stored_masks;
 
-    my @candidates = _hostmask_candidates($fullmask);
+    my $candidates;
 
     my $best_mask;
     my $best_rx;
@@ -233,8 +233,11 @@ sub hostmask_matches {
         ? lc($1) : undef;
     for my $mask (@stored_masks) {
         next if defined($host) && $mask =~ /\@([A-Za-z0-9._-]+)\z/ && lc($1) ne $host;
+        # Only a surviving mask needs the IRC variants. Reuse them for
+        # subsequent masks of this account, including an empty candidate set.
+        $candidates //= [_hostmask_candidates($fullmask)];
         my $rx = _glob_to_re($mask);
-        for my $candidate (@candidates) {
+        for my $candidate (@$candidates) {
             next unless defined $candidate && $candidate ne '';
             next unless $candidate =~ $rx;
 

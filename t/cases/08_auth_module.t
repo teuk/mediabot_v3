@@ -255,5 +255,42 @@ return sub {
             $assert->ok($got == $want && @compiled == 1,"full matcher handles $pattern");
         }
     }
+    # MB1878: use the real selector and matcher with an ordered DBI cursor.
+    {
+        require Mediabot::User::Candidate;
+        no warnings 'redefine';
+        my $build = \&Mediabot::Auth::_hostmask_candidates;
+        my $built = 0;
+        local *Mediabot::Auth::_hostmask_candidates = sub { ++$built; goto &$build };
+        $db->do('CREATE TABLE candidates (id_user INTEGER PRIMARY KEY, nickname TEXT, hostmasks TEXT)');
+        my $scan = sub {
+            my ($host) = @_;
+            $built = 0;
+            my $sth = $db->prepare('SELECT * FROM candidates ORDER BY id_user');
+            $sth->execute;
+            my ($row,$reason,$score) = Mediabot::User::Candidate::select_best(
+                $sth, 'Live!~ident@'.$host, $host, sub { $native->hostmask_matches(@_) });
+            $sth->finish;
+            return [$row ? $row->{id_user} : 0,$reason,$score,$built];
+        };
+        $db->do(q{INSERT INTO candidates VALUES
+            (1,'Alice',' *!*@other.example ,*!*@else.example '),
+            (2,'ALICE','*!*@other.example'),(3,'Bob',NULL)});
+        $assert->is($json->encode($scan->('example.net')), '[0,"",-1,0]',
+            'disjoint literal hosts never build prefix variants');
+        my $cloak = 'ALIce.Users.Undernet.Org';
+        $assert->is($json->encode($scan->($cloak)), '[1,"undernet_cloak",0,0]',
+            'cloak fallback keeps the first equal account even without variants');
+        for my $host ('alice.users.undernet.org.invalid','alice.notusers.undernet.org','.users.undernet.org') {
+            $assert->is($scan->($host)->[0],0,"no cloak fallback for $host");
+        }
+        my $specific = 'Live!ident@alice.users.undernet.org';
+        $db->do(q{INSERT INTO candidates VALUES
+            (4,'Four','*!*@*.undernet.org,wrong!*@*.org'),
+            (5,'Five',?),(6,'Six',?)},undef,$specific,uc($specific));
+        $assert->is($json->encode($scan->($cloak)),
+            $json->encode([5,"hostmask:$specific",Mediabot::Auth::_mask_specificity($specific),3]),
+            'later specific mask beats cloak and wildcard, first tie wins, one build per eligible row');
+    }
     $db->disconnect;
 };
