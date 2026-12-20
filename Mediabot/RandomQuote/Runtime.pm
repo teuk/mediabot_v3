@@ -5,6 +5,7 @@ use Mediabot::IRC::TextBudget qw(_utf8_text_bytes);
 use utf8;
 use Scalar::Util qw(refaddr);
 use Mediabot::AsyncWorker;
+use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 use Mediabot::Helpers ();
 use Mediabot::Plugin::QuoteServiceV3;
 use Mediabot::RandomQuote::State;
@@ -33,7 +34,11 @@ sub _dbh {
     return $dbh;
 }
 sub _rows {
-    my ($self,$sql,@bind)=@_;my $sth=$self->_dbh->prepare($sql) or die 'database prepare failed';
+    my ($self,$sql,@bind)=@_;
+    return _read_rows($self->_dbh,$sql,@bind);
+}
+sub _read_rows {
+    my ($dbh,$sql,@bind)=@_;my $sth=$dbh->prepare($sql) or die 'database prepare failed';
     my @rows;my $ok=eval {
         $sth->execute(@bind) or die 'database execute failed';
         while (my $row=$sth->fetchrow_hashref) {
@@ -71,25 +76,78 @@ sub _enabled {
         WHERE c.name=? AND cl.chanset='RandomQuote'},$channel);
     return @$rows ? 1 : 0;
 }
-sub tick {
-    my ($self)=@_;my $bot=$self->{bot};
-    return 0 unless $bot->{_start_time} && eval {$bot->{irc}->is_connected};
-    my $rows=eval {$self->_rows(q{SELECT DISTINCT c.name FROM CHANNEL c
-        JOIN CHANNEL_SET cs ON cs.id_channel=c.id_channel
-        JOIN CHANSET_LIST cl ON cl.id_chanset_list=cs.id_chanset_list
-        WHERE cl.chanset='RandomQuote' ORDER BY c.name})};
-    unless ($rows) {$self->_log($@ || 'channel discovery failed');return 0}
-    my $started=0;
+# The fork sees the membership generation at submission. A PART/rejoin
+# during the SELECT must not move the successor's schedule forward.
+sub _discover {
+    my ($self) = @_;
+    my $dbh = $self->_child_dbh or die "discovery connection failed\n";
+    my $rows = eval {
+        if ($dbh->{Driver}{Name} eq 'MariaDB') {
+            $dbh->do('SET SESSION lock_wait_timeout=1') or die "session setup failed\n";
+        }
+        _read_rows($dbh, q{SELECT DISTINCT c.name FROM CHANNEL c
+            JOIN CHANNEL_SET cs ON cs.id_channel=c.id_channel
+            JOIN CHANSET_LIST cl ON cl.id_chanset_list=cs.id_chanset_list
+            WHERE cl.chanset='RandomQuote' ORDER BY c.name LIMIT 1001});
+    };
+    eval { $dbh->disconnect };
+    die "channel discovery failed\n" unless $rows;
+    my @joined;
     for my $row (@$rows) {
-        last if keys(%{$self->{inflight}})>=2;
-        my $channel=$row->{name};my $key=lc($channel // '');
-        next if $self->{inflight}{$key};
-        my $generation=$self->_joined($channel);next unless defined $generation;
-        my $ticket=eval {$self->{state}->claim($channel,$self->default_interval)};
-        if ($@) {$self->_log($@);next}
-        next unless $ticket;
-        $started++ if $self->_start($channel,$generation,$ticket);
+        my $channel = $row->{name};
+        next unless eval { Mediabot::RandomQuote::State::_channel($channel) };
+        my $generation = eval { $self->{bot}{wit_runtime_state}->capture_generation($channel) };
+        push @joined, [$channel, $generation] if defined $generation;
     }
+    return \@joined;
+}
+
+sub tick {
+    my ($self) = @_;
+    my $bot = $self->{bot};
+    return 0 if $self->{discovery} || keys(%{$self->{inflight}}) >= 2;
+    return 0 unless $bot->{_start_time} && $bot->{irc} && !$bot->{irc_reconnect_in_progress};
+    my $binding = capture_delivery_context($bot);
+    my $state = $bot->{wit_runtime_state};
+    return 0 unless $state && delivery_context_current($bot, $binding);
+
+    my $attempt = $self->{discovery} = {};
+    my %skip = map { $_ => 1 } keys %{$self->{inflight}};
+    my $started = 0;
+    my $finish = sub {
+        my ($result) = @_;
+        return unless $self->{discovery} && refaddr($self->{discovery}) == refaddr($attempt);
+        delete $self->{discovery};
+        return if !$bot->{_start_time} || $bot->{irc_reconnect_in_progress};
+        return unless delivery_context_current($bot, $binding) && $bot->{wit_runtime_state}
+            && refaddr($state) == refaddr($bot->{wit_runtime_state});
+        my $rows = ref($result) eq 'HASH' && $result->{ok} ? $result->{value} : undef;
+        unless (ref($rows) eq 'ARRAY' && @$rows <= 1000) {
+            $self->_log('channel discovery unavailable, retrying next tick');
+            return;
+        }
+        for my $row (@$rows) {
+            last if $started >= 2 || keys(%{$self->{inflight}}) >= 2;
+            next unless ref($row) eq 'ARRAY' && @$row == 2;
+            my ($channel, $generation) = @$row;
+            my $key = eval { Mediabot::RandomQuote::State::_channel($channel) };
+            next unless $key && defined($generation) && !ref($generation) && $generation =~ /\A[1-9][0-9]*\z/;
+            next if $skip{$key}++ || $self->{inflight}{$key};
+            my $current = $self->_joined($channel);
+            next unless defined($current) && $current == $generation;
+            my $ticket = eval { $self->{state}->claim($channel, $self->default_interval) };
+            if ($@) { $self->_log($@); next }
+            next unless $ticket;
+            $started++ if $self->_start($channel, $generation, $ticket);
+        }
+    };
+    my $worker = eval {
+        $self->{worker_class}->start(
+            loop => $self->{loop}, label => 'randomquote_discovery', timeout => 6,
+            max_output => 512 * 1024, child => sub { $self->_discover }, on_done => $finish,
+        );
+    };
+    $finish->({ok=>0}) unless $worker;
     return $started;
 }
 sub _select_quote {
@@ -103,13 +161,18 @@ sub _select_quote {
     $result=$service->random(channel=>$channel) if !$result->{record} && $args{exclude_id};
     return {ok=>1,record=>$result->{record} ? $result->{record}->as_hash : undef};
 }
-sub _child {
-    my ($self,$channel,$ticket)=@_;my $bot=$self->{bot};
+sub _child_dbh {
+    my ($self)=@_;my $bot=$self->{bot};
     # After fork, inherited handles are for destructor protection only.
     # Never reconnect the scheduler's session from this process.
     eval {$bot->{dbh}{InactiveDestroy}=1 if $bot->{dbh}};
     eval {$bot->{db}{dbh}{InactiveDestroy}=1 if $bot->{db} && $bot->{db}{dbh}};
     my ($dbh)=eval { $bot->{db}->connect_isolated_handle };
+    return $dbh;
+}
+sub _child {
+    my ($self,$channel,$ticket)=@_;
+    my $dbh=$self->_child_dbh;
     return {ok=>0,error=>'isolated database unavailable'} unless $dbh;
     my $result=eval {$self->_select_quote($dbh,$channel,$ticket)};
     eval {$dbh->disconnect};

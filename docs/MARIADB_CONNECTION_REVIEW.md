@@ -1,5 +1,20 @@
 # MariaDB connection review • MB1767
 
+## MB1867 • RandomQuote channel discovery
+
+The 30-second scheduler can start one ordinary `randomquote_discovery`
+worker while connected and below the two-selection limit. This adds up to
+two short-lived workers and isolated connections per minute, even without
+a due quote. Discovery has a six-second deadline and a one-second MariaDB
+metadata lock wait. More than 1,000 channels rejects the complete result.
+
+The child captures joined generations from its fork-time view. The parent
+checks the transport and current membership before claiming a schedule.
+A failed, busy or stale discovery spends no ticket. The first observation
+still waits a full interval and the last accepted quote ID still guides
+rotation. Only the parent updates the schedule. The final channel option
+check and explicit status commands still use the parent connection.
+
 ## MB1866 • Scheduled RSS discovery
 
 Every eligible 15-second tick with a free poll slot can start one ordinary
