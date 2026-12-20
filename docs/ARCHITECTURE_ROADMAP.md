@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1901 (2026-12-21) stops cold HailoChatter reads after a paired
+membership lock timeout within one policy decision. Warm cache hits
+remain available. The next decision retries immediately. Case 1027
+and the Debian MariaDB probe cover contention and recovery.
+
 MB1900 (2026-12-20) pairs cold HailoLearn and HailoRespond membership reads after the master check. Confirmed legacy misses inherit the master, catalogue failures stay disabled. Forced decisions keep independent reads. Exclusion checks and delayed validation remain in place.
 
 MB1899 (2026-12-20) looks up cold achievement aliases in one statement. The account check still runs first. Two distinct channel-local host matches suffice to detect ambiguity. Compatible nicknames are considered only after a complete fetch without a unique host.

@@ -251,7 +251,11 @@ return sub {
     }
     {
         require DBI;
-        my $db = DBI->connect('dbi:SQLite:dbname=:memory:', '', '', {RaiseError=>1, PrintError=>0});
+        require File::Temp;
+        my $dir = File::Temp::tempdir(CLEANUP => 1);
+        my $dsn = 'dbi:SQLite:dbname=' . File::Spec->catfile($dir, 'policy.sqlite');
+        my $db = DBI->connect($dsn, '', '', {RaiseError=>1, PrintError=>0});
+        $db->sqlite_busy_timeout(10);
         $db->do('CREATE TABLE CHANNEL(id_channel INTEGER, name TEXT)');
         $db->do('CREATE TABLE CHANSET_LIST(id_chanset_list INTEGER, chanset TEXT)');
         $db->do('CREATE TABLE CHANNEL_SET(id_channel_set INTEGER, id_channel INTEGER, id_chanset_list INTEGER)');
@@ -302,6 +306,28 @@ return sub {
         Mediabot::Hailo::hailo_channel_policy($forced,'#test',fresh=>1);
         $assert->is($pings,11,'forced policy retains eight independent checks on cold SQL');
         $assert->is($observe->(channel => '#off', text => 'disabled'), 0, 'disabled channel stays closed');
+        # MB1901: the master stays warm while optional memberships expire.
+        my $peer = DBI->connect($dsn, '', '', {RaiseError=>1, PrintError=>0});
+        $db->do('INSERT INTO CHANNEL_SET VALUES (4,1,4)');
+        my $attempts = 0;
+        $db->{Callbacks} = {prepare => sub { ++$attempts; return }};
+        for my $raise (0,1) {
+            local $db->{RaiseError} = $raise;
+            delete $b->{_chanset_cache}{"#test\x00$_"} for 2..4;
+            delete $b->{_chansetlist_cache}{hailochatter} if $raise;
+            $attempts = 0;
+            $peer->do('BEGIN EXCLUSIVE');
+            my $blocked = Mediabot::Hailo::hailo_channel_policy($b, '#test');
+            $peer->do('ROLLBACK');
+            $assert->is($attempts, 1, "one locked read with RaiseError=$raise");
+            $assert->is(join('', @{$blocked}{qw(master learn respond chatter)}), '1000',
+                'unconfirmed options remain disabled');
+            my $retry = Mediabot::Hailo::hailo_channel_policy($b, '#test');
+            $assert->is(join('', @{$retry}{qw(master learn respond chatter)}), '1111',
+                'the next policy immediately recovers all options');
+        }
+        $peer->disconnect;
+        $db->{Callbacks} = {};
         delete $b->{_chanset_cache};
         $db->do('ALTER TABLE CHANNEL_SET RENAME TO unavailable');
         $assert->is($observe->(text => 'failed'), 0, 'failed master read closes context');
