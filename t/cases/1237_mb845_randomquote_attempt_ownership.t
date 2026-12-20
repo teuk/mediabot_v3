@@ -160,4 +160,74 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     is(scalar @MB813::Worker::jobs,1,'unchanged due schedule starts exactly once after recovery');
     is($bot->{db}{checks},0,'no parent ping during discovery');
 }
+# MB1883: exercise the parent callback with real schedule reads and claims.
+{
+    my $f=MB813RandomQuoteFixture->new;
+    my ($runtime,$state,$joins)=($f->{runtime},$f->{state},$f->{bot}{wit_runtime_state});
+    my @channels=map { "#room$_" } 1..12;
+    my @rows=map { [$_,$joins->mark_joined($_)] } @channels;
+    $state->configure($_,900,10800) for @channels;
+    my $complete=sub {
+        my (@batch)=@_;
+        $runtime->tick;
+        my $job=shift @MB813::Worker::jobs;
+        die 'expected discovery' unless $job->{label} eq 'randomquote_discovery';
+        $job->{on_done}->({ok=>1,value=>\@batch});
+    };
+    no warnings 'redefine';
+    my $lock=Mediabot::RandomQuote::State->can('_locked');
+    our $inside;
+    my ($calls,@started)=(0);
+    local *Mediabot::RandomQuote::State::_locked=sub {
+        ++$calls;
+        local $inside=1;
+        return $lock->(@_);
+    };
+    local *Mediabot::RandomQuote::Runtime::_start=sub {
+        die 'worker launched under lock' if $inside;
+        push @started,$_[1];
+        return 1;
+    };
+    $complete->(@rows);
+    is($calls,1,'twelve waiting channels read the calendar once');
+    $calls=0;
+    $complete->(@rows);
+    is($calls,1,'a fresh snapshot on the next completion');
+    $calls=0;
+    $complete->($rows[0]);
+    is($calls,1,'single channel needs no extra read');
+    $calls=0;
+    $complete->(['#gone',1],['#gone2',1]);
+    is($calls,0,'stale-only batch does not touch the state');
+    is(scalar @started,0,'no early quotes');
+
+    my $new=['#new',$joins->mark_joined('#new')];
+    $complete->(@rows,$new);
+    is($state->status('#new',10800)->{wait},$runtime->default_interval,'first observation waits a full interval');
+    $f->{now}+=900;
+    {
+        use Fcntl qw(:flock);
+        open my $busy,'+<',"$state->{path}.lock" or die $!;
+        flock($busy,LOCK_EX|LOCK_NB) or die $!;
+        $calls=0;
+        $complete->(@rows);
+        is($calls,1,'busy calendar stops the batch after one read attempt');
+        is(scalar @started,0,'no quote while busy');
+    }
+    --$f->{now};
+    {
+        my $joined=$runtime->can('_joined');
+        local *Mediabot::RandomQuote::Runtime::_joined=sub {
+            ++$f->{now} if $_[1] eq '#room2';
+            $state->configure('#room3',1800,10800) if $_[1] eq '#room3';
+            return $joined->(@_);
+        };
+        $complete->(@rows);
+    }
+    is_deeply(\@started,['#room2','#room4'],'fresh clock, changed schedule rechecked, two starts at most');
+    is($state->status('#room3',10800)->{wait},1800,'concurrent configuration retained');
+    @started=();
+    $complete->(@rows);
+    is_deeply(\@started,['#room1','#room5'],'next batch sees new deadlines without duplicate attempts');
+}
 done_testing;

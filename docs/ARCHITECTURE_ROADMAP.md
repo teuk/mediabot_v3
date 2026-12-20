@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1883 (2026-12-20) reads the RandomQuote calendar once per multi-channel
+discovery to skip future deadlines. Initialization and due claims still
+read current state under lock. Case 1237 covers clock changes, concurrent
+configuration and contention. The Debian probe checks a two-channel scan.
+
 MB1879 (2026-12-20) exposes message account lookup outcomes, candidate
 rows and uncached latency. Case 591 covers cache reuse and failures. The
 Debian probe checks candidate counts after MariaDB recovery. See

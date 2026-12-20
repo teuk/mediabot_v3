@@ -126,6 +126,7 @@ sub tick {
             $self->_log('channel discovery unavailable, retrying next tick');
             return;
         }
+        my $waiting;
         for my $row (@$rows) {
             last if $started >= 2 || keys(%{$self->{inflight}}) >= 2;
             next unless ref($row) eq 'ARRAY' && @$row == 2;
@@ -135,6 +136,14 @@ sub tick {
             next if $skip{$key}++ || $self->{inflight}{$key};
             my $current = $self->_joined($channel);
             next unless defined($current) && $current == $generation;
+            if (@$rows > 1) {
+                my $skip_waiting = eval {
+                    $waiting //= $self->{state}->waiting_filter;
+                    $waiting->($key);
+                };
+                if ($@) { $self->_log($@); last }
+                next if $skip_waiting;
+            }
             my $ticket = eval { $self->{state}->claim($channel, $self->default_interval) };
             if ($@) { $self->_log($@); next }
             next unless $ticket;

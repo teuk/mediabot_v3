@@ -11,7 +11,7 @@ use JSON::PP;
 use Mediabot::State::ReadOnly qw(read_json_snapshot);
 
 # Core-owned instance state in the directory preserved by deploy_update.
-# Every decision rereads state under one lock; workers never cache it.
+# Every mutation rereads state under one lock. Workers never cache it.
 sub new {
     my ($class, %args) = @_;
     my $bot = $args{bot} || {};
@@ -164,6 +164,18 @@ sub configure {
         $row->{revision}++; $row->{pending}=0; $state->{channels}{lc($key)}=$row;
         return ($self->_status($row,$default),1);
     });
+}
+# One discovery completion may skip known future deadlines. Only claim
+# can initialize a missing channel or reserve a due quote under lock.
+sub waiting_filter {
+    my ($self) = @_;
+    my $channels = $self->_locked(0, sub { return $_[0]{channels} });
+    my $now = $self->{now};
+    return sub {
+        my ($key) = @_;  # validated and folded by tick
+        my $row = $channels->{$key};
+        return $row && $row->{next_at} > int($now->());
+    };
 }
 sub claim {
     my ($self,$channel,$default)=@_;my $key=_channel($channel);
