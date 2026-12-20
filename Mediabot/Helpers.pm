@@ -1627,7 +1627,7 @@ sub _chanset_dbh {
 }
 
 # Inspect the failing statement before finish clears DBI diagnostics.
-sub _membership_timed_out {
+sub _chanset_timed_out {
     my ($dbh, $sth) = @_;
     return 0 unless $dbh;
     my $error = eval { ($sth && $sth->err) || $dbh->err } // 0;
@@ -1672,7 +1672,7 @@ sub _paired_memberships {
         $reads->{dbh} = $dbh;
         1;
     };
-    my $timeout = !$ok && _membership_timed_out($dbh, $sth);
+    my $timeout = !$ok && _chanset_timed_out($dbh, $sth);
     eval { $sth->finish } if $sth;
     unless ($ok) {
         # The previous path still checked the second flag after a failed
@@ -1760,6 +1760,9 @@ sub _read_chanset_id {
     # A membership timeout makes further cold options unusable
     # for this decision. Cache hits above this layer remain available.
     return if $reads && $reads->{membership_timeout};
+    # A catalogue lock only blocks further catalogue queries. A known ID
+    # can still be checked against CHANNEL_SET in this decision.
+    return if $reads && $reads->{catalogue_timeout} && $column eq 'id_chanset_list';
     my $dbh = _chanset_dbh($self, $reads) or return;
     my ($sth, $id);
     my $stage = 'prepare';
@@ -1777,9 +1780,10 @@ sub _read_chanset_id {
         }
         1;
     };
-    if (!$ok && $reads && $reads->{stop_on_membership_timeout}
-        && $column eq 'id_channel_set' && _membership_timed_out($dbh, $sth)) {
-        $reads->{membership_timeout} = 1;
+    if (!$ok && $reads && $reads->{stop_on_chanset_timeout}
+        && _chanset_timed_out($dbh, $sth)) {
+        my $key = $column eq 'id_channel_set' ? 'membership_timeout' : 'catalogue_timeout';
+        $reads->{$key} = 1;
     }
     eval { $sth->finish } if $sth;
     unless ($ok) {

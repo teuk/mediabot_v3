@@ -1057,6 +1057,32 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
         die "Hailo recovery" unless join('', @{$retry}{qw(master learn respond chatter)}) eq '1001';
         print "${label}_HAILO=OK timeout=1205 reads=1 recovery=immediate\n";
     }
+    # MB1903: warm master, no optional catalogue IDs. Verify the lock
+    # does not suppress an independent membership read for a known ID.
+    for my $mixed (0,1) {
+        my $respond = $test->{_chansetlist_cache}{hailorespond} or die "missing Respond";
+        delete $test->{_hailo_optional_chanset_ids};
+        delete @{$test->{_chansetlist_cache}}{qw(hailolearn hailochatter)};
+        if ($mixed) {
+            delete $test->{_chanset_cache}{"$room\x00$respond"};
+        } else {
+            delete $test->{_chansetlist_cache}{hailorespond};
+        }
+        $reads = 0;
+        my $before = scalar @{$db->{errors}};
+        $peer->do('LOCK TABLES CHANSET_LIST WRITE');
+        my $blocked = Mediabot::Hailo::hailo_channel_policy($test,$room);
+        $peer->do('UNLOCK TABLES');
+        die "catalogue timeout mixed=$mixed reads=$reads" unless $reads == 1 + $mixed
+            && @{$db->{errors}} == $before + 1 && $db->{errors}[-1] == 1205
+            && join('', @{$blocked}{qw(master learn respond chatter)}) eq '1000';
+        die "independent membership skipped" if $mixed
+            && !exists $test->{_chanset_cache}{"$room\x00$respond"};
+        my $retry = Mediabot::Hailo::hailo_channel_policy($test,$room);
+        die "catalogue recovery" unless join('', @{$retry}{qw(master learn respond chatter)}) eq '1001'
+            && $test->{_chansetlist_cache}{hailorespond} && $test->{_chansetlist_cache}{hailolearn};
+    }
+    print "MB1903_HAILO=OK catalogue_timeout=1205 mixed=ok recovery=immediate\n";
     delete $test->{_chanset_cache};
     ($reads,$pings)=(0,0);
     $peer->do('LOCK TABLES CHANNEL_SET WRITE');
