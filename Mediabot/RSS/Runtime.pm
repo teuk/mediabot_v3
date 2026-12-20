@@ -8,6 +8,7 @@ use Scalar::Util qw(refaddr weaken);
 
 use IO::Async::Timer::Countdown;
 use Mediabot::AsyncWorker;
+use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_current);
 use Mediabot::Helpers ();
 use Mediabot::RSS qw(format_rss_announcement);
 use Mediabot::RSS::Exclusions qw(exclusion_signature);
@@ -85,6 +86,7 @@ sub diagnostic_status {
 # since cleanup can re-enter the loop. Retain receipts for accepted sends.
 sub retire_irc_output {
     my ($self) = @_;
+    $self->{discovery}{retired} = 1 if $self->{discovery};
     my $old = $self->{outq};
     $self->{outq} = {};
     $self->{queued} = {};
@@ -100,47 +102,79 @@ sub retire_irc_output {
     }
 }
 
+# The discovery child owns only the due-feed read. It never advances a
+# validator, claims an article or records a failure against a remote feed.
+sub _child_due {
+    my ($self) = @_;
+    my $bot = $self->{bot};
+    my $db = $bot->{db} or die "RSS database unavailable\n";
+    for my $h ($bot->{dbh}, $db->{dbh}) {
+        $h->{InactiveDestroy} = 1 if $h;
+    }
+    my ($dbh) = $db->connect_isolated_handle;
+    die "RSS discovery connection failed\n" unless $dbh;
+    my $due = eval {
+        $dbh->do('SET SESSION lock_wait_timeout=1') or die "session setup failed\n";
+        Mediabot::RSS::Repository->new(dbh => $dbh)->list_due_feeds($self->{dispatch_limit});
+    };
+    eval { $dbh->disconnect };
+    die "RSS discovery failed\n" unless ref($due) eq 'ARRAY';
+    return $due;
+}
+
 sub tick {
     my ($self) = @_;
     my $bot = $self->{bot};
-
-    # mediabot.pl sets _start_time only after the IRC login Future has
-    # completed. Never let a scheduler tick publish while login is incomplete.
     return 0 unless $bot->{_start_time};
-    return 0 if $bot->{irc_reconnect_in_progress};
-
-    my $capacity = $self->{max_workers} - $self->inflight_count;
-    if ($capacity <= 0) {
+    return 0 if $bot->{irc_reconnect_in_progress} || $self->{discovery};
+    if ($self->inflight_count >= $self->{max_workers}) {
         $self->_drain_ready_channels;
         return 0;
     }
 
-    my $repo = eval { $self->_parent_repo };
-    unless ($repo) {
-        $self->_log(1, 'rss_poll_dispatch: parent database unavailable');
-        return 0;
-    }
-
-    my $due = eval { $repo->list_due_feeds($self->{dispatch_limit}) };
-    if ($@ || ref($due) ne 'ARRAY') {
-        my $err = $@ || 'invalid due-feed result';
-        $err =~ s/[\r\n\0]+/ /g;
-        $self->_log(1, 'rss_poll_dispatch: due-feed lookup failed: ' . substr($err, 0, 240));
-        return 0;
-    }
-
+    my $binding = capture_delivery_context($bot);
+    return 0 unless delivery_context_current($bot, $binding);
+    my $ticket = $self->{discovery} = {};
+    # A poll may finish after the SELECT takes its snapshot but before the
+    # parent receives the list. Never restart that feed from this snapshot.
+    my %skip = map { $_ => 1 } keys %{$self->{inflight}};
     my $started = 0;
-    local $self->{dispatching} = 1;
-    for my $feed (@$due) {
-        last if $started >= $capacity;
-        next unless ref($feed) eq 'HASH';
-        my $id = $feed->{id_rss_feed};
-        next unless defined($id) && $id =~ /^\d+$/;
-        next if $self->{inflight}{$id};
-        $started++ if $self->_start_feed_worker($feed);
-    }
-    $self->{dispatching} = 0;
-    $self->_drain_ready_channels;
+    my $finish = sub {
+        my ($result) = @_;
+        return unless $self->{discovery} && refaddr($self->{discovery}) == refaddr($ticket);
+        delete $self->{discovery};
+        return if $ticket->{retired} || !$bot->{_start_time} || $bot->{irc_reconnect_in_progress};
+        return unless delivery_context_current($bot, $binding);
+        my $due = ref($result) eq 'HASH' && $result->{ok} ? $result->{value} : undef;
+        unless (ref($due) eq 'ARRAY' && @$due <= 100) {
+            $self->_log(1, 'rss_poll_dispatch: discovery unavailable, retrying next tick');
+            return;
+        }
+        my $capacity = $self->{max_workers} - $self->inflight_count;
+        {
+            local $self->{dispatching} = 1;
+            for my $feed (@$due) {
+                last if $started >= $capacity || $self->inflight_count >= $self->{max_workers};
+                next unless ref($feed) eq 'HASH';
+                my $id = $feed->{id_rss_feed};
+                next unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]*\z/;
+                next if $skip{$id}++ || $self->{inflight}{$id};
+                last if $bot->{irc_reconnect_in_progress} || !delivery_context_current($bot, $binding);
+                $started++ if $self->_start_feed_worker($feed);
+            }
+        }
+        $self->_drain_ready_channels;
+    };
+    my $worker = eval {
+        $self->{worker_class}->start(
+            loop => $self->{loop}, label => 'rss_discovery', timeout => 6,
+            max_output => 1024 * 1024,
+            child => sub { $self->_child_due },
+            on_done => $finish,
+        );
+    };
+    $finish->({ok => 0}) unless $worker;
+    # A deferred discovery has not started any feed polls yet.
     return $started;
 }
 

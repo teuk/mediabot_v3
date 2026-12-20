@@ -564,6 +564,10 @@ return sub {
             $assert->ok(!defined($runtime->_parent_dbh) && !$runtime->tick && !$runtime->inflight_count,
                 'MB1654 no RSS dispatch through a previous parent connection while the owner is down');
         }
+        # Supply due rows only for the poll failure scenario. The preceding
+        # discovery used the real isolated connection path and failed.
+        no warnings 'redefine';
+        local *Mediabot::RSS::Runtime::_child_due = sub { $r->list_due_feeds(20) };
         my $started=$runtime->tick;
         my $retry=$runtime->tick;
         my $failed=_failure_state1111($db);

@@ -368,6 +368,39 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     print "MB1865_POLICY=OK lock_error=1205 learn=off recovery=immediate\n";
 }
 
+# The earlier MB1787 workload leaves 1,000 enabled feeds due in this disposable
+# schema. Capture dispatch instead of starting HTTP requests against fixtures.
+{
+    no warnings qw(once redefine);
+    my @polls;
+    local *Mediabot::RSS::Runtime::_start_feed_worker = sub {
+        push @polls, $_[1]{id_rss_feed};
+        return 1;
+    };
+    my $runtime = Mediabot::RSS::Runtime->new(loop=>$loop,
+        bot=>{_start_time=>1, db=>$owner, dbh=>$owner->{dbh}, irc=>$irc, logger=>$log});
+    $peer->do('LOCK TABLES RSS_FEED WRITE');
+    $runtime->tick;
+    until_ready(sub {
+        my $rows = $owner->{dbh}->selectall_arrayref('SHOW FULL PROCESSLIST', {Slice=>{}});
+        return scalar grep { ($_->{Info} // '') =~ /\bRSS_FEED\b/i
+            && ($_->{State} // '') =~ /lock/i } @$rows;
+    });
+    my $latency = pong('rss-discovery', sub { $runtime->tick });
+    die "lost discovery while blocked" unless $runtime->{discovery};
+    die "duplicate discovery" unless 1 == grep { $_->{label} eq 'rss_discovery' }
+        Mediabot::AsyncWorker->active_workers($loop);
+    until_ready(sub { !$runtime->{discovery} });
+    $peer->do('UNLOCK TABLES');
+    die "RSS polls launched from failed discovery" if @polls;
+    $runtime->tick;
+    until_ready(sub { !$runtime->{discovery} });
+    my %unique = map { $_ => 1 } @polls;
+    die "RSS discovery recovery failed" unless @polls == 4 && keys(%unique) == 4
+        && $owner->{dbh}->ping;
+    printf "MB1866_DISCOVERY=OK locked_pong_ms=%.2f recovery=ok distinct_polls=4\n", $latency;
+}
+
 # Count real candidate scans on a guest prefix across two event scopes.
 {
     package MB1826::Message;

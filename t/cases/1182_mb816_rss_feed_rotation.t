@@ -33,6 +33,10 @@ use Mediabot::RSS::Runtime;
     our @jobs;
     sub start {
         my ($class,%args)=@_;
+        if ($args{label} eq 'rss_discovery') {
+            $args{on_done}->({ok=>1,value=>$args{child}->()});
+            return bless {}, $class;
+        }
         push @jobs, \%args;
         return bless {}, $class;
     }
@@ -55,6 +59,7 @@ return sub {
     my $r=$new_r->();
     my (@sent,@opts); my $serial=0;
     no warnings 'redefine';
+    local *Mediabot::RSS::Runtime::_child_due=sub{$repo->list_due_feeds};
     local *Mediabot::RSS::Runtime::_parent_repo=sub{$repo};
     local *Mediabot::Helpers::botPrivmsg=sub {
         push @sent,$_[2]; push @opts,$_[3]; return 1;
