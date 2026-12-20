@@ -10,6 +10,13 @@ sub select_best {
     my $best_reason = '';
     my $best_score  = -1;
 
+    # The cloak belongs to the incoming prefix, independent of the row.
+    my $cloak;
+    if ($host =~ /(^|\.)users\.undernet\.org\z/i) {
+        my ($leftmost) = split(/\./, $host, 2);
+        $cloak = lc($leftmost) if defined($leftmost) && length($leftmost);
+    }
+
     while (my $row = $sth->fetchrow_hashref) {
         my $matched = 0;
         my $reason  = '';
@@ -21,17 +28,10 @@ sub select_best {
             $reason  = "hostmask:$matched_mask";
             $score   = $mask_score;
         }
-        else {
-            my $db_nick = lc($row->{nickname} // '');
-
-            if ($host =~ /(^|\.)users\.undernet\.org\z/i) {
-                my ($leftmost) = split(/\./, $host, 2);
-                if (defined $leftmost && $leftmost ne '' && $db_nick ne '' && lc($leftmost) eq $db_nick) {
-                    $matched = 1;
-                    $reason  = "undernet_cloak";
-                    $score   = 0;
-                }
-            }
+        elsif (defined($cloak) && lc($row->{nickname} // '') eq $cloak) {
+            $matched = 1;
+            $reason  = "undernet_cloak";
+            $score   = 0;
         }
 
         next unless $matched;

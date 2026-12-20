@@ -1,5 +1,20 @@
 # MariaDB connection review • MB1767
 
+## MB1878 • Hostmask selection during a cold account lookup
+
+The ordered account query and its complete cursor scan remain unchanged.
+A later account can win on specificity. The first equal score still wins.
+Auth builds IRC prefix variants once per account only if a mask survives
+the existing ASCII host check. Candidate selection derives the Undernet
+cloak once per scan and uses it only after that row fails mask matching.
+No account evidence or prefix variants persist between lookups.
+
+In a local SQLite comparison against MB1877, 5,000 synthetic accounts with
+one literal host apiece took 46.60 to 36.75 ms for a guest and 46.88 to
+36.52 ms for a first-row match (before to after, median of three series of
+11 lookups). These are instrumented lookup times. They do not predict
+MariaDB or whole-message latency, especially for wildcard-heavy lists.
+
 ## MB1877 • Uncertain achievement identity
 
 A new live alias can follow guest matching only after a complete account

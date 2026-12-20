@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1878 (2026-12-20) delays IRC prefix variants until a stored mask
+survives the host check and parses the Undernet cloak once per cursor.
+Case 08 checks the chosen account, ranking, cloak fallback and build counts.
+
 MB1877 (2026-12-20) defers live achievement binding on uncertain account
 and profile reads. Cases 591 and 826 cover dispatch isolation and retry.
 The Debian fixture exercises a failed mask query and recovery on MariaDB.
