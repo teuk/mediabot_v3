@@ -1,5 +1,27 @@
 # MariaDB connection review • MB1767
 
+## MB1868 • Activity of established achievement aliases
+
+For an exact alias with an unchanged display nickname, the live IRC path
+returns the cached profile ID immediately. One ordinary `achievement_activity`
+worker refreshes the alias and profile timestamps together on an isolated
+MariaDB connection. The joined update checks the channel, alias, profile
+ID and exact display spelling. It never writes a nickname, user ID, progress
+or unlock. The parent checks the profile object and mapping again before
+starting the one-hour throttle. A failed or unconfirmed observation remains
+eligible on the next message.
+
+Up to 128 distinct aliases share a volatile queue including the running
+batch. A 100 ms timer groups up to 16 aliases per worker. Entries expire
+after five seconds before execution. Lock waits are limited to one second
+and the worker deadline is three seconds. Saturation, timeout or shutdown
+can lose a timestamp refresh. A known unattempted suffix keeps its original
+deadline. The queue never falls back to synchronous SQL on refusal.
+
+New aliases, display changes, registration, merges, explicit transactions
+and offline callers keep their previous synchronous behavior. Progress and
+achievement checks continue through their own paths.
+
 ## MB1867 • RandomQuote channel discovery
 
 The 30-second scheduler can start one ordinary `randomquote_discovery`

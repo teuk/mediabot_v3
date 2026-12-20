@@ -446,6 +446,65 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     printf "MB1867_DISCOVERY=OK locked_pong_ms=%.2f recovery=ok attempts=1\n", $latency;
 }
 
+# Stable achievement activity uses its own connection and never owns identity.
+{
+    require Mediabot::Achievements;
+    my ($speaker,$host) = ('Activity68','test@fixture.invalid');
+    my $old = '2001-01-01 00:00:00';
+    $peer->do('INSERT INTO ACHIEVEMENT_PROFILE(id_channel,display_nick,last_seen_at) VALUES(18140,?,?)',
+        undef,$speaker,$old);
+    my ($pid) = $peer->selectrow_array('SELECT LAST_INSERT_ID()');
+    $peer->do(q{INSERT INTO ACHIEVEMENT_IDENTITY(id_achievement_profile,id_channel,nick,userhost,last_seen_at)
+        VALUES(?,18140,?,?,?)},undef,$pid,$speaker,$host,$old);
+    $peer->do(q{INSERT INTO ACHIEVEMENT_PROGRESS(id_achievement_profile,progress_kind,progress_value)
+        VALUES(?,'msg_count',73)},undef,$pid);
+    my $key = Mediabot::Achievements::_identity_cache_key(18140,$speaker,$host);
+    my $a = bless {storage=>'db',bot=>{loop=>$loop,db=>$owner,dbh=>$owner->{dbh}},logger=>$log,
+        _channel_ids=>{$channel=>18140},_identity_exact=>{$key=>$pid},
+        _profiles=>{$pid=>{display_nick=>$speaker,id_channel=>18140}}}, 'Mediabot::Achievements';
+    my $observe = sub {
+        die "lost achievement identity" unless $a->observe_identity($speaker,$channel,$host) == $pid;
+    };
+    my $verify = sub {
+        my ($name,$recent) = @_;
+        my $row = $peer->selectrow_arrayref(q{
+            SELECT p.display_nick,p.last_seen_at>?,i.last_seen_at>?,g.progress_value
+            FROM ACHIEVEMENT_PROFILE p JOIN ACHIEVEMENT_IDENTITY i USING(id_achievement_profile)
+            JOIN ACHIEVEMENT_PROGRESS g USING(id_achievement_profile)
+            WHERE p.id_achievement_profile=?},undef,$old,$old,$pid);
+        die "unexpected activity or progress" unless $row && join(',',@$row) eq "$name,$recent,$recent,73";
+    };
+    $peer->do('LOCK TABLES ACHIEVEMENT_PROFILE WRITE');
+    $observe->() for 1..100;
+    until_ready(sub {
+        my $rows = $owner->{dbh}->selectall_arrayref('SHOW FULL PROCESSLIST', {Slice=>{}});
+        return scalar grep { ($_->{Info} // '') =~ /\bACHIEVEMENT_PROFILE\b/i
+            && ($_->{State} // '') =~ /lock/i } @$rows;
+    });
+    my $latency = pong('achievement-activity', $observe);
+    die "activity not coalesced" unless $a->{_activity_queue} && @{$a->{_activity_queue}{items}} == 1;
+    until_ready(sub { !$a->{_activity_queue} });
+    $peer->do('UNLOCK TABLES');
+    die "failed write throttled activity" if $a->{_identity_touch_ts}{$key};
+    $verify->($speaker,0);
+    $observe->();
+    until_ready(sub { !$a->{_activity_queue} });
+    $verify->($speaker,1);
+    die "missing activity confirmation" unless $a->{_identity_touch_ts}{$key};
+    $observe->();
+    die "hourly throttle bypassed" if $a->{_activity_queue};
+    delete $a->{_identity_touch_ts}{$key};
+    $peer->do('UPDATE ACHIEVEMENT_PROFILE SET display_nick=?,last_seen_at=? WHERE id_achievement_profile=?',
+        undef,'Renamed68',$old,$pid);
+    $peer->do('UPDATE ACHIEVEMENT_IDENTITY SET last_seen_at=? WHERE id_achievement_profile=?',undef,$old,$pid);
+    $observe->();
+    until_ready(sub { !$a->{_activity_queue} });
+    $verify->('Renamed68',0);
+    die "obsolete alias acknowledged" if $a->{_identity_touch_ts}{$key};
+    die "parent connection lost" unless $owner->{dbh}->ping;
+    printf "MB1868_ACTIVITY=OK locked_pong_ms=%.2f recovery=ok rename=ok progress=73\n", $latency;
+}
+
 # Count real candidate scans on a guest prefix across two event scopes.
 {
     package MB1826::Message;

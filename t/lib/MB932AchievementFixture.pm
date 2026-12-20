@@ -434,6 +434,92 @@ sub run_checks {
         check($db->selectrow_array('SELECT last_seen_at FROM ACHIEVEMENT_PROFILE WHERE id_achievement_profile=1')==9900 && $db->selectrow_array('SELECT last_seen_at FROM ACHIEVEMENT_PROFILE WHERE id_achievement_profile=2')==9901,'per-profile timestamps');
         check($db->selectrow_array('SELECT last_seen_at FROM ACHIEVEMENT_PROFILE WHERE id_achievement_profile=3')==300 && $db->selectrow_array('SELECT last_seen_at FROM ACHIEVEMENT_IDENTITY WHERE id_achievement_identity=3')==200,'other channel changed');
     });
+    $group->('MB1868 stable activity coalesces, tolerates failed batches and rejects retired profiles',sub {
+        require Mediabot::Achievements::Activity;
+        local $MB932AchievementFixture::now=10000;
+        my ($a,$db)=setup(1);
+        my (@timers,@jobs);
+        my $loop=bless {},'MB1868::Loop';
+        local $a->{bot}{loop}=$loop;
+        local $a->{bot}{db}=bless {},'MB1868::NoParentSQL';
+        no warnings qw(once redefine);
+        local *MB1868::Loop::watch_time=sub {
+            my ($self,%args)=@_;
+            push @timers,$args{code};
+        };
+        local *Mediabot::AsyncWorker::start=sub {
+            my ($class,%args)=@_;
+            check($args{label} eq 'achievement_activity','activity task label');
+            push @jobs,$args{on_done};
+            return {};
+        };
+        my $keep="1\0keep\0k\@h";
+        my $drop="1\0drop\0d\@h";
+        my $observe=sub {check($a->observe_identity('Keep','#one','k@h')==1,'profile changed')};
+        $observe->() for 1..100;
+        check(@timers==1 && @{$a->{_activity_queue}{items}}==1,'coalesce stable observations');
+        $a->observe_identity('Drop','#one','d@h');
+        shift(@timers)->();
+        $observe->();
+        check(@jobs==1 && !@timers && !$a->{_identity_touch_ts}{$keep},'no early cache publication');
+        my $done=shift @jobs;
+        $done->({ok=>1,value=>[0]});
+        $done->({ok=>1,value=>[1,1]});
+        check(@timers==1 && !$a->{_identity_touch_ts}{$keep},'duplicate report ignored');
+        shift(@timers)->();
+        shift(@jobs)->({ok=>1,value=>[1]});
+        check($a->{_identity_touch_ts}{$drop}==10000 && !$a->{_activity_queue},'unattempted suffix recovered');
+        $observe->();
+        shift(@timers)->();
+        shift(@jobs)->({ok=>1,value=>[1]});
+        $MB932AchievementFixture::now=13599;
+        $observe->();
+        check(!@timers && $a->{_identity_touch_ts}{$keep}==10000,'hourly throttle');
+        $MB932AchievementFixture::now=13600;
+        $observe->();
+        shift(@timers)->();
+        $a->{_profiles}{1}{display_nick}='New';
+        shift(@jobs)->({ok=>1,value=>[1]});
+        check($a->{_profiles}{1}{display_nick} eq 'New' && $a->{_identity_touch_ts}{$keep}==10000,'rename preserved');
+        $a->{_profiles}{1}{display_nick}='Keep';
+        $observe->();
+        shift(@timers)->();
+        $a->{_profiles}{1}={%{$a->{_profiles}{1}}};
+        shift(@jobs)->({ok=>1,value=>[1]});
+        check($a->{_identity_touch_ts}{$keep}==10000,'old generation ignored after reload');
+        $observe->();
+        shift(@timers)->();
+        $a->{_identity_exact}{$keep}=2;
+        shift(@jobs)->({ok=>1,value=>[1]});
+        check($a->{_identity_touch_ts}{$keep}==10000,'reassigned alias ignored');
+        $a->{_identity_exact}{$keep}=1;
+        $observe->();
+        $a->{_activity_queue}{items}[0]{expires}=0;
+        shift(@timers)->();
+        check(!@jobs && !$a->{_activity_queue},'expired observation skipped');
+        $observe->();
+        shift(@timers)->();
+        shift(@jobs)->({ok=>1,value=>[1,1]});
+        check(!$a->{_activity_queue} && $a->{_identity_touch_ts}{$keep}==10000,'malformed report rejected');
+        {
+            local *Mediabot::AsyncWorker::start=sub {return undef};
+            $observe->();
+            shift(@timers)->();
+            check(!$a->{_activity_queue} && $a->{_identity_touch_ts}{$keep}==10000,'refusal leaves retry open');
+        }
+        for my $i (1..129) {
+            my $key="alias$i";
+            $a->{_identity_exact}{$key}=1;
+            Mediabot::Achievements::Activity::enqueue($a,$key,1,1,'Keep','k@h',13600);
+        }
+        check(@timers==1 && @{$a->{_activity_queue}{items}}==128,'queue bound includes pending items');
+        shift(@timers)->();
+        shift(@jobs)->({ok=>1,value=>[(1)x16]});
+        check(@{$a->{_activity_queue}{items}}==112 && @timers==1,'one bounded batch at a time');
+        delete $a->{_activity_queue};
+        shift(@timers)->();
+        check(!@jobs,'retired timer does not launch a worker');
+    });
     return \@results;
 }
 
