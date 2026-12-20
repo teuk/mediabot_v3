@@ -476,6 +476,30 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     my $qid = "20001:$key";
     my $sent = 0;
     local *Mediabot::Helpers::botPrivmsg = sub { ++$sent; return 1 };
+    # MB1890: a cooldown must not reach the parent DB. Use the real
+    # MariaDB row at expiry to catch a disable during the wait.
+    {
+        my $now = 1000000;
+        my $gap = Mediabot::RSS::Pacing->new(path=>"$dir/gap.json",now=>sub { $now });
+        $gap->configure('#mb1787',gap=>5);
+        $gap->reserve('#mb1787',feed_id=>20002);
+        my $paced = Mediabot::RSS::Runtime->new(loop=>$loop,pacing=>$gap,bot=>$rt->{bot});
+        my $opens = 0;
+        my $parent = $paced->can('_parent_repo');
+        local *Mediabot::RSS::Runtime::_parent_repo = sub { ++$opens; goto &$parent };
+        $paced->_enqueue_announcements(channel=>'#mb1787',feed_id=>20001,id_channel=>17870,
+            exclusion_signature=>'',items=>[{item_key=>$key,line=>'waiting'}]);
+        $now += 299;
+        $paced->_drain_ready_channels;
+        die "waiting feed reached SQL" unless !$opens && !$sent && $paced->queued_count == 1;
+        $peer->do('UPDATE RSS_FEED SET enabled=0 WHERE id_rss_feed=20001');
+        ++$now;
+        $paced->_drain_ready_channels;
+        die "disabled feed passed deadline check" unless $opens == 1 && !$sent
+            && !$paced->queued_count && $gap->status('#mb1787')->{used} == 1;
+        $peer->do('UPDATE RSS_FEED SET enabled=1 WHERE id_rss_feed=20001');
+        print "MB1890_RSS_WAIT=OK waiting_reads=0 due_checks=1 disabled_sent=0\n";
+    }
     my $offer = sub {
         $rt->_enqueue_announcements(channel=>'#mb1787',feed_id=>20001,
             items=>[{item_key=>$key,line=>'fixture'}]);

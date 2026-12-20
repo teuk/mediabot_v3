@@ -188,6 +188,46 @@ return sub {
     open my $fh,'>',$p->{path} or die $!;print {$fh} 'broken';close $fh;
     $enqueue->($runtime,1,item809(8));
     $a->is(scalar @sent,3,'mb809: corrupted pacing state blocks actual IRC output');
+    # MB1890: a signed candidate waits without opening the parent repository.
+    for my $case (qw(gap daily rule disabled newer mode)) {
+        my $clock=1000000;
+        my $pacer=Mediabot::RSS::Pacing->new(path=>"$dir/wait-$case.json",now=>sub {$clock});
+        my $daily=$case eq 'daily';
+        $pacer->configure('#wait',gap=>$daily?0:5,daily=>$daily?1:0);
+        $pacer->reserve('#wait',feed_id=>1);
+        my $rt=Mediabot::RSS::Runtime->new(bot=>$bot,loop=>IO::Async::Loop->new,pacing=>$pacer);
+        my $store=MB809::Repo->new;
+        my $opens=0;
+        local *Mediabot::RSS::Runtime::_parent_repo=sub { ++$opens; $store };
+        my $before=@sent;
+        my $item=item809(70);
+        $store->insert_item(2,$item,announced=>0);
+        $rt->_enqueue_announcements(channel=>'#wait',feed_id=>2,id_channel=>8,exclusion_signature=>'',
+            items=>[{item_key=>$item->{item_key},line=>'waiting'}]);
+        $clock+=($daily?86400:300)-1;
+        $rt->_drain_ready_channels;
+        $a->is($opens,0,"MB1890 $case no SQL connection on admission or before deadline");
+        $a->ok($rt->queued_count==1 && @sent==$before && !@{$store->{marked}},
+            "MB1890 $case waiting preserves candidate without delivery");
+        $store->{rules}=[{pattern=>'waiting'}] if $case eq 'rule';
+        $store->{enabled}=0 if $case eq 'disabled';
+        if ($case eq 'newer') {
+            $store->insert_item(2,item809(71),announced=>0);
+            $store->paced_pending_items(2);
+        }
+        if ($case eq 'mode') {
+            $pacer->configure('#wait',gap=>0);
+        } else {
+            ++$clock;
+        }
+        $rt->_drain_ready_channels;
+        my $accept=$case eq 'gap' || $daily;
+        $a->ok(($case eq 'mode' ? !$opens : $opens) && !$rt->queued_count,
+            "MB1890 $case recheck when eligible or discard a retired mode");
+        $a->is(scalar @sent,$before+($accept?1:0),"MB1890 $case fresh result only");
+        $a->is(scalar @{$store->{marked}},$accept?1:0,"MB1890 $case receipt follows acceptance");
+        $a->is($pacer->status('#wait')->{used},$case eq 'gap'?2:1,"MB1890 $case quota preserved");
+    }
     {
         my $pacer = Mediabot::RSS::Pacing->new(path => "$dir/exclusion-pacing.json", now => sub { $now });
         $pacer->configure('#quiet', gap => 180, daily => 3);
