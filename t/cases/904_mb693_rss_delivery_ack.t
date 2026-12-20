@@ -32,7 +32,7 @@ return sub {
     my $runtime = do { open my $fh,'<','Mediabot/RSS/Runtime.pm' or die $!; local $/; <$fh> };
     $assert->like(
         $runtime,
-        qr/my \$accepted = eval \{.*?botPrivmsg.*?\};\s*if \(\$accepted\) \{\s*my \$marked = eval \{.*?mark_announced/s,
+        qr/my \$accepted = eval \{.*?botPrivmsg.*?\};\s*if \(\$accepted\) \{\s*\$self->\{unconfirmed\}.*?\$self->_pump_ack/s,
         'mb693-904: DB acknowledgement happens only after parent output acceptance',
     );
     $assert->like($runtime, qr/output rejected; item remains pending/,

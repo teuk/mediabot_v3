@@ -551,7 +551,7 @@ die "peer cannot acquire released lock\n" unless $recovered && !$recover_error;
 $check_one->('*!uid17903@*',97812);
 print "MB1790_BAN_CONCURRENCY=OK\n";
 require $ARGV[2];
-MB1787RSSLatency::run($writer);
+MB1787RSSLatency::run($writer, $socket);
 $_->disconnect for $peer, $writer;
 print "MB1768_NATIVE_WRITES=OK\n";
 MB1768_PERL

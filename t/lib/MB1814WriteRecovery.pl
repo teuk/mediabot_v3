@@ -417,6 +417,53 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     printf "MB1866_DISCOVERY=OK locked_pong_ms=%.2f recovery=ok distinct_polls=4\n", $latency;
 }
 
+# Use one MB1787 article. Accept it locally while its SQL receipt is locked.
+{
+    require File::Temp;
+    no warnings qw(once redefine);
+    my $dir = File::Temp::tempdir(CLEANUP=>1);
+    my $policy = Mediabot::RSS::Pacing->new(path=>"$dir/receipt.json");
+    my $rt = Mediabot::RSS::Runtime->new(loop=>$loop,pacing=>$policy,
+        bot=>{_start_time=>1,db=>$owner,dbh=>$owner->{dbh},irc=>$irc,logger=>$log});
+    my ($key) = $peer->selectrow_array('SELECT item_key FROM RSS_ITEM WHERE id_rss_feed=20001 AND announced_at IS NULL');
+    die "missing pending article" unless $key;
+    my $qid = "20001:$key";
+    my $sent = 0;
+    local *Mediabot::Helpers::botPrivmsg = sub { ++$sent; return 1 };
+    my $offer = sub {
+        $rt->_enqueue_announcements(channel=>'#mb1787',feed_id=>20001,
+            items=>[{item_key=>$key,line=>'fixture'}]);
+    };
+    $peer->do('LOCK TABLES RSS_ITEM WRITE');
+    $offer->();
+    until_ready(sub {
+        my $rows = $owner->{dbh}->selectall_arrayref('SHOW FULL PROCESSLIST', {Slice=>{}});
+        return scalar grep { ($_->{Info} // '') =~ /UPDATE\s+RSS_ITEM\b/i
+            && ($_->{State} // '') =~ /lock/i } @$rows;
+    });
+    my $latency = pong('rss-ack', $offer);
+    die "receipt did not stay active during PONG" unless $rt->{ack_active} && $sent == 1;
+    until_ready(sub { !$rt->{ack_active} });
+    die "receipt lost after lock" unless $rt->{unconfirmed}{$qid} && $rt->{ack_retry}{$qid};
+    $peer->do('UNLOCK TABLES');
+    my $marked = sub { $peer->selectrow_array(
+        'SELECT announced_at IS NOT NULL FROM RSS_ITEM WHERE id_rss_feed=20001 AND item_key=?',undef,$key) };
+    die "locked receipt changed article" if $marked->();
+    $rt->retire_irc_output;
+    $offer->();
+    until_ready(sub { !$rt->{ack_active} });
+    die "recovery failed" unless $marked->() && $sent == 1 && !keys %{$rt->{unconfirmed}};
+    # Model a lost result after commit. Reconfirm without a second output.
+    $rt->{unconfirmed}{$qid} = '#mb1787';
+    $rt->{ack_retry}{$qid} = 1;
+    push @{$rt->{ack_order}}, $qid;
+    $offer->();
+    until_ready(sub { !$rt->{ack_active} });
+    die "repeat receipt failed" unless $sent == 1 && !@{$rt->{ack_order}}
+        && !keys %{$rt->{unconfirmed}} && $owner->{dbh}->ping;
+    printf "MB1874_ACK=OK locked_pong_ms=%.2f recovery=ok repeat=ok sent=1\n", $latency;
+}
+
 # Exercise the real discovery child with a temporary schedule and without
 # publishing a quote. Only the test channel is joined in this IRC session.
 {

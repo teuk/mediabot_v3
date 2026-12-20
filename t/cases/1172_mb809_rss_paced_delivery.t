@@ -60,6 +60,10 @@ use Mediabot::RSS::Runtime;
 sub item809 {my ($n)=@_;return {item_key=>sprintf('%064x',$n),title=>"Article $n",url=>"https://example.org/$n"}}
 return sub {
     my ($a)=@_;
+    require MB907RSSTimerFixture;
+    no warnings qw(once redefine);
+    local *Mediabot::RSS::Runtime::_launch_ack = \&MB907RSSTimerFixture::inline_ack;
+    use warnings qw(once redefine);
     my $now=1000000;
     my $dir=tempdir(CLEANUP=>1);
     my $p=Mediabot::RSS::Pacing->new(path=>"$dir/pacing.json",now=>sub{$now});

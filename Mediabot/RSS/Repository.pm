@@ -543,6 +543,13 @@ sub paced_pending_items {
 }
 
 # Return the number of distinct confirmed keys, including prior acknowledgements.
+sub article_absent {
+    my ($self, $id, $key) = @_;
+    my $rows = $self->_read_rows('receipt lookup',
+        'SELECT 1 FROM RSS_ITEM WHERE id_rss_feed=? AND item_key=? LIMIT 1', $id, $key);
+    return !@$rows;
+}
+
 sub mark_announced {
     my ($self, $id_feed, $keys) = @_;
     die "invalid RSS feed id" unless defined($id_feed) && $id_feed =~ /\A[1-9][0-9]*\z/;
