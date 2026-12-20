@@ -685,6 +685,86 @@ sub _arm_next {
     return 1;
 }
 
+# The child sees the fork snapshot. Only indexes and the decision cross
+# the pipe. IRC lines, SQL handles and quota ownership stay in the parent.
+sub _delivery_plan {
+    my ($self,$repo,$q,$order) = @_;
+    my $items = $q->{items};
+    my @keep = 0 .. $#$items;
+    if (my ($checked) = grep { defined $_->{exclusion_signature} } @$items) {
+        my $signature = eval {
+            exclusion_signature($repo->exclusion_rules($checked->{id_channel}) // []);
+        };
+        @keep = grep {
+            my $old = $items->[$_]{exclusion_signature};
+            !defined($old) || (defined($signature) && $old eq $signature)
+        } @keep;
+    }
+    if ($q->{paced} && @keep) {
+        my %index = map { $items->[$_]{feed_id} => $_ } @keep;
+        my @pending = grep { exists $index{$_} } @$order;
+        @keep = ();
+        while (@pending && !@keep) {
+            my @batch = splice @pending, 0, 100;
+            my $keys = $repo->paced_delivery_keys($q->{channel},\@batch);
+            die "RSS candidate lookup failed\n" unless ref($keys) eq 'HASH';
+            for my $id (@batch) {
+                my $candidate = $items->[$index{$id}];
+                push @keep, $index{$id} if defined($keys->{$id})
+                    && $keys->{$id} eq $candidate->{item_key}
+                    && _utf8_text_bytes($candidate->{line}) <= 400;
+            }
+        }
+        push @keep, @index{@pending};
+    }
+    my $enabled = @keep ? eval { $repo->is_feed_enabled($items->[$keep[0]]{feed_id}) } : 0;
+    return {keep=>\@keep, enabled=>defined($enabled) ? ($enabled ? 1 : 0) : undef};
+}
+
+sub _launch_delivery {
+    my ($self,$q,$order,$done) = @_;
+    return $self->{worker_class}->start(
+        loop=>$self->{loop}, label=>'rss_delivery', timeout=>5, on_done=>$done,
+        child=>sub {
+            my $bot = $self->{bot};
+            my $db = $bot->{db} or die "RSS database unavailable\n";
+            for my $h ($bot->{dbh}, $db->{dbh}) {
+                $h->{InactiveDestroy} = 1 if $h;
+            }
+            my ($dbh) = $db->connect_isolated_handle;
+            die "RSS delivery connection failed\n" unless $dbh;
+            my $plan = eval {
+                $dbh->do('SET SESSION lock_wait_timeout=1') or die "session setup failed\n";
+                $self->_delivery_plan(Mediabot::RSS::Repository->new(dbh=>$dbh),$q,$order);
+            };
+            eval { $dbh->disconnect };
+            die "RSS delivery read failed\n" unless $plan;
+            return $plan;
+        },
+    );
+}
+
+# A local management command can complete between the SELECT and the
+# callback. Force another check before using any prepared line.
+sub invalidate_delivery {
+    my ($self,$channel) = @_;
+    my $q = $self->{outq}{lc $channel} or return;
+    $q->{reading}{stale} = 1 if $q->{reading};
+}
+
+sub _valid_plan {
+    my ($plan,$size) = @_;
+    return 0 unless ref($plan) eq 'HASH' && ref($plan->{keep}) eq 'ARRAY'
+        && @{$plan->{keep}} <= $size && exists $plan->{enabled};
+    my $flag = $plan->{enabled};
+    return 0 if defined($flag) && (ref($flag) || $flag !~ /\A[01]\z/);
+    my %seen;
+    for (@{$plan->{keep}}) {
+        return 0 unless defined && !ref && /\A(?:0|[1-9][0-9]{0,2})\z/ && $_ < $size && !$seen{$_}++;
+    }
+    return 1;
+}
+
 sub _drain_channel {
     my ($self, $ckey) = @_;
     my $q = $self->{outq}{$ckey} or return 0;
@@ -714,77 +794,62 @@ sub _drain_channel {
     # Keep the bounded candidate until a slot is possible. Recheck all
     # delivery rules then, without pinging the database during the wait.
     return 0 if $paced && $policy->{wait};
-    my $repo = eval { $self->_parent_repo };
-    return 0 if $q->{retired};
-    unless ($repo) {
-        unless ($paced) {
-            delete $self->{queued}{$_->{qid}} for @{$q->{items}};
-            delete $self->{outq}{$ckey};
-        }
+    return 0 if $q->{reading} || ($paced && $self->_channel_busy($ckey));
+    my $binding = capture_delivery_context($self->{bot},$q->{channel});
+    unless (delivery_context_current($self->{bot},$binding)) {
+        delete $self->{queued}{$_->{qid}} for @{$q->{items}};
+        delete $self->{outq}{$ckey};
         return 0;
     }
-    if (my ($checked) = grep { defined $_->{exclusion_signature} } @{$q->{items}}) {
-        # A worker may have prepared the line before a rule was added. Drop
-        # only the volatile copy and let a later poll re-evaluate the SQL row.
-        my $current = eval {
-            exclusion_signature($repo->exclusion_rules($checked->{id_channel}) // []);
-        };
-        $self->_log(1, 'rss_poll_dispatch: exclusion rules unavailable; output held') unless defined $current;
-        return 0 if $q->{retired};
-        my @ready;
-        for my $item (@{$q->{items}}) {
-            if (!defined($item->{exclusion_signature})
-                || (defined($current) && $current eq $item->{exclusion_signature})) {
-                push @ready, $item;
-            }
-            else {
-                delete $self->{queued}{$item->{qid}};
-            }
-        }
-        $q->{items} = \@ready;
-        unless (@ready) {
-            delete $self->{outq}{$ckey};
-            return 0;
-        }
-    }
+    my @snapshot = @{$q->{items}};
+    my $order;
     if ($paced) {
-        return 0 if $self->_channel_busy($ckey);
-        return 0 unless eval { $self->{bot}{irc}->is_connected };
-        # Rotation is a numeric order around last_feed. Filtering after
-        # rotation preserves the winner. Only one candidate can use this slot.
-        my $order = eval { $self->{pacing}->rotation_order($q->{channel},
-            [map { $_->{feed_id} } @{$q->{items}}]) };
-        return 0 unless ref($order) eq 'ARRAY' && @$order == @{$q->{items}};
-        # Paced admission keeps one candidate per feed. Leave unexamined
-        # candidates queued for a fresh SQL check on their own turn.
-        my %by_feed = map { $_->{feed_id} => $_ } @{$q->{items}};
-        my @pending = @$order;
-        my (@ready, @drop);
-        while (@pending && !@ready) {
-            my @batch = splice @pending, 0, 100;
-            my $keys = eval { $repo->paced_delivery_keys($q->{channel}, \@batch) };
-            return 0 if $q->{retired};
-            unless (ref($keys) eq 'HASH') {
-                $self->_log(1, 'rss_poll_dispatch: paced candidate lookup failed; output held');
-                return 0;
-            }
-            for my $id (@batch) {
-                my $candidate = $by_feed{$id};
-                if (defined($keys->{$id}) && $keys->{$id} eq $candidate->{item_key}
-                    && _utf8_text_bytes($candidate->{line}) <= 400) {
-                    push @ready, $candidate;
-                } else {
-                    push @drop, $candidate;
-                }
-            }
-        }
-        # A failed later read must leave both indexes intact for retry.
-        for my $candidate (@drop) {
-            delete $self->{queued}{$candidate->{qid}};
-            $self->_log(3, "rss_poll_dispatch: dropped queued item for deleted/disabled feed=$candidate->{feed_id} or superseded article");
-        }
-        $q->{items} = [@ready, @by_feed{@pending}];
+        $order = eval { $self->{pacing}->rotation_order($q->{channel},
+            [map { $_->{feed_id} } @snapshot]) };
+        return 0 unless ref($order) eq 'ARRAY' && @$order == @snapshot;
     }
+    my $ticket = $q->{reading} = {};
+    my $done = sub {
+        my ($result) = @_;
+        return unless $q->{reading} && $q->{reading} == $ticket;
+        delete $q->{reading};
+        return if $q->{retired} || !$self->{outq}{$ckey} || $self->{outq}{$ckey} != $q;
+        my $plan = ref($result) eq 'HASH' && $result->{ok} ? $result->{value} : undef;
+        my $current = eval { $self->{pacing}->status($q->{channel}) };
+        if (!$current || !!$current->{active} != $q->{paced}
+            || !delivery_context_current($self->{bot},$binding) || $self->{bot}{irc_reconnect_in_progress}) {
+            delete $self->{queued}{$_->{qid}} for @{$q->{items}};
+            delete $self->{outq}{$ckey};
+            return;
+        }
+        if ($ticket->{stale} || $q->{paced} != $paced || @snapshot != @{$q->{items}}
+            || grep { $snapshot[$_] != $q->{items}[$_] } 0..$#snapshot) {
+            $self->_arm_next($ckey) unless $q->{paced};
+            return;
+        }
+        return if $paced && ($current->{wait} || $self->_channel_busy($ckey));
+        unless (_valid_plan($plan,scalar @snapshot)) {
+            $self->_log(1,'rss_poll_dispatch: delivery read failed; output held');
+            unless ($paced) {
+                delete $self->{queued}{$_->{qid}} for @{$q->{items}};
+                delete $self->{outq}{$ckey};
+            }
+            return;
+        }
+        my %keep = map { $_=>1 } @{$plan->{keep}};
+        for my $i (0..$#snapshot) {
+            delete $self->{queued}{$snapshot[$i]{qid}} unless $keep{$i};
+        }
+        $q->{items} = [@snapshot[@{$plan->{keep}}]];
+        $self->_deliver_checked($ckey,$q,$paced,$plan->{enabled});
+    };
+    my $worker = eval { $self->_launch_delivery($q,$order,$done) };
+    $done->({ok=>0}) unless $worker;
+    return $worker ? 1 : 0;
+}
+
+sub _deliver_checked {
+    my ($self,$ckey,$q,$paced,$enabled) = @_;
     my $item = shift @{ $q->{items} || [] };
     unless ($item) {
         delete $self->{outq}{$ckey};
@@ -792,7 +857,6 @@ sub _drain_channel {
     }
     $q->{draining} = 1;
     delete $self->{queued}{ $item->{qid} };
-    my $enabled = eval { $repo->is_feed_enabled($item->{feed_id}) };
     return 0 if $q->{retired};
     if (!defined $enabled) {
         # A failed read is not a disabled feed. The paced scheduler can retry

@@ -235,6 +235,8 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
 }
 {
     no warnings qw(once redefine);
+    require MB907RSSTimerFixture;
+    local *Mediabot::RSS::Runtime::_launch_delivery = \&MB907RSSTimerFixture::inline_delivery;
     local *Mediabot::RSS::Runtime::_parent_repo=sub {bless {},'MB1874::Repo'};
     my @sent;
     local *Mediabot::Helpers::botPrivmsg=sub {push @sent,$_[2];1};
@@ -298,6 +300,54 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     is(scalar @{$r->{ack_order}},1000,'receipt count stays bounded');
     @MB844RSSWorker::jobs=();
 }
+# MB1892: delay just the decision, keeping local quota and send observable.
+{
+    no warnings qw(once redefine);
+    local @MB844RSSWorker::jobs;
+    local $MB844RSSWorker::mode='defer';
+    my $policy=bless {paced=>1,used=>0},'MB1874::Policy';
+    my $bot={irc=>bless({},'MB1874::IRC')};
+    my $r=Mediabot::RSS::Runtime->new(loop=>IO::Async::Loop->really_new,
+        pacing=>$policy,bot=>$bot,worker_class=>'MB844RSSWorker');
+    my @sent;
+    local *Mediabot::Helpers::botPrivmsg=sub {push @sent,$_[2];1};
+    local *Mediabot::RSS::Runtime::_parent_repo=sub {die 'parent SQL'};
+    my $offer=sub {
+        $r->_enqueue_announcements(channel=>'#test',feed_id=>7,
+            items=>[{item_key=>'a'x64,line=>$_[0]}]);
+    };
+    my $next=sub {shift @MB844RSSWorker::jobs};
+    my $valid={ok=>1,value=>{keep=>[0],enabled=>1}};
+    $offer->('old');
+    my $first=$next->();
+    is($first->{label},'rss_delivery','dedicated delivery read');
+    $offer->('replacement');
+    $r->_drain_ready_channels;
+    is(scalar @MB844RSSWorker::jobs,0,'one read per channel');
+    $first->{on_done}->($valid);
+    ok(!@sent && !$policy->{used} && $r->queued_count==1,'same key replacement revokes snapshot');
+    $r->_drain_ready_channels;
+    $r->invalidate_delivery('#TEST');
+    $next->()->{on_done}->($valid);
+    ok(!@sent && !$policy->{used},'management command revokes decision');
+    for my $bad ({ok=>0},{ok=>1,value=>{keep=>[1],enabled=>1}},
+            {ok=>1,value=>{keep=>[0,0],enabled=>1}}) {
+        $r->_drain_ready_channels;
+        $next->()->{on_done}->($bad);
+        ok(!@sent && !$policy->{used} && $r->queued_count==1,'failed or malformed read stays retryable');
+    }
+    $r->_drain_ready_channels;
+    my $old=$next->();
+    $r->retire_irc_output;
+    $offer->('new');
+    $old->{on_done}->($valid);
+    ok(!@sent && $r->queued_count==1,'retired result cannot own replacement queue');
+    my $fresh=$next->();
+    $fresh->{on_done}->($valid) for 1..2;
+    is_deeply(\@sent,['new'],'only current result accepted once');
+    is($policy->{used},1,'one quota slot used');
+    is($next->()->{label},'rss_ack','acceptance triggers receipt');
+}
 # Exercise the real child boundary with a private SQLite file. Only replace
 # MariaDB's SET SESSION statement. All receipt SQL uses the real repository.
 {
@@ -346,6 +396,25 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     $wait->();
     ok(!$r->{unconfirmed}{$qid} && $db->selectrow_array('SELECT announced_at FROM RSS_ITEM'),
         'isolated retry updates SQL and leaves parent handle usable');
+    {
+        no warnings qw(once redefine);
+        $db->do('CREATE TABLE RSS_FEED(id_rss_feed INTEGER, enabled INTEGER)');
+        $db->do('INSERT INTO RSS_FEED VALUES (7,1)');
+        $db->do('UPDATE RSS_ITEM SET announced_at=NULL');
+        $r->{bot}{irc}=bless {},'MB1874::IRC';
+        $r->{pacing}=bless {paced=>0},'MB1874::Policy';
+        my @sent;
+        local *Mediabot::Helpers::botPrivmsg=sub {push @sent,$_[2];1};
+        $r->_enqueue_announcements(channel=>'#test',feed_id=>7,
+            items=>[{item_key=>$key,line=>'isolated'}]);
+        ok(!@sent && $r->queued_count==1,'native read returns before output');
+        my $end=time()+5;
+        $loop->loop_once(.01) while $r->queued_count && time()<$end;
+        $wait->();
+        is_deeply(\@sent,['isolated'],'native read releases one legacy line');
+        ok($db->selectrow_array('SELECT announced_at FROM RSS_ITEM'),'native read followed by isolated receipt');
+        $db->do('DROP TABLE RSS_FEED');
+    }
     $db->do('DROP TABLE RSS_ITEM');
     $r->{unconfirmed}{$qid}='#test';
     push @{$r->{ack_order}},$qid;

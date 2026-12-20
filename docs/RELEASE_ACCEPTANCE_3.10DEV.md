@@ -126,7 +126,9 @@ was 3.305 ms. The PONG probe below runs in a separate process.
 
 The [Debian probe](../t/lib/MB1787RSSLatency.pm) runs on the disposable
 MariaDB database after the upgrade checks. It submits a PING before each
-synchronous drain and waits for the matching PONG on a local socket pair.
+drain and waits for the matching PONG on a local socket pair.
+Since MB1892, drain time covers dispatch. The probe waits separately
+for the isolated read after PONG and counts batches inside that child.
 The IRC transport, pacing, SQL reads and acknowledgements run normally.
 An in-memory collector accepts the announcement instead of publishing it.
 
@@ -149,10 +151,10 @@ timings within a run. Runner load and allocator retention affect these
 measurements. This bounded probe does not establish hours-long stability
 or remote network latency.
 
-### RSS delivery read locks · MB1891
+### RSS delivery read locks · MB1891 and MB1892
 
 The [recovery fixture](../t/lib/MB1814WriteRecovery.pl) records three
-`MB1891_RSS_READ=OK` samples per row, each with a fresh pending article.
+`MB1892_RSS_READ=OK` samples per row, each with a fresh pending article.
 
 | Read | Locked table | Mode | Recovery |
 | --- | --- | --- | --- |
@@ -161,16 +163,18 @@ The [recovery fixture](../t/lib/MB1814WriteRecovery.pl) records three
 | Final feed check | RSS_FEED | Paced | Retry queued copy |
 | Final feed check | RSS_FEED | Legacy | Fresh offer |
 
-A second session locks the table at method entry so the paced join
-can finish before the final feed check is tested. Each trial requires
-MariaDB error 1205 with a one-second lock timeout, no output, no receipt
-and no quota use. After unlock, the collector must accept exactly once
-and the isolated worker must confirm the SQL row.
+The child opens a second session at method entry, allowing the paced
+join to finish before the final feed check is tested. The probe observes
+a blocked query in the process list before sending PING. PONG must arrive
+while the read is outstanding and before MariaDB error 1205. The fixture
+requires one timeout, no output, no receipt and no quota use. After
+unlock, the collector must accept exactly once and the receipt worker
+must confirm the SQL row.
 
-Compare `locked_pong_ms` and `recovery_pong_ms` within each pair. The
-first includes lock acquisition. Both measure local PING to PONG around
-dispatch, with receipt completion checked separately. These timings
-describe the synchronous baseline and have no runner-specific cutoff.
+MB1891 included synchronous lock acquisition and the one-second timeout
+in `locked_pong_ms`. MB1892 measures responsiveness during an established
+lock wait. `recovery_pong_ms` includes dispatch of a fresh read. Neither
+measurement represents end-to-end article latency.
 
 ### MB1790 measurements
 

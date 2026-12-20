@@ -485,8 +485,8 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
         $gap->reserve('#mb1787',feed_id=>20002);
         my $paced = Mediabot::RSS::Runtime->new(loop=>$loop,pacing=>$gap,bot=>$rt->{bot});
         my $opens = 0;
-        my $parent = $paced->can('_parent_repo');
-        local *Mediabot::RSS::Runtime::_parent_repo = sub { ++$opens; goto &$parent };
+        my $parent = $paced->can('_launch_delivery');
+        local *Mediabot::RSS::Runtime::_launch_delivery = sub { ++$opens; goto &$parent };
         $paced->_enqueue_announcements(channel=>'#mb1787',feed_id=>20001,id_channel=>17870,
             exclusion_signature=>'',items=>[{item_key=>$key,line=>'waiting'}]);
         $now += 299;
@@ -495,6 +495,7 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
         $peer->do('UPDATE RSS_FEED SET enabled=0 WHERE id_rss_feed=20001');
         ++$now;
         $paced->_drain_ready_channels;
+        until_ready(sub { !$paced->{outq}{'#mb1787'} || !$paced->{outq}{'#mb1787'}{reading} });
         die "disabled feed passed deadline check" unless $opens == 1 && !$sent
             && !$paced->queued_count && $gap->status('#mb1787')->{used} == 1;
         $peer->do('UPDATE RSS_FEED SET enabled=1 WHERE id_rss_feed=20001');
@@ -567,22 +568,41 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
                 $rt->_enqueue_announcements(channel=>'#mb1787',feed_id=>$id,id_channel=>17870,
                     exclusion_signature=>'',items=>[{item_key=>$key,line=>'fixture'}]);
             };
-            my $before = scalar @{$owner->{errors}};
-            my ($locked,$latency) = (0,undef);
+            my $reading = sub {
+                my $q = $rt->{outq}{'#mb1787'};
+                return $q && $q->{reading};
+            };
+            my $latency;
             {
                 no strict 'refs';
+                my $locker;
                 local *{"Mediabot::RSS::Repository::$method"} = sub {
-                    $peer->do("LOCK TABLES $table WRITE");
-                    ++$locked;
+                    die "delivery read in parent" if $$ == $owner->{parent};
+                    $locker = connect_fixture();
+                    $locker->do("LOCK TABLES $table WRITE");
+                    $_[0]->dbh->{HandleError} = sub {
+                        my (undef,$handle) = @_;
+                        open my $fh,'>>',"$dir/$id.err" or die $!;
+                        print $fh $handle->err, "\n";
+                        close $fh or die $!;
+                        return 0;
+                    };
                     goto &$read;
                 };
-                $latency = eval { pong("rss-read-$id",$offer) };
-                my $error = $@;
-                $peer->do('UNLOCK TABLES') if $locked;
-                die $error if $error;
+                $offer->();
+                until_ready(sub {
+                    my $rows = $peer->selectall_arrayref('SHOW FULL PROCESSLIST',{Slice=>{}});
+                    return scalar grep { ($_->{Info} // '') =~ /\b$table\b/i
+                        && ($_->{State} // '') =~ /lock/i } @$rows;
+                });
+                $latency = pong("rss-read-$id",sub {});
+                die "read finished before PONG for $label" unless $reading->() && !-e "$dir/$id.err";
+                until_ready(sub { !$reading->() });
             }
-            die "expected one lock timeout for $label" unless $locked == 1
-                && @{$owner->{errors}} == $before + 1 && $owner->{errors}[-1] == 1205;
+            open my $fh,'<',"$dir/$id.err" or die "missing lock timeout for $label";
+            my @errors = <$fh>;
+            close $fh;
+            die "expected one lock timeout for $label" unless @errors == 1 && $errors[0] == 1205;
             die "unsafe timeout for $label" unless !$sent && !$marked->()
                 && !$rt->{ack_active} && !@{$rt->{ack_order}} && !keys %{$rt->{unconfirmed}}
                 && $rt->queued_count == $retain && !$policy->status('#mb1787')->{used};
@@ -592,12 +612,12 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
                 if ($retain) { $rt->_drain_ready_channels }
                 else { $offer->() }
             });
-            until_ready(sub { !$rt->{ack_active} });
+            until_ready(sub { !$reading->() && !$rt->{ack_active} });
             $rt->_drain_ready_channels;
             die "failed recovery for $label" unless $sent == 1 && $marked->()
                 && !$rt->queued_count && !@{$rt->{ack_order}} && !keys %{$rt->{unconfirmed}}
                 && $policy->status('#mb1787')->{used} == $paced;
-            printf "MB1891_RSS_READ=OK method=%s table=%s paced=%d trial=%d locked_pong_ms=%.2f recovery_pong_ms=%.2f retained=%d sent=1\n",
+            printf "MB1892_RSS_READ=OK method=%s table=%s paced=%d trial=%d locked_pong_ms=%.2f recovery_pong_ms=%.2f retained=%d sent=1\n",
                 $method,$table,$paced,$trial,$latency,$recovery,$retain;
         }
     }

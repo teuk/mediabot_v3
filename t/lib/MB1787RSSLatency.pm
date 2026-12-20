@@ -88,11 +88,25 @@ sub run {
     copy($path,"$dir/initial") or die $!;
     my $db = bless {dbh=>$dbh, parent=>$$, socket=>$socket}, 'MB1787RSSLatency::DB';
     my $rt = Mediabot::RSS::Runtime->new(bot=>{irc=>$irc,db=>$db},loop=>$loop,pacing=>$pacing);
-    my $repo = Mediabot::RSS::Repository->new(dbh=>$dbh);
     my ($batches,@sent);
-    my $lookup = $repo->can('paced_delivery_keys');
+    my $lookup = Mediabot::RSS::Repository->can('paced_delivery_keys');
     no warnings qw(redefine once);
-    local *Mediabot::RSS::Runtime::_parent_repo = sub { $repo };
+    # Count actual repository calls in the child and return the count
+    # alongside its decision in this fixture only.
+    my $plan = $rt->can('_delivery_plan');
+    my $launch = $rt->can('_launch_delivery');
+    local *Mediabot::RSS::Runtime::_delivery_plan = sub {
+        my $value = $plan->(@_);
+        $value->{batches} = $batches;
+        return $value;
+    };
+    local *Mediabot::RSS::Runtime::_launch_delivery = sub {
+        my $done = pop;
+        return $launch->(@_,sub {
+            $batches = $_[0]{value}{batches} if $_[0]{ok};
+            $done->(@_);
+        });
+    };
     local *Mediabot::RSS::Repository::paced_delivery_keys = sub { ++$batches; goto &$lookup };
     local *Mediabot::Helpers::botPrivmsg = sub { push @sent,$_[2]; return 1 };
 
@@ -147,6 +161,9 @@ sub run {
             }
             push @pong, 1000*(now()-$start);
             die "unexpected PONG $token" unless @wire == 1 && shift(@wire) eq "PONG $token";
+            my $queue = $rt->{outq}{$channel};
+            $loop->loop_once(0.01) while $queue && $queue->{reading} && now()-$start < 5;
+            die "read timeout $token" if $queue && $queue->{reading};
             die "batch count $token: $batches" unless $batches == $reads;
             die "wrong delivery $token" unless $winner
                 ? (@sent == 1 && $sent[0] eq "Feed $winner") : !@sent;

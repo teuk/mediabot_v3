@@ -1,5 +1,23 @@
 # MariaDB connection review • MB1767
 
+## MB1892 • Deferred RSS delivery reads
+
+One ordinary `rss_delivery` worker per eligible channel uses an isolated
+handle, a one-second metadata lock timeout and a five-second worker limit.
+It checks exclusion signatures, rotates through batches of up to 100 keys
+in parent-supplied order for paced delivery, then checks the winning feed.
+Only indexes and the enablement decision return over the pipe. There is
+no synchronous fallback on launch refusal or SQL failure.
+
+The parent rechecks IRC ownership, queue entries, pacing and concurrent
+polls before reserving quota. Local exclusion edits, feed removal and
+enablement changes invalidate pending decisions. Direct external SQL
+changes after the last SELECT can still race with delivery. SQL acceptance
+and IRC output are separate operations. Each successful local send still
+uses the existing isolated receipt path. A stale copy can be prepared
+again from a pending article. The worker adds a fork and connection
+per eligible check, including legacy sends.
+
 ## MB1890 • Waiting RSS channels
 
 After checking the current pacing mode, the delivery loop retains the
@@ -9,7 +27,7 @@ exclusions during that wait. A mode change still drops old prepared output.
 
 When the channel becomes eligible, delivery checks the current exclusion
 signature, pending article and feed status before reserving quota. These
-reads remain synchronous. Legacy delivery, discovery frequency, receipt
+reads were synchronous until MB1892. Legacy delivery, discovery frequency, receipt
 retries and the one-candidate-per-feed limit are unchanged.
 
 ## MB1888 • Deferred RSS poll errors
