@@ -112,18 +112,43 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     ok($r->{completed}[0][1]{ok} && $r->{completed}[0][1]{value}{ok},'real child packet remains intact');
     is(scalar keys %{$r->{workers}},0,'real completed handle is released');
 }
+# MB1884: zero series before traffic, no dynamic feed/channel labels.
+require Mediabot::Metrics;
+{
+    my $m=Mediabot::Metrics->new(enabled=>1);
+    my @series=grep { /^mediabot_discovery_/ } split /\n/,$m->render_prometheus;
+    is(scalar @series,41,'nine outcomes, two start counters and two 15-series histograms');
+    ok(!(grep { !/ 0$/ } @series),'all discovery series start at zero');
+    ok(!$m->begin_discovery('#private'),'reject unbounded sources');
+    ok(!Mediabot::Metrics->new(enabled=>0)->begin_discovery('rss'),'disabled monitoring skips timing');
+}
 # Discovery has its own single-flight ticket, separate from the feed slots.
 for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     my ($r)=runtime844();
     $MB844RSSWorker::mode=$mode;
+    my $m=$r->{bot}{metrics}=Mediabot::Metrics->new(enabled=>1);
     is($r->tick,0,"$mode: unsuccessful discovery starts no polls");
+    is($m->get('mediabot_discovery_results_total',{source=>'rss',result=>'error'}),1,"$mode counts one failure");
     ok(!$r->{discovery},"$mode: subsequent discovery is possible");
     is(scalar @{$r->{completed}},0,"$mode: no upstream error attributed to a feed");
 }
 {
     my ($r)=runtime844();
     $MB844RSSWorker::mode='defer';
+    my $m=$r->{bot}{metrics}=Mediabot::Metrics->new(enabled=>1);
     $r->{max_workers}=2;
+    $r->tick;
+    my $empty=shift @MB844RSSWorker::jobs;
+    is(($m->get('mediabot_discovery_callback_seconds',{source=>'rss'})||{})->{count},0,'worker wait is outside callback');
+    {
+        no warnings 'redefine';
+        my $now=10;
+        local *Time::HiRes::clock_gettime=sub { $now };
+        local *MB844RSSRuntime::_drain_ready_channels=sub { $now+=0.125 };
+        $empty->{on_done}->({ok=>1,value=>[]});
+        is($m->get('mediabot_discovery_callback_seconds',{source=>'rss'})->{sum},0.125,
+            'parent timing includes ready channel drain');
+    }
     $r->_start_feed_worker($feed);
     my $poll=shift @MB844RSSWorker::jobs;
     $r->tick;
@@ -165,6 +190,10 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     $r->_start_feed_worker($feed);
     $late->{on_done}->($packet);
     is($r->inflight_count,2,'capacity consumed since submission is respected');
+    is_deeply([map { $m->get('mediabot_discovery_results_total',{source=>'rss',result=>$_}) }
+        qw(empty nonempty error stale)],[1,2,1,2],'RSS counts each owned completion once');
+    is($m->get('mediabot_discovery_starts_total',{source=>'rss'}),3,'only polls started by discovery');
+    is(($m->get('mediabot_discovery_callback_seconds',{source=>'rss'})||{})->{count},6,'one timing per RSS result');
 }
 {
     my ($r,$loop)=runtime844();

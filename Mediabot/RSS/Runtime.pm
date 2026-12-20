@@ -210,13 +210,16 @@ sub tick {
         my ($result) = @_;
         return unless $self->{discovery} && refaddr($self->{discovery}) == refaddr($ticket);
         delete $self->{discovery};
+        my $sample = eval { $bot->{metrics} && $bot->{metrics}->begin_discovery('rss') };
         return if $ticket->{retired} || !$bot->{_start_time} || $bot->{irc_reconnect_in_progress};
         return unless delivery_context_current($bot, $binding);
+        $sample->{result} = 'error' if $sample;
         my $due = ref($result) eq 'HASH' && $result->{ok} ? $result->{value} : undef;
         unless (ref($due) eq 'ARRAY' && @$due <= 100) {
             $self->_log(1, 'rss_poll_dispatch: discovery unavailable, retrying next tick');
             return;
         }
+        $sample->{result} = @$due ? 'nonempty' : 'empty' if $sample;
         my $capacity = $self->{max_workers} - $self->inflight_count;
         {
             local $self->{dispatching} = 1;
@@ -227,7 +230,10 @@ sub tick {
                 next unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]*\z/;
                 next if $skip{$id}++ || $self->{inflight}{$id};
                 last if $bot->{irc_reconnect_in_progress} || !delivery_context_current($bot, $binding);
-                $started++ if $self->_start_feed_worker($feed);
+                if ($self->_start_feed_worker($feed)) {
+                    ++$started;
+                    ++$sample->{starts} if $sample;
+                }
             }
         }
         $self->_drain_ready_channels;

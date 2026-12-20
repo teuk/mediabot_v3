@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1884 (2026-12-20) measures RSS and RandomQuote discovery outcomes,
+downstream starts and parent callback duration. Cases 1235 and 1237
+cover ownership and timing. The Debian fixture checks MariaDB lock
+failures and recovery. See [discovery metrics](../contrib/prometheus/README.md#discovery-callbacks-mb1884).
+
 MB1883 (2026-12-20) reads the RandomQuote calendar once per multi-channel
 discovery to skip future deadlines. Initialization and due claims still
 read current state under lock. Case 1237 covers clock changes, concurrent
