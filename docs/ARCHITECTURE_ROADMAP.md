@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1875 (2026-12-20) shares a checked database handle across consecutive
+channel option reads in one Hailo or Wit/Quip decision. Cases 940 and
+1027 check driver calls, transaction boundaries and failures. The Debian
+fixture checks reconnection between reads. Live acceptance is pending.
+
 MB1874 (2026-12-20) moves post-acceptance RSS receipts to a single
 ordinary worker per runtime. Case 1235 covers stale polls, launch failures,
 saturation and SQL recovery. Debian exercises the lock and rotation paths.

@@ -173,7 +173,7 @@ sub save_hailo_brains {
 }
 
 sub _hailo_optional_chanset {
-    my ($self, $channel, $name, $fallback, $fresh) = @_;
+    my ($self, $channel, $name, $fallback, $fresh, $reads) = @_;
     my $now = time();
     my $cache = $self->{_hailo_optional_chanset_ids} ||= {};
     my $id;
@@ -182,7 +182,7 @@ sub _hailo_optional_chanset {
     }
     else {
         my $missing;
-        $id = eval { getIdChansetList($self, $name, \$missing) };
+        $id = eval { getIdChansetList($self, $name, \$missing, $reads) };
         if ($@ || (!defined($id) && !$missing)) {
             # A failed forced refresh must also retire an earlier legacy miss.
             delete $cache->{$name};
@@ -191,21 +191,23 @@ sub _hailo_optional_chanset {
         $cache->{$name} = { ts => $now, id => $id };
     }
     return $fallback ? 1 : 0 unless defined $id;
-    my $enabled = eval { getIdChannelSet($self, $channel, $id) };
+    my $enabled = eval { getIdChannelSet($self, $channel, $id, $reads) };
     return $enabled ? 1 : 0;
 }
 
 sub _hailo_master_enabled {
-    my ($self, $channel) = @_;
+    my ($self, $channel, $reads) = @_;
     return 0 unless defined($channel) && !ref($channel) && $channel =~ /^#/;
     return eval {
-        Mediabot::Helpers::chanset_enabled($self, $channel, 'Hailo', default => 0)
+        Mediabot::Helpers::chanset_enabled($self, $channel, 'Hailo', default => 0, _reads => $reads)
     } ? 1 : 0;
 }
 
 sub hailo_channel_policy {
     my ($self, $channel, %opts) = @_;
-    my $master = _hailo_master_enabled($self, $channel);
+    # Forced checks (operator commands and delayed delivery) stay independent.
+    my $reads = $opts{fresh} ? undef : {};
+    my $master = _hailo_master_enabled($self, $channel, $reads);
     return {
         master  => 0,
         learn   => 0,
@@ -218,13 +220,13 @@ sub hailo_channel_policy {
     # upgrade cannot silently stop an established brain from learning or
     # answering direct mentions.
     my $learn = _hailo_optional_chanset(
-        $self, $channel, 'HailoLearn', $master, $opts{fresh}
+        $self, $channel, 'HailoLearn', $master, $opts{fresh}, $reads
     );
     my $respond = _hailo_optional_chanset(
-        $self, $channel, 'HailoRespond', $master, $opts{fresh}
+        $self, $channel, 'HailoRespond', $master, $opts{fresh}, $reads
     );
     my $chatter = eval {
-        Mediabot::Helpers::chanset_enabled($self, $channel, 'HailoChatter', default => 0)
+        Mediabot::Helpers::chanset_enabled($self, $channel, 'HailoChatter', default => 0, _reads => $reads)
     } ? 1 : 0;
 
     return {
@@ -406,7 +408,7 @@ sub hailo_observe_public_line {
     return 0 if $is_command;
     # Context needs only the master. Learning and replies check their own
     # switches when they actually run, potentially after a responder.
-    return 0 unless _hailo_master_enabled($self, $channel);
+    return 0 unless _hailo_master_enabled($self, $channel, {});
 
     my $runtime = hailo_post_edit_runtime($self);
     return 0 unless $runtime;

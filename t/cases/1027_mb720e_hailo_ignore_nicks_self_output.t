@@ -262,7 +262,10 @@ return sub {
         $db->sqlite_trace(sub { ++$reads if $_[0] =~ /^\s*SELECT/i });
         my $runtime = Mediabot::Hailo::PostEditRuntime->new(
             post_editor => bless({}, 'MB1856::Probe'));
-        my $b = {dbh => $db, hailo_post_edit_runtime => $runtime,
+        require Mediabot::DB;
+        my $pings=0;
+        $db->{Callbacks}={ping=>sub {++$pings; return}};
+        my $b = {db => bless({dbh=>$db},'Mediabot::DB'), hailo_post_edit_runtime => $runtime,
             conf => MB720E::Conf->new({'main.MAIN_PROG_CMD_CHAR' => '?'})};
         my $observe = sub {
             Mediabot::Hailo::hailo_observe_public_line($b, channel => '#test', @_);
@@ -283,6 +286,10 @@ return sub {
         $assert->is(join('', @{$policy}{qw(master learn respond chatter)}), '1010',
             'subsequent policy still checks each independent switch');
         $assert->is($reads, 8, 'full policy pays remaining six reads once');
+        $assert->is($pings,2,'context and later full policy each check the connection once');
+        my $forced={db=>$b->{db}};
+        Mediabot::Hailo::hailo_channel_policy($forced,'#test',fresh=>1);
+        $assert->is($pings,10,'forced policy retains eight independent checks on cold SQL');
         $assert->is($observe->(channel => '#off', text => 'disabled'), 0, 'disabled channel stays closed');
         delete $b->{_chanset_cache};
         $db->do('ALTER TABLE CHANNEL_SET RENAME TO unavailable');
