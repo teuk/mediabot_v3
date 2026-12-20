@@ -1,5 +1,20 @@
 # MariaDB connection review • MB1767
 
+## MB1869 • Hailo public context
+
+Context admission rejects ignored speakers, commands and empty or invalid
+payloads before looking up channel switches. Eligible lines check only
+`Hailo`. An unavailable master still closes admission. The existing cache
+and invalidation rules are unchanged.
+
+With all four options in the catalogue and Hailo enabled, case 1027 traces
+two SELECTs for cold context and zero additional SELECTs for warm context.
+A subsequent full decision still needs six more cold reads for learning,
+direct responses and chatter. These checks occur when that decision runs.
+The saving depends on how often the full decision is skipped. Cache misses
+can still block the IRC loop. These counts cover only the context observer
+and its policy helper, excluding speaker verification and other handlers.
+
 ## MB1868 • Activity of established achievement aliases
 
 For an exact alias with an unchanged display nickname, the live IRC path
