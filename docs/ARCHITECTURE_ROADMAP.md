@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1867 (2026-12-20) moves scheduled RandomQuote channel discovery to an
+isolated worker. Case 1237 checks membership changes, stale replies and
+both native worker stages. The Debian fixture checks PONG and recovery
+during a CHANNEL_SET lock. Live acceptance is pending.
+
 MB1866 (2026-12-20) moves scheduled RSS discovery to one isolated
 worker. Case 1235 covers overlapping polls and stale results. The Debian
 fixture probes PONG during an RSS_FEED lock and checks recovery without

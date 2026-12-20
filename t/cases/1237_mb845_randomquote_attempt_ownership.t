@@ -90,17 +90,74 @@ for my $mode (qw(inline inline_throw inline_refuse)) {
     $f->{bot}{conf}->set('main.RANDOM_QUOTE',900);
     my @sent;no warnings 'redefine';
     local *Mediabot::Helpers::botPrivmsg=sub {push @sent,[$_[1],$_[2],$_[3]];1};
-    is($r->tick,0,'native schedule still waits one complete first interval');
-    $f->{now}+=900;is($r->tick,1,'real asynchronous quote selection starts when due');
-    my $deadline=time()+4;$loop->loop_once(.01) while keys(%{$r->{inflight}}) && time()<$deadline;
+    my $settle=sub {
+        my $deadline=time()+4;
+        $loop->loop_once(.01) while ($r->{discovery} || keys %{$r->{inflight}}) && time()<$deadline;
+        ok(!$r->{discovery},'native discovery releases its ticket');
+    };
+    $r->tick;
+    $settle->();
+    is(scalar @sent,0,'native schedule still waits one complete first interval');
+    is($f->{bot}{db}{checks},0,'discovery uses an isolated handle');
+    $f->{now}+=900;
+    $r->tick;
+    $settle->();
     is(scalar keys %{$r->{inflight}},0,'real child completion releases reservation');
     is(scalar keys %{$r->{workers}},0,'real child completion releases handle');
     is(scalar @sent,1,'real quote is delivered once');
     is($sent[0][0],'#test','native output stays on the selected channel');
     ok($sent[0][2]{no_defer},'native output retains no-catch-up transport policy');
     ok($f->{state}->status('#test',900)->{last_id},'only the accepted native quote id is recorded');
-    is($r->tick,0,'completion does not retry before the next interval');
+    $r->tick;
+    $settle->();
+    is(scalar @sent,1,'completion does not retry before the next interval');
     is($f->{dbh}->selectrow_array('SELECT SUM(hits) FROM QUOTES'),0,'automatic selection preserves quote recall counters');
     is($f->{dbh}->selectrow_array('SELECT COUNT(*) FROM QUOTES'),3,'parent connection and quote rows remain intact');
+}
+for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
+    my $f=MB813RandomQuoteFixture->new;
+    my $r=$f->{runtime};
+    $r->{worker_class}='MB845QuoteWorker';
+    $MB845QuoteWorker::mode=$mode;
+    is($r->tick,0,"$mode discovery does not dispatch a quote");
+    ok(!$r->{discovery} && !-e "$f->{dir}/state.json","$mode leaves no reservation or schedule");
+}
+{
+    my $f=MB813RandomQuoteFixture->new;
+    my ($r,$bot)=@$f{qw(runtime bot)};
+    $f->{state}->configure('#test',900,10800);
+    $f->{now}+=900;
+    my $generation=sub { $bot->{wit_runtime_state}->capture_generation('#test') };
+    my $next=sub {
+        $r->tick;
+        my $job=shift @MB813::Worker::jobs;
+        is($job->{label},'randomquote_discovery','separate discovery worker');
+        return $job;
+    };
+    my $old=$next->();
+    $r->tick;
+    is(scalar @MB813::Worker::jobs,0,'no overlapping discovery');
+    my $stale={ok=>1,value=>[['#test',$generation->()]]};
+    $bot->{wit_runtime_state}->mark_left('#test');
+    $bot->{wit_runtime_state}->mark_joined('#test');
+    $old->{on_done}->($stale);
+    is(scalar @MB813::Worker::jobs,0,'rejoin discards the old generation before claim');
+    my $job=$next->();
+    $old->{on_done}->($stale);
+    ok($r->{discovery},'duplicate completion cannot release successor');
+    my $packet={ok=>1,value=>[['#test',$generation->()]]};
+    $bot->{irc}=bless({connected=>1},'MB813::IRC');
+    $job->{on_done}->($packet);
+    is(scalar @MB813::Worker::jobs,0,'replaced transport cannot spend a ticket');
+    $job=$next->();
+    $job->{on_done}->({ok=>0,error=>'timeout'});
+    $job=$next->();
+    $job->{on_done}->({ok=>1,value=>[(['#test',$generation->()]) x 1001]});
+    is(scalar @MB813::Worker::jobs,0,'oversized list is rejected as a whole');
+    $job=$next->();
+    $job->{on_done}->($packet);
+    $job->{on_done}->($packet);
+    is(scalar @MB813::Worker::jobs,1,'unchanged due schedule starts exactly once after recovery');
+    is($bot->{db}{checks},0,'no parent ping during discovery');
 }
 done_testing;

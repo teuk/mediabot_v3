@@ -401,6 +401,51 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     printf "MB1866_DISCOVERY=OK locked_pong_ms=%.2f recovery=ok distinct_polls=4\n", $latency;
 }
 
+# Exercise the real discovery child with a temporary schedule and without
+# publishing a quote. Only the test channel is joined in this IRC session.
+{
+    require Mediabot::RandomQuote::Runtime;
+    require Mediabot::AI::ConversationRuntimeState;
+    require File::Temp;
+    my $dir = File::Temp::tempdir(CLEANUP=>1);
+    my $now = 1000000;
+    my $state = Mediabot::RandomQuote::State->new(path=>"$dir/quotes.json", now=>sub { $now });
+    $state->configure($channel,900,10800);
+    $now += 900;
+    my $joins = Mediabot::AI::ConversationRuntimeState->new;
+    $joins->mark_connected;
+    $joins->mark_joined($channel);
+    my $runtime = Mediabot::RandomQuote::Runtime->new(loop=>$loop,state=>$state,
+        bot=>{_start_time=>1, db=>$owner, dbh=>$owner->{dbh}, irc=>$irc, logger=>$log,
+            wit_runtime_state=>$joins});
+    $peer->do(q{INSERT INTO CHANNEL_SET(id_channel,id_chanset_list)
+        SELECT 18140,id_chanset_list FROM CHANSET_LIST WHERE chanset='RandomQuote'});
+    no warnings qw(once redefine);
+    my @started;
+    local *Mediabot::RandomQuote::Runtime::_start = sub { push @started, $_[1]; return 1 };
+    $peer->do('LOCK TABLES CHANNEL_SET WRITE');
+    $runtime->tick;
+    until_ready(sub {
+        my $rows = $owner->{dbh}->selectall_arrayref('SHOW FULL PROCESSLIST', {Slice=>{}});
+        return scalar grep { ($_->{Info} // '') =~ /\bCHANNEL_SET\b/i
+            && ($_->{State} // '') =~ /lock/i } @$rows;
+    });
+    my $latency = pong('quote-discovery', sub { $runtime->tick });
+    die "lost quote discovery" unless $runtime->{discovery};
+    die "duplicate quote discovery" unless 1 == grep { $_->{label} eq 'randomquote_discovery' }
+        Mediabot::AsyncWorker->active_workers($loop);
+    until_ready(sub { !$runtime->{discovery} });
+    $peer->do('UNLOCK TABLES');
+    die "quote dispatched under lock" if @started;
+    for (1..2) {
+        $runtime->tick;
+        until_ready(sub { !$runtime->{discovery} });
+        die "expected one due quote after recovery" unless @started == 1 && $started[0] eq $channel;
+    }
+    die "parent connection lost" unless $owner->{dbh}->ping;
+    printf "MB1867_DISCOVERY=OK locked_pong_ms=%.2f recovery=ok attempts=1\n", $latency;
+}
+
 # Count real candidate scans on a guest prefix across two event scopes.
 {
     package MB1826::Message;

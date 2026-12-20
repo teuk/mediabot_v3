@@ -8,6 +8,16 @@ return sub {
     my ($a)=@_;my $f=MB813RandomQuoteFixture->new;my ($r,$bot,$dbh)=@{$f}{qw(runtime bot dbh)};
     my (@sent,@options);my $accept=1;
     no warnings 'redefine';
+    # Complete discovery inline here to exercise the existing quote scenarios.
+    # Case 1237 drives both worker stages with the native event loop.
+    my $start = MB813::Worker->can('start');
+    local *MB813::Worker::start = sub {
+        my ($class,%job)=@_;
+        return $start->(@_) unless $job{label} eq 'randomquote_discovery';
+        my $rows=eval { $job{child}->() };
+        $job{on_done}->({ok=>!!$rows,value=>$rows});
+        return bless {},$class;
+    };
     local *Mediabot::Helpers::botPrivmsg=sub{push @sent,[$_[1],$_[2]];push @options,$_[3];return $accept};
     $a->is($r->default_interval,10800,'mb813: absent legacy config falls back to three hours');
     $bot->{conf}->set('main.RANDOM_QUOTE',900);
@@ -78,7 +88,10 @@ return sub {
         $probe->{state}->configure('#test',900,10800);
         $probe->{now}+=900;
         local $owner->{dbh}=undef;
-        $a->is($runtime->tick,0,'offline scheduler ignores stale bot handle');
+        {
+            local *MB813::DB::connect_isolated_handle=sub { die 'offline' };
+            $a->is($runtime->tick,0,'offline discovery ignores stale bot handle');
+        }
         $a->ok(!eval {$runtime->channel_status('#test');1},'status reports unavailable database');
         $owner->{dbh}=$probe->{dbh};
         local $probe->{bot}{dbh}=undef;
