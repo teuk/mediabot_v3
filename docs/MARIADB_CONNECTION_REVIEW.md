@@ -1,5 +1,17 @@
 # MariaDB connection review • MB1767
 
+## MB1890 • Waiting RSS channels
+
+After checking the current pacing mode, the delivery loop retains the
+bounded candidate while the gap or daily quota prevents a send. This
+avoids opening the parent repository, checking its connection and reading
+exclusions during that wait. A mode change still drops old prepared output.
+
+When the channel becomes eligible, delivery checks the current exclusion
+signature, pending article and feed status before reserving quota. These
+reads remain synchronous. Legacy delivery, discovery frequency, receipt
+retries and the one-candidate-per-feed limit are unchanged.
+
 ## MB1888 • Deferred RSS poll errors
 
 On a poll timeout or unrecorded failure, an ordinary rss_poll_error worker

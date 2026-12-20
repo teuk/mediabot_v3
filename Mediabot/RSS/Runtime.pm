@@ -711,6 +711,9 @@ sub _drain_channel {
         delete $self->{outq}{$ckey};
         return 0;
     }
+    # Keep the bounded candidate until a slot is possible. Recheck all
+    # delivery rules then, without pinging the database during the wait.
+    return 0 if $paced && $policy->{wait};
     my $repo = eval { $self->_parent_repo };
     return 0 if $q->{retired};
     unless ($repo) {
@@ -745,7 +748,7 @@ sub _drain_channel {
         }
     }
     if ($paced) {
-        return 0 if $policy->{wait} || $self->_channel_busy($ckey);
+        return 0 if $self->_channel_busy($ckey);
         return 0 unless eval { $self->{bot}{irc}->is_connected };
         # Rotation is a numeric order around last_feed. Filtering after
         # rotation preserves the winner. Only one candidate can use this slot.
