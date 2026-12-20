@@ -300,13 +300,37 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     is(scalar @{$r->{ack_order}},1000,'receipt count stays bounded');
     @MB844RSSWorker::jobs=();
 }
+# MB1893: the parent classifies the final decision before attempting output.
+{
+    no warnings qw(once redefine);
+    local @MB844RSSWorker::jobs;
+    local $MB844RSSWorker::mode='defer';
+    my $meter=Mediabot::Metrics->new(enabled=>1);
+    my $policy=bless {paced=>1,used=>0},'MB1874::Policy';
+    my $r=Mediabot::RSS::Runtime->new(loop=>IO::Async::Loop->really_new,
+        pacing=>$policy,bot=>{metrics=>$meter,irc=>bless({},'MB1874::IRC')},worker_class=>'MB844RSSWorker');
+    for my $check ([empty=>{keep=>[],enabled=>0}], [disabled=>{keep=>[0],enabled=>0}],
+            [deferred=>{keep=>[0],enabled=>1}]) {
+        $r->_enqueue_announcements(channel=>'#test',feed_id=>7,
+            items=>[{item_key=>'a'x64,line=>'test'}]);
+        my $job=shift @MB844RSSWorker::jobs;
+        local $r->{dispatching}=($check->[0] eq 'deferred');
+        $job->{on_done}->({ok=>1,value=>$check->[1]});
+        is($meter->get('mediabot_rss_delivery_results_total',{result=>$check->[0]}),1,$check->[0]);
+    }
+    is($policy->{used},0,'no quota used for negative or deferred decisions');
+}
 # MB1892: delay just the decision, keeping local quota and send observable.
 {
     no warnings qw(once redefine);
     local @MB844RSSWorker::jobs;
     local $MB844RSSWorker::mode='defer';
     my $policy=bless {paced=>1,used=>0},'MB1874::Policy';
-    my $bot={irc=>bless({},'MB1874::IRC')};
+    my $meter=Mediabot::Metrics->new(enabled=>1);
+    my @series=grep { /^mediabot_rss_delivery_/ } split /\n/,$meter->render_prometheus;
+    is(scalar @series,13,'MB1893 fixed RSS series');
+    ok(!(grep { !/ 0$/ } @series),'delivery counters start at zero');
+    my $bot={metrics=>$meter,irc=>bless({},'MB1874::IRC')};
     my $r=Mediabot::RSS::Runtime->new(loop=>IO::Async::Loop->really_new,
         pacing=>$policy,bot=>$bot,worker_class=>'MB844RSSWorker');
     my @sent;
@@ -317,7 +341,7 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
             items=>[{item_key=>'a'x64,line=>$_[0]}]);
     };
     my $next=sub {shift @MB844RSSWorker::jobs};
-    my $valid={ok=>1,value=>{keep=>[0],enabled=>1}};
+    my $valid={ok=>1,value=>{keep=>[0],enabled=>1,reads=>{selection=>2,enabled=>1,'#private'=>9}}};
     $offer->('old');
     my $first=$next->();
     is($first->{label},'rss_delivery','dedicated delivery read');
@@ -337,6 +361,8 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
         ok(!@sent && !$policy->{used} && $r->queued_count==1,'failed or malformed read stays retryable');
     }
     $r->_drain_ready_channels;
+    $next->()->{on_done}->({ok=>1,value=>{failure=>'connection_error'}});
+    $r->_drain_ready_channels;
     my $old=$next->();
     $r->retire_irc_output;
     $offer->('new');
@@ -347,6 +373,13 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     is_deeply(\@sent,['new'],'only current result accepted once');
     is($policy->{used},1,'one quota slot used');
     is($next->()->{label},'rss_ack','acceptance triggers receipt');
+    for my $check ([stale=>3],[worker_error=>3],[connection_error=>1],[eligible=>1]) {
+        is($meter->get('mediabot_rss_delivery_results_total',{result=>$check->[0]}),$check->[1],
+            "one outcome per owned callback for $check->[0]");
+    }
+    is($meter->get('mediabot_rss_delivery_reads_total',{stage=>'selection'}),8,
+        'batch reads include stale work and exclude duplicate callbacks');
+    unlike($meter->render_prometheus,qr/#private/,'no dynamic worker labels');
 }
 # Exercise the real child boundary with a private SQLite file. Only replace
 # MariaDB's SET SESSION statement. All receipt SQL uses the real repository.

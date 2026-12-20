@@ -685,16 +685,20 @@ sub _arm_next {
     return 1;
 }
 
-# The child sees the fork snapshot. Only indexes and the decision cross
+# The child sees the fork snapshot. Only indexes, bounded counts and the decision cross
 # the pipe. IRC lines, SQL handles and quota ownership stay in the parent.
 sub _delivery_plan {
     my ($self,$repo,$q,$order) = @_;
     my $items = $q->{items};
     my @keep = 0 .. $#$items;
+    my $report = {reads=>{}};
+
     if (my ($checked) = grep { defined $_->{exclusion_signature} } @$items) {
+        $report->{reads}{exclusions} = 1;
         my $signature = eval {
             exclusion_signature($repo->exclusion_rules($checked->{id_channel}) // []);
         };
+        $report->{failure} = 'exclusions_error' unless defined $signature;
         @keep = grep {
             my $old = $items->[$_]{exclusion_signature};
             !defined($old) || (defined($signature) && $old eq $signature)
@@ -706,8 +710,9 @@ sub _delivery_plan {
         @keep = ();
         while (@pending && !@keep) {
             my @batch = splice @pending, 0, 100;
-            my $keys = $repo->paced_delivery_keys($q->{channel},\@batch);
-            die "RSS candidate lookup failed\n" unless ref($keys) eq 'HASH';
+            ++$report->{reads}{selection};
+            my $keys = eval { $repo->paced_delivery_keys($q->{channel},\@batch) };
+            return {%$report,failure=>'selection_error'} unless ref($keys) eq 'HASH';
             for my $id (@batch) {
                 my $candidate = $items->[$index{$id}];
                 push @keep, $index{$id} if defined($keys->{$id})
@@ -717,8 +722,10 @@ sub _delivery_plan {
         }
         push @keep, @index{@pending};
     }
+    $report->{reads}{enabled} = 1 if @keep;
     my $enabled = @keep ? eval { $repo->is_feed_enabled($items->[$keep[0]]{feed_id}) } : 0;
-    return {keep=>\@keep, enabled=>defined($enabled) ? ($enabled ? 1 : 0) : undef};
+    $report->{failure} = 'enabled_error' unless defined $enabled;
+    return {%$report, keep=>\@keep, enabled=>defined($enabled) ? ($enabled ? 1 : 0) : undef};
 }
 
 sub _launch_delivery {
@@ -731,11 +738,12 @@ sub _launch_delivery {
             for my $h ($bot->{dbh}, $db->{dbh}) {
                 $h->{InactiveDestroy} = 1 if $h;
             }
-            my ($dbh) = $db->connect_isolated_handle;
-            die "RSS delivery connection failed\n" unless $dbh;
+            my ($dbh) = eval { $db->connect_isolated_handle };
+            return {failure=>'connection_error'} unless $dbh;
+            my $ready = eval { $dbh->do('SET SESSION lock_wait_timeout=1') };
             my $plan = eval {
-                $dbh->do('SET SESSION lock_wait_timeout=1') or die "session setup failed\n";
-                $self->_delivery_plan(Mediabot::RSS::Repository->new(dbh=>$dbh),$q,$order);
+                $ready ? $self->_delivery_plan(Mediabot::RSS::Repository->new(dbh=>$dbh),$q,$order)
+                       : {failure=>'connection_error'};
             };
             eval { $dbh->disconnect };
             die "RSS delivery read failed\n" unless $plan;
@@ -813,29 +821,49 @@ sub _drain_channel {
         my ($result) = @_;
         return unless $q->{reading} && $q->{reading} == $ticket;
         delete $q->{reading};
-        return if $q->{retired} || !$self->{outq}{$ckey} || $self->{outq}{$ckey} != $q;
         my $plan = ref($result) eq 'HASH' && $result->{ok} ? $result->{value} : undef;
+        # Account for actual work even if its owner has since retired.
+        # The ticket above consumes duplicate callbacks before any metrics.
+        my $metrics = $self->{bot}{metrics};
+        my $record = sub {
+            my ($outcome) = @_;
+            eval { $metrics->inc('mediabot_rss_delivery_results_total',{result=>$outcome}) } if $metrics;
+        };
+        if ($metrics && ref($plan) eq 'HASH' && ref($plan->{reads}) eq 'HASH') {
+            for my $stage (qw(exclusions selection enabled)) {
+                my $n = $plan->{reads}{$stage};
+                next unless defined($n) && !ref($n) && $n =~ /\A(?:[1-9]|10)\z/;
+                next if $stage ne 'selection' && $n > 1;
+                eval { $metrics->add('mediabot_rss_delivery_reads_total',$n,{stage=>$stage}) };
+            }
+        }
+        return $record->('stale') if $q->{retired} || !$self->{outq}{$ckey} || $self->{outq}{$ckey} != $q;
         my $current = eval { $self->{pacing}->status($q->{channel}) };
         if (!$current || !!$current->{active} != $q->{paced}
             || !delivery_context_current($self->{bot},$binding) || $self->{bot}{irc_reconnect_in_progress}) {
             delete $self->{queued}{$_->{qid}} for @{$q->{items}};
             delete $self->{outq}{$ckey};
-            return;
+            return $record->('stale');
         }
         if ($ticket->{stale} || $q->{paced} != $paced || @snapshot != @{$q->{items}}
             || grep { $snapshot[$_] != $q->{items}[$_] } 0..$#snapshot) {
             $self->_arm_next($ckey) unless $q->{paced};
-            return;
+            return $record->('stale');
         }
-        return if $paced && ($current->{wait} || $self->_channel_busy($ckey));
+        return $record->('deferred') if $paced && ($current->{wait} || $self->_channel_busy($ckey));
+        my $failure = ref($plan) eq 'HASH' ? ($plan->{failure} // '') : '';
         unless (_valid_plan($plan,scalar @snapshot)) {
             $self->_log(1,'rss_poll_dispatch: delivery read failed; output held');
             unless ($paced) {
                 delete $self->{queued}{$_->{qid}} for @{$q->{items}};
                 delete $self->{outq}{$ckey};
             }
-            return;
+            return $record->($failure eq 'connection_error' ? 'connection_error'
+                : $failure eq 'selection_error' ? 'selection_error' : 'worker_error');
         }
+        $record->($failure eq 'exclusions_error' ? 'exclusions_error'
+            : !defined($plan->{enabled}) ? 'enabled_error'
+            : !@{$plan->{keep}} ? 'empty' : $plan->{enabled} ? 'eligible' : 'disabled');
         my %keep = map { $_=>1 } @{$plan->{keep}};
         for my $i (0..$#snapshot) {
             delete $self->{queued}{$snapshot[$i]{qid}} unless $keep{$i};

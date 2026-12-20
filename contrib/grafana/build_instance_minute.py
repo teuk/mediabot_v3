@@ -333,12 +333,50 @@ def build():
         panels.append(stat(number, 6*((number-64) % 4), 93+4*((number-64) // 4), title,
             per_minute(prefix + key + "_total"), description,
             field("#60A5FA" if number < 72 else "#F87171", "suffix: /min", 2)))
+    panels.append(note(80, 109, 2, "### RSS · Contrôles avant diffusion"))
+    def delivery_rate(metric, matcher="", group=""):
+        return f"sum{group}(rate({selector(metric, matcher)}[5m]))"
+
+    results = "mediabot_rss_delivery_results_total"
+    reads = "mediabot_rss_delivery_reads_total"
+    for number, (title, metric, key, description) in enumerate([
+        ("Contrôles terminés", results, "", "Toutes les décisions, y compris les refus de lancement."),
+        ("Exclusions", reads, "exclusions", "Lectures des règles rapportées par les workers."),
+        ("Sélection des articles", reads, "selection", "Lots de 100 flux au maximum, même si la lecture échoue."),
+        ("Vérifications d’activation", reads, "enabled", "Lectures finales de l’état du flux."),
+        ("Articles éligibles", results, "eligible", "Avant réservation du quota et tentative d’envoi IRC."),
+        ("Flux désactivé ou absent", results, "disabled", "Dernier contrôle négatif."),
+        ("Aucun candidat", results, "empty", "Aucun article retenu après filtrage."),
+        ("Contrôles différés", results, "deferred", "Canal occupé ou délai actif au retour."),
+        ("Résultats périmés", results, "stale", "Contexte, file ou règles modifiés avant le retour."),
+        ("Échecs du worker", results, "worker_error", "Refus, délai dépassé ou réponse invalide."),
+        ("Connexion MariaDB", results, "connection_error", "Échecs de connexion ou de préparation de session."),
+        ("Erreurs d’exclusion", results, "exclusions_error", "Échecs de lecture des règles."),
+        ("Erreurs de sélection", results, "selection_error", "Échecs de sélection des articles en attente."),
+        ("Erreurs d’activation", results, "enabled_error", "Échecs de lecture de l’état du flux."),
+    ], 81):
+        label = "stage" if metric == reads else "result"
+        expr = delivery_rate(metric, f'{label}="{key}"' if key else "")
+        panels.append(stat(number, 6*((number-81) % 4), 111+4*((number-81) // 4), title,
+            f"60 * {expr} and on() {HEALTHY}", description + " Taux par minute sur cinq minutes.",
+            field("#60A5FA" if number < 89 else "#F87171", "suffix: /min", 2)))
+    task = 'task="rss_delivery"'
+    count = delivery_rate(duration + "_count", task)
+    elapsed = delivery_rate(duration + "_sum", task)
+    buckets = delivery_rate(duration + "_bucket", task, " by (le) ")
+    for number, title, expr in [
+        (95, "Durée moyenne", f"{elapsed} / ({count} > 0)"),
+        (96, "Durée p95", f"histogram_quantile(0.95, {buckets}) and on() ({count} > 0)"),
+    ]:
+        panels.append(stat(number, 6*(number-93), 123, title, f"({expr}) and on() {HEALTHY}",
+            "Durée des workers RSS de validation terminés sur cinq minutes, hors livraison IRC. "
+            "Le p95 est estimé par histogramme.", field("#A78BFA", "s", 3)))
     panels.sort(key=lambda item: item["id"])
     return {
         "id": None, "uid": "mediabot-instance-minute", "title": "Mediabot · En direct",
         "description": "Une seule instance Mediabot : état du bot, rythme des conversations, commandes publiques et analyses de liens.",
         "tags": ["mediabot", "irc", "instance"], "schemaVersion": 41,
-        "version": 7, "editable": True, "timezone": "browser", "style": "dark",
+        "version": 8, "editable": True, "timezone": "browser", "style": "dark",
         "time": {"from": "now-6h", "to": "now"}, "refresh": "30s",
         "timepicker": {"refresh_intervals": ["30s", "1m", "5m"],
                        "time_options": ["15m", "1h", "6h", "12h", "24h", "7d"]},

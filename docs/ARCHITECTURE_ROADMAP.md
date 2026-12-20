@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1893 (2026-12-20) counts reported RSS delivery reads and parent
+decisions with fixed labels. The instance dashboard reuses task latency.
+The Debian lock probe verifies stage errors and recovery counts.
+
 MB1892 (2026-12-20) moves RSS exclusion, paced key and final feed
 reads to an isolated worker. The parent checks channel ownership and
 queue identity again before reserving quota and sending. The Debian

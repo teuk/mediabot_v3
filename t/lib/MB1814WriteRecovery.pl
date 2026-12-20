@@ -560,8 +560,9 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
                 'SELECT announced_at IS NOT NULL FROM RSS_ITEM WHERE id_rss_feed=? AND item_key=?',undef,$id,$key) };
             my $policy = Mediabot::RSS::Pacing->new(path=>"$dir/$id.json");
             $policy->configure('#mb1787',gap=>5) if $paced;
+            my $meter = Mediabot::Metrics->new(enabled=>1);
             my $rt = Mediabot::RSS::Runtime->new(loop=>$loop,pacing=>$policy,
-                bot=>{_start_time=>1,db=>$owner,dbh=>$owner->{dbh},irc=>$irc,logger=>$log});
+                bot=>{_start_time=>1,metrics=>$meter,db=>$owner,dbh=>$owner->{dbh},irc=>$irc,logger=>$log});
             my $sent = 0;
             local *Mediabot::Helpers::botPrivmsg = sub { ++$sent; return 1 };
             my $offer = sub {
@@ -617,6 +618,12 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
             die "failed recovery for $label" unless $sent == 1 && $marked->()
                 && !$rt->queued_count && !@{$rt->{ack_order}} && !keys %{$rt->{unconfirmed}}
                 && $policy->status('#mb1787')->{used} == $paced;
+            my $stage = $table eq 'RSS_EXCLUSION' ? 'exclusions'
+                      : $table eq 'RSS_ITEM' ? 'selection' : 'enabled';
+            die "incorrect delivery metrics for $label" unless
+                $meter->get('mediabot_rss_delivery_results_total',{result=>$stage.'_error'}) == 1
+                && $meter->get('mediabot_rss_delivery_results_total',{result=>'eligible'}) == 1
+                && $meter->get('mediabot_rss_delivery_reads_total',{stage=>$stage}) == 2;
             printf "MB1892_RSS_READ=OK method=%s table=%s paced=%d trial=%d locked_pong_ms=%.2f recovery_pong_ms=%.2f retained=%d sent=1\n",
                 $method,$table,$paced,$trial,$latency,$recovery,$retain;
         }

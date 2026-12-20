@@ -236,3 +236,16 @@ the `hailo_exclusion` worker.
 Rates, averages and estimated p95 use five minutes. Older builds, failed
 scrapes or too few samples can produce a dash. Ratios with no denominator
 and latencies with no observations stay blank. Counters and depth start at zero.
+
+## RSS delivery checks (MB1893)
+
+Panels 81–96 show rates per minute over five minutes, plus mean and
+estimated p95 worker duration. Each check has one outcome and may read
+multiple batches. Stale decisions still contribute reported reads.
+An eligible article can still be held by the quota or IRC transport.
+Duration excludes IRC delivery and acknowledgement. Quiet counters show
+zero after two scrapes. Missing series, a down target or no completed
+workers for a duration panel leave the corresponding value empty.
+
+See the [Prometheus guide](../prometheus/README.md#rss-delivery-checks-mb1893)
+for outcome precedence and limits.
