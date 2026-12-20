@@ -1626,6 +1626,15 @@ sub _chanset_dbh {
     return current_dbh($self);
 }
 
+# Inspect the failing statement before finish clears DBI diagnostics.
+sub _membership_timed_out {
+    my ($dbh, $sth) = @_;
+    return 0 unless $dbh;
+    my $error = eval { ($sth && $sth->err) || $dbh->err } // 0;
+    return $error == 1205
+        || ($error == 5 && eval { $dbh->{Driver}{Name} eq 'SQLite' });
+}
+
 # Only group two known, distinct IDs with simultaneous membership misses.
 # An empty return delegates to the existing per-switch checks, including
 # warm, mixed, partially migrated and caller-owned transaction paths.
@@ -1663,13 +1672,12 @@ sub _paired_memberships {
         $reads->{dbh} = $dbh;
         1;
     };
-    my $error = !$ok && $dbh ? eval { ($sth && $sth->err) || $dbh->err } : 0;
+    my $timeout = !$ok && _membership_timed_out($dbh, $sth);
     eval { $sth->finish } if $sth;
     unless ($ok) {
         # The previous path still checked the second flag after a failed
         # first read. Do not retry a known lock timeout on the same table.
-        if (($error // 0) == 1205
-            || (($error // 0) == 5 && eval { $dbh->{Driver}{Name} eq 'SQLite' })) {
+        if ($timeout) {
             $reads->{membership_timeout} = 1 if $reads;
             return (0,0);
         }
@@ -1749,7 +1757,7 @@ sub chanset_enabled {
 # Keep the error check before finish, which may clear DBI diagnostics.
 sub _read_chanset_id {
     my ($self, $reads, $column, $sql, @bind) = @_;
-    # A paired membership timeout makes further cold options unusable
+    # A membership timeout makes further cold options unusable
     # for this decision. Cache hits above this layer remain available.
     return if $reads && $reads->{membership_timeout};
     my $dbh = _chanset_dbh($self, $reads) or return;
@@ -1769,6 +1777,10 @@ sub _read_chanset_id {
         }
         1;
     };
+    if (!$ok && $reads && $reads->{stop_on_membership_timeout}
+        && $column eq 'id_channel_set' && _membership_timed_out($dbh, $sth)) {
+        $reads->{membership_timeout} = 1;
+    }
     eval { $sth->finish } if $sth;
     unless ($ok) {
         $self->{logger}->log(1, "Chanset lookup $column SQL $stage error") if $self->{logger};

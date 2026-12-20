@@ -313,18 +313,25 @@ return sub {
         $db->{Callbacks} = {prepare => sub { ++$attempts; return }};
         for my $raise (0,1) {
             local $db->{RaiseError} = $raise;
-            delete $b->{_chanset_cache}{"#test\x00$_"} for 2..4;
-            delete $b->{_chansetlist_cache}{hailochatter} if $raise;
-            $attempts = 0;
-            $peer->do('BEGIN EXCLUSIVE');
-            my $blocked = Mediabot::Hailo::hailo_channel_policy($b, '#test');
-            $peer->do('ROLLBACK');
-            $assert->is($attempts, 1, "one locked read with RaiseError=$raise");
-            $assert->is(join('', @{$blocked}{qw(master learn respond chatter)}), '1000',
-                'unconfirmed options remain disabled');
-            my $retry = Mediabot::Hailo::hailo_channel_policy($b, '#test');
-            $assert->is(join('', @{$retry}{qw(master learn respond chatter)}), '1111',
-                'the next policy immediately recovers all options');
+            # MB1902 also exercises each mixed cache direction.
+            for my $case (
+                [[2,3,4], '1000'], [[3,4], '1100'], [[2,4], '1010'],
+                [[2], '1011'],
+            ) {
+                my ($expired, $expected) = @$case;
+                delete $b->{_chanset_cache}{"#test\x00$_"} for @$expired;
+                delete $b->{_chansetlist_cache}{hailochatter} if $raise && @$expired > 1;
+                $attempts = 0;
+                $peer->do('BEGIN EXCLUSIVE');
+                my $blocked = Mediabot::Hailo::hailo_channel_policy($b, '#test');
+                $peer->do('ROLLBACK');
+                $assert->is($attempts, 1, "one locked read for @$expired with RaiseError=$raise");
+                $assert->is(join('', @{$blocked}{qw(master learn respond chatter)}), $expected,
+                    'keep warm options and disable only unconfirmed ones');
+                my $retry = Mediabot::Hailo::hailo_channel_policy($b, '#test');
+                $assert->is(join('', @{$retry}{qw(master learn respond chatter)}), '1111',
+                    'the next policy immediately recovers all options');
+            }
         }
         $peer->disconnect;
         $db->{Callbacks} = {};

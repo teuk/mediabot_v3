@@ -5,6 +5,12 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1902 (2026-12-21) extends the Hailo lock check to a single
+expired Learn or Respond membership. A timed-out lookup skips cold
+Chatter reads for that decision. Cached options and independent
+forced checks retain their behavior. The MariaDB probe covers
+a warm Learn membership and immediate recovery.
+
 MB1901 (2026-12-21) stops cold HailoChatter reads after a paired
 membership lock timeout within one policy decision. Warm cache hits
 remain available. The next decision retries immediately. Case 1027
