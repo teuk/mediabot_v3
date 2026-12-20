@@ -1652,7 +1652,9 @@ sub getIdChannelSet {
 }
 
 sub getIdChansetList {
-    my ($self, $sChansetValue) = @_;
+    my ($self, $sChansetValue, $missing) = @_;
+    # Preserve the ID-or-undef API. Only a completed empty read proves absence.
+    $$missing = 0 if ref($missing) eq 'SCALAR';
 
     unless (defined $sChansetValue && $sChansetValue ne '') {
         $self->{logger}->log(2, "getIdChansetList() called without a chanset value")
@@ -1677,6 +1679,7 @@ sub getIdChansetList {
     );
     return undef unless $ok;
 
+    $$missing = 1 if !defined($id_chanset_list) && ref($missing) eq 'SCALAR';
     $self->{_chansetlist_cache}{$cache_key} = $id_chanset_list
         if defined $id_chanset_list;
     return $id_chanset_list;
