@@ -1121,6 +1121,17 @@ sub _touch_seen_alias {
     my $last = $self->{_identity_touch_ts}{$key};
     return 1 if defined($last) && $now >= $last && ($now - $last) < 3600;
 
+    # Stable aliases only. Keep display changes and transaction-scoped
+    # callers synchronous so worker completion cannot reorder identity edits.
+    my $bot = $self->{bot};
+    my $profile = $self->{_profiles}{$pid};
+    if ($bot && $bot->{loop} && $bot->{db} && !$self->{_scoped_dbh}
+        && $profile && ($profile->{display_nick} // '') eq $nick) {
+        require Mediabot::Achievements::Activity;
+        return Mediabot::Achievements::Activity::enqueue(
+            $self, $key, $pid, $channel_id, $nick, $userhost, $now);
+    }
+
     my $dbh = $self->_achievement_dbh;
     return 0 unless $dbh;
     # Attempt both idempotent writes as before. Either one may persist while
@@ -3238,6 +3249,7 @@ sub _spawn_check_worker {
 sub shutdown_worker {
     my ($self) = @_;
     $self->{_shutting_down} = 1;
+    delete $self->{_activity_queue};
     # This is final shutdown, not ordinary asynchronous cancellation. Do not
     # drive the loop: unrelated IRC/DB callbacks must not run during teardown.
     my $active = delete $self->{_worker_inflight};

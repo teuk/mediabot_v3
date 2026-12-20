@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1868 (2026-12-20) batches timestamp refreshes for known achievement
+aliases whose display nickname is unchanged. Case 826 covers admission
+and stale confirmations. The Debian fixture checks recovery under a table
+lock, a concurrent rename and unchanged progress. Live acceptance is pending.
+
 MB1867 (2026-12-20) moves scheduled RandomQuote channel discovery to an
 isolated worker. Case 1237 checks membership changes, stale replies and
 both native worker stages. The Debian fixture checks PONG and recovery
