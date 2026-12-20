@@ -123,6 +123,8 @@ sub _exclude {
     my $id_channel = _registered_channel_id($ctx, $channel);
     return $ctx->reply_private("Channel $channel is not registered to Mediabot.")
         unless defined $id_channel;
+    $ctx->bot->{rss_runtime}->invalidate_delivery($channel)
+        if $action ne 'list' && $ctx->bot->{rss_runtime};
     my $pattern = join ' ', @args;
     return $ctx->reply_private('Invalid RSS regexp. Enter a Perl expression without delimiters (1–200 UTF-8 bytes).')
         if $action eq 'add' && !compile_exclusion($pattern);
@@ -325,6 +327,8 @@ sub _del {
     return botNotice($ctx->bot, $ctx->nick, 'Syntax: rss del [#channel] <feed name>')
         unless defined $channel && defined $label;
     return unless _can_manage($ctx, $channel);
+    $ctx->bot->{rss_runtime}->invalidate_delivery($channel)
+        if $ctx->bot->{rss_runtime};
     my $ok = eval { _repo($ctx)->delete_feed($channel, $label) };
     return _db_error($ctx, 'deleting feed', $@ || 'Unconfirmed feed deletion')
         if $@ || !defined($ok) || "$ok" !~ /\A[01]\z/;
@@ -346,6 +350,8 @@ sub _set {
     return botNotice($ctx->bot, $ctx->nick,
         'Syntax: rss set [#channel] <feed name> <interval|max|enabled> <value>')
         unless defined $label && $setting =~ /^(?:interval|max|enabled)$/;
+    $ctx->bot->{rss_runtime}->invalidate_delivery($channel)
+        if $setting eq 'enabled' && $ctx->bot->{rss_runtime};
     my $rv = eval { _repo($ctx)->update_feed_setting($channel, $label, $setting, $value) };
     return _db_error($ctx, 'updating feed', $@) if $@;
     return _db_error($ctx, 'updating feed', 'Unconfirmed setting result')

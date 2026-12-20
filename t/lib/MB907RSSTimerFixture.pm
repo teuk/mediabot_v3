@@ -33,6 +33,12 @@ use Mediabot::RSS::Runtime;
 # In-memory repositories cannot cross a fork. Only these synchronous
 # delivery fixtures substitute the launch boundary. See case 1235 for
 # deferred completions and MB1814 for the real MariaDB worker.
+sub inline_delivery {
+    my ($runtime,$q,$order,$done) = @_;
+    my $plan = eval { $runtime->_delivery_plan($runtime->_parent_repo,$q,$order) };
+    $done->({ok=>!!$plan,value=>$plan});
+    return 1;
+}
 sub inline_ack {
     my ($runtime,$qid,$retry,$done) = @_;
     my ($id,$key) = split /:/,$qid;
@@ -66,6 +72,7 @@ sub _one {
     my ($r,$loop,$policy)=_context($case eq 'native');
     my (@sent,@times,@timers,@warnings,$error,$ok);my $fail='';my $inline=0;
     no warnings qw(redefine once);
+    local *Mediabot::RSS::Runtime::_launch_delivery = \&MB907RSSTimerFixture::inline_delivery;
     local *Mediabot::RSS::Runtime::_launch_ack=\&inline_ack;
     local *Mediabot::Helpers::botPrivmsg=sub {push @sent,$_[2];push @times,Time::HiRes::time();1};
     my $original=IO::Async::Timer::Countdown->can('new');

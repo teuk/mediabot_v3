@@ -240,6 +240,7 @@ return sub {
         die 'write failed' unless $repo->record_discovered_error($id,$stamp,$text);
         return {id=>$id};
     };
+    local *Mediabot::RSS::Runtime::_launch_delivery = \&MB907RSSTimerFixture::inline_delivery;
     local *Mediabot::RSS::Runtime::_launch_ack = \&MB907RSSTimerFixture::inline_ack;
     use warnings qw(once redefine);
 
