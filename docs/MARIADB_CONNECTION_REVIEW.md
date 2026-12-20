@@ -1,5 +1,21 @@
 # MariaDB connection review • MB1767
 
+## MB1866 • Scheduled RSS discovery
+
+Every eligible 15-second tick with a free poll slot can start one ordinary
+`rss_discovery` worker, including when no feed is due. This costs up to four
+extra forks and isolated MariaDB connections per minute. The worker has
+a six-second deadline and a one-second metadata lock wait. It returns up to
+20 due rows by default. Busy, failed and retired attempts never fall back to
+a parent query or mark a feed failed. A later tick can try again.
+
+The parent rechecks the IRC transport and available capacity before starting
+up to four polls. A snapshot excludes feeds already polling at submission,
+even if those polls finish before discovery returns. The new duration series
+uses the fixed task label `rss_discovery`. Only actual feed polls consume
+the reserved RSS slots. Output eligibility, pacing, error recording and SQL
+acknowledgements can still use the parent connection.
+
 ## MB1865 • Optional Hailo catalogue lookups
 
 A catalogue failure used to look like an older installation without

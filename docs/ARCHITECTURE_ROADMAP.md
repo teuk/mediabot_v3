@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1866 (2026-12-20) moves scheduled RSS discovery to one isolated
+worker. Case 1235 covers overlapping polls and stale results. The Debian
+fixture probes PONG during an RSS_FEED lock and checks recovery without
+contacting external feeds. Live acceptance is pending.
+
 MB1865 (2026-12-20) restricts Hailo policy inheritance to confirmed
 catalogue misses. Case 1027 covers independent switches and forced refresh
 failures. The Debian fixture checks immediate recovery after a MariaDB

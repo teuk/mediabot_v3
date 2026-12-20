@@ -112,4 +112,82 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     ok($r->{completed}[0][1]{ok} && $r->{completed}[0][1]{value}{ok},'real child packet remains intact');
     is(scalar keys %{$r->{workers}},0,'real completed handle is released');
 }
+# Discovery has its own single-flight ticket, separate from the feed slots.
+for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
+    my ($r)=runtime844();
+    $MB844RSSWorker::mode=$mode;
+    is($r->tick,0,"$mode: unsuccessful discovery starts no polls");
+    ok(!$r->{discovery},"$mode: subsequent discovery is possible");
+    is(scalar @{$r->{completed}},0,"$mode: no upstream error attributed to a feed");
+}
+{
+    my ($r)=runtime844();
+    $MB844RSSWorker::mode='defer';
+    $r->{max_workers}=2;
+    $r->_start_feed_worker($feed);
+    my $poll=shift @MB844RSSWorker::jobs;
+    $r->tick;
+    $r->tick;
+    is(scalar @MB844RSSWorker::jobs,1,'ticks share a pending discovery');
+    my $job=shift @MB844RSSWorker::jobs;
+    is($job->{label},'rss_discovery','separate bounded metric label');
+    ok(!$job->{workload},'discovery does not take a reserved poll slot');
+    $poll->{on_done}->({ok=>1,value=>{ok=>1}});
+    my $packet={ok=>1,value=>[$feed,map {+{%$feed,id_rss_feed=>$_}} (8,8,9,10)]};
+    $job->{on_done}->($packet);
+    $job->{on_done}->($packet);
+    is_deeply([map {$_->{label}} @MB844RSSWorker::jobs],['rss poll 8','rss poll 9'],
+        'recheck capacity, ignore a finished poll, duplicate rows and duplicate callbacks');
+    $r->tick;
+    is(scalar @MB844RSSWorker::jobs,2,'no new discovery at capacity');
+    $_->{on_done}->({ok=>1,value=>{ok=>1}}) for splice @MB844RSSWorker::jobs;
+    $r->tick;
+    my $stale=shift @MB844RSSWorker::jobs;
+    $r->retire_irc_output;
+    $r->tick;
+    is(scalar @MB844RSSWorker::jobs,0,'retired discovery keeps its slot until completion');
+    $stale->{on_done}->($packet);
+    is($r->inflight_count,0,'retired result cannot poll');
+    $r->tick;
+    my $fresh=shift @MB844RSSWorker::jobs;
+    $stale->{on_done}->($packet);
+    ok($r->{discovery},'old callback cannot release a newer discovery');
+    $r->{bot}{irc_reconnect_in_progress}=1;
+    $fresh->{on_done}->($packet);
+    is($r->inflight_count,0,'reconnect suppresses an outstanding result');
+    $r->{bot}{irc_reconnect_in_progress}=0;
+    $r->tick;
+    my $busy=shift @MB844RSSWorker::jobs;
+    $busy->{on_done}->({ok=>0,error=>'worker_busy'});
+    ok(!$r->{discovery},'refusal frees the discovery slot without a fallback');
+    $r->tick;
+    my $late=shift @MB844RSSWorker::jobs;
+    $r->_start_feed_worker($feed);
+    $late->{on_done}->($packet);
+    is($r->inflight_count,2,'capacity consumed since submission is respected');
+}
+{
+    my ($r,$loop)=runtime844();
+    $r->{worker_class}='Mediabot::AsyncWorker';
+    pipe(my $reader, my $writer) or die $!;
+    my $parent=$$;
+    no warnings qw(once redefine);
+    local *Mediabot::RSS::Runtime::_parent_repo=sub { die 'unexpected parent read' };
+    local *Mediabot::RSS::Runtime::_child_due=sub {
+        die 'expected child' if $$ == $parent;
+        close $writer;
+        die 'missing loop signal' unless sysread($reader,my $byte,1);
+        return [$feed];
+    };
+    $r->tick;
+    my $deadline=time()+3;
+    my $responsive=0;
+    $loop->watch_time(after=>0.02,code=>sub {
+        $responsive=1 if $r->{discovery};
+        syswrite($writer,'1');
+    });
+    $loop->loop_once(.01) while ($r->{discovery} || $r->inflight_count) && time()<$deadline;
+    ok($responsive,'loop timer fires while the discovery child is busy');
+    is(scalar @{$r->{completed}},1,'real asynchronous discovery dispatches exactly one poll');
+}
 done_testing;
