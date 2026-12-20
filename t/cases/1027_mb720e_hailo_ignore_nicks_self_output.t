@@ -285,11 +285,22 @@ return sub {
         my $policy = Mediabot::Hailo::hailo_channel_policy($b, '#test');
         $assert->is(join('', @{$policy}{qw(master learn respond chatter)}), '1010',
             'subsequent policy still checks each independent switch');
-        $assert->is($reads, 8, 'full policy pays remaining six reads once');
+        $assert->is($reads, 7, 'full policy pairs cold optional memberships');
         $assert->is($pings,2,'context and later full policy each check the connection once');
+        my $warm = Mediabot::Hailo::hailo_channel_policy($b, '#test');
+        $assert->is(join('', @{$warm}{qw(master learn respond chatter)}), '1010',
+            'positive and negative optional memberships survive a warm read');
+        $assert->is($reads, 7, 'warm policy adds no query');
+        delete $b->{_chanset_cache}{"#test\x002"};
+        $db->do('INSERT INTO CHANNEL_SET VALUES (3,1,2)');
+        my $mixed = Mediabot::Hailo::hailo_channel_policy($b, '#test');
+        $assert->is(join('', @{$mixed}{qw(master learn respond chatter)}), '1110',
+            'a single expired option refreshes independently');
+        $assert->is($reads, 8, 'only one missing membership queried');
+        $assert->is($pings, 3, 'mixed policy checks its connection once');
         my $forced={db=>$b->{db}};
         Mediabot::Hailo::hailo_channel_policy($forced,'#test',fresh=>1);
-        $assert->is($pings,10,'forced policy retains eight independent checks on cold SQL');
+        $assert->is($pings,11,'forced policy retains eight independent checks on cold SQL');
         $assert->is($observe->(channel => '#off', text => 'disabled'), 0, 'disabled channel stays closed');
         delete $b->{_chanset_cache};
         $db->do('ALTER TABLE CHANNEL_SET RENAME TO unavailable');

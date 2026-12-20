@@ -172,8 +172,9 @@ sub save_hailo_brains {
     return eval { $registry->save_all } ? 1 : 0;
 }
 
-sub _hailo_optional_chanset {
-    my ($self, $channel, $name, $fallback, $fresh, $reads) = @_;
+# Only a confirmed catalogue miss can inherit the master switch.
+sub _optional_id {
+    my ($self, $name, $fallback, $fresh, $reads) = @_;
     my $now = time();
     my $cache = $self->{_hailo_optional_chanset_ids} ||= {};
     my $id;
@@ -186,13 +187,37 @@ sub _hailo_optional_chanset {
         if ($@ || (!defined($id) && !$missing)) {
             # A failed forced refresh must also retire an earlier legacy miss.
             delete $cache->{$name};
-            return 0;
+            return (undef, 0);
         }
         $cache->{$name} = { ts => $now, id => $id };
     }
-    return $fallback ? 1 : 0 unless defined $id;
+    return ($id, $fallback ? 1 : 0);
+}
+
+sub _optional_value {
+    my ($self, $channel, $reads, $id, $fallback) = @_;
+    return $fallback unless defined $id;
     my $enabled = eval { getIdChannelSet($self, $channel, $id, $reads) };
     return $enabled ? 1 : 0;
+}
+
+sub _hailo_optional_chanset {
+    my ($self, $channel, $name, $fallback, $fresh, $reads) = @_;
+    return _optional_value($self, $channel, $reads,
+        _optional_id($self, $name, $fallback, $fresh, $reads));
+}
+
+sub _learn_and_respond {
+    my ($self, $channel, $reads) = @_;
+    my @names = qw(HailoLearn HailoRespond);
+    unless ($reads) {
+        return map { _hailo_optional_chanset($self, $channel, $_, 1, 1, undef) } @names;
+    }
+    my @flags = map { [ _optional_id($self, $_, 1, 0, $reads) ] } @names;
+    my @pair = Mediabot::Helpers::_paired_memberships($self, $channel, $reads,
+        $flags[0][0], $flags[1][0]);
+    return @pair if @pair;
+    return map { _optional_value($self, $channel, $reads, @$_) } @flags;
 }
 
 sub _hailo_master_enabled {
@@ -219,12 +244,7 @@ sub hailo_channel_policy {
     # migration exists, both inherit the historical +Hailo switch so an
     # upgrade cannot silently stop an established brain from learning or
     # answering direct mentions.
-    my $learn = _hailo_optional_chanset(
-        $self, $channel, 'HailoLearn', $master, $opts{fresh}, $reads
-    );
-    my $respond = _hailo_optional_chanset(
-        $self, $channel, 'HailoRespond', $master, $opts{fresh}, $reads
-    );
+    my ($learn, $respond) = _learn_and_respond($self, $channel, $reads);
     my $chatter = eval {
         Mediabot::Helpers::chanset_enabled($self, $channel, 'HailoChatter', default => 0, _reads => $reads)
     } ? 1 : 0;
