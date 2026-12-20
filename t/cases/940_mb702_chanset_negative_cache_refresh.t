@@ -104,7 +104,7 @@ return sub {
 
     my $src = _slurp_940(File::Spec->catfile('.', 'Mediabot', 'Helpers.pm'));
     my $sub = join "\n", map { _extract_sub_940($src, $_) }
-        qw(current_dbh _read_chanset_id getIdChansetList);
+        qw(current_dbh _chanset_dbh _read_chanset_id getIdChansetList);
 
     my $wrapped = "package MB702::ProductionGetIdChansetList; no warnings 'redefine'; $sub 1;";
     my $ok = eval $wrapped;
@@ -197,4 +197,58 @@ return sub {
     $check->('#test','0/0/0','failed prepare closes both switches');
     $db->do('ALTER TABLE unavailable RENAME TO CHANSET_LIST');
     $check->('#test','1/0/3','next observation retries after catalogue failure');
+
+    # MB1875: count driver calls independently of actual SQL. Keep the
+    # positive Quip grant to prove a failed Wit read cannot poison its peer.
+    require Mediabot::DB;
+    $db->do('INSERT INTO CHANNEL_SET VALUES(2,1,2)');
+    my $owner = bless {dbh=>$db}, 'Mediabot::DB';
+    my $pings = 0;
+    $db->{Callbacks} = {ping=>sub { ++$pings; return }};
+    $b = {db=>$owner};
+    $check->('#test','1/1/3','cold flags keep all three queries');
+    $assert->is($pings,1,'cold admission checks the connection once');
+    $check->('#test','1/1/0','warm flags keep both permissions');
+    $assert->is($pings,1,'no eager ping on cache hit');
+    delete $b->{_chanset_cache};
+    $check->('#test','1/1/2','both memberships refreshed');
+    $assert->is($pings,2,'a new decision starts with a new ping');
+
+    $pings = 0;
+    delete $b->{_chanset_cache};
+    $db->begin_work;
+    $check->('#test','1/1/2','caller transaction still reads both flags');
+    $assert->is($pings,2,'transaction does not share the check');
+    $db->rollback;
+    $pings = 0;
+    delete $b->{_chanset_cache};
+    my $fail = 1;
+    $db->{Callbacks} = {
+        ping=>sub { ++$pings; return },
+        prepare=>sub { die "injected membership error" if $fail--; return },
+    };
+    $check->('#test','0/1/1','first failure closes only Wit');
+    $assert->is($pings,2,'after a failed read check the handle again');
+    $db->{Callbacks} = {ping=>sub { ++$pings; return }};
+    $check->('#test','1/1/1','a failed flag retries on the next observation');
+    $pings = 0;
+    delete $b->{_chanset_cache};
+    for my $flag (qw(Wit Quip)) {
+        $assert->ok(Mediabot::Helpers::chanset_enabled($b,'#test',$flag),'direct gate still reads membership');
+    }
+    $assert->is($pings,2,'independent delivery gates keep independent checks');
+
+    # Replace the live handle between successful reads, leaving the old
+    # handle active. The second database has no Quip grant.
+    my $other=DBI->connect('dbi:SQLite:dbname=:memory:','','',{RaiseError=>1,PrintError=>0});
+    $other->do('CREATE TABLE CHANNEL(id_channel INTEGER, name TEXT)');
+    $other->do('CREATE TABLE CHANNEL_SET(id_channel_set INTEGER, id_channel INTEGER, id_chanset_list INTEGER)');
+    my $other_checks=0;
+    $other->{Callbacks}={ping=>sub { ++$other_checks; return }};
+    delete $b->{_chanset_cache};
+    my $scope={};
+    $assert->ok(Mediabot::Helpers::getIdChannelSet($b,'#test',1,$scope),'first owner grants Wit');
+    $owner->{dbh}=$other;
+    $assert->ok(!Mediabot::Helpers::getIdChannelSet($b,'#test',2,$scope),'old active handle cannot authorize Quip');
+    $assert->is($other_checks,1,'replacement is independently checked');
 };

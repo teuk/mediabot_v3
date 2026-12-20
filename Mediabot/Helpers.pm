@@ -1563,22 +1563,38 @@ sub register_preview_chanset {
     return $ok ? 1 : undef;
 }
 
+# A caller may pass a private hash for one synchronous policy decision.
+# Consume its last successful read before doing anything that might fail.
+# Never lend the connection to unrelated helpers or across callbacks.
+sub _chanset_dbh {
+    my ($self, $reads) = @_;
+    my $last = $reads && delete $reads->{dbh};
+    if ($last && $self->{db} && eval {
+        ref($self->{db}{dbh}) && refaddr($self->{db}{dbh}) == refaddr($last)
+            && $last->{Active} && $last->{AutoCommit}
+    }) {
+        return $last;
+    }
+    return current_dbh($self);
+}
+
 # Wit and Quip share one admission decision. Batch only the cold catalogue
 # lookup. Keep misses retryable and reuse the normal channel membership TTL.
 sub wit_quip_enabled {
     my ($self, $channel) = @_;
     return (0, 0) unless defined($channel) && !ref($channel) && $channel =~ /^#/;
+    my $reads = {};
     my $cache = $self->{_chansetlist_cache} ||= {};
     if (exists $cache->{wit} || exists $cache->{quip}) {
-        return map { eval { chanset_enabled($self, $channel, $_, default => 0) } ? 1 : 0 }
+        return map { eval { chanset_enabled($self, $channel, $_, default => 0, _reads => $reads) } ? 1 : 0 }
             qw(Wit Quip);
     }
 
     # Let the database compare names using its own collation. A duplicate
     # disables only its switch. Publish neither ID until the read completes.
-    my ($sth, $rows);
+    my ($dbh, $sth, $rows);
     my $ok = eval {
-        my $dbh = current_dbh($self) or die 'connection';
+        $dbh = current_dbh($self) or die 'connection';
         $sth = $dbh->prepare(q{
             SELECT CASE WHEN chanset=? THEN 'wit' ELSE 'quip' END AS switch_name,
                    COUNT(*), MIN(id_chanset_list)
@@ -1595,6 +1611,7 @@ sub wit_quip_enabled {
         $self->{logger}->log(1, 'Wit/Quip catalogue lookup failed') if $self->{logger};
         return (0, 0);
     }
+    $reads->{dbh} = $dbh;
     for my $row (@$rows) {
         my ($key, $count, $id) = @$row;
         next unless $count == 1 && defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]*\z/;
@@ -1602,7 +1619,7 @@ sub wit_quip_enabled {
     }
     return map {
         my $id = $cache->{$_};
-        defined($id) && eval { getIdChannelSet($self, $channel, $id) } ? 1 : 0
+        defined($id) && eval { getIdChannelSet($self, $channel, $id, $reads) } ? 1 : 0
     } qw(wit quip);
 }
 
@@ -1612,18 +1629,18 @@ sub chanset_enabled {
 
     my $default = exists $opts{default} ? $opts{default} : 0;
 
-    my $id_chanset = getIdChansetList($self, $chanset_name);
+    my $id_chanset = getIdChansetList($self, $chanset_name, undef, $opts{_reads});
     return $default unless defined $id_chanset && $id_chanset ne '';
 
-    my $id_channel_set = getIdChannelSet($self, $channel, $id_chanset);
+    my $id_channel_set = getIdChannelSet($self, $channel, $id_chanset, $opts{_reads});
     return $id_channel_set ? 1 : 0;
 }
 
 # Both cache owners need a confirmed miss, a unique ID, or a retryable failure.
 # Keep the error check before finish, which may clear DBI diagnostics.
 sub _read_chanset_id {
-    my ($self, $column, $sql, @bind) = @_;
-    my $dbh = current_dbh($self) or return;
+    my ($self, $reads, $column, $sql, @bind) = @_;
+    my $dbh = _chanset_dbh($self, $reads) or return;
     my ($sth, $id);
     my $stage = 'prepare';
     my $ok = eval {
@@ -1645,11 +1662,12 @@ sub _read_chanset_id {
         $self->{logger}->log(1, "Chanset lookup $column SQL $stage error") if $self->{logger};
         return;
     }
+    $reads->{dbh} = $dbh if $reads;
     return (1, $id);
 }
 
 sub getIdChannelSet {
-    my ($self, $sChannel, $id_chanset_list) = @_;
+    my ($self, $sChannel, $id_chanset_list, $reads) = @_;
 
     unless (defined $sChannel && $sChannel ne '') {
  $self->{logger}->log(2, " getIdChannelSet() called without a channel name")
@@ -1685,7 +1703,7 @@ sub getIdChannelSet {
     };
 
     my ($ok, $id_channel_set) = _read_chanset_id(
-        $self, 'id_channel_set', $sQuery, $sChannel, $id_chanset_list
+        $self, $reads, 'id_channel_set', $sQuery, $sChannel, $id_chanset_list
     );
     return undef unless $ok;
 
@@ -1695,7 +1713,7 @@ sub getIdChannelSet {
 }
 
 sub getIdChansetList {
-    my ($self, $sChansetValue, $missing) = @_;
+    my ($self, $sChansetValue, $missing, $reads) = @_;
     # Preserve the ID-or-undef API. Only a completed empty read proves absence.
     $$missing = 0 if ref($missing) eq 'SCALAR';
 
@@ -1718,7 +1736,7 @@ sub getIdChansetList {
 
     my $sQuery = "SELECT id_chanset_list FROM CHANSET_LIST WHERE chanset=? LIMIT 2";
     my ($ok, $id_chanset_list) = _read_chanset_id(
-        $self, 'id_chanset_list', $sQuery, $sChansetValue
+        $self, $reads, 'id_chanset_list', $sQuery, $sChansetValue
     );
     return undef unless $ok;
 

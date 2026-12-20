@@ -757,6 +757,48 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     print "MB1844_OUTPUT_RULES=OK locked_pong_ms=@times recovery=ok\n";
 }
 
+# MB1875: count DBI round trips with real channel rows, then retire the
+# connection between two reads without disturbing the main fixture owner.
+{
+    my $room = '#mb1875';
+    $peer->do('INSERT INTO CHANNEL (id_channel,name) VALUES (18750,?)',undef,$room);
+    $peer->do(q{INSERT INTO CHANNEL_SET(id_channel,id_chanset_list)
+        SELECT 18750,id_chanset_list FROM CHANSET_LIST WHERE chanset IN ('Hailo','Quip')});
+    my $db = bless {logger=>$log,errors=>[]},'MB1814::Owner';
+    my $h = $db->_connect;
+    my $test = {db=>$db,logger=>$log};
+    my ($pings,$reads)=(0,0);
+    $h->{Callbacks} = {
+        ping=>sub { ++$pings; return },
+        prepare=>sub { ++$reads; return },
+    };
+    my $check = sub {
+        my $policy=Mediabot::Hailo::hailo_channel_policy($test,$room);
+        die "unexpected Hailo policy" unless join('', @{$policy}{qw(master learn respond chatter)}) eq '1000';
+        die "unexpected ratio" unless Mediabot::Hailo::get_hailo_channel_ratio($test,$room)==-1;
+        die "unexpected admission" unless join('',Mediabot::Helpers::wit_quip_enabled($test,$room)) eq '01';
+    };
+    $check->();
+    die "cold reads=$reads pings=$pings" unless $reads==12 && $pings==3;
+    ($reads,$pings)=(0,0);
+    $check->();
+    die "warm reads=$reads pings=$pings" if $reads || $pings;
+    delete @$test{qw(_chanset_cache _hailo_ratio_cache _hailo_optional_chanset_ids)};
+    $check->();
+    die "refresh reads=$reads pings=$pings" unless $reads==7 && $pings==3;
+    $h->{Callbacks}={};
+    my $scope={};
+    my $probe={db=>$db};
+    my $id=Mediabot::Helpers::getIdChansetList($probe,'Quip',undef,$scope);
+    die "missing Quip ID" unless $id;
+    my $old=$h->selectrow_array('SELECT CONNECTION_ID()');
+    $h->disconnect;
+    die "failed to recover membership" unless Mediabot::Helpers::getIdChannelSet($probe,$room,$id,$scope);
+    die "stale session" if $db->{dbh}->selectrow_array('SELECT CONNECTION_ID()') == $old;
+    $db->{dbh}->disconnect;
+    print "MB1875_CHECKS=OK SQL/ping cold=12/3 warm=0/0 refresh=7/3 reconnect=ok\n";
+}
+
 $owner->{dbh}->disconnect;
 $peer->disconnect;
 print "MB1814_WRITE_RECOVERY=OK tables=2 timeouts=2 reconnects=2\n";

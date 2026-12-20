@@ -1,5 +1,28 @@
 # MariaDB connection review • MB1767
 
+## MB1875 • Connection checks within public channel policy
+
+The first uncached lookup in an ordinary Hailo policy, Hailo context
+observation or Wit/Quip admission calls the existing connection checker.
+Only a successful read can supply the next lookup with a handle. Reuse
+requires the same active AutoCommit handle still held by the database
+owner. A failed query consumes the handle without renewing it. The next
+uncached lookup checks the connection again. A connection lost mid-query
+can still deny that switch for the current decision.
+
+The scope is local to one synchronous decision. The ratio, forced Hailo
+checks, independent commands and late Wit/Quip checks retain their own
+connection handling. No timer, SQL cache lifetime or authorization cache
+changes. Cache hits perform no extra pings.
+
+The MB1872 scenario combines full Hailo policy, ratio and Wit/Quip.
+With all six options present it issues 12 SELECTs and three DBI pings
+when cold, zero of each when warm, and seven SELECTs and three pings
+after membership and ratio refresh with catalogue IDs retained. Previously
+the cold and refresh scenarios required 12 and seven pings respectively.
+These are driver call counts for this sequence. A whole IRC message can
+visit other handlers or skip decisions entirely.
+
 ## MB1874 • RSS receipts after IRC acceptance
 
 The parent retains exclusion checks, candidate selection, feed status,
