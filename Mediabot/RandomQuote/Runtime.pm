@@ -118,14 +118,17 @@ sub tick {
         my ($result) = @_;
         return unless $self->{discovery} && refaddr($self->{discovery}) == refaddr($attempt);
         delete $self->{discovery};
+        my $sample = eval { $bot->{metrics} && $bot->{metrics}->begin_discovery('randomquote') };
         return if !$bot->{_start_time} || $bot->{irc_reconnect_in_progress};
         return unless delivery_context_current($bot, $binding) && $bot->{wit_runtime_state}
             && refaddr($state) == refaddr($bot->{wit_runtime_state});
+        $sample->{result} = 'error' if $sample;
         my $rows = ref($result) eq 'HASH' && $result->{ok} ? $result->{value} : undef;
         unless (ref($rows) eq 'ARRAY' && @$rows <= 1000) {
             $self->_log('channel discovery unavailable, retrying next tick');
             return;
         }
+        $sample->{result} = @$rows ? 'nonempty' : 'empty' if $sample;
         my $waiting;
         for my $row (@$rows) {
             last if $started >= 2 || keys(%{$self->{inflight}}) >= 2;
@@ -141,13 +144,24 @@ sub tick {
                     $waiting //= $self->{state}->waiting_filter;
                     $waiting->($key);
                 };
-                if ($@) { $self->_log($@); last }
+                if ($@) {
+                    $sample->{result} = 'state_error' if $sample;
+                    $self->_log($@);
+                    last;
+                }
                 next if $skip_waiting;
             }
             my $ticket = eval { $self->{state}->claim($channel, $self->default_interval) };
-            if ($@) { $self->_log($@); next }
+            if ($@) {
+                $sample->{result} = 'state_error' if $sample;
+                $self->_log($@);
+                next;
+            }
             next unless $ticket;
-            $started++ if $self->_start($channel, $generation, $ticket);
+            if ($self->_start($channel, $generation, $ticket)) {
+                ++$started;
+                ++$sample->{starts} if $sample;
+            }
         }
     };
     my $worker = eval {

@@ -107,6 +107,57 @@ Prometheus, puis vérifiez les groupes `mediabot.workers` et
 `mediabot.writers` dans la page Rules.
 L’envoi de notifications dépend de votre routage Alertmanager existant.
 
+## Discovery callbacks (MB1884)
+
+With metrics enabled, 41 series start at zero. The only sources are
+`rss` and `randomquote`. No feed, channel, URL or error text is exported.
+Each completion that still owns its discovery ticket increments
+`mediabot_discovery_results_total{source,result}` once. Duplicate callbacks
+and skipped timer ticks contribute nothing.
+
+| Result | Meaning |
+| --- | --- |
+| `empty` | Valid empty list of due RSS feeds or joined RandomQuote channels |
+| `nonempty` | At least one row returned, even if all rows are skipped locally |
+| `error` | Launch refusal, worker failure, invalid list or oversized response |
+| `stale` | Retired discovery or obsolete IRC session, regardless of worker result |
+| `state_error` | RandomQuote calendar read or claim failed at least once in this batch |
+
+`mediabot_discovery_starts_total{source}` counts accepted feed polls or
+quote attempts. One completion can launch zero or many attempts, even if
+a later calendar operation fails. Starts do not imply successful delivery.
+
+`mediabot_discovery_callback_seconds` measures monotonic elapsed time in
+the parent after the ticket check, including stale exits, calendar work,
+dispatch and the synchronous RSS drain. It excludes waiting for the
+discovery worker. It measures neither CPU time nor SQL duration.
+
+Completions per minute by outcome
+
+```promql
+sum by (job, instance, source, result) (rate(mediabot_discovery_results_total[10m])) * 60
+```
+
+Downstream starts per minute
+
+```promql
+rate(mediabot_discovery_starts_total[10m]) * 60
+```
+
+Estimated parent P95 in milliseconds with at least 20 observations
+
+```promql
+1000 * histogram_quantile(0.95,
+  sum by (job, instance, source, le) (rate(mediabot_discovery_callback_seconds_bucket[30m]))
+)
+and on (job, instance, source)
+(sum by (job, instance, source) (increase(mediabot_discovery_callback_seconds_count[30m])) >= 20)
+```
+
+The largest finite bucket is one second. Inspect the count minus the
+`le="1"` bucket for slower callbacks. Missing series on an older instance
+do not establish inactivity.
+
 ## Message account lookups (MB1879)
 
 The exporter initializes 21 series at zero with no synthetic observations.

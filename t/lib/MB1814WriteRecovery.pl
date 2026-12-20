@@ -394,7 +394,7 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
         return 1;
     };
     my $runtime = Mediabot::RSS::Runtime->new(loop=>$loop,
-        bot=>{_start_time=>1, db=>$owner, dbh=>$owner->{dbh}, irc=>$irc, logger=>$log});
+        bot=>{_start_time=>1, metrics=>$metrics, db=>$owner, dbh=>$owner->{dbh}, irc=>$irc, logger=>$log});
     $peer->do('LOCK TABLES RSS_FEED WRITE');
     $runtime->tick;
     until_ready(sub {
@@ -479,7 +479,7 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     $joins->mark_connected;
     $joins->mark_joined($channel);
     my $runtime = Mediabot::RandomQuote::Runtime->new(loop=>$loop,state=>$state,
-        bot=>{_start_time=>1, db=>$owner, dbh=>$owner->{dbh}, irc=>$irc, logger=>$log,
+        bot=>{_start_time=>1, metrics=>$metrics, db=>$owner, dbh=>$owner->{dbh}, irc=>$irc, logger=>$log,
             wit_runtime_state=>$joins});
     $peer->do(q{INSERT INTO CHANNEL_SET(id_channel,id_chanset_list)
         SELECT 18140,id_chanset_list FROM CHANSET_LIST WHERE chanset='RandomQuote'});
@@ -524,6 +524,20 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     $peer->do('DELETE FROM CHANNEL_SET WHERE id_channel=18830');
     $peer->do('DELETE FROM CHANNEL WHERE id_channel=18830');
     print "MB1883_CALENDAR=OK channels=2 reads=1 extra_attempts=0\n";
+
+    for my $check (['rss',1,4], ['randomquote',3,1]) {
+        my ($source,$batches,$starts) = @$check;
+        my $labels = {source=>$source};
+        die "missing $source discovery failure" unless
+            $metrics->get('mediabot_discovery_results_total',{%$labels,result=>'error'}) == 1;
+        die "unexpected $source recovery batches" unless
+            $metrics->get('mediabot_discovery_results_total',{%$labels,result=>'nonempty'}) == $batches;
+        die "unexpected $source starts" unless
+            $metrics->get('mediabot_discovery_starts_total',$labels) == $starts;
+        die "missing $source callback timings" unless
+            $metrics->get('mediabot_discovery_callback_seconds',$labels)->{count} == $batches + 1;
+        print "MB1884_DISCOVERY=OK source=$source errors=1 batches=$batches starts=$starts\n";
+    }
 }
 
 # Stable achievement activity uses its own connection and never owns identity.

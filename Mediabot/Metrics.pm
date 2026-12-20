@@ -9,6 +9,7 @@ use IO::Async::Listener;
 use IO::Async::Timer::Countdown;
 use JSON::MaybeXS qw(encode_json);
 use POSIX qw(isfinite);
+use Time::HiRes ();
 use Encode qw(encode_utf8);   # mb129-B3: Content-Length doit etre en bytes
 
 use constant MAX_HTTP_HEADER_BYTES => 16 * 1024;
@@ -34,6 +35,13 @@ sub new {
         'Native worker slots occupied, including draining or unreaped tasks');
     $self->_declare('mediabot_async_worker_slots_available', 'gauge',
         'Additional worker admissions possible for each workload (overlapping capacities)');
+    $self->_declare('mediabot_discovery_results_total', 'counter',
+        'Owned discovery completions by source and outcome', ['source','result']);
+    $self->_declare('mediabot_discovery_starts_total', 'counter',
+        'Feed polls or quote attempts started by discovery callbacks', ['source']);
+    $self->_declare('mediabot_discovery_callback_seconds', 'histogram',
+        'Parent discovery callback elapsed time excluding worker wait',
+        buckets => [0.0001,0.0005,0.001,0.0025,0.005,0.01,0.025,0.05,0.1,0.25,0.5,1]);
     $self->_declare('mediabot_account_lookups_total', 'counter',
         'Message account resolver calls by outcome, including cache hits', ['result']);
     $self->_declare('mediabot_account_candidates_total', 'counter',
@@ -354,6 +362,15 @@ sub new {
 
     # Defaults
     if ($self->enabled) {
+        my $callback = $self->{metrics}{mediabot_discovery_callback_seconds};
+        for my $source (qw(rss randomquote)) {
+            my @results = qw(empty nonempty error stale);
+            push @results, 'state_error' if $source eq 'randomquote';
+            $self->set('mediabot_discovery_results_total',0,{source=>$source,result=>$_}) for @results;
+            $self->set('mediabot_discovery_starts_total',0,{source=>$source});
+            my $key = $self->_labels_key({source=>$source});
+            $callback->{values}{$key} = _empty_histogram($callback->{buckets});
+        }
         $self->set('mediabot_account_lookups_total',0,{result=>$_})
             for qw(positive_cache event_guest matched guest error);
         $self->set('mediabot_account_candidates_total',0);
@@ -387,6 +404,35 @@ sub new {
     }
 
     return $self;
+}
+
+# Owned by the synchronous parent callback only. Never retain the worker
+# packet, the bot, a channel name or a feed ID.
+sub begin_discovery {
+    my ($self,$source) = @_;
+    return unless $self->enabled && defined($source) && !ref($source)
+        && ($source eq 'rss' || $source eq 'randomquote');
+    return bless {
+        metrics=>$self, source=>$source, result=>'stale', starts=>0, pid=>$$,
+        start=>Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()),
+    }, 'Mediabot::Metrics::DiscoverySample';
+}
+
+{
+    package Mediabot::Metrics::DiscoverySample;
+    sub DESTROY {
+        my ($sample) = @_;
+        local ($@, $!, $?);
+        return unless $sample->{pid} == $$;
+        eval {
+            my $elapsed = Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) - $sample->{start};
+            my $metrics = $sample->{metrics};
+            my $labels = {source=>$sample->{source}};
+            $metrics->inc('mediabot_discovery_results_total',{%$labels,result=>$sample->{result}});
+            $metrics->add('mediabot_discovery_starts_total',$sample->{starts},$labels) if $sample->{starts};
+            $metrics->observe('mediabot_discovery_callback_seconds',$elapsed,$labels) if $elapsed >= 0;
+        };
+    }
 }
 
 sub enabled {

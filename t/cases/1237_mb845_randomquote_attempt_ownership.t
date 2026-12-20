@@ -127,6 +127,8 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     my ($r,$bot)=@$f{qw(runtime bot)};
     $f->{state}->configure('#test',900,10800);
     $f->{now}+=900;
+    require Mediabot::Metrics;
+    my $m=$bot->{metrics}=Mediabot::Metrics->new(enabled=>1);
     my $generation=sub { $bot->{wit_runtime_state}->capture_generation('#test') };
     my $next=sub {
         $r->tick;
@@ -134,6 +136,7 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
         is($job->{label},'randomquote_discovery','separate discovery worker');
         return $job;
     };
+    $next->()->{on_done}->({ok=>1,value=>[]});
     my $old=$next->();
     $r->tick;
     is(scalar @MB813::Worker::jobs,0,'no overlapping discovery');
@@ -159,11 +162,16 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
     $job->{on_done}->($packet);
     is(scalar @MB813::Worker::jobs,1,'unchanged due schedule starts exactly once after recovery');
     is($bot->{db}{checks},0,'no parent ping during discovery');
+    is_deeply([map { $m->get('mediabot_discovery_results_total',{source=>'randomquote',result=>$_}) }
+        qw(empty nonempty error stale state_error)],[1,2,2,1,0],'quote rows, empty, malformed, failure and stale transport');
+    is($m->get('mediabot_discovery_starts_total',{source=>'randomquote'}),1,'one actual quote start');
+    is(($m->get('mediabot_discovery_callback_seconds',{source=>'randomquote'})||{})->{count},6,'duplicates do not inflate timing');
 }
 # MB1883: exercise the parent callback with real schedule reads and claims.
 {
     my $f=MB813RandomQuoteFixture->new;
     my ($runtime,$state,$joins)=($f->{runtime},$f->{state},$f->{bot}{wit_runtime_state});
+    my $m=$f->{bot}{metrics}=Mediabot::Metrics->new(enabled=>1);
     my @channels=map { "#room$_" } 1..12;
     my @rows=map { [$_,$joins->mark_joined($_)] } @channels;
     $state->configure($_,900,10800) for @channels;
@@ -212,6 +220,8 @@ for my $mode (qw(throw refuse inline inline_throw inline_refuse)) {
         $calls=0;
         $complete->(@rows);
         is($calls,1,'busy calendar stops the batch after one read attempt');
+        is($m->get('mediabot_discovery_results_total',{source=>'randomquote',result=>'state_error'}),1,
+            'calendar contention distinguished from worker failure');
         is(scalar @started,0,'no quote while busy');
     }
     --$f->{now};
