@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1877 (2026-12-20) defers live achievement binding on uncertain account
+and profile reads. Cases 591 and 826 cover dispatch isolation and retry.
+The Debian fixture exercises a failed mask query and recovery on MariaDB.
+
 MB1875 (2026-12-20) shares a checked database handle across consecutive
 channel option reads in one Hailo or Wit/Quip decision. Cases 940 and
 1027 check driver calls, transaction boundaries and failures. The Debian

@@ -757,6 +757,40 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     print "MB1844_OUTPUT_RULES=OK locked_pong_ms=@times recovery=ok\n";
 }
 
+# MB1877: hide the mask column on one disposable connection only.
+{
+    package MB1877::Bot;
+    sub get_user_from_message { goto &Mediabot::Helpers::get_user_from_message }
+    package MB1877::Message;
+    sub prefix { 'Guest77!id@fixture.invalid' }
+}
+{
+    my $db = bless {logger=>$log,errors=>[]},'MB1814::Owner';
+    my $h = $db->_connect;
+    my $b = bless {db=>$db,dbh=>$h,logger=>$log},'MB1877::Bot';
+    my $a = bless {storage=>'db',bot=>$b,logger=>$log,
+        _channel_ids=>{$channel=>18140}},'Mediabot::Achievements';
+    my $observe = sub {
+        my $msg = bless {},'MB1877::Message';
+        local $b->{_hostmask_event} = {message=>$msg};
+        return $a->observe_identity('Guest77',$channel,'id@fixture.invalid',$msg);
+    };
+    my $count = sub {
+        return $peer->selectrow_array(q{SELECT COUNT(*) FROM ACHIEVEMENT_PROFILE
+            WHERE id_channel=18140 AND display_nick='Guest77'});
+    };
+    $h->do('CREATE TEMPORARY TABLE USER_HOSTMASK (id_user BIGINT, id_user_hostmask BIGINT)')
+        or die "cannot isolate masks";
+    die "unexpected guest profile" if defined($observe->()) || $count->();
+    die "missing mask failure" unless grep { $_ == 1054 } @{$db->{errors}};
+    $h->do('DROP TEMPORARY TABLE USER_HOSTMASK') or die "mask recovery";
+    $h->do('CREATE TEMPORARY TABLE USER_HOSTMASK (id_user BIGINT, id_user_hostmask BIGINT, hostmask VARCHAR(255))') or die "empty masks";
+    my $pid = $observe->();
+    die "guest recovery" unless $pid && $count->()==1 && $observe->()==$pid;
+    $h->disconnect;
+    print "MB1877_IDENTITY=OK error=1054 deferred=1 retry=ok profiles=1\n";
+}
+
 # MB1875: count DBI round trips with real channel rows, then retire the
 # connection between two reads without disturbing the main fixture owner.
 {

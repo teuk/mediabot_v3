@@ -1059,8 +1059,15 @@ sub _message_user_id {
     }
     return undef if $opts{cached_only};
 
-    my $user = eval { $self->{bot}->get_user_from_message($message) };
-    return _user_object_id($user);
+    my $guest;
+    my $user = eval { $self->{bot}->get_user_from_message($message, \$guest) };
+    my $failed = $@;
+    my $uid = _user_object_id($user);
+    if ($failed || (!defined($uid) && !$guest)) {
+        ${$opts{failed}} = 1 if $opts{failed};
+        return undef;
+    }
+    return $uid;
 }
 
 sub _create_profile {
@@ -1194,9 +1201,16 @@ sub _touch_profile {
     return 1;
 }
 
+# Empty result and failed cursor must never share a fallback path.
+sub _identity_read_complete {
+    my ($sth) = @_;
+    my $failed = $sth->err;
+    return $sth->finish && !$failed && !$sth->err;
+}
+
 sub _profile_for_registered_user {
     my ($self, $channel_id, $id_user) = @_;
-    return undef unless $channel_id && defined($id_user);
+    return unless $channel_id && defined($id_user);
     my $dbh = $self->_achievement_dbh or return undef;
     my $sth = $dbh->prepare(q{
         SELECT id_achievement_profile
@@ -1205,10 +1219,12 @@ sub _profile_for_registered_user {
         ORDER BY id_achievement_profile
         LIMIT 1
     });
-    return undef unless $sth && $sth->execute($channel_id, $id_user);
+    return unless $sth && $sth->execute($channel_id, $id_user);
     my ($pid) = $sth->fetchrow_array;
-    $sth->finish;
-    return (defined($pid) && "$pid" =~ /\A\d+\z/) ? 0 + $pid : undef;
+    return unless _identity_read_complete($sth);
+    return (1, undef) unless defined $pid;
+    return unless "$pid" =~ /\A[1-9]\d*\z/;
+    return (1, 0 + $pid);
 }
 
 # Own the complete transaction, including its failure path. In particular,
@@ -1364,11 +1380,12 @@ sub observe_identity {
                 $message, cached_only => 1
             );
             if (defined $cached_uid) {
-                my $dbh = $self->_achievement_dbh or return $pid;
+                my $dbh = $self->_achievement_dbh or return undef;
                 local $self->{_scoped_dbh} = $dbh;
-                my $registered = $self->_profile_for_registered_user(
+                my ($ok, $registered) = $self->_profile_for_registered_user(
                     $cid, $cached_uid
                 );
+                return undef unless $ok;
                 if ($registered && $registered != $pid) {
                     $pid = $self->_merge_profiles($registered, $pid);
                 }
@@ -1380,11 +1397,14 @@ sub observe_identity {
 
     my $dbh = $self->_achievement_dbh or return undef;
     local $self->{_scoped_dbh} = $dbh;
-    my $id_user = $self->_message_user_id($message);
+    my $failed;
+    my $id_user = $self->_message_user_id($message, failed => \$failed);
+    return undef if $failed;
 
     # Registered account is authoritative within one channel.
     if (defined $id_user) {
-        my $pid = $self->_profile_for_registered_user($cid, $id_user);
+        my ($ok, $pid) = $self->_profile_for_registered_user($cid, $id_user);
+        return undef unless $ok;
         if ($pid) {
             $self->_attach_identity($pid, $cid, $nick, $userhost);
             $self->_touch_profile($pid, $nick, $id_user);
@@ -1400,10 +1420,11 @@ sub observe_identity {
             WHERE id_channel = ? AND userhost = ?
             ORDER BY id_achievement_profile
         });
-        if ($sth && $sth->execute($cid, $userhost)) {
+        return undef unless $sth && $sth->execute($cid, $userhost);
+        {
             my @pids;
             while (my ($pid) = $sth->fetchrow_array) { push @pids, 0 + $pid }
-            $sth->finish;
+            return undef unless _identity_read_complete($sth);
             if (@pids == 1) {
                 my $pid = $pids[0];
                 $self->_attach_identity($pid, $cid, $nick, $userhost);
@@ -1421,14 +1442,15 @@ sub observe_identity {
         WHERE id_channel = ? AND nick = ?
         ORDER BY last_seen_at DESC, id_achievement_identity DESC
     });
-    if ($sth_n && $sth_n->execute($cid, $nick)) {
+    return undef unless $sth_n && $sth_n->execute($cid, $nick);
+    {
         my %candidate;
         while (my $r = $sth_n->fetchrow_hashref) {
             if (_userhost_compatible($r->{userhost}, $userhost)) {
                 $candidate{ 0 + $r->{id_achievement_profile} } = 1;
             }
         }
-        $sth_n->finish;
+        return undef unless _identity_read_complete($sth_n);
         if (keys(%candidate) == 1) {
             my ($pid) = keys %candidate;
             $self->_attach_identity($pid, $cid, $nick, $userhost);
@@ -1441,8 +1463,17 @@ sub observe_identity {
     return $pid;
 }
 
+# Only the failed speaker in this synchronous PRIVMSG is affected.
+sub _identity_deferred {
+    my ($self, $nick, $channel) = @_;
+    my $pair = $self->{bot} && $self->{bot}{_unresolved_achievement};
+    return $pair && _norm_nick($pair->[0]) eq _norm_nick($nick)
+        && _norm_channel($pair->[1]) eq _norm_channel($channel);
+}
+
 sub _profile_id_for {
     my ($self, $nick, $channel, %opts) = @_;
+    return undef if $self->_identity_deferred($nick, $channel);
     return undef unless ($self->{storage} // '') eq 'db';
 
     my $cid = $self->_channel_id($channel);
@@ -2659,6 +2690,7 @@ sub _sync_queue_metric {
 
 sub queue_check {
     my ($self, $nick, $channel) = @_;
+    return 0 if $self->_identity_deferred($nick, $channel);
     return 0 if $self->{_shutting_down};
     return 0 unless defined $nick && defined $channel && $channel =~ /^#/;
 

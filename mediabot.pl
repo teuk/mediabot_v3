@@ -3856,6 +3856,7 @@ sub on_message_PRIVMSG {
     my ($self, $message, $hints) = @_;
 
     # One confirmed guest miss per synchronous dispatch, including reentry.
+    local $mediabot->{_unresolved_achievement};
     local $mediabot->{_hostmask_event} = { message => $message };
     my $want_547 = wantarray;
     my (@ret_547, $ret_547);
@@ -3998,6 +3999,7 @@ sub _on_message_PRIVMSG_body {
                     );
                     $achievement_identity_ready = defined($profile) ? 1 : 0;
                 };
+                $mediabot->{_unresolved_achievement} = [$sn, $where] unless $achievement_identity_ready;
                 if ($@) {
                     $mediabot->{logger}->log(1,
                         "achievements observe_identity error: $@");

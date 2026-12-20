@@ -1,5 +1,24 @@
 # MariaDB connection review • MB1767
 
+## MB1877 • Uncertain achievement identity
+
+A new live alias can follow guest matching only after a complete account
+scan proves absence, including a confirmed miss reused in the same event.
+An unavailable connection, failed statement or incomplete fetch must not
+create a guest by accident. Profile, userhost and nickname reads also
+require a successful finish before weaker evidence can be considered.
+
+During the affected synchronous PRIVMSG, the bot suppresses nickname
+fallback and message checks for that speaker and channel. Other speakers
+and nested dispatches remain independent. The next observation can retry.
+The skipped event is not replayed. Existing positive identity evidence,
+legacy imports, authentication policy and cache lifetimes are unchanged.
+This change does not make profile writes atomic or remove the synchronous
+candidate scan.
+
+The Debian probe shadows USER_HOSTMASK only on a disposable connection,
+checks server error 1054 and requires exactly one profile after recovery.
+
 ## MB1875 • Connection checks within public channel policy
 
 The first uncached lookup in an ordinary Hailo policy, Hailo context
