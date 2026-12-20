@@ -1033,6 +1033,22 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     delete @$test{qw(_chanset_cache _hailo_ratio_cache _hailo_optional_chanset_ids)};
     $check->();
     die "refresh reads=$reads pings=$pings" unless $reads==5 && $pings==3;
+    # MB1901: retain the master and expire all three optional memberships.
+    $peer->do(q{INSERT INTO CHANNEL_SET(id_channel,id_chanset_list)
+        SELECT 18750,id_chanset_list FROM CHANSET_LIST WHERE chanset = 'HailoChatter'});
+    for my $name (qw(hailolearn hailorespond hailochatter)) {
+        my $id = $test->{_chansetlist_cache}{$name} or die "missing $name";
+        delete $test->{_chanset_cache}{"$room\x00$id"};
+    }
+    $reads = 0;
+    $peer->do('LOCK TABLES CHANNEL_SET WRITE');
+    my $locked = Mediabot::Hailo::hailo_channel_policy($test,$room);
+    $peer->do('UNLOCK TABLES');
+    die "Hailo timeout reads=$reads" unless $reads == 1 && $db->{errors}[-1] == 1205
+        && join('', @{$locked}{qw(master learn respond chatter)}) eq '1000';
+    my $retry = Mediabot::Hailo::hailo_channel_policy($test,$room);
+    die "Hailo recovery" unless join('', @{$retry}{qw(master learn respond chatter)}) eq '1001';
+    print "MB1901_HAILO=OK timeout=1205 reads=1 recovery=immediate\n";
     delete $test->{_chanset_cache};
     ($reads,$pings)=(0,0);
     $peer->do('LOCK TABLES CHANNEL_SET WRITE');

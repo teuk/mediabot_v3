@@ -1668,8 +1668,11 @@ sub _paired_memberships {
     unless ($ok) {
         # The previous path still checked the second flag after a failed
         # first read. Do not retry a known lock timeout on the same table.
-        return (0,0) if ($error // 0) == 1205
-            || (($error // 0) == 5 && eval { $dbh->{Driver}{Name} eq 'SQLite' });
+        if (($error // 0) == 1205
+            || (($error // 0) == 5 && eval { $dbh->{Driver}{Name} eq 'SQLite' })) {
+            $reads->{membership_timeout} = 1 if $reads;
+            return (0,0);
+        }
         return (0, eval { getIdChannelSet($self,$channel,$second,$reads) } ? 1 : 0);
     }
     for my $id ($first,$second) {
@@ -1746,6 +1749,9 @@ sub chanset_enabled {
 # Keep the error check before finish, which may clear DBI diagnostics.
 sub _read_chanset_id {
     my ($self, $reads, $column, $sql, @bind) = @_;
+    # A paired membership timeout makes further cold options unusable
+    # for this decision. Cache hits above this layer remain available.
+    return if $reads && $reads->{membership_timeout};
     my $dbh = _chanset_dbh($self, $reads) or return;
     my ($sth, $id);
     my $stage = 'prepare';
