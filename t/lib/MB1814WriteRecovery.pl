@@ -983,8 +983,16 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     die "missing mask failure" unless grep { $_ == 1054 } @{$db->{errors}};
     $h->do('DROP TEMPORARY TABLE USER_HOSTMASK') or die "mask recovery";
     $h->do('CREATE TEMPORARY TABLE USER_HOSTMASK (id_user BIGINT, id_user_hostmask BIGINT, hostmask VARCHAR(255))') or die "empty masks";
+    my $aliases = 0;
+    $h->{Callbacks} = {prepare => sub {
+        ++$aliases if $_[1] =~ /FROM ACHIEVEMENT_IDENTITY\s+WHERE id_channel = \? AND (?:userhost|nick) =/;
+        return;
+    }};
     my $pid = $observe->();
     die "guest recovery" unless $pid && $count->()==1 && $observe->()==$pid;
+    $h->{Callbacks} = {};
+    die "guest alias reads=$aliases" unless $aliases == 1;
+    print "MB1899_ALIAS=OK reads=1 repeat=warm\n";
     my ($accounts) = $peer->selectrow_array('SELECT COUNT(*) FROM USER');
     die "unexpected resolver outcomes" unless
         $meter->get('mediabot_account_lookups_total',{result=>'error'}) == 1

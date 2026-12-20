@@ -1412,51 +1412,46 @@ sub observe_identity {
         }
     }
 
-    # Same user@host on the same channel: a nick change is safe to follow.
+    # Keep both indexed comparisons in SQL, including their native collation.
+    # Two distinct host profiles already establish ambiguity. A compatible
+    # nick can break that tie, but never override a unique host match.
+    my ($sql,@bind) = ('');
     if (_norm_userhost($userhost) ne '') {
-        my $sth = $dbh->prepare(q{
-            SELECT DISTINCT id_achievement_profile
-            FROM ACHIEVEMENT_IDENTITY
-            WHERE id_channel = ? AND userhost = ?
-            ORDER BY id_achievement_profile
-        });
-        return undef unless $sth && $sth->execute($cid, $userhost);
-        {
-            my @pids;
-            while (my ($pid) = $sth->fetchrow_array) { push @pids, 0 + $pid }
-            return undef unless _identity_read_complete($sth);
-            if (@pids == 1) {
-                my $pid = $pids[0];
-                $self->_attach_identity($pid, $cid, $nick, $userhost);
-                $self->_touch_profile($pid, $nick, $id_user);
-                return $pid;
-            }
-        }
+        $sql = q{
+            SELECT id_achievement_profile, NULL AS userhost, 1 AS by_host
+            FROM (
+                SELECT DISTINCT id_achievement_profile
+                FROM ACHIEVEMENT_IDENTITY
+                WHERE id_channel = ? AND userhost = ?
+                LIMIT 2
+            ) AS host_matches
+            UNION ALL
+        };
+        push @bind, $cid, $userhost;
     }
-
-    # Same nick on the same channel: accept only a compatible user@host and
-    # only when that evidence points to one profile.
-    my $sth_n = $dbh->prepare(q{
-        SELECT id_achievement_profile, userhost
+    $sql .= q{
+        SELECT id_achievement_profile, userhost, 0 AS by_host
         FROM ACHIEVEMENT_IDENTITY
         WHERE id_channel = ? AND nick = ?
-        ORDER BY last_seen_at DESC, id_achievement_identity DESC
-    });
-    return undef unless $sth_n && $sth_n->execute($cid, $nick);
-    {
-        my %candidate;
-        while (my $r = $sth_n->fetchrow_hashref) {
-            if (_userhost_compatible($r->{userhost}, $userhost)) {
-                $candidate{ 0 + $r->{id_achievement_profile} } = 1;
-            }
+    };
+    my $sth = $dbh->prepare($sql);
+    return undef unless $sth && $sth->execute(@bind, $cid, $nick);
+    my (%hosts, %candidates);
+    while (my $r = $sth->fetchrow_hashref) {
+        my $id = 0 + $r->{id_achievement_profile};
+        if ($r->{by_host}) {
+            $hosts{$id} = 1;
+        } elsif (_userhost_compatible($r->{userhost}, $userhost)) {
+            $candidates{$id} = 1;
         }
-        return undef unless _identity_read_complete($sth_n);
-        if (keys(%candidate) == 1) {
-            my ($pid) = keys %candidate;
-            $self->_attach_identity($pid, $cid, $nick, $userhost);
-            $self->_touch_profile($pid, $nick, $id_user);
-            return 0 + $pid;
-        }
+    }
+    return undef unless _identity_read_complete($sth);
+    my $matches = keys(%hosts) == 1 ? \%hosts : \%candidates;
+    if (keys(%$matches) == 1) {
+        my ($pid) = keys %$matches;
+        $self->_attach_identity($pid, $cid, $nick, $userhost);
+        $self->_touch_profile($pid, $nick, $id_user);
+        return 0 + $pid;
     }
 
     my $pid = $self->_create_profile($cid, $nick, $userhost, $id_user);
