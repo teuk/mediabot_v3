@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1869 (2026-12-20) limits Hailo context admission to the master switch.
+Case 1027 counts SQL statements for commands, cold and warm context, and
+the subsequent independent policy decision. Live acceptance is pending.
+
 MB1868 (2026-12-20) batches timestamp refreshes for known achievement
 aliases whose display nickname is unchanged. Case 826 covers admission
 and stale confirmations. The Debian fixture checks recovery under a table

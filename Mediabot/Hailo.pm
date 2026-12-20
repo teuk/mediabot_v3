@@ -195,11 +195,17 @@ sub _hailo_optional_chanset {
     return $enabled ? 1 : 0;
 }
 
+sub _hailo_master_enabled {
+    my ($self, $channel) = @_;
+    return 0 unless defined($channel) && !ref($channel) && $channel =~ /^#/;
+    return eval {
+        Mediabot::Helpers::chanset_enabled($self, $channel, 'Hailo', default => 0)
+    } ? 1 : 0;
+}
+
 sub hailo_channel_policy {
     my ($self, $channel, %opts) = @_;
-    my $master = defined($channel) && !ref($channel) && $channel =~ /^#/ && eval {
-        Mediabot::Helpers::chanset_enabled($self, $channel, 'Hailo', default => 0)
-    };
+    my $master = _hailo_master_enabled($self, $channel);
     return {
         master  => 0,
         learn   => 0,
@@ -389,8 +395,6 @@ sub hailo_observe_public_line {
     # PostEditRuntime rejects these lines regardless of channel policy.
     return 0 if $args{from_bot};
     my $channel = $args{channel};
-    my $policy = hailo_channel_policy($self, $channel);
-    return 0 unless $policy->{master};
 
     my $text = $args{text};
     return 0 unless defined($text) && !ref($text) && length($text);
@@ -399,13 +403,18 @@ sub hailo_observe_public_line {
         defined($_) && !ref($_) && length($_) == 1 && index($text, $_) == 0
     } @$prefixes;
 
+    return 0 if $is_command;
+    # Context needs only the master. Learning and replies check their own
+    # switches when they actually run, potentially after a responder.
+    return 0 unless _hailo_master_enabled($self, $channel);
+
     my $runtime = hailo_post_edit_runtime($self);
     return 0 unless $runtime;
     return $runtime->observe_public_line(
         channel    => $channel,
         text       => $text,
         from_bot   => $args{from_bot} ? 1 : 0,
-        is_command => $is_command ? 1 : 0,
+        is_command => 0,
     );
 }
 

@@ -274,19 +274,47 @@ return sub {
         sub getIdChansetList { push @{$_[0]{trace}}, $_[1]; return undef }
     }
     {
-        no warnings 'redefine';
+        require DBI;
+        my $db = DBI->connect('dbi:SQLite:dbname=:memory:', '', '', {RaiseError=>1, PrintError=>0});
+        $db->do('CREATE TABLE CHANNEL(id_channel INTEGER, name TEXT)');
+        $db->do('CREATE TABLE CHANSET_LIST(id_chanset_list INTEGER, chanset TEXT)');
+        $db->do('CREATE TABLE CHANNEL_SET(id_channel_set INTEGER, id_channel INTEGER, id_chanset_list INTEGER)');
+        $db->do("INSERT INTO CHANNEL VALUES (1,'#test'),(2,'#off')");
+        $db->do("INSERT INTO CHANSET_LIST VALUES (1,'Hailo'),(2,'HailoLearn'),(3,'HailoRespond'),(4,'HailoChatter')");
+        $db->do('INSERT INTO CHANNEL_SET VALUES (1,1,1),(2,1,3)');
         my $reads = 0;
-        local *Mediabot::Hailo::hailo_channel_policy = sub { ++$reads; return {master => 1} };
+        $db->sqlite_trace(sub { ++$reads if $_[0] =~ /^\s*SELECT/i });
         my $runtime = Mediabot::Hailo::PostEditRuntime->new(
             post_editor => bless({}, 'MB1856::Probe'));
-        local $bot->{hailo_post_edit_runtime} = $runtime;
-        Mediabot::Hailo::hailo_observe_public_line($bot, channel => '#test', text => 'keep this line');
-        $assert->is($reads, 1, 'eligible line checks the channel policy');
-        $assert->is(Mediabot::Hailo::hailo_observe_public_line($bot,
-            channel => '#test', text => 'ignored line', from_bot => 1), 0, 'ignored line skipped');
-        $assert->is($reads, 1, 'ignored line skips policy reads');
-        $assert->is(join(',', @{$runtime->recent_context(channel => '#test')}), 'keep this line',
-            'ignored line leaves the eligible context intact');
+        my $b = {dbh => $db, hailo_post_edit_runtime => $runtime,
+            conf => MB720E::Conf->new({'main.MAIN_PROG_CMD_CHAR' => '?'})};
+        my $observe = sub {
+            Mediabot::Hailo::hailo_observe_public_line($b, channel => '#test', @_);
+        };
+        $assert->is($observe->(text => 'ignored line', from_bot => 1), 0, 'ignored line skipped');
+        $assert->is($reads, 0, 'ignored line skips policy reads');
+        for my $text ('!help', '?help', '', undef, []) {
+            $assert->is($observe->(text => $text), 0, 'commands and invalid lines skipped');
+        }
+        $assert->is($reads, 0, 'no SQL before eligible context');
+        $observe->(text => 'keep this line');
+        $assert->is($reads, 2, 'cold context reads only Hailo catalogue and membership');
+        $observe->(text => 'second line');
+        $assert->is($reads, 2, 'warm context reuses master');
+        $assert->is(join(',', @{$runtime->recent_context(channel => '#test')}), 'keep this line,second line',
+            'only eligible context retained');
+        my $policy = Mediabot::Hailo::hailo_channel_policy($b, '#test');
+        $assert->is(join('', @{$policy}{qw(master learn respond chatter)}), '1010',
+            'subsequent policy still checks each independent switch');
+        $assert->is($reads, 8, 'full policy pays remaining six reads once');
+        $assert->is($observe->(channel => '#off', text => 'disabled'), 0, 'disabled channel stays closed');
+        delete $b->{_chanset_cache};
+        $db->do('ALTER TABLE CHANNEL_SET RENAME TO unavailable');
+        $assert->is($observe->(text => 'failed'), 0, 'failed master read closes context');
+        $db->do('ALTER TABLE unavailable RENAME TO CHANNEL_SET');
+        $observe->(text => 'recovered');
+        $assert->is(join(',', @{$runtime->recent_context(channel => '#test')}), 'keep this line,second line,recovered',
+            'failed read does not poison recovery');
     }
 
     {
