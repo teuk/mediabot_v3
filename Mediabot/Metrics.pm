@@ -34,6 +34,13 @@ sub new {
         'Native worker slots occupied, including draining or unreaped tasks');
     $self->_declare('mediabot_async_worker_slots_available', 'gauge',
         'Additional worker admissions possible for each workload (overlapping capacities)');
+    $self->_declare('mediabot_account_lookups_total', 'counter',
+        'Message account resolver calls by outcome, including cache hits', ['result']);
+    $self->_declare('mediabot_account_candidates_total', 'counter',
+        'Account rows visited by the resolver, including partial scans');
+    $self->_declare('mediabot_account_lookup_duration_seconds', 'histogram',
+        'Uncached message account resolution time including failed attempts',
+        buckets => [0.001,0.0025,0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5]);
     $self->_declare('mediabot_output_rule_successes_total', 'counter',
         'Complete output rule sets accepted per channel, including refreshes');
     $self->_declare('mediabot_output_rule_immediate_misses_total', 'counter',
@@ -347,6 +354,11 @@ sub new {
 
     # Defaults
     if ($self->enabled) {
+        $self->set('mediabot_account_lookups_total',0,{result=>$_})
+            for qw(positive_cache event_guest matched guest error);
+        $self->set('mediabot_account_candidates_total',0);
+        my $duration = $self->{metrics}{mediabot_account_lookup_duration_seconds};
+        $duration->{values}{''} = _empty_histogram($duration->{buckets});
         $self->set("mediabot_output_rule_${_}_total", 0)
             for qw(successes errors discards immediate_misses);
         $self->set('mediabot_hailo_exclusion_queue_depth', 0);
@@ -412,6 +424,11 @@ sub _valid_metric_number {
 
 # mb551-B1: record one observation into a histogram. No-op when disabled,
 # unknown, or not a histogram — observability never throws.
+sub _empty_histogram {
+    my ($buckets) = @_;
+    return { counts => [ (0) x (scalar(@$buckets) + 1) ], sum => 0, count => 0 };
+}
+
 sub observe {
     my ($self, $name, $value, $labels) = @_;
     return unless $self->enabled;
@@ -425,11 +442,7 @@ sub observe {
     my $key = $self->_labels_key($labels);
     return unless defined $key;
     my $buckets = $entry->{buckets};
-    my $h = $entry->{values}{$key} //= {
-        counts => [ (0) x (scalar(@$buckets) + 1) ],
-        sum    => 0,
-        count  => 0,
-    };
+    my $h = $entry->{values}{$key} //= _empty_histogram($buckets);
 
     # Reject an overflowing sum before changing any bucket or sample count.
     my $sum = $h->{sum} + $value;

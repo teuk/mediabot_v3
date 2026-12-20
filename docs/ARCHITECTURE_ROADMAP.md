@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1879 (2026-12-20) exposes message account lookup outcomes, candidate
+rows and uncached latency. Case 591 covers cache reuse and failures. The
+Debian probe checks candidate counts after MariaDB recovery. See
+[Prometheus queries](../contrib/prometheus/README.md#message-account-lookups-mb1879).
+
 MB1878 (2026-12-20) delays IRC prefix variants until a stored mask
 survives the host check and parses the Undernet cloak once per cursor.
 Case 08 checks the chosen account, ranking, cloak fallback and build counts.
