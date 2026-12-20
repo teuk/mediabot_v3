@@ -50,7 +50,10 @@ use Mediabot::User ();
 
 {
     package MB372::DBH;
-    sub new { bless { prepared => [], executions => [] }, shift }
+    sub new { bless { AutoCommit=>1, prepared => [], executions => [] }, shift }
+    sub do { my ($self,$sql,undef,@ids)=@_; push @{$self->{executions}},[$sql,0,@ids]; return 1 }
+    sub selectrow_array { return 0 }
+    sub err { return 0 }
     sub prepare {
         my ($self, $sql) = @_;
         push @{ $self->{prepared} }, $sql;
@@ -202,7 +205,7 @@ like($auth_src, qr/sub logout\s*\{.*?_set_db_auth\(\$uid, 0\)/s,
     'logout persists auth=0 when the last session disappears');
 like($auth_src, qr/sub set_session_user\s*\{.*?irc_nick/s,
     'Auth public API records the live IRC nickname');
-like($auth_src, qr/sub cleanup_stale_sessions\s*\{.*?_set_db_auth\(\$uid, 0\)/s,
+like($auth_src, qr/sub cleanup_stale_sessions\s*\{.*?_confirm_revocations/s,
     'stale cleanup also clears persistent auth');
 like($login_src, qr/set_session_user\(\$sNick,\s*\{/s,
     'explicit login registers the caller live IRC nickname');
@@ -306,6 +309,31 @@ for my $mode (qw(last numeric skip_db)) {
         'scoped update deduplicates all retired identities across retries');
     ok($a->flush_retired_irc_sessions,'nothing left to flush');
     is(scalar @{$d->{writes}},4,'no repeated update after confirmation');
+}
+{
+    require Mediabot::LoginCommands;
+    my $db = bless {AutoCommit=>1,writes=>[],fail=>1},'MB1781::DB';
+    my $a = Mediabot::Auth->new(dbh=>$db);
+    $a->set_session_user("n$_",{id_user=>$_,logged_in_at=>1}) for 1..105;
+    is($a->cleanup_stale_sessions,105,'expire every local session immediately');
+    is(scalar @{$db->{writes}[0]},101,'one statement with at most 100 IDs');
+    is(scalar keys %{$a->{expired_uids}},105,'retain failed and deferred revocations');
+    my $u={id_user=>1,auth=>1};
+    Mediabot::LoginCommands::_ensure_logged_in_state({auth=>$a,dbh=>$db},$u,'n1','n1!u@host');
+    ok(!$u->{auth} && !$a->session_count,'pending flag cannot restore stale login');
+    $a->set_session_user('again',{id_user=>1});
+    $db->{fail}=0;
+    $db->{remaining}=0;
+    is($a->cleanup_stale_sessions,0,'retry without newly expired sessions');
+    is(scalar keys %{$a->{expired_uids}},4,'one more batch needed');
+    $a->cleanup_stale_sessions;
+    is(scalar keys %{$a->{expired_uids}},0,'confirmed retries drained');
+    ok(!(grep { $_ == 1 } map { @$_[1..$#$_] } @{$db->{writes}}[1,2]),'new login exempt');
+    $a->set_session_user('old',{id_user=>106,logged_in_at=>1});
+    $db->{remaining}=1;
+    $a->cleanup_stale_sessions;
+    $a->retire_irc_sessions;
+    ok($a->{retired_irc_uids}{106} && !$a->{expired_uids}{106},'reconnect owns unconfirmed expiry');
 }
 {package MB1781::Log; sub log {1}}
 

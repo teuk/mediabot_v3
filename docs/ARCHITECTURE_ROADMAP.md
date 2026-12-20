@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1897 (2026-12-20) tracks unconfirmed hourly expirations in memory.
+One synchronous batch of up to 100 accounts retries per sweep. Fresh
+local logins cancel pending work and IRC retirement takes over on
+disconnect. This queue does not survive process loss.
+
 MB1893 (2026-12-20) counts reported RSS delivery reads and parent
 decisions with fixed labels. The instance dashboard reuses task latency.
 The Debian lock probe verifies stage errors and recovery counts.

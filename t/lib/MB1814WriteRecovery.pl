@@ -1038,6 +1038,28 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     print "MB1875_CHECKS=OK SQL/ping cold=12/3 warm=0/0 refresh=7/3 reconnect=ok\n";
 }
 
+# MB1897: fail one grouped revocation, then retry after a fresh login.
+{
+    require Mediabot::Auth;
+    my $db = bless {logger=>$log,errors=>[]},'MB1814::Owner';
+    my $h = $db->_connect;
+    my $a = Mediabot::Auth->new(dbh=>$h,logger=>$log);
+    $peer->do('UPDATE USER SET auth=1 WHERE id_user IN (97811,97812)');
+    $a->set_session_user("n$_",{id_user=>$_,logged_in_at=>1}) for 97811,97812;
+    $peer->begin_work;
+    $peer->selectrow_array('SELECT auth FROM USER WHERE id_user=97811 FOR UPDATE');
+    die "expiry lock" unless $a->cleanup_stale_sessions == 2 && !$a->session_count
+        && $db->{errors}[-1] == 1205 && keys(%{$a->{expired_uids}})==2;
+    $peer->rollback;
+    $a->set_session_user('fresh',{id_user=>97812});
+    $a->cleanup_stale_sessions;
+    die "expiry retry" if keys(%{$a->{expired_uids}})
+        || $peer->selectrow_array('SELECT auth FROM USER WHERE id_user=97811') != 0
+        || $peer->selectrow_array('SELECT auth FROM USER WHERE id_user=97812') != 1;
+    $h->disconnect;
+    print "MB1897_EXPIRY=OK timeout=1205 retry=ok fresh=preserved\n";
+}
+
 $owner->{dbh}->disconnect;
 $peer->disconnect;
 print "MB1814_WRITE_RECOVERY=OK tables=2 timeouts=2 reconnects=2\n";

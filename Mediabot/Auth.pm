@@ -317,6 +317,7 @@ sub retire_irc_sessions {
     my $bot = $self->{bot};
     my $pending = $self->{retired_irc_uids} ||= {};
     my @ids = keys %{ $self->{logged_in} || {} };
+    push @ids, keys %{ delete($self->{expired_uids}) || {} };
     push @ids, keys %{ $self->{whois_auth_uids} || {} };
     delete $self->{whois_auth_uids};
     for my $owner ($self, $bot) {
@@ -351,6 +352,11 @@ sub flush_retired_irc_sessions {
     my ($self) = @_;
     my $pending = $self->{retired_irc_uids} || {};
     my @ids = sort keys %$pending;
+    return $self->_confirm_revocations($pending, @ids);
+}
+
+sub _confirm_revocations {
+    my ($self, $pending, @ids) = @_;
     return 1 unless @ids;
     my $ok = eval {
         my $dbh = $self->_current_dbh or die 'no database';
@@ -403,6 +409,7 @@ sub set_logged_in {
     return 0 unless defined($uid) && !ref($uid) && $uid =~ /^\d+$/;
 
     if ($value) {
+        delete $self->{expired_uids}{$uid};
         $self->{logged_in}{$uid} = 1;
     }
     else {
@@ -437,6 +444,7 @@ sub set_session_user {
         && ($old->{nickname} // '') eq ($copy{nickname} // '') && $old->{auth} && $copy{auth}) {
         $copy{whois_proof} = $old->{whois_proof};
     }
+    delete $self->{expired_uids}{$uid};
     $self->{sessions}{$key} = \%copy;
     $self->{logged_in}{$uid} = 1;
 
@@ -918,11 +926,21 @@ sub cleanup_stale_sessions {
         $gone++;
     }
 
+    my $pending = $self->{expired_uids} ||= {};
     for my $uid (keys %affected_uid) {
         next if $self->_has_session_for_uid($uid);
         delete $self->{logged_in}{$uid};
-        $self->_set_db_auth($uid, 0);
         $self->_invalidate_bot_uid($uid);
+        $pending->{$uid} = ++$self->{expiry_ticket} if $uid =~ /\A[1-9][0-9]*\z/;
+    }
+
+    # One bounded batch per sweep, including sweeps with no new expiry.
+    # Rotate a failed batch so one locked row cannot starve the rest.
+    my @ids = sort { $pending->{$a} <=> $pending->{$b} } keys %$pending;
+    splice @ids, 100 if @ids > 100;
+    if (!$self->_confirm_revocations($pending, @ids)) {
+        $pending->{$_} = ++$self->{expiry_ticket} for @ids;
+        $self->_log(1, "Auth: expired session revocation pending");
     }
 
     if ($gone) {
