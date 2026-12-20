@@ -153,4 +153,48 @@ return sub {
         'mb702-940: positive cache remains case-folded');
     $assert->is($dbh->{prepare_count}, 2,
         'mb702-940: case-folded positive cache avoids another SELECT');
+
+    # MB1870 exercises the live helper with actual SQL and existing caches.
+    require DBI;
+    require Mediabot::Helpers;
+    my $db = DBI->connect('dbi:SQLite:dbname=:memory:', '', '', {RaiseError=>1, PrintError=>0});
+    $db->do('CREATE TABLE CHANSET_LIST(id_chanset_list INTEGER, chanset TEXT COLLATE NOCASE)');
+    $db->do('CREATE TABLE CHANNEL(id_channel INTEGER, name TEXT)');
+    $db->do('CREATE TABLE CHANNEL_SET(id_channel_set INTEGER, id_channel INTEGER, id_chanset_list INTEGER)');
+    $db->do("INSERT INTO CHANNEL VALUES (1,'#test'),(2,'#other')");
+    $db->do('INSERT INTO CHANNEL_SET VALUES(1,1,1),(2,1,2),(3,2,2)');
+    my $reads = 0;
+    $db->sqlite_trace(sub { ++$reads if $_[0] =~ /^\s*SELECT/i });
+    my $b = {dbh=>$db};
+    my $check = sub {
+        my ($channel, $expected, $label) = @_;
+        $reads = 0;
+        my @flags = Mediabot::Helpers::wit_quip_enabled($b, $channel);
+        $assert->is(join('/', @flags, $reads), $expected, $label);
+    };
+    $check->('private','0/0/0','private targets perform no lookup');
+    $check->('#test','0/0/1','two absent catalogue entries share a SELECT');
+    $check->('#test','0/0/1','a miss remains retryable on every line');
+    $db->do("INSERT INTO CHANSET_LIST VALUES(1,'WIT')");
+    $check->('#test','1/0/2','new Wit row is visible immediately using SQL collation');
+    $check->('#test','1/0/1','only Quip remains unresolved');
+    $db->do("INSERT INTO CHANSET_LIST VALUES(2,'Quip')");
+    $check->('#test','1/1/2','new Quip row becomes visible independently');
+    $check->('#test','1/1/0','warm mixed mode requires no reads');
+    $check->('#other','0/1/2','membership is channel specific');
+    $b = {dbh=>$db};
+    $check->('#test','1/1/3','cold mixed mode uses one catalogue and two membership reads');
+    delete $b->{_chanset_cache};
+    $db->do('DELETE FROM CHANNEL_SET WHERE id_channel_set=2');
+    $check->('#test','1/0/2','membership invalidation observes Quip revocation');
+    $b = {dbh=>$db};
+    $db->do("INSERT INTO CHANSET_LIST VALUES(3,'Wit')");
+    $check->('#other','0/1/2','duplicate Wit cannot suppress valid Quip');
+    $assert->ok(!exists $b->{_chansetlist_cache}{wit}, 'ambiguous ID is not cached');
+    $db->do('DELETE FROM CHANSET_LIST WHERE id_chanset_list=3');
+    $b = {dbh=>$db};
+    $db->do('ALTER TABLE CHANSET_LIST RENAME TO unavailable');
+    $check->('#test','0/0/0','failed prepare closes both switches');
+    $db->do('ALTER TABLE unavailable RENAME TO CHANSET_LIST');
+    $check->('#test','1/0/3','next observation retries after catalogue failure');
 };

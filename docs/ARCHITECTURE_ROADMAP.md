@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1870 (2026-12-20) pairs cold Wit and Quip catalogue lookups on public
+lines. Case 940 counts SQL calls and checks live catalogue additions.
+Case 1049 exercises routing and late revocation. The Debian fixture checks
+catalogue lock recovery. Live acceptance is pending.
+
 MB1869 (2026-12-20) limits Hailo context admission to the master switch.
 Case 1027 counts SQL statements for commands, cold and warm context, and
 the subsequent independent policy decision. Live acceptance is pending.

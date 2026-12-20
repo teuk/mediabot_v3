@@ -368,6 +368,22 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     print "MB1865_POLICY=OK lock_error=1205 learn=off recovery=immediate\n";
 }
 
+# Both switches must remain retryable after a failed paired catalogue read.
+{
+    my $test = {db=>$owner, logger=>$log};
+    my $before = scalar @{$owner->{errors}};
+    $peer->do('LOCK TABLES CHANSET_LIST WRITE');
+    my @blocked = Mediabot::Helpers::wit_quip_enabled($test, $channel);
+    $peer->do('UNLOCK TABLES');
+    die "expected paired catalogue timeout" unless @{$owner->{errors}} > $before
+        && $owner->{errors}[-1] == 1205 && join('', @blocked) eq '00'
+        && !keys %{$test->{_chansetlist_cache}};
+    my @flags = Mediabot::Helpers::wit_quip_enabled($test, $channel);
+    die "paired catalogue recovery failed" unless join('', @flags) eq '00'
+        && $test->{_chansetlist_cache}{wit} && $test->{_chansetlist_cache}{quip};
+    print "MB1870_CATALOGUE=OK lock_error=1205 recovery=immediate\n";
+}
+
 # The earlier MB1787 workload leaves 1,000 enabled feeds due in this disposable
 # schema. Capture dispatch instead of starting HTTP requests against fixtures.
 {

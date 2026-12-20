@@ -1,5 +1,20 @@
 # MariaDB connection review • MB1767
 
+## MB1870 • Wit and Quip catalogue reads
+
+When both IDs are unknown, public admission issues one statement with two
+independent catalogue counts. A unique positive ID enters the existing
+cache. An absent, duplicate or invalid ID stays retryable. If the statement
+fails, both switches close for that observation. Once either ID is known,
+the usual helpers handle each flag. Late delivery checks stay independent.
+
+Case 940 traces one SELECT per observation with both names absent, three
+on a cold channel with both names present, and zero on a warm channel.
+These counts exclude language settings and other public handlers. This
+saves one round trip when both IDs are unknown. SQL remains synchronous.
+Global exclusions still return before admission. Wit-specific ignored
+speakers still contribute to flood accounting on enabled channels.
+
 ## MB1869 • Hailo public context
 
 Context admission rejects ignored speakers, commands and empty or invalid
