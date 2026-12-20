@@ -332,6 +332,27 @@ return sub {
                 $assert->is(join('', @{$retry}{qw(master learn respond chatter)}), '1111',
                     'the next policy immediately recovers all options');
             }
+            # MB1903: cached master, cold optional catalogue entries.
+            for my $case (
+                [[qw(hailolearn hailorespond hailochatter)], '1000', 1, 0],
+                [[qw(hailolearn hailochatter)], '1010', 1, 0],
+                [[qw(hailorespond hailochatter)], '1100', 1, 0],
+                [[qw(hailolearn hailorespond hailochatter)], '1000', 3, 1],
+            ) {
+                my ($cold, $expected, $count, $fresh) = @$case;
+                delete $b->{_hailo_optional_chanset_ids};
+                delete @{$b->{_chansetlist_cache}}{@$cold};
+                $attempts = 0;
+                $peer->do('BEGIN EXCLUSIVE');
+                my $policy = Mediabot::Hailo::hailo_channel_policy($b, '#test', fresh => $fresh);
+                $peer->do('ROLLBACK');
+                $assert->is($attempts, $count, "catalogue @$cold fresh=$fresh RaiseError=$raise");
+                $assert->is(join('', @{$policy}{qw(master learn respond chatter)}), $expected,
+                    'a blocked catalogue cannot establish a legacy fallback');
+                my $retry = Mediabot::Hailo::hailo_channel_policy($b, '#test');
+                $assert->is(join('', @{$retry}{qw(master learn respond chatter)}), '1111',
+                    'catalogue entries recover on the next policy');
+            }
         }
         $peer->disconnect;
         $db->{Callbacks} = {};
