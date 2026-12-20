@@ -9,7 +9,7 @@
     "instance"
   ],
   "schemaVersion": 41,
-  "version": 7,
+  "version": 8,
   "editable": true,
   "timezone": "browser",
   "style": "dark",
@@ -4115,6 +4115,902 @@
           },
           "expr": "histogram_quantile(0.95, sum by (le)(rate(mediabot_hailo_exclusion_queue_duration_seconds_bucket{job=\"$job\",instance=\"$instance\"}[5m]))) and on() (sum(rate(mediabot_hailo_exclusion_queue_duration_seconds_count{job=\"$job\",instance=\"$instance\"}[5m])) > 0) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
           "legendFormat": "Temps en file p95",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#A78BFA"
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 80,
+      "type": "text",
+      "title": "",
+      "gridPos": {
+        "x": 0,
+        "y": 109,
+        "w": 24,
+        "h": 2
+      },
+      "transparent": true,
+      "options": {
+        "mode": "markdown",
+        "content": "### RSS · Contrôles avant diffusion"
+      }
+    },
+    {
+      "id": 81,
+      "type": "stat",
+      "title": "Contrôles terminés",
+      "gridPos": {
+        "x": 0,
+        "y": 111,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Toutes les décisions, y compris les refus de lancement. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_results_total{job=\"$job\",instance=\"$instance\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Contrôles terminés",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 82,
+      "type": "stat",
+      "title": "Exclusions",
+      "gridPos": {
+        "x": 6,
+        "y": 111,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Lectures des règles rapportées par les workers. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_reads_total{job=\"$job\",instance=\"$instance\",stage=\"exclusions\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Exclusions",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 83,
+      "type": "stat",
+      "title": "Sélection des articles",
+      "gridPos": {
+        "x": 12,
+        "y": 111,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Lots de 100 flux au maximum, même si la lecture échoue. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_reads_total{job=\"$job\",instance=\"$instance\",stage=\"selection\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Sélection des articles",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 84,
+      "type": "stat",
+      "title": "Vérifications d’activation",
+      "gridPos": {
+        "x": 18,
+        "y": 111,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Lectures finales de l’état du flux. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_reads_total{job=\"$job\",instance=\"$instance\",stage=\"enabled\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Vérifications d’activation",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 85,
+      "type": "stat",
+      "title": "Articles éligibles",
+      "gridPos": {
+        "x": 0,
+        "y": 115,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Avant réservation du quota et tentative d’envoi IRC. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_results_total{job=\"$job\",instance=\"$instance\",result=\"eligible\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Articles éligibles",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 86,
+      "type": "stat",
+      "title": "Flux désactivé ou absent",
+      "gridPos": {
+        "x": 6,
+        "y": 115,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Dernier contrôle négatif. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_results_total{job=\"$job\",instance=\"$instance\",result=\"disabled\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Flux désactivé ou absent",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 87,
+      "type": "stat",
+      "title": "Aucun candidat",
+      "gridPos": {
+        "x": 12,
+        "y": 115,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Aucun article retenu après filtrage. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_results_total{job=\"$job\",instance=\"$instance\",result=\"empty\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Aucun candidat",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 88,
+      "type": "stat",
+      "title": "Contrôles différés",
+      "gridPos": {
+        "x": 18,
+        "y": 115,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Canal occupé ou délai actif au retour. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_results_total{job=\"$job\",instance=\"$instance\",result=\"deferred\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Contrôles différés",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#60A5FA"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 89,
+      "type": "stat",
+      "title": "Résultats périmés",
+      "gridPos": {
+        "x": 0,
+        "y": 119,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Contexte, file ou règles modifiés avant le retour. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_results_total{job=\"$job\",instance=\"$instance\",result=\"stale\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Résultats périmés",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 90,
+      "type": "stat",
+      "title": "Échecs du worker",
+      "gridPos": {
+        "x": 6,
+        "y": 119,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Refus, délai dépassé ou réponse invalide. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_results_total{job=\"$job\",instance=\"$instance\",result=\"worker_error\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Échecs du worker",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 91,
+      "type": "stat",
+      "title": "Connexion MariaDB",
+      "gridPos": {
+        "x": 12,
+        "y": 119,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Échecs de connexion ou de préparation de session. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_results_total{job=\"$job\",instance=\"$instance\",result=\"connection_error\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Connexion MariaDB",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 92,
+      "type": "stat",
+      "title": "Erreurs d’exclusion",
+      "gridPos": {
+        "x": 18,
+        "y": 119,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Échecs de lecture des règles. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_results_total{job=\"$job\",instance=\"$instance\",result=\"exclusions_error\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Erreurs d’exclusion",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 93,
+      "type": "stat",
+      "title": "Erreurs de sélection",
+      "gridPos": {
+        "x": 0,
+        "y": 123,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Échecs de sélection des articles en attente. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_results_total{job=\"$job\",instance=\"$instance\",result=\"selection_error\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Erreurs de sélection",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 94,
+      "type": "stat",
+      "title": "Erreurs d’activation",
+      "gridPos": {
+        "x": 6,
+        "y": 123,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Échecs de lecture de l’état du flux. Taux par minute sur cinq minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "60 * sum(rate(mediabot_rss_delivery_results_total{job=\"$job\",instance=\"$instance\",result=\"enabled_error\"}[5m])) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Erreurs d’activation",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F87171"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 95,
+      "type": "stat",
+      "title": "Durée moyenne",
+      "gridPos": {
+        "x": 12,
+        "y": 123,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Durée des workers RSS de validation terminés sur cinq minutes, hors livraison IRC. Le p95 est estimé par histogramme.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "(sum(rate(mediabot_async_task_duration_seconds_sum{job=\"$job\",instance=\"$instance\",task=\"rss_delivery\"}[5m])) / (sum(rate(mediabot_async_task_duration_seconds_count{job=\"$job\",instance=\"$instance\",task=\"rss_delivery\"}[5m])) > 0)) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Durée moyenne",
+          "editorMode": "code",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#A78BFA"
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ]
+        }
+      }
+    },
+    {
+      "id": 96,
+      "type": "stat",
+      "title": "Durée p95",
+      "gridPos": {
+        "x": 18,
+        "y": 123,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Durée des workers RSS de validation terminés sur cinq minutes, hors livraison IRC. Le p95 est estimé par histogramme.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "(histogram_quantile(0.95, sum by (le) (rate(mediabot_async_task_duration_seconds_bucket{job=\"$job\",instance=\"$instance\",task=\"rss_delivery\"}[5m]))) and on() (sum(rate(mediabot_async_task_duration_seconds_count{job=\"$job\",instance=\"$instance\",task=\"rss_delivery\"}[5m])) > 0)) and on() (max(up{job=\"$job\",instance=\"$instance\"}) == 1)",
+          "legendFormat": "Durée p95",
           "editorMode": "code",
           "format": "time_series",
           "instant": true,

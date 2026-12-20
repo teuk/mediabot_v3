@@ -66,6 +66,10 @@ sub new {
     $self->_declare('mediabot_async_task_duration_seconds', 'histogram',
         'Native worker completion time in seconds by bounded task family',
         buckets => [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800, 3600]);
+    $self->_declare('mediabot_rss_delivery_reads_total', 'counter',
+        'Repository read attempts reported by RSS delivery workers', ['stage']);
+    $self->_declare('mediabot_rss_delivery_results_total', 'counter',
+        'RSS delivery checks by terminal decision in the parent', ['result']);
     $self->_declare('mediabot_responder_queue_depth', 'gauge',
         'Responder turns queued including the active batch');
     my %responder = (
@@ -362,6 +366,11 @@ sub new {
 
     # Defaults
     if ($self->enabled) {
+        $self->set('mediabot_rss_delivery_reads_total',0,{stage=>$_})
+            for qw(exclusions selection enabled);
+        $self->set('mediabot_rss_delivery_results_total',0,{result=>$_})
+            for qw(eligible disabled empty stale deferred worker_error connection_error
+                   exclusions_error selection_error enabled_error);
         my $callback = $self->{metrics}{mediabot_discovery_callback_seconds};
         for my $source (qw(rss randomquote)) {
             my @results = qw(empty nonempty error stale);

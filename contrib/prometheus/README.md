@@ -206,3 +206,23 @@ histogram_quantile(0.95, sum by (job, instance, le) (
   rate(mediabot_account_lookup_duration_seconds_bucket[5m])
 ))
 ```
+
+## RSS delivery checks (MB1893)
+
+Two counters expose 13 series at startup, including on idle instances.
+
+- `mediabot_rss_delivery_reads_total{stage}` counts reported repository calls
+  for `exclusions`, `selection` (one batch of up to 100 feeds per call)
+  and `enabled`. Failed attempts and calls from stale reports count.
+  A worker that dies before reporting cannot supply these counts.
+- `mediabot_rss_delivery_results_total{result}` counts one decision per
+  completed check. `stale` (ownership or policy invalidated) and `deferred`
+  (busy or waiting) take precedence over the worker outcome. Otherwise
+  the decision is `worker_error`, `connection_error`, `exclusions_error`,
+  `selection_error`, `enabled_error`, `empty`, `disabled` or `eligible`.
+  Launch refusals count as worker errors. Eligibility precedes quota
+  reservation, IRC acceptance and SQL acknowledgement.
+
+Use `mediabot_async_task_duration_seconds{task="rss_delivery"}` for worker
+duration. Its histogram starts with a completed child. Launch refusals
+have no child lifetime. No feed, channel, URL or error text is a label.

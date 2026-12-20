@@ -50,6 +50,8 @@ jobs:
           tools=$(mktemp -d)
           trap 'rm -rf "$tools"' EXIT
           (cd "$tools" && apt-get download prometheus && dpkg-deb -x prometheus_*.deb unpack)
+          python3 -B contrib/grafana/build_instance_minute.py --check
+          PATH="$tools/unpack/usr/bin:$PATH" python3 -B contrib/grafana/test_worker_panels.py
           cd contrib/prometheus
           "$tools/unpack/usr/bin/promtool" check rules mediabot-workers.rules.yml
           "$tools/unpack/usr/bin/promtool" test rules mediabot-workers.test.yml

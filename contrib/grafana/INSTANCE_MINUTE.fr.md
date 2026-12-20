@@ -238,3 +238,17 @@ Les débits, moyennes et p95 estimés utilisent cinq minutes. Un tiret peut
 indiquer une ancienne version, une cible indisponible ou un historique
 insuffisant. Les ratios sans dénominateur et les durées sans observation
 restent vides. Les compteurs et la profondeur démarrent à zéro.
+
+## Contrôles avant diffusion RSS (MB1893)
+
+Les panneaux 81 à 96 montrent les taux par minute sur cinq minutes,
+la durée moyenne et le P95 estimé du worker. Un contrôle donne une
+seule décision et peut lire plusieurs lots. Les lectures signalées
+restent comptées si la décision devient périmée. Le quota ou le
+transport IRC peut encore empêcher l’envoi d’un article éligible.
+La durée exclut l’envoi IRC et son acquittement. Deux collectes
+suffisent pour afficher zéro au repos. Une série absente, une cible
+indisponible ou une durée sans tâche terminée laissent la valeur vide.
+
+Le [guide Prometheus](../prometheus/README.md#rss-delivery-checks-mb1893)
+précise la priorité des résultats et les limites des compteurs.
