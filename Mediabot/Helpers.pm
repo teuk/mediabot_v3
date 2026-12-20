@@ -139,6 +139,26 @@ sub clear_user_cache {
     }
 }
 
+# One synchronous call owns this sample. Default to failure on early
+# return or exception. Never capture the message, account or DBI statement.
+{
+    package Mediabot::Helpers::AccountSample;
+    sub DESTROY {
+        my ($sample) = @_;
+        local ($@, $!, $?);
+        eval {
+            my $metrics = $sample->{metrics};
+            my $elapsed;
+            $elapsed = Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC())
+                - $sample->{start} if defined $sample->{start};
+            $metrics->inc('mediabot_account_lookups_total',{result=>$sample->{result}});
+            $metrics->add('mediabot_account_candidates_total',$sample->{rows}) if $sample->{rows};
+            $metrics->observe('mediabot_account_lookup_duration_seconds',$elapsed)
+                if defined $elapsed && $elapsed >= 0;
+        };
+    }
+}
+
 sub get_user_from_message {
     my ($self, $message, $guest) = @_;
     # Only a complete, successful scan proves absence for Achievements.
@@ -147,6 +167,12 @@ sub get_user_from_message {
 
     return unless $message;
 
+    my $sample;
+    if (my $metrics = $self->{metrics}) {
+        local $@;
+        $sample = bless {metrics=>$metrics, result=>'error', rows=>0},
+            'Mediabot::Helpers::AccountSample' if eval { $metrics->enabled };
+    }
     my $fullmask = $message->prefix // '';
     my ($nick)   = $fullmask =~ /^([^!]+)/;
     $nick ||= '';
@@ -165,6 +191,7 @@ sub get_user_from_message {
         && ($now - ($self->{_user_cache_ts}{$cache_key} // 0)) < $TTL)
     {
         $self->{logger}->log(3, "🔍 get_user_from_message() cache hit for '$fullmask'");
+        $sample->{result} = 'positive_cache' if $sample;
         return $self->{_user_cache}{$cache_key};
     }
     # ─────────────────────────────────────────────────────────────────────
@@ -177,12 +204,17 @@ sub get_user_from_message {
         if ($miss->{mask} eq $fullmask && $miss->{revision} == $revision
             && ref($self->{dbh}) && refaddr($self->{dbh}) == refaddr($miss->{dbh})
             && $self->{dbh}{AutoCommit}) {
+            $sample->{result} = 'event_guest' if $sample;
             $$guest = 1 if $guest;
             return;
         }
         delete $event->{miss};
     }
 
+    if ($sample) {
+        local $@;
+        $sample->{start} = eval { clock_gettime(CLOCK_MONOTONIC) };
+    }
     require Mediabot::Auth;
     require Mediabot::User;
 
@@ -206,20 +238,27 @@ sub get_user_from_message {
     my ($best_row, $best_reason, $best_score) =
         Mediabot::User::Candidate::select_best(
             $sth, $fullmask, $host,
-            sub { $self->{auth}->hostmask_matches(@_) },
+            sub { ++$sample->{rows} if $sample; $self->{auth}->hostmask_matches(@_) },
         );
 
     # finish can clear a fetch error. Never reuse an incomplete scan.
     my $checked = ($scoped || $guest) && $sth->can('err');
     my $fetch_error = $checked && defined($sth->err);
+    # Unscoped legacy callers keep their original result and finish policy.
+    if (!$checked && $sample && $sth->can('err')) {
+        local $@;
+        $fetch_error = eval { defined($sth->err) } || $@;
+    }
     my $finished = $sth->finish;
 
-    if ($checked && ($fetch_error || !$finished || defined($sth->err))) {
+    my $incomplete = $fetch_error || !$finished || ($checked && defined($sth->err));
+    if ($checked && $incomplete) {
         $self->{logger}->log(1, 'Incomplete hostmask lookup');
         return;
     }
 
     unless ($best_row) {
+        $sample->{result} = 'guest' if $sample && !$incomplete;
         $$guest = 1 if $guest && $checked && length($fullmask);
         if ($scoped && $checked && $dbh->{AutoCommit}) {
             $event->{miss} = {mask=>$fullmask, revision=>$revision, dbh=>$dbh};
@@ -267,6 +306,7 @@ sub get_user_from_message {
 
     $self->_dbg_auth_snapshot('return', $user, $nick, $fullmask);
 
+    $sample->{result} = 'matched' if $sample && !$incomplete;
     return $user;
 }
 

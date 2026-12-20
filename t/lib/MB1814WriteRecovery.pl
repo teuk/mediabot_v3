@@ -767,7 +767,8 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
 {
     my $db = bless {logger=>$log,errors=>[]},'MB1814::Owner';
     my $h = $db->_connect;
-    my $b = bless {db=>$db,dbh=>$h,logger=>$log},'MB1877::Bot';
+    my $meter = Mediabot::Metrics->new(enabled=>1);
+    my $b = bless {db=>$db,dbh=>$h,logger=>$log,metrics=>$meter},'MB1877::Bot';
     my $a = bless {storage=>'db',bot=>$b,logger=>$log,
         _channel_ids=>{$channel=>18140}},'Mediabot::Achievements';
     my $observe = sub {
@@ -787,6 +788,13 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     $h->do('CREATE TEMPORARY TABLE USER_HOSTMASK (id_user BIGINT, id_user_hostmask BIGINT, hostmask VARCHAR(255))') or die "empty masks";
     my $pid = $observe->();
     die "guest recovery" unless $pid && $count->()==1 && $observe->()==$pid;
+    my ($accounts) = $peer->selectrow_array('SELECT COUNT(*) FROM USER');
+    die "unexpected resolver outcomes" unless
+        $meter->get('mediabot_account_lookups_total',{result=>'error'}) == 1
+        && $meter->get('mediabot_account_lookups_total',{result=>'guest'}) == 1
+        && $meter->get('mediabot_account_candidates_total') == $accounts
+        && $meter->get('mediabot_account_lookup_duration_seconds')->{count} == 2;
+    print "MB1879_ACCOUNT=OK errors=1 guests=1 timed=2 candidates=$accounts\n";
     $h->disconnect;
     print "MB1877_IDENTITY=OK error=1054 deferred=1 retry=ok profiles=1\n";
 }

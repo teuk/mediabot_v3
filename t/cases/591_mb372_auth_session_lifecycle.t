@@ -430,6 +430,40 @@ for my $mode (qw(last numeric skip_db)) {
     like($@,qr/end event/,'ingress exception propagates');
     $lookup->() for 1..2;
     is($db->{reads}-$before,3,'no negative result escapes exception unwinding');
+    # MB1879: one result per resolver invocation. No identity labels.
+    require Mediabot::Metrics;
+    my $boot = Mediabot::Metrics->new(enabled=>1)->render_prometheus;
+    my @series = $boot =~ /^(mediabot_account_\S+ 0)$/mg;
+    is(scalar @series,21,'five outcomes, rows and entire histogram exported at zero');
+    my $meter = Mediabot::Metrics->new(enabled=>1);
+    my $outcomes = sub {
+        [map { $meter->get('mediabot_account_lookups_total',{result=>$_}) }
+            qw(positive_cache event_guest matched guest error)]
+    };
+    is_deeply($outcomes->(),[0,0,0,0,0],'account lookup counters start at zero');
+    my $duration = 'mediabot_account_lookup_duration_seconds';
+    my $rows = 'mediabot_account_candidates_total';
+    is($meter->get($rows),0,'no candidates at boot');
+    is($meter->get($duration)->{count},0,'no artificial timing at boot');
+    local $bot->{metrics} = $meter;
+    $dispatch->(sub { $lookup->(); $lookup->() });
+    is_deeply($outcomes->(),[0,1,0,1,0],'guest and confirmed per-event reuse separate');
+    for my $mode (qw(prepare execute fetch finish)) {
+        local $db->{fault}=$mode;
+        local $db->{match}=1;
+        $dispatch->($lookup);
+    }
+    {
+        local $bot->{dbh};
+        $dispatch->($lookup);
+    }
+    {
+        local *MB1826::Cursor::fetchrow_hashref = sub { die "cursor exception\n" };
+        eval { $dispatch->($lookup) };
+        is($@,"cursor exception\n",'metrics preserve original exception');
+    }
+    is_deeply($outcomes->(),[0,1,0,1,6],'failures and exceptions never count as guests');
+    is($meter->get($rows),2,'partial and unfinished scans retain actual candidate counts');
     my $autologins = 0;
     local *Mediabot::User::maybe_autologin = sub { ++$autologins };
     $dispatch->(sub {
@@ -454,6 +488,24 @@ for my $mode (qw(last numeric skip_db)) {
         is(scalar $lookup->(),$user,'existing positive cache is retained');
     });
     is($autologins,1,'normal autologin path still runs once');
+    is_deeply($outcomes->(),[1,1,1,4,7],'registration, cache hits, failures and invalidations counted');
+    is($meter->get($rows),4,'one candidate per visited account');
+    is($meter->get($duration)->{count},12,'only uncached attempts receive timing samples');
+    {
+        local $bot->{metrics}=Mediabot::Metrics->new(enabled=>0);
+        my $user = $dispatch->($lookup);
+        is($user && $user->id,42,'disabled metrics preserve the account');
+        unlike($bot->{metrics}->render_prometheus,qr/mediabot_account_/,'disabled exporter stays empty');
+    }
+    my $text=$meter->render_prometheus;
+    like($text,qr/^mediabot_account_lookup_duration_seconds_bucket\{le="\+Inf"\} 12$/m,'complete latency histogram');
+    unlike($text,qr/^mediabot_account_.*(?:Guest!|Known|id\@host|cursor exception)/m,'no identity or diagnostic data');
+    {
+        local *Mediabot::Metrics::inc = sub { die "broken exporter" };
+        my $user = $dispatch->($lookup);
+        is($user && $user->id,42,'telemetry failures cannot block a cached account');
+    }
+
 }
 
 {

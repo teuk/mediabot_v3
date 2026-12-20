@@ -106,3 +106,52 @@ si elle ne le couvre pas déjà. Validez la configuration avant de recharger
 Prometheus, puis vérifiez les groupes `mediabot.workers` et
 `mediabot.writers` dans la page Rules.
 L’envoi de notifications dépend de votre routage Alertmanager existant.
+
+## Message account lookups (MB1879)
+
+The exporter initializes 21 series at zero with no synthetic observations.
+The only variable label is `result`, with five fixed values. One message
+can call the resolver several times. Direct cache reads outside the
+resolver, WHOIS and login status are outside this measurement.
+
+| Result | Meaning |
+|---|---|
+| `positive_cache` | Previously resolved account reused within the existing TTL |
+| `event_guest` | Guest result reused within the same synchronous dispatch |
+| `matched` | Uncached lookup returned an account, regardless of login status |
+| `guest` | Completed lookup without a matching account |
+| `error` | Resolution failed or raised an exception |
+
+The histogram covers uncached attempts from connection checking through
+the resolver return, including matching, user construction, login checks
+and failures. Early exceptions before the cache decision have no timing.
+The row counter includes candidates processed before a failed fetch. It
+counts accounts, not stored masks or physical rows inspected by MariaDB.
+An idle denominator leaves the ratios undefined. Use the call rate to
+distinguish idle periods from missing scrapes.
+
+Calls per second by result:
+
+```promql
+sum by (job, instance, result) (rate(mediabot_account_lookups_total[5m]))
+```
+
+Percentage served from either cache:
+
+```promql
+100 * sum by (job, instance) (rate(mediabot_account_lookups_total{result=~"positive_cache|event_guest"}[5m]))
+  / sum by (job, instance) (rate(mediabot_account_lookups_total[5m]))
+```
+
+Average candidates per timed attempt and estimated P95 in seconds:
+
+```promql
+rate(mediabot_account_candidates_total[5m])
+  / rate(mediabot_account_lookup_duration_seconds_count[5m])
+```
+
+```promql
+histogram_quantile(0.95, sum by (job, instance, le) (
+  rate(mediabot_account_lookup_duration_seconds_bucket[5m])
+))
+```
