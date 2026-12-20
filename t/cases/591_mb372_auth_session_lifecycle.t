@@ -400,6 +400,16 @@ for my $mode (qw(last numeric skip_db)) {
         $lookup->();
     });
     is($db->{reads},7,'different message or changed prefix cannot borrow a miss');
+    $dispatch->(sub {
+        $lookup->();
+        my $guest;
+        $bot->get_user_from_message($msg, \$guest);
+        ok($guest,'confirmed event miss supplies explicit guest evidence');
+        $bot->{_unresolved_achievement}=['Guest','#one'];
+        $dispatch->(sub {ok(!$bot->{_unresolved_achievement},'nested event independent')});
+        ok($bot->{_unresolved_achievement},'outer deferral restored');
+    });
+    ok(!$bot->{_unresolved_achievement},'deferral ends with dispatch');
     for my $mode (qw(prepare execute fetch finish transaction clear reconnect)) {
         my $before = $db->{reads};
         $dispatch->(sub {

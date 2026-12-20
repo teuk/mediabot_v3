@@ -140,7 +140,10 @@ sub clear_user_cache {
 }
 
 sub get_user_from_message {
-    my ($self, $message) = @_;
+    my ($self, $message, $guest) = @_;
+    # Only a complete, successful scan proves absence for Achievements.
+    $guest = undef unless ref($guest) eq 'SCALAR';
+    $$guest = 0 if $guest;
 
     return unless $message;
 
@@ -171,9 +174,12 @@ sub get_user_from_message {
     my $scoped = $event && ref($message) && ref($event->{message})
         && refaddr($message) == refaddr($event->{message}) && length($fullmask);
     if ($scoped && (my $miss = $event->{miss})) {
-        return if $miss->{mask} eq $fullmask && $miss->{revision} == $revision
+        if ($miss->{mask} eq $fullmask && $miss->{revision} == $revision
             && ref($self->{dbh}) && refaddr($self->{dbh}) == refaddr($miss->{dbh})
-            && $self->{dbh}{AutoCommit};
+            && $self->{dbh}{AutoCommit}) {
+            $$guest = 1 if $guest;
+            return;
+        }
         delete $event->{miss};
     }
 
@@ -204,7 +210,7 @@ sub get_user_from_message {
         );
 
     # finish can clear a fetch error. Never reuse an incomplete scan.
-    my $checked = $scoped && $sth->can('err');
+    my $checked = ($scoped || $guest) && $sth->can('err');
     my $fetch_error = $checked && defined($sth->err);
     my $finished = $sth->finish;
 
@@ -214,7 +220,8 @@ sub get_user_from_message {
     }
 
     unless ($best_row) {
-        if ($checked && $dbh->{AutoCommit}) {
+        $$guest = 1 if $guest && $checked && length($fullmask);
+        if ($scoped && $checked && $dbh->{AutoCommit}) {
             $event->{miss} = {mask=>$fullmask, revision=>$revision, dbh=>$dbh};
         }
         $self->{logger}->log(3, "🚫 No user matched hostmask '$fullmask'");

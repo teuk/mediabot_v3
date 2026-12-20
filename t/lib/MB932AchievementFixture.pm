@@ -29,6 +29,7 @@ use Mediabot::Achievements;
     sub rollback { my $s=shift; $s->{private_mb932_rollback}++; $s->SUPER::rollback(@_) }
     sub prepare {
         my ($s,$sql,@rest)=@_;
+        $sql =~ s/GROUP_CONCAT\(uh.hostmask ORDER BY uh.id_user_hostmask SEPARATOR ','\)/GROUP_CONCAT(uh.hostmask,',')/;
         # SQLite has no FOR UPDATE. Preserve both channel predicates.
         $sql =~ s/ FOR UPDATE\z// if $sql =~ /^SELECT id_channel FROM CHANNEL WHERE id_channel = /;
         if ($sql =~ /DELETE a[up]\s+FROM (ACHIEVEMENT_\w+) a[up].*?WHERE p.id_channel = \?\s+AND a[up]\.(.*)/s) {
@@ -57,22 +58,38 @@ use Mediabot::Achievements;
         my ($sth,@bind) = @_;
         my $table = $sth->{private_touch_table};
         $sth->{Database}{private_touch_bind}{$table} = \@bind if $table;
+        return $sth->set_err(1,'injected execute') if ($sth->{Database}{private_mb1877}//'') eq 'execute'
+            && $sth->{Statement} =~ /SELECT DISTINCT id_achievement_profile/;
         my $result = $sth->SUPER::execute(@bind);
         return -1 if $sth->{Database}{private_reset_unknown}
             && $sth->{Statement} =~ /^DELETE FROM ACHIEVEMENT_PROGRESS/;
         return $result;
+    }
+    sub fetchrow_hashref {
+        my ($sth)=@_;
+        if (($sth->{Database}{private_mb1877}//'') eq 'partial' && $sth->{Statement} =~ /WHERE id_channel = \? AND nick =/) {
+            return $sth->set_err(1,'injected fetch') if $sth->{private_seen}++;
+        }
+        return $sth->SUPER::fetchrow_hashref;
     }
     sub finish {
         my ($sth) = @_;
         my $table = $sth->{private_touch_table};
         $sth->{Database}{private_touch_finish}{$table}++ if $table;
         my $rv = $sth->SUPER::finish;
+        return 0 if ($sth->{Database}{private_mb1877}//'') eq 'finish' && $sth->{Statement} =~ /FROM USER u/;
         return 0 if $sth->{Database}{private_reset_finish}
             && $sth->{Statement} =~ /^DELETE FROM ACHIEVEMENT_PROGRESS/;
         die "fixture touch cleanup failure\n"
             if $table && $sth->{Database}{private_touch_cleanup_failure};
         return $rv;
     }
+    package MB1877::Bot;
+    sub get_user_from_message { goto &Mediabot::Helpers::get_user_from_message }
+    package MB1877::Msg;
+    sub prefix { $_[0]{mask} }
+    package MB1877::User;
+    sub id { 7 }
     package MB932::Logger;
     sub log { push @{$_[0]{rows}}, $_[2]; 1 }
 }
@@ -168,6 +185,48 @@ sub run_checks {
         my $ok=eval {$body->();1};
         push @results,{name=>$name,ok=>$ok?1:0,detail=>$ok?'':"$@"};
     };
+    $group->('MB1877: uncertain account and profile reads cannot publish a guest or consume another nick profile',sub {
+        require Mediabot::Helpers;
+        for my $raise (0,1) {
+            my ($a,$db)=setup($raise);
+            my $bot=bless $a->{bot},'MB1877::Bot';
+            $bot->{logger}=$a->{logger};
+            my $msg=bless {mask=>'Keep!new@different'},'MB1877::Msg';
+            my $observe=sub {
+                local $bot->{_hostmask_event}={message=>$msg};
+                return $a->observe_identity('Keep','#one','new@different',$msg);
+            };
+            my $before=dump_db($db);
+            # Missing USER table fails the actual candidate lookup.
+            check(!defined($observe->()),'account error returned a profile');
+            check(dump_db($db) eq $before,'account error published identity');
+            {
+                local $bot->{_unresolved_achievement}=['Keep','#one'];
+                check(!$a->bump_progress('msg_count','KEEP','#ONE',1),'stale progress');
+                check(!$a->queue_check('keep','#one'),'stale queue');
+                check($a->_profile_id_for('Drop','#one')==2,'other nick blocked');
+            }
+            $db->do('CREATE TABLE USER(id_user INTEGER PRIMARY KEY,nickname,username,id_user_level,auth,info1,info2)');
+            $db->do('CREATE TABLE USER_HOSTMASK(id_user_hostmask INTEGER PRIMARY KEY,id_user,hostmask)');
+            for my $fault (qw(execute partial finish)) {
+                local $db->{private_mb1877}=$fault;
+                my $got=eval {$observe->()};
+                check(!defined($got),"accepted $fault failure");
+                check(dump_db($db) eq $before,"published after $fault");
+            }
+            my $guest=$observe->();
+            check($guest && $guest!=1,'confirmed guest did not recover');
+            check($observe->()==$guest,'guest alias changed');
+            my $known=bless {},'MB1877::User';
+            $msg->{mask}='Rename!other@host';
+            $bot->{_user_cache}{$msg->prefix}=$known;
+            $db->sqlite_set_authorizer(sub {$_[0]==20 && $_[1] eq 'ACHIEVEMENT_PROFILE' ? 1 : 0});
+            my $pid=eval {$a->observe_identity('Rename','#one','other@host',$msg)};
+            $db->sqlite_set_authorizer(undef);
+            check(!defined($pid),'registered lookup failed open');
+            check($a->observe_identity('Rename','#one','other@host',$msg)==1,'registered retry failed');
+        }
+    });
     $group->('merge preserves oldest unlocks, maximum progress, aliases and other channel',sub {
         for my $raise (0,1) {
             my ($a,$db,$dir)=setup($raise);
