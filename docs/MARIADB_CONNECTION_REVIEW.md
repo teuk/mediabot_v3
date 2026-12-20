@@ -1,5 +1,22 @@
 # MariaDB connection review • MB1767
 
+## MB1883 • RandomQuote discovery completion
+
+The discovery worker still runs the same MariaDB query every 30 seconds.
+The parent used to decode and validate the entire JSON calendar once for
+each eligible channel, even when every deadline was in the future.
+
+For multi-channel results the parent now reads one snapshot after the
+first membership check succeeds. It samples the clock for each channel
+and skips only known future deadlines. A busy or invalid snapshot stops
+that scan. The next completion reads a fresh calendar. A deadline moved
+earlier externally after the snapshot may therefore wait until that scan.
+
+A missing or due entry still takes the existing locked claim path, which
+checks current state before writing. Cold initialization can cost one
+additional read per batch. A single result uses claim directly. No lock
+spans a worker launch. The two-attempt limit and delivery checks remain.
+
 ## MB1878 • Hostmask selection during a cold account lookup
 
 The ordered account query and its complete cursor scan remain unchanged.

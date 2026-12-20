@@ -507,6 +507,23 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     }
     die "parent connection lost" unless $owner->{dbh}->ping;
     printf "MB1867_DISCOVERY=OK locked_pong_ms=%.2f recovery=ok attempts=1\n", $latency;
+
+    $peer->do("INSERT INTO CHANNEL (id_channel,name) VALUES (18830,'#mb1883')");
+    $peer->do(q{INSERT INTO CHANNEL_SET(id_channel,id_chanset_list)
+        SELECT 18830,id_chanset_list FROM CHANSET_LIST WHERE chanset='RandomQuote'});
+    $joins->mark_joined('#mb1883');
+    $state->configure('#mb1883',900,10800);
+    my ($reads,$seen) = (0,0);
+    my $locked = $state->can('_locked');
+    my $joined = $runtime->can('_joined');
+    local *Mediabot::RandomQuote::State::_locked = sub { ++$reads; goto &$locked };
+    local *Mediabot::RandomQuote::Runtime::_joined = sub { ++$seen; goto &$joined };
+    $runtime->tick;
+    until_ready(sub { !$runtime->{discovery} });
+    die "unexpected waiting quote scan" unless $reads == 1 && $seen == 2 && @started == 1;
+    $peer->do('DELETE FROM CHANNEL_SET WHERE id_channel=18830');
+    $peer->do('DELETE FROM CHANNEL WHERE id_channel=18830');
+    print "MB1883_CALENDAR=OK channels=2 reads=1 extra_attempts=0\n";
 }
 
 # Stable achievement activity uses its own connection and never owns identity.
