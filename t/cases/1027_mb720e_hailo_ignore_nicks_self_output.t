@@ -8,38 +8,6 @@ BEGIN {
     use FindBin qw($Bin);
     unshift @INC, "$Bin/../lib";
     unshift @INC, "$Bin/../..";
-
-    # Minimal compile-time stubs for optional runtime dependencies absent from
-    # the isolated test image. None of them is exercised by this identity test.
-    package URI::Escape;
-    sub import {
-        my $caller = caller;
-        no strict 'refs';
-        *{"${caller}::uri_escape"} = sub { $_[0] };
-    }
-    $INC{'URI/Escape.pm'} = __FILE__;
-
-    package JSON::MaybeXS;
-    sub import { }
-    $INC{'JSON/MaybeXS.pm'} = __FILE__;
-
-    package Try::Tiny;
-    sub import { }
-    $INC{'Try/Tiny.pm'} = __FILE__;
-
-    package IO::Async::Timer::Countdown;
-    sub import { }
-    $INC{'IO/Async/Timer/Countdown.pm'} = __FILE__;
-
-    package IO::Async::Stream;
-    sub import { }
-    $INC{'IO/Async/Stream.pm'} = __FILE__;
-
-    package Hailo;
-    sub new { bless {}, shift }
-    $INC{'Hailo.pm'} = __FILE__;
-
-    package main;
 }
 
 use File::Spec;
@@ -112,6 +80,14 @@ sub _slurp_1027 {
 
 return sub {
     my ($assert) = @_;
+
+    # Filtered runs share this interpreter with RSS and database cases.
+    # A fake import registered here would outlive the assertion closure.
+    my @shadowed = grep { ($INC{$_} // '') eq __FILE__ } qw(
+        URI/Escape.pm JSON/MaybeXS.pm Try/Tiny.pm
+        IO/Async/Timer/Countdown.pm IO/Async/Stream.pm Hailo.pm
+    );
+    $assert->is(join(',', @shadowed), '', 'case 1027 leaves shared dependencies to the normal loader');
 
     my $conf = MB720E::Conf->new({
         'connection.CONN_NICK'       => 'ConfiguredBot',
