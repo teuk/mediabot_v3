@@ -3,6 +3,7 @@ use warnings;
 use utf8;
 use JSON::PP ();
 use Mediabot::AI::ConversationRoom;
+use Mediabot::AI::ConversationRuntimeState;
 use Mediabot::AI::QuipRequest qw(build_quip_request);
 use Mediabot::AI::ConversationDryRun qw(format_ai_dryrun_log);
 use Mediabot::AI::ConversationExecutor;
@@ -91,8 +92,9 @@ return sub {
     $a->is($say->('Alice','After reconnect.',room_generation=>2)->{ready},0,'mb732: reconnect generation clears old context');
 
     my $make=sub {
+        my ($state) = @_;
         my $clock=2000;my $exec=MB732::Executor->new;
-        my $runtime=Mediabot::AI::ConversationDryRun->new(executor=>$exec,clock=>sub{$clock});
+        my $runtime=Mediabot::AI::ConversationDryRun->new(executor=>$exec,clock=>sub{$clock},runtime_state=>$state);
         my (@obs,@results,@candidates);
         my $line=sub {
             my($style,$nick,$text,%extra)=@_;
@@ -103,6 +105,57 @@ return sub {
         };
         return ($runtime,$exec,\$clock,$line,\@obs,\@results,\@candidates);
     };
+    # MB1914: provider admission follows the current ISUPPORT mapping.
+    for my $case (
+        ['ascii', '#[Bot]', '#{bot}', 0],
+        ['strict-rfc1459', '#[Bot]', '#{bot}', 1],
+        ['strict-rfc1459', '#x^', '#x~', 0],
+        ['rfc1459', '#x^', '#x~', 1],
+    ) {
+        my ($map,$first,$alias,$same) = @$case;
+        my $state = Mediabot::AI::ConversationRuntimeState->new;
+        $state->update_isupport("CASEMAPPING=$map");
+        my ($rt,$ex,$clock,$line,$obs) = $make->($state);
+        my $ask = sub { $line->('wit','Alice','This plan cannot fail.',channel=>$_[0]) };
+        $a->is($ask->($first),1,"$map first request");
+        $a->is($rt->channel_inflight($alias),$same,"$map pending signal for $alias");
+        $a->is($ask->($alias),1-$same,"$map concurrent request for $alias");
+        $a->is(scalar @{$ex->{calls}},2-$same,"$map provider call count");
+        $ex->complete;
+        next unless $same;
+        $$clock += 89;
+        $a->is($ask->($alias),0,"$map cooldown still active");
+        $a->is($obs->[-1]{reason},'cooldown',"$map alias observes cooldown");
+        ++$$clock;
+        $a->is($ask->($alias),1,"$map alias eligible at 90 seconds");
+        $ex->complete;
+    }
+    {
+        my $state = Mediabot::AI::ConversationRuntimeState->new;
+        my ($rt,$ex,$clock,$line,$obs) = $make->($state);
+        $line->('wit','Alice','An ambitious plan.',channel=>'#[Bot]');
+        $line->('wit','Bob','Another ambitious plan.',channel=>'#{bot}');
+        $state->update_isupport('CASEMAPPING=rfc1459');
+        $ex->complete;
+        $a->ok($rt->channel_inflight('#[Bot]'),'merged aliases retain the second pending request');
+        $ex->complete;
+        $a->ok(!$rt->channel_inflight('#{bot}'),'both completions release merged aliases');
+        $line->('wit','Bob','Is it time yet?',channel=>'#[BOT]');
+        $a->is($obs->[-1]{reason},'cooldown','late ISUPPORT retains request history');
+    }
+    for my $style (qw(quip mixed)) {
+        my $state = Mediabot::AI::ConversationRuntimeState->new;
+        $state->update_isupport('CASEMAPPING=rfc1459');
+        my ($rt,$ex,$clock,$line,$obs) = $make->($state);
+        $line->($style,'Alice','An ambitious plan.',channel=>'#[Bot]'); $$clock++;
+        $line->($style,'Bob','We heard that before.',channel=>'#[Bot]'); $$clock++;
+        $ex->{fail} = 1;
+        $line->($style,'Alice','This time I made a spreadsheet.',channel=>'#[Bot]');
+        $a->ok(!$rt->channel_inflight('#{bot}'),"$style failure releases alias");
+        $line->('wit','Bob','Trying again.',channel=>'#{bot}');
+        $a->is($obs->[-1]{reason},'cooldown',"$style failure still spends the shared interval");
+        $a->is(scalar @{$ex->{calls}},1,"$style to Wit cannot retry through an alias");
+    }
     for my $style (qw(quip mixed)) {
         my($rt,$ex,$clock,$line,$obs,$res,$out)=$make->();
         $line->($style,'Alice','This plan cannot fail.');$$clock++;
