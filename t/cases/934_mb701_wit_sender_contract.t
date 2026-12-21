@@ -175,6 +175,33 @@ return sub {
     $assert->is($sender->is_armed(), 0,
         'mb701-934: state callback disarm persists');
 
+    # MB1911: both pre-transport clock reads can invoke application code.
+    for my $cutoff (1, 2) {
+        my ($ticks, $checks, $writes) = (0, 0, 0);
+        my $gate;
+        $gate = Mediabot::AI::ConversationSender->new(
+            clock => sub {
+                $gate->disarm() if ++$ticks == $cutoff;
+                return 10_000;
+            },
+            send_cb => sub { ++$writes; return 1 },
+        );
+        $gate->arm();
+        my %attempt = (
+            channel => '#test', text => 'Clock test', request_generation => 7,
+            state_cb => sub { ++$checks; return _valid_state() },
+        );
+        my $blocked = $gate->attempt_send(%attempt);
+        $assert->is($blocked->{reason}, 'kill_switch', "clock $cutoff disarm wins");
+        $assert->is($checks, $cutoff - 1, 'no state lookup after disarm');
+        $assert->is($writes, 0, 'disarm prevents transport');
+        $gate->arm();
+        $assert->is($gate->attempt_send(%attempt)->{action}, 'sent',
+            'blocked attempt consumes no rate limit interval');
+        $assert->is($writes, 1, 'only the rearmed attempt reaches transport');
+        undef $gate;
+    }
+
     # Transport exceptions and explicit transport rejection both fail closed
     # and do not consume the channel rate budget.
     my $error_now = 20_000;
