@@ -1149,6 +1149,28 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
         die "Spark $table recovery" unless $line->() eq '01';
     }
     print "MB1906_SPARK=OK catalogue=1 membership=1 recovery=immediate\n";
+    # MB1907: Hailo runs inline when the exclusion check is already resolved.
+    for my $table (qw(CHANSET_LIST CHANNEL_SET)) {
+        my $bot = {db=>$db,logger=>$log};
+        if ($table eq 'CHANNEL_SET') {
+            for my $flag (qw(Hailo Spark Wit Quip)) {
+                die "missing $flag" unless Mediabot::Helpers::getIdChansetList($bot,$flag);
+            }
+        }
+        my $before = scalar @{$db->{errors}};
+        $reads = 0;
+        $peer->do("LOCK TABLES $table WRITE");
+        my $timeouts = {};
+        Mediabot::Hailo::hailo_observe_public_line($bot,channel=>$room,text=>'hello',_timeouts=>$timeouts);
+        my $scope = {stop_on_chanset_timeout=>1, %$timeouts};
+        Mediabot::Helpers::chanset_enabled($bot,$room,'Spark',_reads=>$scope);
+        my $flags = join('',Mediabot::Helpers::wit_quip_enabled($bot,$room,$scope));
+        $peer->do('UNLOCK TABLES');
+        die "Hailo to Spark $table reads=$reads" unless $reads == 1 && $flags eq '00'
+            && @{$db->{errors}} == $before + 1 && $db->{errors}[-1] == 1205;
+        die "Quip retry" unless join('',Mediabot::Helpers::wit_quip_enabled($bot,$room)) eq '01';
+    }
+    print "MB1907_CONTEXT=OK catalogue=1 membership=1 recovery=immediate\n";
     $h->{Callbacks}={};
     my $scope={};
     my $probe={db=>$db};

@@ -46,7 +46,15 @@ return sub {
     my($block)=$main =~ /(my \$spark_reads = .*?\# mb700-G: \+Wit.*?)(?=\n\s*my \(\$sCommand,\@tArgs\))/s;
     die 'Missing shared runtime block' unless defined $block;
     my $seen;
-    local *MB732Runtime::_spark_observe_public_line = sub { $seen = $_[6]; return 0 };
+    my $hailo_timeouts = {catalogue_timeout=>1};
+    local *MB732Runtime::_spark_observe_public_line = sub {
+        $seen = $_[6];
+        die 'missing synchronous timeout' unless $seen->{catalogue_timeout};
+        $hailo_timeouts->{membership_timeout} = 1;
+        die 'late callback changed Spark' if $seen->{membership_timeout};
+        delete $hailo_timeouts->{membership_timeout};
+        return 0;
+    };
     my $hook=eval 'package MB732Runtime; sub { my($mediabot,$self,$where,$who,$line,$from_conversation_bot)=@_;'.$block.' }';
     die $@ unless $hook;
 

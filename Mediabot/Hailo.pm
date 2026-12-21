@@ -428,7 +428,16 @@ sub hailo_observe_public_line {
     return 0 if $is_command;
     # Context needs only the master. Learning and replies check their own
     # switches when they actually run, potentially after a responder.
-    return 0 unless _hailo_master_enabled($self, $channel, {});
+    my $reads = { stop_on_chanset_timeout => 1 };
+    unless (_hailo_master_enabled($self, $channel, $reads)) {
+        # Export only confirmed lock failures, never the checked DB handle.
+        if (ref($args{_timeouts}) eq 'HASH') {
+            for my $key (qw(catalogue_timeout membership_timeout)) {
+                $args{_timeouts}{$key} = 1 if $reads->{$key};
+            }
+        }
+        return 0;
+    }
 
     my $runtime = hailo_post_edit_runtime($self);
     return 0 unless $runtime;
