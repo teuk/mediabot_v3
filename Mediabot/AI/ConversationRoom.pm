@@ -38,13 +38,13 @@ sub _channel_key {
         $self->{$_} = {} for qw(previous generations versions);
         $self->{mapping} = $mapping;
     }
-    return $self->_fold($channel);
+    return _fold($channel, $self->{mapping});
 }
 
 sub _fold {
-    my ($self, $raw) = @_;
+    my ($raw, $mapping) = @_;
     return '' unless defined($raw) && !ref($raw);
-    return fold_irc("$raw", $self->{mapping});
+    return fold_irc("$raw", $mapping);
 }
 
 sub forget_channel {
@@ -69,8 +69,8 @@ sub observe_public_line {
         $self->{generations}{$key} = $generation;
     }
     my $observed = $self->{observer}->observe_public_line(
-        %args, channel => $key, nick => $self->_fold($args{nick}),
-        bot_nick => $self->_fold($args{bot_nick}),
+        %args, channel => $key, nick => _fold($args{nick}, $self->{mapping}),
+        bot_nick => _fold($args{bot_nick}, $self->{mapping}),
     );
     $self->{versions}{$key} = ++$self->{serial}
         if ($observed->{reason} // '') eq 'human_context';
