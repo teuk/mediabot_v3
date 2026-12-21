@@ -43,15 +43,19 @@ return sub {
     }
     my $ok=eval 'package MB732Runtime; use strict; use warnings; '.$helpers.' 1;';
     die $@ unless $ok;
-    my($block)=$main =~ /(\# mb700-G: \+Wit.*?)(?=\n\s*my \(\$sCommand,\@tArgs\))/s;
+    my($block)=$main =~ /(my \$spark_reads = .*?\# mb700-G: \+Wit.*?)(?=\n\s*my \(\$sCommand,\@tArgs\))/s;
     die 'Missing shared runtime block' unless defined $block;
+    my $seen;
+    local *MB732Runtime::_spark_observe_public_line = sub { $seen = $_[6]; return 0 };
     my $hook=eval 'package MB732Runtime; sub { my($mediabot,$self,$where,$who,$line,$from_conversation_bot)=@_;'.$block.' }';
     die $@ unless $hook;
 
     no warnings 'redefine';
     local *Mediabot::Helpers::chanset_enabled=sub { my($bot,$channel,$flag)=@_;return $bot->{flags}{$flag} || 0 };
     local *Mediabot::Helpers::wit_quip_enabled=sub {
-        my ($bot,$channel)=@_;
+        my ($bot,$channel,$scope)=@_;
+        die 'missing Spark scope' unless $seen && $scope && $scope == $seen && $scope->{stop_on_chanset_timeout};
+        undef $seen;
         return map { Mediabot::Helpers::chanset_enabled($bot,$channel,$_) } qw(Wit Quip);
     };
     local *Mediabot::Helpers::channel_lang=sub { 'en' };
