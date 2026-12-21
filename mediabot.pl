@@ -4190,6 +4190,19 @@ sub _on_message_PRIVMSG_body {
                         # candidate evaluation and again just before delivery.
                         # A denied Wit check already rules out mixed delivery.
                         my $wit_state_cb = sub {
+                            # MB1910: reject obsolete work before a possible SQL wait.
+                            # Recheck the live snapshot below after the switch reads.
+                            my $generation = eval {
+                                $mediabot->{wit_runtime_state}->capture_generation($where)
+                            };
+                            unless (defined($generation) && defined($wit_request_generation)
+                                && $generation eq $wit_request_generation) {
+                                $mediabot->{logger}->log(3, "Wit/Quip $where: inactive or stale IRC generation");
+                                return { enabled => 0 };
+                            }
+                            return { enabled => 0 }
+                                if $conversation_style ne 'wit' && _conversation_busy($mediabot, $where);
+
                             my $enabled_now = 1;
                             if ($conversation_style ne 'quip') {
                                 $enabled_now = eval {

@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1910 (2026-12-21) rejects inactive or stale IRC generations before
+Wit/Quip switch lookups. Quip and mixed replies also skip lookups
+when the channel is busy. The post-lookup snapshot remains mandatory.
+Case 1049 covers departure before and during authorization.
+
 MB1909 (2026-12-21) checks only the switches required by the selected
 conversation style at candidate evaluation and again before sending.
 Mixed replies still require both grants. Case 1049 verifies lookup
