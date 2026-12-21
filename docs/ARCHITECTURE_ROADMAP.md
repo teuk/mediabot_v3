@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1906 (2026-12-21) propagates Spark catalogue and membership lock
+timeouts to Wit/Quip for one public line. Cached grants remain usable.
+Case 940 and the Debian MariaDB probe check recovery on the next line.
+
 MB1905 (2026-12-21) skips cold Quip lookups after a Wit membership
 lock timeout in the same decision. Cached Quip grants remain usable.
 Case 940 and the Debian MariaDB probe cover a missing Quip catalogue

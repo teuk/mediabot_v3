@@ -1371,11 +1371,11 @@ sub _spark_finish_human_event {
 }
 
 sub _spark_observe_public_line {
-    my ($bot, $bot_nick, $channel, $nick, $line, $from_bot) = @_;
+    my ($bot, $bot_nick, $channel, $nick, $line, $from_bot, $reads) = @_;
     return 0 unless $bot && defined($channel) && $channel =~ /^#/;
 
     my $enabled = eval {
-        Mediabot::Helpers::chanset_enabled($bot, $channel, 'Spark', default => 0, _reads => {})
+        Mediabot::Helpers::chanset_enabled($bot, $channel, 'Spark', default => 0, _reads => ($reads || {}))
     } ? 1 : 0;
     return 0 unless $enabled;
 
@@ -4106,10 +4106,11 @@ sub _on_message_PRIVMSG_body {
             $mediabot->{logger}->log(1, 'Hailo context observation error: ' . $error);
         }
 
+        my $spark_reads = { stop_on_chanset_timeout => 1 };
         eval {
             _spark_observe_public_line(
                 $mediabot, $self->nick, $where, $who, $line,
-                $from_conversation_bot,
+                $from_conversation_bot, $spark_reads,
             );
         };
         if ($@) {
@@ -4123,7 +4124,7 @@ sub _on_message_PRIVMSG_body {
         # asynchronous request budget and sender with +Quip. Both flags select
         # one mixed-tone request, never two independent conversational lanes.
         my ($wit_enabled, $quip_enabled) =
-            Mediabot::Helpers::wit_quip_enabled($mediabot, $where);
+            Mediabot::Helpers::wit_quip_enabled($mediabot, $where, $spark_reads);
         if ($wit_enabled || $quip_enabled) {
             # A dedicated ignore list can exclude a game bot from context
             # without classifying it as a bot for every unrelated feature.
