@@ -4186,22 +4186,25 @@ sub _on_message_PRIVMSG_body {
                     on_candidate            => sub {
                         my ($candidate) = @_;
 
-                        # MB701-C late gate: authorization at submit time is not
-                        # authority to emit later. Re-read +Wit and live IRC
-                        # membership/generation after the provider callback.
+                        # MB1909: check the required switches independently at
+                        # candidate evaluation and again just before delivery.
+                        # A denied Wit check already rules out mixed delivery.
                         my $wit_state_cb = sub {
-                            my $enabled_now = eval {
-                                Mediabot::Helpers::chanset_enabled(
-                                    $mediabot, $where, 'Wit', default => 0
-                                );
-                            } ? 1 : 0;
-                            my $quip_now = eval {
-                                Mediabot::Helpers::chanset_enabled(
-                                    $mediabot, $where, 'Quip', default => 0
-                                );
-                            } ? 1 : 0;
-                            $enabled_now = $conversation_style eq 'mixed' ? ($enabled_now && $quip_now)
-                                : $conversation_style eq 'quip' ? $quip_now : $enabled_now;
+                            my $enabled_now = 1;
+                            if ($conversation_style ne 'quip') {
+                                $enabled_now = eval {
+                                    Mediabot::Helpers::chanset_enabled(
+                                        $mediabot, $where, 'Wit', default => 0
+                                    );
+                                } ? 1 : 0;
+                            }
+                            if ($enabled_now && $conversation_style ne 'wit') {
+                                $enabled_now = eval {
+                                    Mediabot::Helpers::chanset_enabled(
+                                        $mediabot, $where, 'Quip', default => 0
+                                    );
+                                } ? 1 : 0;
+                            }
                             if ($conversation_style ne 'wit') {
                                 $enabled_now = 0 if _conversation_busy($mediabot, $where);
                                 $enabled_now = 0 unless eval {

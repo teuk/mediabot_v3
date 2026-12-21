@@ -59,7 +59,13 @@ return sub {
     die $@ unless $hook;
 
     no warnings 'redefine';
-    local *Mediabot::Helpers::chanset_enabled=sub { my($bot,$channel,$flag)=@_;return $bot->{flags}{$flag} || 0 };
+    local *Mediabot::Helpers::chanset_enabled=sub {
+        my ($bot,$channel,$flag) = @_;
+        push @{$bot->{checks}}, $flag;
+        return 0 if ($bot->{late_revoke} // '') eq $flag && ++$bot->{visits} == 2;
+        die "lookup failed" if ($bot->{fail_flag} // '') eq $flag;
+        return $bot->{flags}{$flag} || 0;
+    };
     local *Mediabot::Helpers::wit_quip_enabled=sub {
         my ($bot,$channel,$scope)=@_;
         die 'missing Spark scope' unless $seen && $scope && $scope == $seen && $scope->{stop_on_chanset_timeout};
@@ -80,7 +86,8 @@ return sub {
     $a->is(MB732Runtime::_wit_send_transport($unicode_bot,'#test','🦉' x 101),0,'mb732: emoji-heavy reply obeys byte limit too');
     $a->is(scalar @{$unicode_bot->{wire}},1,'mb732: oversized replies never reach the shared helper');
     for my $mode (qw(wit quip mixed)) {
-        for my $scenario (qw(deliver revoke disarm rejoin)) {
+        for my $scenario (qw(deliver revoke disarm rejoin failure revoke_wit late_revoke)) {
+            next if $scenario eq 'revoke_wit' && $mode ne 'mixed';
             my $clock=1000;
             my $executor=MB732Runtime::Executor->new;
             my $bot={ flags=>{Wit=>$mode ne 'quip',Quip=>$mode ne 'wit'},
@@ -99,7 +106,16 @@ return sub {
             if($scenario eq 'rejoin') {
                 $bot->{wit_runtime_state}->mark_left('#test');$bot->{wit_runtime_state}->mark_joined('#test');
             }
+            $bot->{checks} = [];
+            $bot->{late_revoke} = $mode eq 'wit' ? 'Wit' : 'Quip' if $scenario eq 'late_revoke';
+            $bot->{flags}{Wit} = 0 if $scenario eq 'revoke_wit';
+            $bot->{fail_flag} = $mode eq 'quip' ? 'Quip' : 'Wit' if $scenario eq 'failure';
             $executor->complete;
+            my $checks = join(',', @{$bot->{checks}});
+            my $required = $mode eq 'quip' ? 'Quip'
+                : $mode eq 'mixed' && $scenario !~ /^(failure|revoke_wit)$/ ? 'Wit,Quip' : 'Wit';
+            my $expected = $scenario =~ /^(deliver|late_revoke)$/ ? "$required,$required" : $required;
+            $a->is($checks, $expected, "only required late checks for $mode ($scenario)");
             $a->is(scalar @{$bot->{wire}},$scenario eq 'deliver'?1:0,"mb732: actual $mode hook respects $scenario");
             if($scenario eq 'deliver') {
                 $a->ok($bot->{wire}[0][2]{no_defer},'mb732: shared transport requests immediate-only delivery');
