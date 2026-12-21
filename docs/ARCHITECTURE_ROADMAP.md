@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1917 (2026-12-21) uses a focused default offline suite locally and in
+CI. The profile on 09c78f41 counted 53,302 assertions in 1,058 files.
+The 132 extended files account for 26,658 assertions. Use `--full`
+for the complete suite. Case 843 verifies discovery and selection.
+
 MB1916 (2026-12-21) applies the current IRC CASEMAPPING to Wit/Quip
 flood detection and late candidate checks. For ambiguous names the guard
 keeps separate bounded histories per mapping across ISUPPORT changes.

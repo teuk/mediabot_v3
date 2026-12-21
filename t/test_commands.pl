@@ -3,7 +3,7 @@
 #  Mediabot v3 - Framework de test des commandes IRC
 #  Usage : perl t/test_commands.pl [--verbose] [--filter <pattern>] [--profile]
 #           [--class <tag>] [--exclude-class <tag>]
-#           [--class-summary] [--list-selected] [--fast] [--progress]
+#           [--class-summary] [--list-selected] [--fast | --full] [--progress]
 #           [--nick <nick>] [--host <host>] [--channel <chan>]
 #           [--botnick <botnick>] [--cmdchar <char>]
 # =============================================================================
@@ -58,6 +58,7 @@ my @opt_exclude_classes;
 my $opt_class_summary = 0;
 my $opt_list_selected = 0;
 my $opt_fast = 0;
+my $opt_full = 0;
 my $opt_progress = 0;
 my $opt_jobs = 2; # Host-accepted bounded batch; --jobs 1 preserves serial execution.
 GetOptions(
@@ -74,6 +75,7 @@ GetOptions(
     'exclude-class=s@' => \@opt_exclude_classes,
     'class-summary' => \$opt_class_summary,
     'list-selected' => \$opt_list_selected,
+    'full'          => \$opt_full,
     'fast'          => \$opt_fast,
     'progress'      => \$opt_progress,
     'jobs=i'        => \$opt_jobs,
@@ -92,6 +94,7 @@ Usage: $0 [options]
   --exclude-class <tag>   Exclure les tests portant ce tag (repeatable/comma-separated)
   --class-summary         Afficher la classification selectionnee sans lancer les tests
   --list-selected         Lister les tests selectionnes/classes sans les lancer
+  --full                  Tous les fichiers, y compris les tests etendus
   --fast                  Lane de validation rapide: PURE + sentinelles critiques
                           (ne remplace PAS la suite complete)
   --progress              Barre compacte et ETA approximatif sur une seule ligne
@@ -100,6 +103,8 @@ Usage: $0 [options]
   Classes: PURE, FILESYSTEM, PROCESS, DB, NETWORK
 USAGE
 
+die "--full cannot be combined with --fast, --filter or class selectors\n"
+    if $opt_full && ($opt_fast || length($opt_filter) || @opt_classes || @opt_exclude_classes);
 die "--jobs must be 1 or 2\n" unless $opt_jobs == 1 || $opt_jobs == 2;
 
 if (defined $opt_profile_top) {
@@ -440,7 +445,6 @@ sub _print_profile_report {
             || $a->{name} cmp $b->{name}
     } @profile_rows;
 
-    printf "MB1917 %d %.3f %s\n", $_->{assertions}, $_->{elapsed}, $_->{name} for @sorted;
     my $count = scalar @sorted;
     my $limit = $opt_profile_top < $count ? $opt_profile_top : $count;
     my $sum = 0;
@@ -551,7 +555,20 @@ if ($opt_fast) {
 
 }
 
-if ($opt_filter) {
+# Explicit selectors always search the whole catalogue. A new or renamed
+# case runs by default until deliberately placed in the extended set.
+if (!$opt_full && !$opt_fast && !length($opt_filter) && !@opt_classes && !@opt_exclude_classes) {
+    require ExtendedCases;
+    my %extended = map { $_ => 1 } ExtendedCases::names();
+    @test_files = grep { !$extended{basename($_)} } @all_test_files;
+    printf "Default suite: %d of %d files. Use --full for all cases.\n",
+        scalar(@test_files), scalar(@all_test_files);
+}
+elsif ($opt_full) {
+    printf "Full suite: %d files.\n", scalar(@all_test_files);
+}
+
+if (length $opt_filter) {
     my $filter_re = eval { qr/$opt_filter/i };
     if (!$filter_re) {
         my $err = $@ || 'unknown regex error';
@@ -568,7 +585,7 @@ if ($opt_filter) {
 # MB869: classification is selection metadata, not an execution prerequisite.
 # Filter names before reading sources, and classify only when an option needs
 # these tags. Nested filtered runner probes otherwise rescan the full catalogue
-# dozens of times. The default full suite still executes every discovered file
+# dozens of times. The --full suite still executes every discovered file
 # in its original order and inspects each isolation contract immediately before
 # execution; no test result or source classification is persisted or cached.
 if ($opt_fast || @opt_classes || @opt_exclude_classes

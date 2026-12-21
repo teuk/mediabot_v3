@@ -23,7 +23,7 @@ our @EXPORT_OK = qw(
 #
 # This is a development validation lane, not a replacement for the full suite.
 # The slow manifest is an optimisation hint only: excluded cases still belong
-# in targeted regressions and in the default full suite.
+# in targeted regressions and in the --full suite.
 my %SENTINELS = (
     '83_admincommands_dispatch_exports.t'
         => 'admin/public export contract',
