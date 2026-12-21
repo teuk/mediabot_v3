@@ -1083,6 +1083,27 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
             && $test->{_chansetlist_cache}{hailorespond} && $test->{_chansetlist_cache}{hailolearn};
     }
     print "MB1903_HAILO=OK catalogue_timeout=1205 mixed=ok recovery=immediate\n";
+    # MB1904: start with cold IDs, then expire only the memberships.
+    $peer->do(q{INSERT INTO CHANNEL_SET(id_channel,id_chanset_list)
+        SELECT 18750,id_chanset_list FROM CHANSET_LIST WHERE chanset = 'LangES'});
+    my $lang = sub { Mediabot::Helpers::channel_lang($test,$room) };
+    for my $table (qw(CHANSET_LIST CHANNEL_SET)) {
+        if ($table eq 'CHANNEL_SET') {
+            for my $name (qw(langfr langes)) {
+                my $id = $test->{_chansetlist_cache}{$name} or die "missing $name";
+                delete $test->{_chanset_cache}{"$room\x00$id"};
+            }
+        }
+        $reads = 0;
+        my $before = scalar @{$db->{errors}};
+        $peer->do("LOCK TABLES $table WRITE");
+        my $fallback = $lang->();
+        $peer->do('UNLOCK TABLES');
+        die "language timeout $table reads=$reads" unless $reads == 1 && $fallback eq 'en'
+            && @{$db->{errors}} == $before + 1 && $db->{errors}[-1] == 1205;
+        die "language recovery $table" unless $lang->() eq 'es';
+    }
+    print "MB1904_LANG=OK catalogue=1 membership=1 recovery=es\n";
     delete $test->{_chanset_cache};
     ($reads,$pings)=(0,0);
     $peer->do('LOCK TABLES CHANNEL_SET WRITE');
