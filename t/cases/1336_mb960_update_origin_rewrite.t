@@ -68,6 +68,7 @@ $ENV{LC_ALL} = 'C';
 my $source = "$tmp/canonical repository";
 make_path("$source/install", "$source/Mediabot/Version");
 write_1336("$source/install/deploy_update.sh", $deploy, 0755);
+write_1336("$source/install/release_retention.py", slurp_1336('install/release_retention.py'), 0644);
 write_1336("$source/Mediabot/Version/Format.pm", slurp_1336('Mediabot/Version/Format.pm'), 0644);
 # Config is a fixture; Git, clone, validation, rotation and status are real.
 write_1336("$source/Mediabot/Conf.pm", <<'CONF', 0644);
@@ -138,6 +139,54 @@ for my $case (
             'second update fetches the new canonical revision');
         is(slurp_1336("$live/plugin-data/scores.json"), "{\"total\":13}\n",
             'saved points also survive the second rotation');
+
+        # Only disposable sibling clones with matching Git identity are eligible.
+        my @plan = ('python3','-I','install/release_retention.py');
+        must_1336($tmp,'git','clone','-q',$canonical,"$live.$_") for (3,8,9,10);
+        make_path("$live.new.pending","$live.failed.11","$live.07","$live.6");
+        symlink($live, "$live.4") or die $!;
+        must_1336($tmp,'git','clone','-q',$source,"$live.5");
+        must_1336("$live.5",'git','remote','set-url','origin','file:///unrelated');
+        symlink("$live/plugin-data", "$live.2/linked") or die $!;
+        my ($preview_rc,$preview) = run_1336($live,@plan);
+        is($preview_rc,0,'preview succeeds') or diag $preview;
+        is_deeply([ $preview =~ /^KEEP .*?\.(\d+)$/mg ],[10,9,8],'keep three real archives by number');
+        is_deeply([ $preview =~ /^WOULD_REMOVE .*?\.(\d+)$/mg ],[3,2,1],'plan covers every older archive');
+        ok(-d "$live.1" && -d "$live.3",'preview does not prune');
+        for my $bad ('0','-1','1x','') {
+            isnt((run_1336($live,@plan,'--apply','--keep',$bad))[0],0,'invalid retention rejected');
+        }
+        {
+            open my $lock, '>>', "$tmp/.mb960-file.update.lock" or die $!;
+            flock($lock, LOCK_EX | LOCK_NB) or die $!;
+            isnt((run_1336($live,@plan,'--apply'))[0],0,'standalone cleanup respects updater lock');
+        }
+        symlink("$live.2/VERSION", "$live/needed") or die $!;
+        isnt((run_1336($live,@plan,'--apply'))[0],0,'live symlink dependency blocks removal');
+        ok(-f "$live/needed" && -d "$live.1" && -d "$live.3",'dependency check precedes all deletions');
+        unlink "$live/needed" or die $!;
+        write_1336("$live.2/.mediabot-keep","",0600);
+        like(must_1336($live,@plan),qr/^KEEP mb960-file\.2$/m,'explicitly pinned archive is protected');
+        unlink "$live.2/.mediabot-keep" or die $!;
+        my ($normal_rc,$normal) = run_1336($live,'bash','install/deploy_update.sh');
+        is($normal_rc,0,'ordinary update succeeds') or diag $normal;
+        ok(-d "$live.1" && -d "$live.11",'retention is opt-in');
+        {
+            local $ENV{MEDIABOT_UPDATE_PRUNE} = 1;
+            my ($auto_rc,$auto) = run_1336($live,'bash','install/deploy_update.sh');
+            is($auto_rc,0,'update succeeds with retention') or diag $auto;
+            like($auto,qr/^REMOVED mb960-file\.1$/m,'retention ran under updater lock') or diag $auto;
+            ok(!grep(-e "$live.$_",1,2,3,8,9),'all older eligible releases removed');
+            ok(!grep(!-d "$live.$_",10,11,12),'three most recent rollback trees retained');
+            ok(-l "$live.4" && -d "$live.5" && -d "$live.6" && -d "$live.07"
+                && -d "$live.failed.11" && -d "$live.new.pending",'unsafe and unrelated siblings untouched');
+            is(slurp_1336("$live/plugin-data/scores.json"),"{\"total\":13}\n",'active data survives cleanup');
+            is(slurp_1336("$live.12/mediabot.conf"),"# private fixture\n",'rollback keeps private config');
+        }
+        is((run_1336($live,@plan,'--keep','2','--apply'))[0],0,'explicit retention override');
+        ok(!-d "$live.10" && -d "$live.11" && -d "$live.12",'override keeps two backups');
+        unlike(must_1336($live,@plan),qr/^WOULD_REMOVE/m,'second pass is idempotent');
+
     }
 }
 
@@ -232,10 +281,12 @@ if [[ "$from" == "$MB1520_LIVE".new.* && "$into" == "$MB1520_LIVE" ]]; then
 fi
 exec /usr/bin/mv "$@"
 FAIL_MV
+        local $ENV{MEDIABOT_UPDATE_PRUNE} = 1;
         local $ENV{MB1520_LIVE} = $live;
         local $ENV{PATH} = "$fault_dir:$ENV{PATH}";
         my ($rc,$output)=run_1336($live,@command,'--release','3.9','--commit',$release);
         isnt($rc,0,'activation move fault is reported');
+        unlike($output,qr/REMOVED|archive cleanup|^KEEP /m,'rollback never starts retention');
         like($output,qr/Fixture: activation move failed/,'fixture reached the second rename');
         my $failed = JSON::PP->new->decode(slurp_1336($status_path));
         is($failed->{state},'rolled_back','activation move fault reports a successful rollback');
