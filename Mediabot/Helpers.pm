@@ -219,6 +219,16 @@ sub get_user_from_message {
     require Mediabot::User;
 
     my $dbh = current_dbh($self) or return;
+    # A lock timeout establishes neither identity nor absence. Only suppress
+    # another attempt for this exact dispatch and checked connection.
+    if ($scoped && (my $timeout = $event->{lookup_timeout})) {
+        if ($timeout->{mask} eq $fullmask && $timeout->{revision} == $revision
+            && refaddr($dbh) == refaddr($timeout->{dbh}) && $dbh->{AutoCommit}) {
+            delete $sample->{start} if $sample; # error outcome, no second SQL sample
+            return;
+        }
+        delete $event->{lookup_timeout};
+    }
     $self->{auth} ||= Mediabot::Auth->new(
         dbh     => $dbh,
         logger  => $self->{logger},
@@ -230,7 +240,11 @@ sub get_user_from_message {
     my $lookup = Mediabot::User::Lookup::open_candidates($dbh);
     my $sth = $lookup->{statement};
     unless ($lookup->{ok}) {
-        $self->{logger}->log(1, " get_user_from_message() SQL Error: $DBI::errstr");
+        my $error = $DBI::errstr;
+        if ($scoped && $dbh->{AutoCommit} && _sql_lock_timed_out($dbh, $sth)) {
+            $event->{lookup_timeout} = {mask=>$fullmask, revision=>$revision, dbh=>$dbh};
+        }
+        $self->{logger}->log(1, " get_user_from_message() SQL Error: $error");
         return;
     }
 
@@ -1639,7 +1653,7 @@ sub _chanset_dbh {
 }
 
 # Inspect the failing statement before finish clears DBI diagnostics.
-sub _chanset_timed_out {
+sub _sql_lock_timed_out {
     my ($dbh, $sth) = @_;
     return 0 unless $dbh;
     my $error = eval { ($sth && $sth->err) || $dbh->err } // 0;
@@ -1685,7 +1699,7 @@ sub _paired_memberships {
         $reads->{dbh} = $dbh;
         1;
     };
-    my $timeout = !$ok && _chanset_timed_out($dbh, $sth);
+    my $timeout = !$ok && _sql_lock_timed_out($dbh, $sth);
     eval { $sth->finish } if $sth;
     unless ($ok) {
         # The previous path still checked the second flag after a failed
@@ -1803,7 +1817,7 @@ sub _read_chanset_id {
         1;
     };
     if (!$ok && $reads && $reads->{stop_on_chanset_timeout}
-        && _chanset_timed_out($dbh, $sth)) {
+        && _sql_lock_timed_out($dbh, $sth)) {
         my $key = $column eq 'id_channel_set' ? 'membership_timeout' : 'catalogue_timeout';
         $reads->{$key} = 1;
     }

@@ -5,6 +5,12 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1920 (2026-12-21) avoids a second account candidate query after a
+reported prepare or execute lock timeout in one PRIVMSG. Matching requires
+the same message, prefix, revision and AutoCommit connection. Case 591
+checks that the result remains uncertain, recovery and timing counters.
+Fetch errors and other failures retain their existing retry behavior.
+
 MB1919 (2026-12-21) indexes surviving account IDs once during hourly
 Auth expiry. A sweep with no newly affected IDs skips the extra pass.
 Case 591 counts survivor reads and checks shared accounts, duplicate
