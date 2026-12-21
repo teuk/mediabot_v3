@@ -313,6 +313,26 @@ return sub {
             $assert->is($flags, $mode eq 'warm_quip' ? '01' : '00', 'only warm grants survive');
             $assert->is($line->(), '11', 'next public line retries both switches');
         }
+        # MB1908: one cached grant still admits a language decision.
+        for my $mode (qw(catalogue membership warm_es warm_wit)) {
+            my $bot = {db=>$owner, _chansetlist_cache=>{wit=>1,quip=>2,langfr=>3,langes=>4}};
+            delete @{$bot->{_chansetlist_cache}}{qw(wit langfr langes)} if $mode eq 'catalogue';
+            Mediabot::Helpers::getIdChannelSet($bot,'#test',$mode eq 'warm_wit' ? 1 : 2);
+            Mediabot::Helpers::getIdChannelSet($bot,'#test',4) if $mode eq 'warm_es';
+            my $line = sub {
+                my $scope = {stop_on_chanset_timeout=>1};
+                my @flags = Mediabot::Helpers::wit_quip_enabled($bot,'#test',$scope);
+                return join('',@flags).'/'.Mediabot::Helpers::channel_lang($bot,'#test',$scope);
+            };
+            $attempts = 0;
+            $peer->do('BEGIN EXCLUSIVE');
+            my $result = $line->();
+            $peer->do('ROLLBACK');
+            $assert->is($attempts, 1, "one locked lookup across admission and language ($mode)");
+            $assert->is($result, $mode eq 'warm_wit' ? '10/en' : $mode eq 'warm_es' ? '01/es' : '01/en',
+                'keep cached admission and language choices');
+            $assert->is($line->(), '11/es', 'next line retries admission and language');
+        }
         $peer->disconnect;
         $db->do('INSERT INTO CHANNEL_SET VALUES(6,1,3)');
         delete $b->{_chanset_cache}{"#test\x003"};
