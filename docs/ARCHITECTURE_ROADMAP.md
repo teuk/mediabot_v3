@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1915 (2026-12-21) scopes Quip and mixed-mode room history and
+speaker labels to the connection's IRC CASEMAPPING. Changes discard
+ambiguous context, previous replies and bot pressure. Case 1048 checks
+the actual context passed to a simulated executor across distinct rooms.
+
 MB1914 (2026-12-21) applies the current IRC CASEMAPPING to pending
 Wit/Quip requests and their 90-second provider interval. Case 1048
 checks aliases, late ISUPPORT changes and failed provider attempts.
