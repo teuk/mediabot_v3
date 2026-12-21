@@ -245,10 +245,11 @@ return sub {
         <$fh>;
     };
 
-    my $late_guard_pos = index(
-        $module,
-        q{$self->{flood_guard}->current_decision(channel => $channel)}
-    );
+    my $late_guard_pos = $module =~ m{
+        \$self->\{flood_guard\}->current_decision\(
+        \s*channel\s*=>\s*\$channel\s*,
+        [^;]*?casemapping\s*=>\s*\$self->\{runtime_state\}->casemapping\b
+    }x ? $-[0] : -1;
     my $candidate_pos = index($module, q{$on_candidate->($result)});
 
     $assert->ok($late_guard_pos >= 0,

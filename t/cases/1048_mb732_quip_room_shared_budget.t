@@ -105,6 +105,50 @@ return sub {
         };
         return ($runtime,$exec,\$clock,$line,\@obs,\@results,\@candidates);
     };
+    # MB1916: count all public traffic, including lines during a pending request.
+    for my $case (
+        ['ascii', '#[Bot]', '#{bot}', 0],
+        ['strict-rfc1459', '#[Bot]', '#{bot}', 1],
+        ['strict-rfc1459', '#x^', '#x~', 0],
+        ['rfc1459', '#x^', '#x~', 1],
+        ['rfc1459', '#[Bot]', '#{bot}', 1],
+    ) {
+        my ($map,$first,$alias,$same) = @$case;
+        my $state = Mediabot::AI::ConversationRuntimeState->new;
+        $state->update_isupport("CASEMAPPING=$map");
+        my ($rt,$ex,$clock,$line,$obs,$res,$out) = $make->($state);
+        my $burst = sub { $line->('wit','Alice','Another message here.',channel=>$_[0]) };
+        $burst->($_ % 2 ? $first : $alias) for 1..19;
+        $a->is($obs->[-1]{reason},'inflight',"$map below threshold on $first");
+        $burst->($alias);
+        $a->is($obs->[-1]{reason},$same ? 'flood_suppression' : 'inflight',
+            "$map line 20 on $alias follows channel identity");
+        $ex->complete;
+        $a->is(scalar @$out,1-$same,"$map late candidate for $first respects the burst");
+        $$clock += 91;
+        $a->is($burst->($first),1-$same,"$map provider admission after cooldown on $first");
+    }
+    {
+        my $state = Mediabot::AI::ConversationRuntimeState->new;
+        my ($rt,$ex,$clock,$line,$obs,$res,$out) = $make->($state);
+        $line->('wit','Alice','Another message here.',channel=>$_ % 2 ? '#[bot]' : '#{bot}') for 1..20;
+        $state->update_isupport('CASEMAPPING=rfc1459');
+        $ex->complete;
+        $a->is(scalar @$out,0,'late ISUPPORT combines the burst before candidate delivery');
+        $a->is($res->[-1]{reason},'flood_suppression','late decision uses current mapping');
+    }
+    {
+        my $time = 100;
+        my $guard = Mediabot::AI::ConversationFloodGuard->new(clock=>sub { $time });
+        my %network = (casemapping=>'rfc1459');
+        $guard->observe_public_line(%network,channel=>$_ % 2 ? '#[bot]' : '#{bot}') for 1..20;
+        $time += 179;
+        $a->is($guard->observe_public_line(%network,channel=>'#[bot]')->{retry_after_seconds},
+            1,'alias traffic does not extend suppression');
+        $time++;
+        $a->is($guard->current_decision(%network,channel=>'#{bot}')->{action},
+            'allow','alias suppression expires at 180 seconds');
+    }
     # MB1915: inspect the actual context submitted to the executor.
     for my $case (['ascii','#[bot]','#{bot}'], ['strict-rfc1459','#x^','#x~']) {
         my ($map,$first,$second) = @$case;
