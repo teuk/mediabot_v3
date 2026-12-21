@@ -156,12 +156,12 @@ jobs:
 
           exit "$failed"
 
-      - name: Run the default offline test suite
+      - name: Check the exhaustive offline test suite
         shell: bash
         run: |
           set -euo pipefail
           export PERL5LIB="$GITHUB_WORKSPACE/local/lib/perl5:$GITHUB_WORKSPACE${PERL5LIB:+:$PERL5LIB}"
-          perl t/test_commands.pl --profile-top 20
+          perl t/test_commands.pl --full --profile-top 20
 
       - name: Run the security invariant audit
         shell: bash

@@ -106,7 +106,8 @@ sub run {
     my $mini="$dir/repo";make_path("$mini/t/cases");
     copy("$root/t/test_commands.pl","$mini/t/test_commands.pl") or die $!;
     symlink "$root/t/lib", "$mini/t/lib" or die $!;
-    my @names=qw(1433_mb1059_quote_storage_suite.t 1434_mb1059_user_read_suite.t);
+    # Exercise two approved names that also run in the default selection.
+    my @names=qw(1167_mb807_dynamic_registry.t 1196_mb822_provider_probe.t);
     my $put=sub {my($name,$code)=@_;open my $f,'>',"$mini/t/cases/$name" or die $!;print {$f} $code;close $f};
     $put->($names[1],q{print "ok 1 - independent good case\n1..1\n";});
     $put->('99999_serial.t',q{return sub {$_[0]->ok(1,'unlisted closure still runs')}});
