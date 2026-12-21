@@ -533,10 +533,11 @@ sub _deliver_candidates {
         my $stored_message = $r->{message};
         # Claim BEFORE offering output: a transport exception may follow a partial
         # send. Only an explicit refusal below permits a conditional release.
-        my ($claimed, $error) = Mediabot::Reminder::Repository::claim_pending(
+        my ($claimed, $error, $lock_timeout) = Mediabot::Reminder::Repository::claim_pending(
             $dbh, $r->{id_reminder}, $stored_message, $id_channel, $nick, $r->{from_nick});
         if (defined $error) {
             $self->{logger}->log(1, "deliverReminders: UPDATE failed for id=$r->{id_reminder}: $error");
+            last if $lock_timeout; # Leave this recipient's remaining rows for the next event.
         }
         next unless $claimed;
         my $ago_str = _reminder_age_label($r->{created_at}, time());

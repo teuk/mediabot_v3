@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1922 (2026-12-21) stops the current recipient's reminder batch on a
+claim lock timeout. Unclaimed reminders remain eligible on the next JOIN
+or PRIVMSG. Lost races and other claim errors still allow later candidates.
+Case 397 checks both DBI error modes and delivery after the lock clears.
+
 MB1921 (2026-12-21) skips further debug-only USER.auth queries after
 a lock timeout within one account resolution. All four diagnostic stages
 remain visible. Autologin and session confirmation stay independent.
