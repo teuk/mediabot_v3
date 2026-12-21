@@ -277,6 +277,24 @@ return sub {
                 $assert->is($lang->(), 'es', 'Spanish recovers on the next decision');
             }
         }
+        # MB1905: Wit is known but Quip still needs a catalogue lookup.
+        for my $raise (0,1) {
+            local $db->{RaiseError} = $raise;
+            my $bot = {db=>$owner, _chansetlist_cache=>{wit=>1}};
+            my $flags = sub { join('', Mediabot::Helpers::wit_quip_enabled($bot,'#test')) };
+            $attempts = 0;
+            $peer->do('BEGIN EXCLUSIVE');
+            my $blocked = $flags->();
+            $peer->do('ROLLBACK');
+            $assert->is($attempts, 1, "one locked Wit lookup RaiseError=$raise");
+            $assert->is($blocked, '00', 'unconfirmed switches remain disabled');
+            $assert->is($flags->(), '11', 'both switches recover immediately');
+            delete $bot->{_chanset_cache}{"#test\x001"};
+            $peer->do('BEGIN EXCLUSIVE');
+            my $warm = $flags->();
+            $peer->do('ROLLBACK');
+            $assert->is($warm, '01', 'warm Quip survives a Wit timeout');
+        }
         $peer->disconnect;
         $db->do('INSERT INTO CHANNEL_SET VALUES(6,1,3)');
         delete $b->{_chanset_cache}{"#test\x003"};
