@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1908 (2026-12-21) carries lock timeouts from Wit/Quip admission into
+language selection for the same public line. Cached grants and language
+choices remain usable. Cases 940 and 1049 cover routing and recovery.
+The Debian fixture locks the catalogue and membership tables separately.
+
 MB1907 (2026-12-21) snapshots synchronous Hailo context lock timeouts
 before Spark and Wit/Quip process the same line. Delayed exclusion
 callbacks cannot change the snapshot. Cases 1027 and 1049 cover cached

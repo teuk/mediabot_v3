@@ -1127,6 +1127,30 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
         && !exists $test->{_chansetlist_cache}{quip};
     die "mixed Quip recovery" unless join('',Mediabot::Helpers::wit_quip_enabled($test,$room)) eq '01';
     print "MB1905_WIT=OK timeout=1205 reads=1 recovery=immediate\n";
+    # MB1908: Quip remains enabled while Wit times out before language selection.
+    for my $table (qw(CHANSET_LIST CHANNEL_SET)) {
+        my $bot = {db=>$db,logger=>$log};
+        my $line = sub {
+            my $scope = {stop_on_chanset_timeout=>1};
+            my @flags = Mediabot::Helpers::wit_quip_enabled($bot,$room,$scope);
+            return join('',@flags).'/'.Mediabot::Helpers::channel_lang($bot,$room,$scope);
+        };
+        die "language fixture" unless $line->() eq '01/es';
+        for my $name (qw(wit langfr langes)) {
+            my $id = $bot->{_chansetlist_cache}{$name} or die "missing $name";
+            delete $bot->{_chanset_cache}{"$room\x00$id"};
+            delete $bot->{_chansetlist_cache}{$name} if $table eq 'CHANSET_LIST';
+        }
+        $reads = 0;
+        my $before = scalar @{$db->{errors}};
+        $peer->do("LOCK TABLES $table WRITE");
+        my $result = $line->();
+        $peer->do('UNLOCK TABLES');
+        die "Quip language $table reads=$reads" unless $result eq '01/en' && $reads == 1
+            && @{$db->{errors}} == $before + 1 && $db->{errors}[-1] == 1205;
+        die "Quip language retry" unless $line->() eq '01/es';
+    }
+    print "MB1908_LANG=OK catalogue=1 membership=1 recovery=es\n";
     # MB1906: only the current public line shares Spark lock failures.
     for my $table (qw(CHANSET_LIST CHANNEL_SET)) {
         my $bot = {db=>$db,logger=>$log};

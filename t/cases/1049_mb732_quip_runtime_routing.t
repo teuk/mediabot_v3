@@ -66,7 +66,10 @@ return sub {
         undef $seen;
         return map { Mediabot::Helpers::chanset_enabled($bot,$channel,$_) } qw(Wit Quip);
     };
-    local *Mediabot::Helpers::channel_lang=sub { 'en' };
+    local *Mediabot::Helpers::channel_lang=sub {
+        die 'missing language timeout context' unless $_[2] && $_[2]{catalogue_timeout};
+        return 'en';
+    };
     local *Mediabot::Helpers::botPrivmsg=sub {
         my($bot,$channel,$text,$options)=@_;
         push @{$bot->{wire}},[$channel,$text,$options];return 1;

@@ -4161,7 +4161,7 @@ sub _on_message_PRIVMSG_body {
                     nick                    => $who,
                     bot_nick                => $self->nick,
                     message                 => $line,
-                    language                => Mediabot::Helpers::channel_lang($mediabot, $where),
+                    language                => Mediabot::Helpers::channel_lang($mediabot, $where, $spark_reads),
                     command_char            => $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR'),
                     initial_trigger_enabled => $mediabot->{conf}->get('main.MAIN_PROG_INITIAL_TRIGGER'),
                     from_bot               => $from_wit_ignored,

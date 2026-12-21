@@ -1559,11 +1559,23 @@ sub suggest_keyword {
     return undef;
 }
 
+# Only lock outcomes follow a public line across decisions. Each check
+# still validates its own handle and can use confirmed cache hits.
+sub _chanset_reads {
+    my ($prior) = @_;
+    my $reads = { stop_on_chanset_timeout => 1 };
+    if (ref($prior) eq 'HASH') {
+        $reads->{membership_timeout} = 1 if $prior->{membership_timeout};
+        $reads->{catalogue_timeout} = 1 if $prior->{catalogue_timeout};
+    }
+    return $reads;
+}
+
 sub channel_lang {
-    my ($self, $channel) = @_;
+    my ($self, $channel, $prior) = @_;
     my $global = eval { $self->{conf}->get('main.LANG') } // 'en';
     return $global unless defined $channel && $channel =~ /^#/;
-    my $reads = { stop_on_chanset_timeout => 1 };
+    my $reads = _chanset_reads($prior);
     return 'fr' if eval { chanset_enabled($self, $channel, 'LangFR', default => 0, _reads => $reads) };
     return 'es' if eval { chanset_enabled($self, $channel, 'LangES', default => 0, _reads => $reads) };
     return $global;
@@ -1697,19 +1709,20 @@ sub _paired_memberships {
 sub wit_quip_enabled {
     my ($self, $channel, $prior) = @_;
     return (0, 0) unless defined($channel) && !ref($channel) && $channel =~ /^#/;
-    my $reads = { stop_on_chanset_timeout => 1 };
-    # Carry only confirmed lock timeouts from Spark on this public line.
-    # Do not reuse its checked handle or suppress existing cache hits.
-    if (ref($prior) eq 'HASH') {
-        $reads->{membership_timeout} = 1 if $prior->{membership_timeout};
-        $reads->{catalogue_timeout} = 1 if $prior->{catalogue_timeout};
-    }
+    my $reads = _chanset_reads($prior);
     my $cache = $self->{_chansetlist_cache} ||= {};
     if (exists $cache->{wit} || exists $cache->{quip}) {
         my @pair = _paired_memberships($self,$channel,$reads,map { $cache->{$_} // undef } qw(wit quip));
         return @pair if @pair;
-        return map { eval { chanset_enabled($self, $channel, $_, default => 0, _reads => $reads) } ? 1 : 0 }
+        my @flags = map { eval { chanset_enabled($self, $channel, $_, default => 0, _reads => $reads) } ? 1 : 0 }
             qw(Wit Quip);
+        # A warm grant can admit this line even when its peer timed out.
+        if (ref($prior) eq 'HASH') {
+            for my $key (qw(membership_timeout catalogue_timeout)) {
+                $prior->{$key} = 1 if $reads->{$key};
+            }
+        }
+        return @flags;
     }
 
     return (0,0) if $reads->{catalogue_timeout} || $reads->{membership_timeout};
