@@ -40,6 +40,9 @@ The updater verifies the staged candidate before stopping the bot. Stable
 installations require an explicit release and full commit SHA. Development
 installations can update from the configured origin's default branch. The
 previous source and instance-local files are kept in <project>.<N>.
+Preview retention with python3 -I install/release_retention.py.
+MEDIABOT_UPDATE_PRUNE=1 enables cleanup after success only.
+MEDIABOT_UPDATE_KEEP sets the archive count (default 3, minimum 1).
 EOF
 }
 
@@ -733,6 +736,14 @@ fi
 STATUS_PHASE="completed"
 if write_update_status "success" "$STATUS_PHASE" "" "$(date +%s)"; then
     STATUS_FINALIZED=1
+    if [ "${MEDIABOT_UPDATE_PRUNE:-0}" = 1 ]; then
+        # The previous release is still the shell's working directory.
+        # Run the live helper with the existing exclusive instance lock.
+        if ! python3 -I "$PROJECT_DIR/install/release_retention.py" \
+            --apply --after-update "$BACKUP_DIR" 9>&"$UPDATE_LOCK_FD"; then
+            echo "Warning: deployment succeeded but archive cleanup was incomplete." >&2
+        fi
+    fi
 else
     echo "⚠️  Warning: deployment succeeded, but durable update status could not be finalized." >&2
 fi

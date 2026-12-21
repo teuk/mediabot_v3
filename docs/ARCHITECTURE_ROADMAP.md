@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1918 (2026-12-21) adds [release retention](../install/RELEASE_RETENTION.md).
+Preview is read-only. Opt-in cleanup keeps three numbered backups in
+addition to the live tree. Case 1336 exercises the native update lock,
+successful rotation, rollback, protected paths and the standalone planner.
+
 MB1917 (2026-12-21) uses a focused default offline suite locally and in
 CI. The profile on 09c78f41 counted 53,302 assertions in 1,058 files.
 The 132 extended files account for 26,658 assertions. Use `--full`
