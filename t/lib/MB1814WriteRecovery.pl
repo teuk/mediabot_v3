@@ -1127,6 +1127,28 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
         && !exists $test->{_chansetlist_cache}{quip};
     die "mixed Quip recovery" unless join('',Mediabot::Helpers::wit_quip_enabled($test,$room)) eq '01';
     print "MB1905_WIT=OK timeout=1205 reads=1 recovery=immediate\n";
+    # MB1906: only the current public line shares Spark lock failures.
+    for my $table (qw(CHANSET_LIST CHANNEL_SET)) {
+        my $bot = {db=>$db,logger=>$log};
+        my $line = sub {
+            my $scope = {stop_on_chanset_timeout=>1};
+            Mediabot::Helpers::chanset_enabled($bot,$room,'Spark',_reads=>$scope);
+            return join('',Mediabot::Helpers::wit_quip_enabled($bot,$room,$scope));
+        };
+        if ($table eq 'CHANNEL_SET') {
+            die "Spark fixture" unless $line->() eq '01' && $bot->{_chansetlist_cache}{spark};
+            delete $bot->{_chanset_cache};
+        }
+        my $before = scalar @{$db->{errors}};
+        $reads = 0;
+        $peer->do("LOCK TABLES $table WRITE");
+        my $flags = $line->();
+        $peer->do('UNLOCK TABLES');
+        die "Spark $table reads=$reads" unless $reads == 1 && $flags eq '00'
+            && @{$db->{errors}} == $before + 1 && $db->{errors}[-1] == 1205;
+        die "Spark $table recovery" unless $line->() eq '01';
+    }
+    print "MB1906_SPARK=OK catalogue=1 membership=1 recovery=immediate\n";
     $h->{Callbacks}={};
     my $scope={};
     my $probe={db=>$db};

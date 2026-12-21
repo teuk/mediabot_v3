@@ -1640,6 +1640,7 @@ sub _chanset_timed_out {
 # warm, mixed, partially migrated and caller-owned transaction paths.
 sub _paired_memberships {
     my ($self, $channel, $reads, $first, $second) = @_;
+    return if $reads && $reads->{membership_timeout};
     for ($first, $second) {
         return unless defined && !ref && /\A[1-9][0-9]*\z/;
     }
@@ -1694,9 +1695,15 @@ sub _paired_memberships {
 }
 
 sub wit_quip_enabled {
-    my ($self, $channel) = @_;
+    my ($self, $channel, $prior) = @_;
     return (0, 0) unless defined($channel) && !ref($channel) && $channel =~ /^#/;
     my $reads = { stop_on_chanset_timeout => 1 };
+    # Carry only confirmed lock timeouts from Spark on this public line.
+    # Do not reuse its checked handle or suppress existing cache hits.
+    if (ref($prior) eq 'HASH') {
+        $reads->{membership_timeout} = 1 if $prior->{membership_timeout};
+        $reads->{catalogue_timeout} = 1 if $prior->{catalogue_timeout};
+    }
     my $cache = $self->{_chansetlist_cache} ||= {};
     if (exists $cache->{wit} || exists $cache->{quip}) {
         my @pair = _paired_memberships($self,$channel,$reads,map { $cache->{$_} // undef } qw(wit quip));
@@ -1704,6 +1711,8 @@ sub wit_quip_enabled {
         return map { eval { chanset_enabled($self, $channel, $_, default => 0, _reads => $reads) } ? 1 : 0 }
             qw(Wit Quip);
     }
+
+    return (0,0) if $reads->{catalogue_timeout} || $reads->{membership_timeout};
 
     # Let the database compare names using its own collation. A duplicate
     # disables only its switch. Publish neither ID until the read completes.

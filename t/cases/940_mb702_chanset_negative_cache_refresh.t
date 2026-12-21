@@ -295,6 +295,24 @@ return sub {
             $peer->do('ROLLBACK');
             $assert->is($warm, '01', 'warm Quip survives a Wit timeout');
         }
+        # MB1906: Spark and Wit/Quip process the same public line.
+        for my $mode (qw(catalogue membership warm_quip)) {
+            my $bot = {db=>$owner};
+            $bot->{_chansetlist_cache} = {wit=>1, quip=>2, spark=>5} unless $mode eq 'catalogue';
+            Mediabot::Helpers::getIdChannelSet($bot,'#test',2) if $mode eq 'warm_quip';
+            my $line = sub {
+                my $reads = {stop_on_chanset_timeout=>1};
+                Mediabot::Helpers::chanset_enabled($bot,'#test','Spark',_reads=>$reads);
+                return join('', Mediabot::Helpers::wit_quip_enabled($bot,'#test',$reads));
+            };
+            $attempts = 0;
+            $peer->do('BEGIN EXCLUSIVE');
+            my $flags = $line->();
+            $peer->do('ROLLBACK');
+            $assert->is($attempts, 1, "one locked lookup across Spark and Wit/Quip ($mode)");
+            $assert->is($flags, $mode eq 'warm_quip' ? '01' : '00', 'only warm grants survive');
+            $assert->is($line->(), '11', 'next public line retries both switches');
+        }
         $peer->disconnect;
         $db->do('INSERT INTO CHANNEL_SET VALUES(6,1,3)');
         delete $b->{_chanset_cache}{"#test\x003"};
