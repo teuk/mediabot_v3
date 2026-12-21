@@ -1696,7 +1696,7 @@ sub _paired_memberships {
 sub wit_quip_enabled {
     my ($self, $channel) = @_;
     return (0, 0) unless defined($channel) && !ref($channel) && $channel =~ /^#/;
-    my $reads = {};
+    my $reads = { stop_on_chanset_timeout => 1 };
     my $cache = $self->{_chansetlist_cache} ||= {};
     if (exists $cache->{wit} || exists $cache->{quip}) {
         my @pair = _paired_memberships($self,$channel,$reads,map { $cache->{$_} // undef } qw(wit quip));

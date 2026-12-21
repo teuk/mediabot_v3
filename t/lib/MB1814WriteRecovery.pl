@@ -1113,6 +1113,20 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
         && $reads == 1 && $db->{errors}[-1] == 1205;
     die "membership recovery" unless join('',Mediabot::Helpers::wit_quip_enabled($test,$room)) eq '01';
     print "MB1898_MEMBERSHIP=OK timeout=1205 reads=1 recovery=immediate\n";
+    # MB1905: the Quip catalogue is accessible, but a cold grant would
+    # require returning to the same locked membership table.
+    delete $test->{_chanset_cache};
+    delete $test->{_chansetlist_cache}{quip};
+    my $before_wit = scalar @{$db->{errors}};
+    $reads = 0;
+    $peer->do('LOCK TABLES CHANNEL_SET WRITE');
+    my @mixed = Mediabot::Helpers::wit_quip_enabled($test,$room);
+    $peer->do('UNLOCK TABLES');
+    die "mixed Wit timeout reads=$reads" unless $reads == 1 && join('',@mixed) eq '00'
+        && @{$db->{errors}} == $before_wit + 1 && $db->{errors}[-1] == 1205
+        && !exists $test->{_chansetlist_cache}{quip};
+    die "mixed Quip recovery" unless join('',Mediabot::Helpers::wit_quip_enabled($test,$room)) eq '01';
+    print "MB1905_WIT=OK timeout=1205 reads=1 recovery=immediate\n";
     $h->{Callbacks}={};
     my $scope={};
     my $probe={db=>$db};
