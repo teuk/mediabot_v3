@@ -254,6 +254,52 @@ return sub {
         undef $gate;
     }
 
+    # MB1913: cooldown and reentry use the same IRC channel identity.
+    for my $case (
+        ['rfc1459', '#x^', '#x~', 1],
+        ['strict-rfc1459', '#x^', '#x~', 0],
+        ['strict-rfc1459', '#x\\', '#x|', 1],
+        ['ascii', '#x[', '#x{', 0],
+        ['rfc1459', '#x[', '#x{', 1],
+    ) {
+        my ($map,$first,$alias,$same) = @$case;
+        my ($gate,$inner);
+        my $now = 2000;
+        my %args = (text=>'Hello', request_generation=>7, state_cb=>sub { _valid_state() });
+        $gate = Mediabot::AI::ConversationSender->new(
+            clock=>sub { $now },
+            send_cb=>sub {
+                $inner = $gate->attempt_send(%args,channel=>$alias) if $_[0] eq $first;
+                return 1;
+            },
+        );
+        $gate->arm();
+        my $outer = $gate->attempt_send(%args,channel=>$first,casemapping=>$map);
+        $assert->is($outer->{action}, 'sent', "$map original delivered");
+        $assert->is($inner->{reason}, $same ? 'send_in_progress' : 'delivered', "$map nested alias");
+        $now += 119;
+        $assert->is($gate->attempt_send(%args,channel=>$alias,casemapping=>$map)->{reason},
+            'rate_limited', "$map cooldown at 119s");
+        ++$now;
+        $assert->is($gate->attempt_send(%args,channel=>$alias,casemapping=>$map)->{action},
+            'sent', "$map alias allowed at 120s");
+        undef $gate;
+    }
+
+    {
+        my $gate = Mediabot::AI::ConversationSender->new(clock=>sub { 2000 }, send_cb=>sub { 1 });
+        $gate->arm();
+        my %args = (text=>'Hello', request_generation=>7, state_cb=>sub { _valid_state() });
+        $assert->is($gate->attempt_send(%args,channel=>'#[Bot]')->{action}, 'sent',
+            'default mapping allows the first send');
+        $assert->is($gate->attempt_send(%args,channel=>'#{bot}',casemapping=>'rfc1459')->{reason},
+            'rate_limited', 'late ISUPPORT retains previous cooldown');
+        $assert->is($gate->attempt_send(%args,channel=>'#{bot}',casemapping=>'ascii')->{action},
+            'sent', 'returning to ASCII keeps independent delivery history');
+        $assert->is($gate->attempt_send(%args,channel=>'#other',casemapping=>'invalid')->{reason},
+            'invalid_casemapping', 'invalid explicit mapping fails closed');
+    }
+
     # Transport exceptions and explicit transport rejection both fail closed
     # and do not consume the channel rate budget.
     my $error_now = 20_000;

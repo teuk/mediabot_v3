@@ -131,6 +131,31 @@ return sub {
         }
     }
 
+    # MB1913: run both spellings through the real public-line hook.
+    for my $mapping (qw(ascii strict-rfc1459 rfc1459)) {
+        my $clock = 1000;
+        my $irc = MB732Runtime::IRC->new;
+        my $bot = { flags=>{Wit=>1}, conf=>MB732Runtime::Conf->new,
+            logger=>MB732Runtime::Logger->new, wire=>[],
+            wit_runtime_state=>Mediabot::AI::ConversationRuntimeState->new };
+        $bot->{wit_runtime_state}->mark_connected;
+        $bot->{wit_runtime_state}->update_isupport("CASEMAPPING=$mapping");
+        for my $channel ('#[Bot]', '#{bot}') {
+            my $executor = MB732Runtime::Executor->new;
+            $bot->{wit_dryrun} = Mediabot::AI::ConversationDryRun->new(
+                executor=>$executor, clock=>sub { $clock });
+            $bot->{wit_runtime_state}->mark_joined($channel);
+            $hook->($bot,$irc,$channel,'Alice','My plan cannot fail.',0); $clock++;
+            $hook->($bot,$irc,$channel,'Bob','Like the last three?',0); $clock++;
+            $hook->($bot,$irc,$channel,'Alice','This one has a spreadsheet.',0);
+            $a->is(scalar @{$executor->{calls}},1,"$mapping candidate for $channel");
+            $executor->complete;
+        }
+        $a->is(scalar @{$bot->{wire}}, $mapping eq 'ascii' ? 2 : 1,
+            "$mapping uses the advertised channel equivalence at delivery");
+        $a->is($bot->{wire}[0][0], '#[Bot]', 'wire keeps original spelling');
+    }
+
     for my $busy (qw(game spark flood_queue)) {
         my $clock=2000;my $ex=MB732Runtime::Executor->new;
         my $bot={ flags=>{Quip=>1,Wit=>1},conf=>MB732Runtime::Conf->new,

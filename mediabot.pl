@@ -4303,6 +4303,7 @@ sub _on_message_PRIVMSG_body {
 
                             my $send_result = eval {
                                 $mediabot->{wit_sender}->attempt_send(
+                                    casemapping        => $mediabot->{wit_runtime_state}->casemapping,
                                     channel            => $where,
                                     text               => $candidate->{text},
                                     request_generation => $wit_request_generation,

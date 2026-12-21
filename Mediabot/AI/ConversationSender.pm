@@ -6,6 +6,7 @@ use warnings;
 use Carp qw(croak);
 use Exporter 'import';
 
+use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Mediabot::AI::ConversationEmission qw(evaluate_emission);
 
 our $VERSION = '1.0';
@@ -25,6 +26,7 @@ my %ALLOWED_NEW = map { $_ => 1 } qw(
 
 my %ALLOWED_ATTEMPT = map { $_ => 1 } qw(
     channel
+    casemapping
     text
     request_generation
     state_cb
@@ -161,9 +163,17 @@ sub attempt_send {
 
     # Callbacks can re-enter before delivery records the cooldown. Reserve
     # only this channel, releasing it on every return or exception.
-    my $channel_key = lc $channel;
+    # Record each supported spelling so a subsequent ISUPPORT change
+    # can use the new equivalence without losing the previous send time.
+    my $mapping = $args{casemapping} // $self->{active_mapping} // 'ascii';
+    return _result('no_send', 'invalid_casemapping')
+        unless !ref($mapping) && $mapping =~ /\A(?:ascii|strict-rfc1459|rfc1459)\z/;
+    local $self->{active_mapping} = $mapping;
+    my %keys = map { $_ => $_ . ':' . fold_irc($channel, $_) }
+        qw(ascii strict-rfc1459 rfc1459);
+    my $channel_key = $keys{$mapping};
     return _result('no_send', 'send_in_progress') if $self->{sending}{$channel_key};
-    local $self->{sending}{$channel_key} = 1;
+    local @{$self->{sending}}{values %keys} = (1) x scalar(keys %keys);
 
     # The injected clock can disarm the sender during either read.
     my $now = $self->_clock_now();
@@ -232,7 +242,7 @@ sub attempt_send {
 
     my $sent_at = $self->_clock_now();
     $sent_at = $now_before_send unless defined $sent_at;
-    $self->{last_sent_at}{$channel_key} = $sent_at;
+    $self->{last_sent_at}{$_} = $sent_at for values %keys;
 
     return _result(
         'sent',
