@@ -144,8 +144,14 @@ sub claim_pending {
         die "unknown affected row count" unless defined($affected) && $affected >= 0;
         1;
     };
+    # Read DBI errors before finish can clear them or report its own error.
+    my $lock_timeout;
+    unless ($ok) {
+        require Mediabot::Helpers;
+        $lock_timeout = Mediabot::Helpers::_sql_lock_timed_out($dbh, $sth);
+    }
     eval { $sth->finish } if $sth;
-    return (0, 'reminder claim not confirmed') unless $ok;
+    return (0, 'reminder claim not confirmed', $lock_timeout) unless $ok;
     return ($affected > 0 ? 1 : 0);
 }
 

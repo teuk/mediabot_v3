@@ -95,7 +95,7 @@ sub run {
     my (%a)=@_;
     my $dir=tempdir(CLEANUP=>1);
     my $dsn="dbi:SQLite:dbname=$dir/reminders.sqlite";
-    my $connect=sub {DBI->connect($dsn,'','',{RootClass=>'MB926::DBI',RaiseError=>($a{raised_execute}?1:0),PrintError=>0,AutoCommit=>1,sqlite_unicode=>1})};
+    my $connect=sub {DBI->connect($dsn,'','',{RootClass=>'MB926::DBI',RaiseError=>($a{raised_execute} || $a{raise_lock}?1:0),PrintError=>0,AutoCommit=>1,sqlite_unicode=>1})};
     my $db=$connect->();my $peer_db=$connect->();
     $db->do(q{CREATE TABLE REMINDERS(id_reminder INTEGER PRIMARY KEY,id_channel INTEGER,from_nick TEXT,to_nick TEXT,message TEXT,created_at TEXT DEFAULT 'stored-999',delivered INTEGER DEFAULT 0)});
     my @ids=(10,21,35,77);
@@ -163,9 +163,18 @@ sub run {
         return $a{output_false}?0:1;
     };
     local $SIG{__WARN__}=sub {push @warnings,@_};
+    if ($a{locked}) {
+        $db->sqlite_busy_timeout(1);
+        $peer_db->do('BEGIN IMMEDIATE') or die "writer lock";
+    }
     my $ok=eval {$method->($bot,'ALICE','#test');1};
     my $error=$ok?'':"$@";
     $db->{private_mb926}=undef;
+    if ($a{locked}) {
+        $trace->{sent_under_lock}=scalar @sent;
+        $peer_db->do('ROLLBACK') or die "writer unlock";
+        $method->($bot,'ALICE','#test') for 1..2;
+    }
     delete $trace->{before_claim};
     my $out={sent=>\@sent,warnings=>\@warnings,error=>$error,injected=>$injected,
         rows=>$db->selectall_arrayref('SELECT * FROM REMINDERS ORDER BY id_reminder'),
@@ -183,6 +192,9 @@ for my $entry (qw(module facade)) {
     }
     for my $kind (qw(daily weekly)) {
         $out{recurring_cancel}{$entry}{$kind}=run(entry=>$entry,count=>1,$kind=>1,race=>'cancel',at=>10);
+    }
+    for my $raise (0,1) {
+        $out{locked}{$entry}{$raise}=run(entry=>$entry,count=>3,locked=>1,raise_lock=>$raise);
     }
     $out{tied}{$entry}=run(entry=>$entry,tied=>1);
     $out{competing}{$entry}=run(entry=>$entry,race=>'competing');
@@ -217,6 +229,17 @@ MB926_NATIVE
             && !$x->{error} && !@{$x->{warnings}};
     };
     my @bad;my $count=0;
+    for my $entry (qw(module facade)) {
+        for my $raise (0,1) {
+            my $x=$data->{locked}{$entry}{$raise};
+            push @bad,"$entry/$raise" unless $unrelated->($x)
+                && $finished->($x)==1 && !$x->{trace}{sent_under_lock}
+                && $same->($sent_ids->($x),[10,21,35]);
+        }
+    }
+    $assert->(!@bad, 'MB1922 one claim under lock, then all three reminders delivered once'
+        . (@bad?': '.join(',',@bad):''));
+    @bad=();
     for my $entry (qw(module facade)) {
         for my $race (qw(cancel delivered delete)) {
             for my $at (10,21,35) {
