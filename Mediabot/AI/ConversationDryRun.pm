@@ -149,7 +149,10 @@ sub handle_public_line {
     # MB702-A2: count every public line before inflight/policy/provider work.
     # A tripped/broken guard fails closed and cannot submit to an AI provider.
     my $flood = eval {
-        $self->{flood_guard}->observe_public_line(channel => $channel);
+        $self->{flood_guard}->observe_public_line(
+            channel => $channel,
+            ($self->{runtime_state} ? (casemapping => $self->{runtime_state}->casemapping) : ()),
+        );
     };
     unless (ref($flood) eq 'HASH'
         && (($flood->{action} // '') eq 'allow'
@@ -230,7 +233,10 @@ sub handle_public_line {
         if (ref($result) eq 'HASH'
             && ($result->{action} // '') eq 'reply') {
             my $late_flood = eval {
-                $self->{flood_guard}->current_decision(channel => $channel);
+                $self->{flood_guard}->current_decision(
+                    channel => $channel,
+                    ($self->{runtime_state} ? (casemapping => $self->{runtime_state}->casemapping) : ()),
+                );
             };
 
             my $late_action = ref($late_flood) eq 'HASH'

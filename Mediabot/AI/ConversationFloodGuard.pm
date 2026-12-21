@@ -3,6 +3,7 @@ package Mediabot::AI::ConversationFloodGuard;
 use strict;
 use warnings;
 
+use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Carp qw(croak);
 use Exporter 'import';
 use Scalar::Util qw(looks_like_number);
@@ -11,6 +12,8 @@ use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 
 our $VERSION = '1.0';
 our @EXPORT_OK = qw(flood_defaults flood_summary);
+
+my $MAPPING_CHARS = qr/[\\|^~{}\[\]]/;
 
 my %DEFAULT = (
     window_seconds      => 10,
@@ -95,20 +98,20 @@ sub _now {
 }
 
 sub _make_room {
-    my ($self, $wanted_key) = @_;
-    return if exists $self->{channel_state}{$wanted_key};
+    my ($self, $states, $wanted_key) = @_;
+    return if exists $states->{$wanted_key};
 
     my $max = $self->{max_channels};
-    my $count = scalar keys %{ $self->{channel_state} };
+    my $count = scalar keys %{ $states };
     return if $count < $max;
 
     my ($oldest_key) = sort {
-        ($self->{channel_state}{$a}{last_seen} // 0)
-            <=> ($self->{channel_state}{$b}{last_seen} // 0)
+        ($states->{$a}{last_seen} // 0)
+            <=> ($states->{$b}{last_seen} // 0)
             || $a cmp $b
-    } keys %{ $self->{channel_state} };
+    } keys %{ $states };
 
-    delete $self->{channel_state}{$oldest_key} if defined $oldest_key;
+    delete $states->{$oldest_key} if defined $oldest_key;
 }
 
 sub observe_public_line {
@@ -118,8 +121,23 @@ sub observe_public_line {
     my $channel_key = _channel_key($args{channel});
     my $now = $self->_now();
 
-    $self->_make_room($channel_key);
-    my $state = $self->{channel_state}{$channel_key} ||= {
+    my $decision = $self->_observe_key($self->{channel_state}, $channel_key, $now);
+    # Keep bounded parallel histories only for names whose equivalence can
+    # change after ISUPPORT. Read the clock once for the whole observation.
+    if (defined $args{casemapping} && $channel_key =~ $MAPPING_CHARS) {
+        for my $mode (qw(strict-rfc1459 rfc1459)) {
+            my $states = $self->{mapped_states}{$mode} ||= {};
+            my $result = $self->_observe_key($states, fold_irc($channel_key, $mode), $now);
+            $decision = $result if $mode eq $args{casemapping};
+        }
+    }
+    return $decision;
+}
+
+sub _observe_key {
+    my ($self, $states, $channel_key, $now) = @_;
+    $self->_make_room($states, $channel_key);
+    my $state = $states->{$channel_key} ||= {
         events           => [],
         suppressed_until => 0,
         last_seen        => $now,
@@ -183,7 +201,13 @@ sub current_decision {
 
     my $channel_key = _channel_key($args{channel});
     my $now = $self->_now();
-    my $state = $self->{channel_state}{$channel_key};
+    my $states = $self->{channel_state};
+    my $mode = $args{casemapping} // 'ascii';
+    if ($channel_key =~ $MAPPING_CHARS && ($mode eq 'strict-rfc1459' || $mode eq 'rfc1459')) {
+        $states = ($self->{mapped_states} || {})->{$mode} || {};
+        $channel_key = fold_irc($channel_key, $mode);
+    }
+    my $state = $states->{$channel_key};
 
     return {
         action => 'allow',
