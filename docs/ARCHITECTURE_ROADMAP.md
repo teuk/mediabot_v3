@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1909 (2026-12-21) checks only the switches required by the selected
+conversation style at candidate evaluation and again before sending.
+Mixed replies still require both grants. Case 1049 verifies lookup
+counts, errors and revocation between those checks.
+
 MB1908 (2026-12-21) carries lock timeouts from Wit/Quip admission into
 language selection for the same public line. Cached grants and language
 choices remain usable. Cases 940 and 1049 cover routing and recovery.
