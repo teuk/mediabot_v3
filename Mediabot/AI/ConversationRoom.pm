@@ -15,6 +15,8 @@ sub new {
     my $clock = $args{clock} || sub { time() };
     return bless {
         clock => $clock,
+        runtime_state => $args{runtime_state},
+        mapping => $args{runtime_state} ? $args{runtime_state}->casemapping : 'rfc1459',
         observer => Mediabot::Spark::Observer->new(
             clock => $clock, max_channels => 256, max_lines => 8,
             max_line_chars => 240, max_age_seconds => 300,
@@ -26,15 +28,28 @@ sub new {
     }, $class;
 }
 
+sub _channel_key {
+    my ($self, $channel) = @_;
+    my $mapping = $self->{runtime_state} ? $self->{runtime_state}->casemapping : 'rfc1459';
+    if ($mapping ne $self->{mapping}) {
+        # Folded channels and speakers cannot be split back into their
+        # original identities. Keep the serial monotonic for pending replies.
+        $self->{observer}->forget_channel($_) for @{ $self->{observer}->channels };
+        $self->{$_} = {} for qw(previous generations versions);
+        $self->{mapping} = $mapping;
+    }
+    return _fold($channel, $self->{mapping});
+}
+
 sub _fold {
-    my ($raw) = @_;
+    my ($raw, $mapping) = @_;
     return '' unless defined($raw) && !ref($raw);
-    return fold_irc("$raw");
+    return fold_irc("$raw", $mapping);
 }
 
 sub forget_channel {
     my ($self, $channel) = @_;
-    my $key = _fold($channel);
+    my $key = $self->_channel_key($channel);
     $self->{observer}->forget_channel($key);
     delete $self->{previous}{$key};
     delete $self->{generations}{$key};
@@ -44,7 +59,7 @@ sub forget_channel {
 
 sub observe_public_line {
     my ($self, %args) = @_;
-    my $key = _fold($args{channel});
+    my $key = $self->_channel_key($args{channel});
     my $generation = $args{room_generation};
     if (defined($generation) && !ref($generation) && "$generation" =~ /^\d+\z/) {
         if (exists($self->{generations}{$key})
@@ -54,8 +69,8 @@ sub observe_public_line {
         $self->{generations}{$key} = $generation;
     }
     my $observed = $self->{observer}->observe_public_line(
-        %args, channel => $key, nick => _fold($args{nick}),
-        bot_nick => _fold($args{bot_nick}),
+        %args, channel => $key, nick => _fold($args{nick}, $self->{mapping}),
+        bot_nick => _fold($args{bot_nick}, $self->{mapping}),
     );
     $self->{versions}{$key} = ++$self->{serial}
         if ($observed->{reason} // '') eq 'human_context';
@@ -68,7 +83,7 @@ sub observe_public_line {
 
 sub snapshot {
     my ($self, $channel) = @_;
-    my $key = _fold($channel);
+    my $key = $self->_channel_key($channel);
     my $lines = $self->{observer}->context_lines($key);
     my $activity = $self->{observer}->activity_summary($key, window_seconds => 300);
     my (%speakers, @context);
@@ -103,7 +118,7 @@ sub note_delivery {
     my ($self, $channel, $text) = @_;
     return 0 unless defined($text) && !ref($text) && length($text) <= 280
         && $text !~ /[\x00-\x1f\x7f]/;
-    my $key = _fold($channel);
+    my $key = $self->_channel_key($channel);
     $self->note_bot_pressure($key);
     $self->{previous}{$key} = { at => $self->{clock}->(), text => "$text" };
     return 1;
@@ -112,7 +127,7 @@ sub note_delivery {
 sub note_bot_pressure {
     my ($self, $channel) = @_;
     $self->{observer}->observe_public_line(
-        channel => _fold($channel), nick => 'conversation-bot', bot_nick => 'conversation-bot',
+        channel => $self->_channel_key($channel), nick => 'conversation-bot', bot_nick => 'conversation-bot',
         message => 'delivery', from_bot => 1,
     );
     return 1;

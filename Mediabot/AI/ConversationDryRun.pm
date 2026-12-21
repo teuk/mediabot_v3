@@ -69,7 +69,9 @@ sub new {
         executor       => $executor,
         flood_guard    => $flood_guard,
         clock          => $clock || sub { time() },
-        room           => Mediabot::AI::ConversationRoom->new(clock => $clock || sub { time() }),
+        room           => Mediabot::AI::ConversationRoom->new(
+            clock => $clock, runtime_state => $args{runtime_state},
+        ),
         runtime_state  => $args{runtime_state},
         inflight       => {},
         last_submit_at => {},

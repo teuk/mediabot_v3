@@ -105,6 +105,44 @@ return sub {
         };
         return ($runtime,$exec,\$clock,$line,\@obs,\@results,\@candidates);
     };
+    # MB1915: inspect the actual context submitted to the executor.
+    for my $case (['ascii','#[bot]','#{bot}'], ['strict-rfc1459','#x^','#x~']) {
+        my ($map,$first,$second) = @$case;
+        my $state = Mediabot::AI::ConversationRuntimeState->new;
+        $state->update_isupport("CASEMAPPING=$map");
+        my ($rt,$ex,$clock,$line) = $make->($state);
+        $line->('quip','Alice','First room only.',channel=>$first) for 1..2;
+        $line->('quip','Bob','Second room starts.',channel=>$second);
+        $a->is(scalar @{$ex->{calls}},0,"$map distinct rooms warm separately");
+        $rt->note_delivery($first,'First reply only.');
+        $line->('quip','Alice','Second room continues.',channel=>$second);
+        $line->('quip','Bob','Second room closes.',channel=>$second);
+        $a->is(scalar @{$ex->{calls}},1,"$map other room pressure stays local");
+        my $call = $ex->{calls}[0] || {};
+        $a->is(join('|',map { $_->{text} } @{$call->{context} || []}),
+            'Second room starts.|Second room continues.|Second room closes.',
+            "$map only the intended room reaches the provider");
+        $a->is($call->{previous_reply},'',"$map no unrelated prior reply");
+    }
+    {
+        my $state = Mediabot::AI::ConversationRuntimeState->new;
+        $state->update_isupport('CASEMAPPING=rfc1459');
+        my $room = Mediabot::AI::ConversationRoom->new(runtime_state=>$state);
+        my $add = sub { $room->observe_public_line(channel=>$_[0],nick=>$_[1],
+            message=>'A line of conversation.',bot_nick=>'Bot',command_char=>'!') };
+        $add->('#[bot]','A^');
+        $add->('#{bot}','A~');
+        $a->is($add->('#[bot]','A^')->{ready},0,'RFC aliases count as one speaker');
+        $a->is($add->('#{bot}','Bob')->{ready},1,'RFC aliases share context');
+        $room->note_delivery('#[bot]','Old reply.');
+        $state->update_isupport('CASEMAPPING=ascii');
+        my $fresh = $room->snapshot('#{bot}');
+        $a->is(scalar @{$fresh->{context}},0,'mapping change drops ambiguous lines');
+        $a->is($fresh->{previous_reply},'','mapping change drops previous reply');
+        $add->('#{bot}','A^');
+        $add->('#{bot}','A~');
+        $a->is($add->('#{bot}','A^')->{ready},1,'ASCII distinguishes speakers and clears old pressure');
+    }
     # MB1914: provider admission follows the current ISUPPORT mapping.
     for my $case (
         ['ascii', '#[Bot]', '#{bot}', 0],
