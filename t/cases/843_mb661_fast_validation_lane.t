@@ -139,6 +139,29 @@ return sub {
         return ($out, $? >> 8);
     };
 
+    # MB1917: compare real runner selections against discovery, including
+    # names that are not in either manifest. No assertion-count ceiling.
+    require ExtendedCases;
+    my @deferred = ExtendedCases::names();
+    my %deferred = map { $_ => 1 } @deferred;
+    my @all = sort map { basename($_) } glob("$root/t/cases/*.t");
+    my %present = map { $_ => 1 } @all;
+    $assert->ok(@deferred && @deferred == keys(%deferred)
+        && !grep(!$present{$_} || $sentinel{$_}, @deferred),
+        'extended names exist, are unique and never include sentinels');
+    for my $mode ('default','full') {
+        my @args = $mode eq 'full' ? ('--full') : ();
+        my ($out, $rc) = $capture->(@args, '--list-selected');
+        my @actual = $out =~ /\s(\S+\.t)$/mg;
+        my @expected = grep { $mode eq 'full' || !$deferred{$_} } @all;
+        $assert->is($rc, 0, "$mode listing succeeds");
+        $assert->is(join(',', @actual), join(',', @expected), "$mode selects the expected files in order");
+    }
+    my ($targeted, $target_rc) = $capture->('--filter', '^'.quotemeta($deferred[0]).'$', '--list-selected');
+    $assert->ok(!$target_rc && $targeted =~ /\Q$deferred[0]\E/, 'filter reaches an extended case');
+    my ($bad, $bad_rc) = $capture->('--full','--fast','--list-selected');
+    $assert->ok($bad_rc && $bad =~ /--full cannot be combined/, 'conflicting modes fail explicitly');
+
     my ($list, $list_rc) = $capture->('--fast', '--list-selected');
     $assert->is($list_rc, 0,
         'mb661-843: --fast --list-selected exits successfully');

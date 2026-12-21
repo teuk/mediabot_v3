@@ -156,7 +156,7 @@ jobs:
 
           exit "$failed"
 
-      - name: Run the complete offline test suite
+      - name: Run the default offline test suite
         shell: bash
         run: |
           set -euo pipefail

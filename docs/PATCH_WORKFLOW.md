@@ -82,6 +82,16 @@ code, change services, commit or push. Git performs its normal path checks;
 there is no `--unsafe-paths`, `--reject` or `--3way` fallback. A new base requires
 a newly reviewed patch rather than bypassing the guard.
 
+## Offline test selection
+
+The default command and CI run the same focused suite. Use
+`perl t/test_commands.pl --progress` locally. Add `--full` to run every
+discovered case, or compare the two lists with `--list-selected`.
+Filters, class selectors and `--fast` still start from the whole catalogue.
+New files run by default. Only exact names in `t/lib/ExtendedCases.pm`
+are deferred. Review that list against `--full --profile-top 2000`
+when rebalancing. Never defer a failing case to make CI pass.
+
 ## Validate and commit a manual patch
 
 Run the patch's targeted lane first. For runtime changes, then run one full
@@ -89,7 +99,7 @@ suite with progress visible before the final commit. On the maintainer checkout:
 
 ```bash
 perl t/test_commands.pl --filter 'REVIEWED_CASE_FILTER' --progress
-perl t/test_commands.pl --progress --profile-top 20
+perl t/test_commands.pl --full --progress --profile-top 20
 ./commit.sh --skip-preflight -m 'MBxxxx: Reparo — describe the actual correction 🪄'
 ```
 
