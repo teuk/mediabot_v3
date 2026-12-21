@@ -482,6 +482,64 @@ for my $mode (qw(last numeric skip_db)) {
         });
         is($db->{reads}-$before,2,"$mode does not suppress a new lookup");
     }
+    # MB1920: an opening lock timeout is uncertainty, never guest evidence.
+    {
+        local *MB1826::DB::err = sub { $_[0]{lock_error} };
+        local *MB1826::Cursor::err = sub { $_[0]{db}{lock_error} };
+        for my $stage (qw(prepare execute)) {
+            my $before = $db->{reads};
+            $dispatch->(sub {
+                local $db->{fault} = $stage;
+                local $db->{lock_error} = 1205;
+                $lookup->();
+                my $guest = 1;
+                my $user = $bot->get_user_from_message($msg, \$guest);
+                ok(!$user && !$guest,"$stage timeout grants neither a user nor guest evidence");
+                is($db->{reads}-$before,1,"$stage lock waited only once");
+            });
+            $dispatch->($repeat);
+            is($db->{reads}-$before,2,"$stage timeout ends with the message");
+        }
+        for my $driver (qw(SQLite MariaDB)) {
+            require Mediabot::Metrics;
+            my $meter = Mediabot::Metrics->new(enabled=>1);
+            local $bot->{metrics} = $meter;
+            local $db->{Driver} = {Name=>$driver};
+            local $db->{fault} = 'execute';
+            local $db->{lock_error} = 5;
+            my $before = $db->{reads};
+            $dispatch->($repeat);
+            my $expected = $driver eq 'SQLite' ? 1 : 2;
+            is($db->{reads}-$before,$expected,"$driver handles error 5 according to the driver");
+            is($meter->get('mediabot_account_lookup_duration_seconds')->{count},$expected,
+                "$driver samples only attempted lookups");
+            is($meter->get('mediabot_account_lookups_total',{result=>'error'}),2,
+                "$driver retains uncertain outcomes");
+        }
+        for my $case (qw(transaction revision handle mask nested other_error)) {
+            my $before = $db->{reads};
+            $dispatch->(sub {
+                local $db->{fault} = 'execute';
+                local $db->{lock_error} = $case eq 'other_error' ? 1064 : 1205;
+                local $db->{AutoCommit} = $case ne 'transaction';
+                local $msg->{mask} = $msg->{mask};
+                $lookup->();
+                Mediabot::Helpers::clear_user_cache($bot) if $case eq 'revision';
+                $msg->{mask} = 'Other!id@host' if $case eq 'mask';
+                if ($case eq 'handle') {
+                    local $bot->{dbh} = bless {%$db}, 'MB1826::DB';
+                    $lookup->();
+                    $db->{reads} = $bot->{dbh}{reads};
+                } elsif ($case eq 'nested') {
+                    $dispatch->($lookup);
+                    $lookup->();
+                } else {
+                    $lookup->();
+                }
+            });
+            is($db->{reads}-$before,2,"$case uses an independent lookup");
+        }
+    }
     my $before = $db->{reads};
     eval { $dispatch->(sub { $lookup->(); die "end event\n" }) };
     like($@,qr/end event/,'ingress exception propagates');
