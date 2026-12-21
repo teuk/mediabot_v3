@@ -4145,6 +4145,7 @@ sub _on_message_PRIVMSG_body {
                 );
             eval {
                 $mediabot->{wit_dryrun} ||= Mediabot::AI::ConversationDryRun->new(
+                    runtime_state => $mediabot->{wit_runtime_state},
                     conf       => $mediabot->{conf},
                     loop_owner => $mediabot,
                 );

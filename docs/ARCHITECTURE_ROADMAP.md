@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1914 (2026-12-21) applies the current IRC CASEMAPPING to pending
+Wit/Quip requests and their 90-second provider interval. Case 1048
+checks aliases, late ISUPPORT changes and failed provider attempts.
+Conversation content and the independent delivery interval are unchanged.
+
 MB1913 (2026-12-21) uses the connection's IRC CASEMAPPING for
 Wit/Quip delivery cooldowns and nested sends. The sender records
 each mapping's key so later ISUPPORT changes retain delivery history.

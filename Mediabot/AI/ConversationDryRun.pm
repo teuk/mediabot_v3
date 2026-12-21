@@ -10,6 +10,7 @@ use Mediabot::AI::ConversationExecutor qw(execution_summary);
 use Mediabot::AI::ConversationFloodGuard ();
 use Mediabot::AI::ConversationObserver qw(observe_public_line);
 use Mediabot::AI::ConversationRoom;
+use Mediabot::IRC::CaseMapping qw(fold_irc);
 
 our $VERSION = '1.0';
 our @EXPORT_OK = qw(format_ai_dryrun_log);
@@ -69,6 +70,7 @@ sub new {
         flood_guard    => $flood_guard,
         clock          => $clock || sub { time() },
         room           => Mediabot::AI::ConversationRoom->new(clock => $clock || sub { time() }),
+        runtime_state  => $args{runtime_state},
         inflight       => {},
         last_submit_at => {},
     }, $class;
@@ -92,6 +94,21 @@ sub _runtime_no_reply {
     return \%out;
 }
 
+# Track provider budgets separately from room content. Index the original
+# name under every supported mapping so late ISUPPORT changes do not lose
+# pending work. Ordinary channel names need only their existing key.
+sub _request_keys {
+    my ($self, $channel) = @_;
+    my $ascii = lc "$channel";
+    return ($ascii, [$ascii]) unless $ascii =~ /[\[\]{}\\|^~]/;
+    my $mapping = $self->{runtime_state} ? $self->{runtime_state}->casemapping : 'ascii';
+    my %keys = (ascii => $ascii);
+    for my $mode (qw(strict-rfc1459 rfc1459)) {
+        $keys{$mode} = $mode . ':' . fold_irc($channel, $mode);
+    }
+    return ($keys{$mapping} // $ascii, [values %keys]);
+}
+
 sub handle_public_line {
     my ($self, %args) = @_;
     croak 'dry-run object is required' unless ref($self);
@@ -110,7 +127,7 @@ sub handle_public_line {
     croak 'channel must be a public IRC channel'
         unless _plain_scalar($channel) && "$channel" =~ /^#/;
 
-    my $channel_key = lc "$channel";
+    my ($channel_key, $keys) = $self->_request_keys($channel);
     my $language = _runtime_language($args{language});
     my $style = delete($args{style}) // 'wit';
     croak 'invalid conversation style' unless !ref($style) && $style =~ /^(?:wit|quip|mixed)\z/;
@@ -187,14 +204,17 @@ sub handle_public_line {
     return 0 unless ref($observation) eq 'HASH'
         && ($observation->{action} // '') eq 'consider';
 
-    $self->{inflight}{$channel_key} = 1;
+    ++$self->{inflight}{$_} for @$keys;
 
     my $completed = 0;
     my $finish = sub {
         my ($result) = @_;
         return if $completed++;
 
-        delete $self->{inflight}{$channel_key};
+        # Multiple ASCII requests can share one RFC1459 key.
+        for my $key (@$keys) {
+            delete $self->{inflight}{$key} unless --$self->{inflight}{$key};
+        }
 
         if ($quip && ref($result) eq 'HASH' && ($result->{action} // '') eq 'reply'
             && !$self->room_current($channel, $room->{fingerprint}, $now)) {
@@ -286,7 +306,7 @@ sub handle_public_line {
     my $started;
     # An unsuccessful Quip provider attempt also spends the shared request
     # interval. Switching modes must not retry the same failing provider per line.
-    $self->{last_submit_at}{$channel_key} = $now if $quip;
+    if ($quip) { $self->{last_submit_at}{$_} = $now for @$keys }
     my $ok = eval {
         $started = $self->{executor}->submit_dryrun(
             provider => $observation->{provider},
@@ -300,7 +320,6 @@ sub handle_public_line {
     };
 
     unless ($ok) {
-        delete $self->{inflight}{$channel_key};
         $finish->({
             ok     => 0,
             action => 'no_reply',
@@ -311,7 +330,7 @@ sub handle_public_line {
     }
 
     if ($started) {
-        $self->{last_submit_at}{$channel_key} = $now;
+        $self->{last_submit_at}{$_} = $now for @$keys;
         return 1;
     }
 
@@ -332,7 +351,8 @@ sub channel_inflight {
     croak 'dry-run object is required' unless ref($self);
     croak 'channel must be a public IRC channel'
         unless _plain_scalar($channel) && "$channel" =~ /^#/;
-    return $self->{inflight}{lc "$channel"} ? 1 : 0;
+    my ($key) = $self->_request_keys($channel);
+    return $self->{inflight}{$key} ? 1 : 0;
 }
 
 sub room_current {
