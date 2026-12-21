@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1919 (2026-12-21) indexes surviving account IDs once during hourly
+Auth expiry. A sweep with no newly affected IDs skips the extra pass.
+Case 591 counts survivor reads and checks shared accounts, duplicate
+expired nicknames and numeric IDs. The 100-account SQL batch is unchanged.
+
 MB1918 (2026-12-21) adds [release retention](../install/RELEASE_RETENTION.md).
 Preview is read-only. Opt-in cleanup keeps three numbered backups in
 addition to the live tree. Case 1336 exercises the native update lock,

@@ -311,6 +311,35 @@ for my $mode (qw(last numeric skip_db)) {
     is(scalar @{$d->{writes}},4,'no repeated update after confirmation');
 }
 {
+    # MB1919: count actual survivor reads rather than relying on wall time.
+    package MB1919::Session;
+    sub TIEHASH { bless { reads=>0 }, shift }
+    sub FETCH {
+        my ($self,$key)=@_;
+        return time if $key eq 'logged_in_at';
+        return unless $key eq 'id_user';
+        ++$self->{reads};
+        return '0007';
+    }
+}
+{
+    my $db = bless {AutoCommit=>1,writes=>[],remaining=>0},'MB1781::DB';
+    my $sweep = Mediabot::Auth->new(dbh=>$db);
+    $sweep->set_session_user("old$_",{id_user=>$_,logged_in_at=>1}) for 1..64;
+    $sweep->set_session_user('duplicate',{id_user=>8,logged_in_at=>1});
+    my $counter = tie my %fresh, 'MB1919::Session';
+    $sweep->{sessions}{fresh} = \%fresh;
+    is($sweep->cleanup_stale_sessions(100),65,'expire all stale nicks including duplicates');
+    cmp_ok($counter->{reads},'<=',1,'read surviving session ID at most once per sweep');
+    ok($sweep->is_logged_in_id(7),'numeric sibling ID keeps the account logged in');
+    is(scalar @{$db->{writes}},1,'one revocation batch for unshared accounts');
+    my (undef,@ids) = @{$db->{writes}[0]};
+    is_deeply([sort {$a <=> $b} @ids],[1..6,8..64],'revoke each expired account once except the live sibling');
+    $counter->{reads}=0;
+    $sweep->cleanup_stale_sessions(100);
+    is($counter->{reads},0,'no survivor scan when nothing expired');
+}
+{
     require Mediabot::LoginCommands;
     my $db = bless {AutoCommit=>1,writes=>[],fail=>1},'MB1781::DB';
     my $a = Mediabot::Auth->new(dbh=>$db);

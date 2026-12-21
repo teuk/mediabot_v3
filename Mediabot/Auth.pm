@@ -927,8 +927,19 @@ sub cleanup_stale_sessions {
     }
 
     my $pending = $self->{expired_uids} ||= {};
+    # MB1919: index survivors once after removing stale nicknames. Preserve
+    # the numeric ID comparison used by _has_session_for_uid, including
+    # zero-padded IDs. No additional walk during an idle retry sweep.
+    my %live_uid;
+    if (%affected_uid) {
+        for my $session (values %{ $self->{sessions} || {} }) {
+            next unless ref($session) eq 'HASH';
+            my $id = $session->{id_user};
+            $live_uid{0 + $id} = 1 if defined($id) && $id =~ /^\d+$/;
+        }
+    }
     for my $uid (keys %affected_uid) {
-        next if $self->_has_session_for_uid($uid);
+        next if $uid =~ /^\d+$/ && $live_uid{0 + $uid};
         delete $self->{logged_in}{$uid};
         $self->_invalidate_bot_uid($uid);
         $pending->{$uid} = ++$self->{expiry_ticket} if $uid =~ /\A[1-9][0-9]*\z/;
