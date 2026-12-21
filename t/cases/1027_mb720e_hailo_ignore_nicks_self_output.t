@@ -354,6 +354,30 @@ return sub {
                     'catalogue entries recover on the next policy');
             }
         }
+        # MB1907: a synchronous context check precedes Spark and Wit/Quip.
+        $db->do("INSERT INTO CHANSET_LIST VALUES (5,'Spark'),(6,'Wit'),(7,'Quip')");
+        $db->do('INSERT INTO CHANNEL_SET VALUES (5,1,7)');
+        for my $mode (qw(catalogue membership warm_quip)) {
+            my $bot = {db=>$b->{db}, conf=>$b->{conf}, hailo_post_edit_runtime=>Mediabot::Hailo::PostEditRuntime->new(post_editor=>bless({}, "MB1856::Probe"))};
+            $bot->{_chansetlist_cache} = {hailo=>1,spark=>5,wit=>6,quip=>7}
+                unless $mode eq 'catalogue';
+            Mediabot::Helpers::getIdChannelSet($bot,'#test',7) if $mode eq 'warm_quip';
+            my $line = sub {
+                my $timeouts = {};
+                Mediabot::Hailo::hailo_observe_public_line($bot, channel=>'#test',
+                    text=>'hello', _timeouts=>$timeouts);
+                my $reads = {stop_on_chanset_timeout=>1, %$timeouts};
+                Mediabot::Helpers::chanset_enabled($bot,'#test','Spark',_reads=>$reads);
+                return join('',Mediabot::Helpers::wit_quip_enabled($bot,'#test',$reads));
+            };
+            $attempts = 0;
+            $peer->do('BEGIN EXCLUSIVE');
+            my $blocked = $line->();
+            $peer->do('ROLLBACK');
+            $assert->is($attempts, 1, "one locked lookup across observers ($mode)");
+            $assert->is($blocked, $mode eq 'warm_quip' ? '01' : '00', 'only cached grants survive');
+            $assert->is($line->(), '01', 'next line retries Quip');
+        }
         $peer->disconnect;
         $db->{Callbacks} = {};
         delete $b->{_chanset_cache};

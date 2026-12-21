@@ -4088,6 +4088,7 @@ sub _on_message_PRIVMSG_body {
         # MB720-D: retain only a bounded, in-memory, payload-only context for
         # channels where Hailo is enabled. Commands and known bots never enter
         # the provider context, and no nick or channel name is sent with it.
+        my $hailo_timeouts = {};
         my $hailo_line = $line;
         eval {
             Mediabot::Hailo::ExclusionQueue::when_allowed($mediabot, $hailo_gate, sub {
@@ -4096,6 +4097,7 @@ sub _on_message_PRIVMSG_body {
                     channel  => $where,
                     text     => $hailo_line,
                     from_bot => $from_hailo_ignored,
+                    _timeouts => $hailo_timeouts,
                 );
             });
         };
@@ -4106,7 +4108,8 @@ sub _on_message_PRIVMSG_body {
             $mediabot->{logger}->log(1, 'Hailo context observation error: ' . $error);
         }
 
-        my $spark_reads = { stop_on_chanset_timeout => 1 };
+        # Snapshot now. A delayed exclusion callback must not change Spark.
+        my $spark_reads = { stop_on_chanset_timeout => 1, %$hailo_timeouts };
         eval {
             _spark_observe_public_line(
                 $mediabot, $self->nick, $where, $who, $line,

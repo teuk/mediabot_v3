@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1907 (2026-12-21) snapshots synchronous Hailo context lock timeouts
+before Spark and Wit/Quip process the same line. Delayed exclusion
+callbacks cannot change the snapshot. Cases 1027 and 1049 cover cached
+grants and callback timing. Debian checks both MariaDB locks.
+
 MB1906 (2026-12-21) propagates Spark catalogue and membership lock
 timeouts to Wit/Quip for one public line. Cached grants remain usable.
 Case 940 and the Debian MariaDB probe check recovery on the next line.
