@@ -88,6 +88,7 @@ sub new {
         clock        => $clock || sub { time() },
         armed        => 0,
         last_sent_at => {},
+        sending      => {},
     }, $class;
 }
 
@@ -158,12 +159,17 @@ sub attempt_send {
     croak 'state_cb must be a code reference'
         unless ref($state_cb) eq 'CODE';
 
+    # Callbacks can re-enter before delivery records the cooldown. Reserve
+    # only this channel, releasing it on every return or exception.
+    my $channel_key = lc $channel;
+    return _result('no_send', 'send_in_progress') if $self->{sending}{$channel_key};
+    local $self->{sending}{$channel_key} = 1;
+
     # The injected clock can disarm the sender during either read.
     my $now = $self->_clock_now();
     return _result('no_send', 'kill_switch') unless $self->{armed};
     return _result('no_send', 'clock_error') unless defined $now;
 
-    my $channel_key = lc $channel;
     my $rate_limited = $self->_rate_limit_result($channel_key, $now);
     return $rate_limited if $rate_limited;
 

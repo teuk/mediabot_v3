@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1912 (2026-12-21) rejects reentrant Wit/Quip sends on the same
+channel until the outer attempt returns. Case 934 covers clock, state
+and transport callbacks, independent channels, failure recovery and
+the existing 120-second cooldown after successful delivery.
+
 MB1911 (2026-12-21) rechecks the Wit/Quip sender kill switch after
 each pre-delivery clock callback. Case 934 simulates disarming during
 either read and verifies that a blocked attempt consumes no send quota.

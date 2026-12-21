@@ -202,6 +202,58 @@ return sub {
         undef $gate;
     }
 
+    # MB1912: a callback can re-enter before last_sent_at is recorded.
+    for my $phase (qw(clock1 state clock2 transport clock3)) {
+        my ($gate, $nested);
+        my ($ticks, $writes, $checks, $now) = (0, 0, 0, 1000);
+        my %attempt = (channel=>'#Test', text=>'Outer', request_generation=>7);
+        my $enter = sub {
+            return if $_[0] ne $phase || $nested;
+            $nested = {};  # bound recursion even without the guard
+            $nested = $gate->attempt_send(%attempt, channel=>'#test',
+                state_cb=>sub { ++$checks; return _valid_state() });
+        };
+        $gate = Mediabot::AI::ConversationSender->new(
+            clock=>sub { $enter->('clock' . ++$ticks); return $now },
+            send_cb=>sub { ++$writes; $enter->('transport'); return 1 },
+        );
+        $gate->arm();
+        my $outer = $gate->attempt_send(%attempt,
+            state_cb=>sub { $enter->('state'); return _valid_state() });
+        $assert->is($outer->{action}, 'sent', "$phase outer attempt wins");
+        $assert->is($nested->{reason}, 'send_in_progress', "$phase blocks same-channel reentry");
+        $assert->is($checks, 0, "$phase skips nested state lookup");
+        $assert->is($writes, 1, "$phase single transport call");
+        my $retry = sub { $gate->attempt_send(%attempt, state_cb=>sub { _valid_state() }) };
+        $now += 119;
+        $assert->is($retry->()->{reason}, 'rate_limited', "$phase cooldown remains active");
+        ++$now;
+        $assert->is($retry->()->{action}, 'sent', "$phase releases at 120 seconds");
+        undef $gate;
+    }
+
+    {
+        my ($gate, $other);
+        my %attempt = (text=>'Hello', request_generation=>7, state_cb=>sub { _valid_state() });
+        $gate = Mediabot::AI::ConversationSender->new(
+            clock=>sub { 2000 },
+            send_cb=>sub {
+                if ($_[0] eq '#first' && !$other) {
+                    $other = $gate->attempt_send(%attempt, channel=>'#other');
+                    die "outer transport failed";
+                }
+                return 1;
+            },
+        );
+        $gate->arm();
+        $assert->is($gate->attempt_send(%attempt, channel=>'#first')->{reason}, 'send_error',
+            'outer transport exception is contained');
+        $assert->is($other->{action}, 'sent', 'another channel can send independently');
+        $assert->is($gate->attempt_send(%attempt, channel=>'#first')->{action}, 'sent',
+            'exception releases the channel without consuming its quota');
+        undef $gate;
+    }
+
     # Transport exceptions and explicit transport rejection both fail closed
     # and do not consume the channel rate budget.
     my $error_now = 20_000;
