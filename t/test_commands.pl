@@ -440,6 +440,7 @@ sub _print_profile_report {
             || $a->{name} cmp $b->{name}
     } @profile_rows;
 
+    printf "MB1917 %d %.3f %s\n", $_->{assertions}, $_->{elapsed}, $_->{name} for @sorted;
     my $count = scalar @sorted;
     my $limit = $opt_profile_top < $count ? $opt_profile_top : $count;
     my $sum = 0;
