@@ -1563,7 +1563,7 @@ sub channel_lang {
     my ($self, $channel) = @_;
     my $global = eval { $self->{conf}->get('main.LANG') } // 'en';
     return $global unless defined $channel && $channel =~ /^#/;
-    my $reads = {};
+    my $reads = { stop_on_chanset_timeout => 1 };
     return 'fr' if eval { chanset_enabled($self, $channel, 'LangFR', default => 0, _reads => $reads) };
     return 'es' if eval { chanset_enabled($self, $channel, 'LangES', default => 0, _reads => $reads) };
     return $global;

@@ -157,7 +157,11 @@ return sub {
     # MB1870 exercises the live helper with actual SQL and existing caches.
     require DBI;
     require Mediabot::Helpers;
-    my $db = DBI->connect('dbi:SQLite:dbname=:memory:', '', '', {RaiseError=>1, PrintError=>0});
+    require File::Temp;
+    my $dir = File::Temp::tempdir(CLEANUP => 1);
+    my $dsn = 'dbi:SQLite:dbname=' . File::Spec->catfile($dir, 'lang.sqlite');
+    my $db = DBI->connect($dsn, '', '', {RaiseError=>1, PrintError=>0});
+    $db->sqlite_busy_timeout(10);
     $db->do('CREATE TABLE CHANSET_LIST(id_chanset_list INTEGER, chanset TEXT COLLATE NOCASE)');
     $db->do('CREATE TABLE CHANNEL(id_channel INTEGER, name TEXT)');
     $db->do('CREATE TABLE CHANNEL_SET(id_channel_set INTEGER, id_channel INTEGER, id_chanset_list INTEGER)');
@@ -250,6 +254,34 @@ return sub {
     $assert->is($pings,1,'language decision checks the owner once');
     $assert->ok(!Mediabot::Helpers::chanset_enabled($b,'#test','Spark',_reads=>{}),'Spark disabled');
     $assert->is($pings,2,'independent Spark lookup checks owner once');
+
+    # MB1904: a lock timeout only applies to the current language decision.
+    {
+        my $peer = DBI->connect($dsn, '', '', {RaiseError=>1, PrintError=>0});
+        my $attempts = 0;
+        local $db->{Callbacks} = {prepare=>sub { ++$attempts; return }};
+        my $lang = sub { Mediabot::Helpers::channel_lang($b,'#test') };
+        for my $raise (0,1) {
+            local $db->{RaiseError} = $raise;
+            for my $case (qw(catalogue membership warm_es)) {
+                delete @{$b->{_chansetlist_cache}}{qw(langfr langes)} if $case eq 'catalogue';
+                delete $b->{_chanset_cache}{"#test\x003"};
+                delete $b->{_chanset_cache}{"#test\x004"} unless $case eq 'warm_es';
+                $attempts = 0;
+                $peer->do('BEGIN EXCLUSIVE');
+                my $blocked = $lang->();
+                $peer->do('ROLLBACK');
+                $assert->is($attempts, 1, "one locked lookup $case RaiseError=$raise");
+                $assert->is($blocked, $case eq 'warm_es' ? 'es' : 'en',
+                    'use cached Spanish or the global language');
+                $assert->is($lang->(), 'es', 'Spanish recovers on the next decision');
+            }
+        }
+        $peer->disconnect;
+        $db->do('INSERT INTO CHANNEL_SET VALUES(6,1,3)');
+        delete $b->{_chanset_cache}{"#test\x003"};
+        $assert->is($lang->(), 'fr', 'French retains precedence over Spanish');
+    }
 
     # Replace the live handle between successful reads, leaving the old
     # handle active. The second database has no Quip grant.

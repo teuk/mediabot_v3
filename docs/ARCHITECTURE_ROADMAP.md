@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1904 (2026-12-21) avoids a second wait on a locked table during
+channel language selection. French keeps priority. A cached Spanish
+grant remains usable, otherwise the global language covers unavailable
+options. Case 940 and the Debian MariaDB probe verify immediate retry.
+
 MB1903 (2026-12-21) limits a Hailo policy decision to one catalogue
 lock timeout. Known IDs can still use CHANNEL_SET. Forced checks stay
 independent. Case 1027 and the Debian MariaDB probe cover partial
