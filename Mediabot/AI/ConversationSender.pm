@@ -158,7 +158,9 @@ sub attempt_send {
     croak 'state_cb must be a code reference'
         unless ref($state_cb) eq 'CODE';
 
+    # The injected clock can disarm the sender during either read.
     my $now = $self->_clock_now();
+    return _result('no_send', 'kill_switch') unless $self->{armed};
     return _result('no_send', 'clock_error') unless defined $now;
 
     my $channel_key = lc $channel;
@@ -208,6 +210,7 @@ sub attempt_send {
     return _result('no_send', 'kill_switch') unless $self->{armed};
 
     my $now_before_send = $self->_clock_now();
+    return _result('no_send', 'kill_switch') unless $self->{armed};
     return _result('no_send', 'clock_error') unless defined $now_before_send;
 
     $rate_limited = $self->_rate_limit_result($channel_key, $now_before_send);

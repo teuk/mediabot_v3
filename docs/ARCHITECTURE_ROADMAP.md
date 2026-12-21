@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1911 (2026-12-21) rechecks the Wit/Quip sender kill switch after
+each pre-delivery clock callback. Case 934 simulates disarming during
+either read and verifies that a blocked attempt consumes no send quota.
+
 MB1910 (2026-12-21) rejects inactive or stale IRC generations before
 Wit/Quip switch lookups. Quip and mixed replies also skip lookups
 when the channel is busy. The post-lookup snapshot remains mandatory.
