@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1921 (2026-12-21) skips further debug-only USER.auth queries after
+a lock timeout within one account resolution. All four diagnostic stages
+remain visible. Autologin and session confirmation stay independent.
+Case 591 covers both DBI error modes and recovery on the next lookup.
+
 MB1920 (2026-12-21) avoids a second account candidate query after a
 reported prepare or execute lock timeout in one PRIVMSG. Matching requires
 the same message, prefix, revision and AutoCommit connection. Case 591

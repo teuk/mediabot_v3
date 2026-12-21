@@ -287,17 +287,20 @@ sub get_user_from_message {
     });
     $user->load_level($dbh);
 
-    $self->_dbg_auth_snapshot('pre-auto', $user, $nick, $fullmask);
+    # Diagnostics share a timeout only within this resolution. The actual
+    # autologin and session checks never consult this flag.
+    my $diagnostics = {};
+    $self->_dbg_auth_snapshot('pre-auto', $user, $nick, $fullmask, $diagnostics);
 
     if ($user->can('maybe_autologin')) {
         $user->maybe_autologin($self, $nick, $fullmask);
     }
 
-    $self->_dbg_auth_snapshot('post-auto', $user, $nick, $fullmask);
+    $self->_dbg_auth_snapshot('post-auto', $user, $nick, $fullmask, $diagnostics);
 
     $self->_ensure_logged_in_state($user, $nick, $fullmask);
 
-    $self->_dbg_auth_snapshot('post-ensure', $user, $nick, $fullmask);
+    $self->_dbg_auth_snapshot('post-ensure', $user, $nick, $fullmask, $diagnostics);
 
     # Store in cache
     $self->{_user_cache}{$cache_key}    = $user;
@@ -318,7 +321,7 @@ sub get_user_from_message {
           . "'"
     );
 
-    $self->_dbg_auth_snapshot('return', $user, $nick, $fullmask);
+    $self->_dbg_auth_snapshot('return', $user, $nick, $fullmask, $diagnostics);
 
     $sample->{result} = 'matched' if $sample && !$incomplete;
     return $user;
