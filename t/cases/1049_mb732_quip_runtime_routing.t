@@ -62,6 +62,7 @@ return sub {
     local *Mediabot::Helpers::chanset_enabled=sub {
         my ($bot,$channel,$flag) = @_;
         push @{$bot->{checks}}, $flag;
+        $bot->{wit_runtime_state}->mark_left($channel) if delete $bot->{leave_during_check};
         return 0 if ($bot->{late_revoke} // '') eq $flag && ++$bot->{visits} == 2;
         die "lookup failed" if ($bot->{fail_flag} // '') eq $flag;
         return $bot->{flags}{$flag} || 0;
@@ -86,7 +87,8 @@ return sub {
     $a->is(MB732Runtime::_wit_send_transport($unicode_bot,'#test','🦉' x 101),0,'mb732: emoji-heavy reply obeys byte limit too');
     $a->is(scalar @{$unicode_bot->{wire}},1,'mb732: oversized replies never reach the shared helper');
     for my $mode (qw(wit quip mixed)) {
-        for my $scenario (qw(deliver revoke disarm rejoin failure revoke_wit late_revoke)) {
+        for my $scenario (qw(deliver revoke disarm rejoin leave disconnect shutdown expired leave_during_check failure revoke_wit late_revoke)) {
+            next if $scenario eq 'expired' && $mode eq 'wit';
             next if $scenario eq 'revoke_wit' && $mode ne 'mixed';
             my $clock=1000;
             my $executor=MB732Runtime::Executor->new;
@@ -106,6 +108,11 @@ return sub {
             if($scenario eq 'rejoin') {
                 $bot->{wit_runtime_state}->mark_left('#test');$bot->{wit_runtime_state}->mark_joined('#test');
             }
+            $bot->{wit_runtime_state}->mark_left('#test') if $scenario eq 'leave';
+            $bot->{wit_runtime_state}->mark_disconnected if $scenario eq 'disconnect';
+            $bot->{wit_runtime_state}->mark_shutdown if $scenario eq 'shutdown';
+            $clock += 31 if $scenario eq 'expired';
+            $bot->{leave_during_check} = 1 if $scenario eq 'leave_during_check';
             $bot->{checks} = [];
             $bot->{late_revoke} = $mode eq 'wit' ? 'Wit' : 'Quip' if $scenario eq 'late_revoke';
             $bot->{flags}{Wit} = 0 if $scenario eq 'revoke_wit';
@@ -115,6 +122,7 @@ return sub {
             my $required = $mode eq 'quip' ? 'Quip'
                 : $mode eq 'mixed' && $scenario !~ /^(failure|revoke_wit)$/ ? 'Wit,Quip' : 'Wit';
             my $expected = $scenario =~ /^(deliver|late_revoke)$/ ? "$required,$required" : $required;
+            $expected = '' if $scenario =~ /^(rejoin|leave|disconnect|shutdown|expired)$/;
             $a->is($checks, $expected, "only required late checks for $mode ($scenario)");
             $a->is(scalar @{$bot->{wire}},$scenario eq 'deliver'?1:0,"mb732: actual $mode hook respects $scenario");
             if($scenario eq 'deliver') {
@@ -137,7 +145,9 @@ return sub {
         $bot->{_trivia}{'#test'}{active}=1 if $busy eq 'game';
         $bot->{spark_state}=bless {},'MB732Runtime::SparkState' if $busy eq 'spark';
         $bot->{_flood_outq}{'#test'}{items}=[['privmsg','queued']] if $busy eq 'flood_queue';
+        $bot->{checks} = [];
         $ex->complete;
+        $a->is(scalar @{$bot->{checks}},0,"no switch lookups during $busy");
         $a->is(scalar @{$bot->{wire}},0,"mb732: late $busy state blocks combined reply");
     }
     my $off={ flags=>{},logger=>MB732Runtime::Logger->new };
