@@ -1100,7 +1100,7 @@ sub xLogin_ctx {
 #   yomomma           -> random joke
 #   yomomma <id>      -> joke with given id_yomomma
 sub _dbg_auth_snapshot {
-    my ($self, $stage, $user, $nick, $fullmask) = @_;
+    my ($self, $stage, $user, $nick, $fullmask, $diagnostics) = @_;
 
     # This read is diagnostic only. Keep log-only adapters working.
     my $log = $self->{logger};
@@ -1109,13 +1109,26 @@ sub _dbg_auth_snapshot {
     my $uid = eval { $user && $user->can('id') ? $user->id : undef } // ($user->{id_user} // $user->{id} // undef);
     my $user_auth = $user ? $user->{auth} : undef;
 
-    my $db_auth   = 'n/a';
-    if ($uid) {
+    my $db_auth = 'n/a';
+    if ($uid && $diagnostics && $diagnostics->{timed_out}) {
+        $db_auth = 'skipped';
+    }
+    elsif ($uid) {
         my $dbh = Mediabot::Helpers::current_dbh($self);
         if (!$dbh) { $db_auth = 'err'; }
         else {
-            eval { ($db_auth) = $dbh->selectrow_array('SELECT auth FROM USER WHERE id_user=?', undef, $uid); 1; }
-              or do { $db_auth = 'err'; };
+            my $value;
+            my $ok = eval {
+                ($value) = $dbh->selectrow_array('SELECT auth FROM USER WHERE id_user=?', undef, $uid);
+                1;
+            };
+            # DBI can return an empty list or throw, depending on RaiseError.
+            if ((!$ok || !defined $value) && Mediabot::Helpers::_sql_lock_timed_out($dbh)) {
+                $diagnostics->{timed_out} = 1 if $diagnostics;
+                $db_auth = 'err';
+            } else {
+                $db_auth = $ok ? _bool_str($value) : 'err';
+            }
         }
     }
 
@@ -1134,7 +1147,7 @@ sub _dbg_auth_snapshot {
             $stage,
             (defined $uid ? $uid : 'undef'),
             _bool_str($user_auth),
-            ( $db_auth eq 'n/a' || $db_auth eq 'err' ? $db_auth : _bool_str($db_auth) ),
+            $db_auth,
             ( $auth_mod eq 'n/a' || $auth_mod eq 'err' ? $auth_mod : _bool_str($auth_mod) ),
             _bool_str($cache_id),
             (defined $nick ? $nick : ''),

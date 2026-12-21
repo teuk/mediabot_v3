@@ -681,4 +681,42 @@ for my $mode (qw(last numeric skip_db)) {
     is($db->{reads},3,'log-only adapters retain diagnostic behavior');
 }
 
+# MB1921: exercise all four diagnostic stages through the real resolver.
+{
+    no warnings qw(once redefine);
+    local *MB1826::Bot::_dbg_auth_snapshot = \&Mediabot::LoginCommands::_dbg_auth_snapshot;
+    local *MB1826::Bot::_ensure_logged_in_state = \&Mediabot::LoginCommands::_ensure_logged_in_state;
+    local *Mediabot::User::maybe_autologin = sub { 0 };
+    local *MB1826::DB::err = sub { $_[0]{error} };
+    local *MB1826::DB::selectrow_array = sub {
+        my ($db,$sql) = @_;
+        die 'unexpected SQL' unless $sql =~ /^SELECT auth FROM USER WHERE id_user=\?$/;
+        if (++$db->{auth_reads} == 1) {
+            $db->{error}=1205;
+            die "lock timeout\n" if $db->{throws};
+            return;
+        }
+        $db->{error}=undef;
+        return 1;
+    };
+    for my $throws (0,1) {
+        my @lines;
+        my @warnings;
+        local $SIG{__WARN__} = sub { push @warnings, shift };
+        local *MB1826::Log::log = sub { push @lines,$_[2] if $_[2] =~ /AUTH\[/ };
+        my $db = bless {match=>1, fault=>'', AutoCommit=>1, throws=>$throws}, 'MB1826::DB';
+        my $bot = bless {dbh=>$db, logger=>bless({},'MB1826::Log')}, 'MB1826::Bot';
+        my $msg = bless {mask=>'Guest!id@host'}, 'MB1826::Message';
+        $bot->get_user_from_message($msg);
+        is($db->{auth_reads},2,'one timed-out diagnostic plus the independent session check');
+        ok($bot->{sessions}{guest}{auth},'confirmed session restored despite diagnostic failure');
+        is_deeply([map { /db\.auth=(\S+)/ } @lines],[qw(err skipped skipped skipped)],
+            'all stages remain visible without inventing account state');
+        is_deeply(\@warnings,[],'no undefined diagnostic warnings');
+        Mediabot::Helpers::clear_user_cache($bot);
+        $bot->get_user_from_message($msg);
+        is($db->{auth_reads},7,'next resolution retries every stage and the session check');
+    }
+}
+
 done_testing();
