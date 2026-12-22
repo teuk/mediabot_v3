@@ -252,6 +252,45 @@ my $source=do {local $/;<$fh>};close $fh;
     die $@ unless $dispatch;
     no warnings 'once';
     local *MB1704::Transport::isupport = sub { $_[0]{mapping} };
+
+    # MB1964: a live transport can cross network boundaries during -b.
+    {
+        no warnings 'redefine';
+        local *MB1704::Transport::message = sub { undef };
+        for my $case ([0,'NETWORK=Beta'], [0,'NETWORK=Beta','NETWORK=Alpha'],
+                      [0,'-NETWORK'], [1,'NETWORK=ALPHA'], [1,'MODES=4']) {
+            my ($valid,@tokens)=@$case;
+            my (@replies,@audit);
+            my $irc=bless {sent=>[],mode=>Future->new},'MB1704::Transport';
+            my $bot={irc=>$irc,channel_ban=>$bans,logger=>bless({},'MB1704::Logger')};
+            local *Mediabot::ChannelCommands::_channelban_prepare = sub {
+                return ($bot,'Admin',undef,'#room',3,100,[71]);
+            };
+            local *Mediabot::ChannelCommands::_channelban_reply = sub { push @replies,$_[1] };
+            local *Mediabot::ChannelCommands::logBot = sub { push @audit,$_[3] };
+            $db->do('SAVEPOINT network_unban');
+            $db->do('UPDATE CHANNEL_BAN SET ban_level=75 WHERE id_channel_ban=71');
+            $dispatch->($bot,$irc,['Guard','NETWORK=Alpha'],{});
+            Mediabot::ChannelCommands::channelUnban_ctx($irc);
+            $dispatch->($bot,$irc,['Guard',$_],{}) for @tokens;
+            my $old=$irc->{mode};
+            $irc->{mode}=Future->new;
+            Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','Alice',$ordinary);
+            $old->done;
+            $irc->{mode}->done;
+            is_deeply([$db->selectrow_array('SELECT active FROM CHANNEL_BAN WHERE id_channel_ban=71'),
+                scalar @replies,scalar @audit,scalar grep { $_->[0] eq 'KICK' } @{$irc->{sent}}],
+                $valid ? [0,1,1,0] : [1,0,0,1],"manual unban after @tokens");
+            unless ($valid) {
+                $irc->{mode}=Future->new;
+                Mediabot::ChannelCommands::channelUnban_ctx($irc);
+                $irc->{mode}->done;
+                is_deeply(\@audit,['unban'],"fresh manual unban works after @tokens");
+            }
+            $db->do('ROLLBACK TO network_unban');
+            $db->do('RELEASE network_unban');
+        }
+    }
     for my $case (
         ['rfc1459', 0, 'CASEMAPPING=ascii'],
         ['rfc1459', 0, 'CASEMAPPING=ascii', 'CASEMAPPING=rfc1459'],
