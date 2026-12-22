@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1935 (2026-12-22) reports account lookup failures from the database
+handle for prepare and the statement handle for execute. Missing details
+fall back to the failed operation. Case 591 checks both diagnostics and
+the absence of Perl warnings. Authentication and retry rules are unchanged.
+
 MB1934 (2026-12-22) sampled local recovery on 502f17cd with Debian 13,
 Perl 5.40.1 and IO::Async 0.805. Two separate probes covered different
 failure paths.
