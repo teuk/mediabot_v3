@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1931 (2026-12-22) reads the channel notice and optional membership
+together for a known JOIN account. A lock timeout ends this lookup.
+Guests and ordinary membership errors retain the notice-only read.
+Case 62 checks scope, modes, greeting, notice and recovery after contention.
+
 MB1930 (2026-12-22) reads global and channel ignore masks together on
 a public AutoCommit lookup when both caches are cold. A reported lock
 timeout drops that message without caching either result. Other errors
