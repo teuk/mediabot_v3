@@ -3426,6 +3426,8 @@ sub on_message_KICK {
 
     log_debug_args('on_message_KICK', $message);
     my ($kicker_nick,$target_name,$kicked_nick,$text) = @{$hints}{qw<kicker_nick target_name kicked_nick text>};
+    Mediabot::ChannelCommands::retire_join_kick($mediabot, $target_name, $kicked_nick eq $self->nick ? undef : $kicked_nick)
+        if $mediabot->{_join_kicks};
     $mediabot->{fullop}->forget_op_candidate($target_name, $kicked_nick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
     $mediabot->{fullop}->forget_departed_op($target_name, $kicked_nick)
@@ -3587,6 +3589,8 @@ sub on_message_NICK {
         %hChannelsNicks = %{$mediabot->gethChannelNicks()};
     }
     my ($old_nick,$new_nick) = @{$hints}{qw<old_nick new_nick>};
+    Mediabot::ChannelCommands::retire_join_kick($mediabot, undef, $old_nick, $new_nick)
+        if $mediabot->{_join_kicks};
     $mediabot->{fullop}->handle_nick($old_nick, $new_nick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('handle_nick');
     # mb599-B1: expose nick changes to the EventBus (network-wide event, no
@@ -3698,6 +3702,8 @@ sub on_message_QUIT {
     my ($text) = @{$hints}{qw<text>};
     unless(defined($text)) { $text="";}
     my ($sNick,$sIdent,$sHost) = $mediabot->getMessageNickIdentHost($message);
+    Mediabot::ChannelCommands::retire_join_kick($mediabot, undef, $sNick)
+        if $mediabot->{_join_kicks};
     $mediabot->{fullop}->forget_op_candidate(undef, $sNick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
     $mediabot->{fullop}->forget_departed_op(undef, $sNick)
@@ -3773,6 +3779,8 @@ sub on_message_PART {
     unless (defined($text)) { $text = ""; }
 
     my ($sNick, $sIdent, $sHost) = $mediabot->getMessageNickIdentHost($message);
+    Mediabot::ChannelCommands::retire_join_kick($mediabot, $target_name, $sNick eq $self->nick ? undef : $sNick)
+        if $mediabot->{_join_kicks};
     $mediabot->{fullop}->forget_op_candidate($target_name, $sNick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
     $mediabot->{fullop}->forget_departed_op($target_name, $sNick)
@@ -4933,6 +4941,8 @@ sub on_message_JOIN {
     }
     my ($target_name) = @{$hints}{qw<target_name>};
     my ($sNick,$sIdent,$sHost) = $mediabot->getMessageNickIdentHost($message);
+    Mediabot::ChannelCommands::retire_join_kick($mediabot, $target_name, $sNick eq $self->nick ? undef : $sNick)
+        if $mediabot->{_join_kicks};
     $mediabot->{fullop}->forget_op_candidate($target_name, $sNick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
     my $is_self = 0;
@@ -5668,6 +5678,7 @@ sub _reset_irc_reconnect_state {
 
 sub reconnect {
     return if $mediabot->{irc_reconnect_in_progress};
+    delete $mediabot->{_join_kicks};
     eval { $mediabot->xauth->reset; };
     $mediabot->{auth}->retire_irc_sessions if $mediabot->{auth};
 
