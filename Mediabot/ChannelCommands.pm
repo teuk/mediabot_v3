@@ -2808,6 +2808,7 @@ sub channelUnban_ctx {
                 removed_by      => $uid,
                 removed_by_nick => $issuer,
                 remove_reason   => 'manual unban',
+                expected_ban    => $matches[0],
             );
         };
         if ($@ || $err || !defined($rows) || "$rows" ne '1') {

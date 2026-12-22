@@ -711,7 +711,7 @@ sub active_unban_candidates {
     die "invalid channel\n" unless ($id_channel // '') =~ /\A[1-9][0-9]*\z/;
     my $key = $selector =~ /\A[0-9]+\z/ ? 'id_channel_ban' : 'mask';
     return $self->_read_ban_rows(1, qq{
-        SELECT id_channel_ban, mask, ban_level
+        SELECT id_channel_ban, mask, ban_level, expires_at
         FROM CHANNEL_BAN
         WHERE id_channel = ? AND $key = ? AND active = 1
         LIMIT 2
@@ -773,6 +773,20 @@ sub mark_removed {
     else {
         $where = "mask = ?";
         @bind  = ($selector);
+    }
+
+    # A deferred manual -b must still match the rule authorized before
+    # the IRC write. Creation rollback callers do not use this snapshot.
+    if (exists $args{expected_ban}) {
+        my $expected = $args{expected_ban};
+        $where .= ' AND HEX(mask) = HEX(?) AND ban_level = ?';
+        push @bind, @$expected{qw(mask ban_level)};
+        if (defined $expected->{expires_at}) {
+            $where .= ' AND expires_at = ?';
+            push @bind, $expected->{expires_at};
+        } else {
+            $where .= ' AND expires_at IS NULL';
+        }
     }
 
     my $sql = qq{
