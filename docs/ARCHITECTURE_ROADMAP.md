@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1923 (2026-12-22) yields the IRC loop after a reminder claim lock
+timeout before continuing with the next recipient in the same batch.
+The queue stays busy and rechecks expiry and connection context on
+resume. Case 1226 covers ordered continuation and disconnection.
+
 MB1922 (2026-12-21) stops the current recipient's reminder batch on a
 claim lock timeout. Unclaimed reminders remain eligible on the next JOIN
 or PRIVMSG. Lost races and other claim errors still allow later candidates.

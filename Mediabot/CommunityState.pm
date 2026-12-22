@@ -537,7 +537,8 @@ sub _deliver_candidates {
             $dbh, $r->{id_reminder}, $stored_message, $id_channel, $nick, $r->{from_nick});
         if (defined $error) {
             $self->{logger}->log(1, "deliverReminders: UPDATE failed for id=$r->{id_reminder}: $error");
-            last if $lock_timeout; # Leave this recipient's remaining rows for the next event.
+            return 'claim_lock_timeout' if $lock_timeout && $binding;
+            last if $lock_timeout;
         }
         next unless $claimed;
         my $ago_str = _reminder_age_label($r->{created_at}, time());

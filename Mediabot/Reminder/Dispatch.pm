@@ -134,6 +134,48 @@ sub _current {
     return (refaddr($live) // 0) == (refaddr($item->{object}) // 0);
 }
 
+sub _deliver_batch {
+    my ($bot, $queue, $batch, $rows, $cache, $until, $first) = @_;
+    for my $i ($first .. $#$batch) {
+        my $item = $batch->[$i];
+        my $entry = $rows->[$i];
+        next unless ref($entry) eq 'HASH' && $entry->{id}
+            && ref($entry->{rows}) eq 'ARRAY';
+        next unless _current($bot, $item);
+        next if $item->{object} && $item->{object}->get_id ne $entry->{id};
+        unless (@{$entry->{rows}}) {
+            _remember_empty($cache, $item, $until);
+            next;
+        }
+        my $status = eval {
+            $item->{deliver}->($bot, $item->{nick}, $item->{channel},
+                $entry->{id}, $entry->{rows}, $item->{binding});
+        };
+        if ($@) {
+            eval { $bot->{logger}->log(1, 'reminder delivery failed') };
+            next;
+        }
+        next unless ($status // '') eq 'claim_lock_timeout' && $i < $#$batch;
+
+        # Keep the queue busy and the original expiry. Resume only untouched
+        # recipients, checking their IRC context again after the loop yields.
+        my $next = $i + 1;
+        my $owner = $bot;
+        weaken($owner);
+        my $scheduled = eval {
+            $bot->getLoop->watch_time(after => 0.01, code => sub {
+                return unless $owner && $owner->{_reminder_reads}
+                    && $owner->{_reminder_reads} == $queue;
+                _deliver_batch($owner, $queue, $batch, $rows, $cache, $until, $next);
+            });
+            1;
+        };
+        return if $scheduled;
+        # A rejected timer must not strand the queue. Continue inline.
+    }
+    _arm($bot, $queue);
+}
+
 sub _drain {
     my ($bot, $queue) = @_;
     my @batch;
@@ -167,23 +209,7 @@ sub _drain {
             if $bot->{metrics};
         my $rows = $result->{value};
         if ($result->{ok} && ref($rows) eq 'ARRAY' && @$rows == @batch) {
-            for my $i (0 .. $#batch) {
-                my $item = $batch[$i];
-                my $entry = $rows->[$i];
-                next unless ref($entry) eq 'HASH' && $entry->{id}
-                    && ref($entry->{rows}) eq 'ARRAY';
-                next unless _current($bot, $item);
-                next if $item->{object} && $item->{object}->get_id ne $entry->{id};
-                unless (@{$entry->{rows}}) {
-                    _remember_empty($cache, $item, $until);
-                    next;
-                }
-                eval {
-                    $item->{deliver}->($bot, $item->{nick}, $item->{channel},
-                        $entry->{id}, $entry->{rows}, $item->{binding});
-                };
-                eval { $bot->{logger}->log(1, 'reminder delivery failed') } if $@;
-            }
+            return _deliver_batch($bot, $queue, \@batch, $rows, $cache, $until, 0);
         } else {
             eval { $bot->{logger}->log(1, 'reminder lookup failed; rows remain pending') };
             # No output or write has started. Give a silent JOIN one more
