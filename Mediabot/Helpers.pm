@@ -262,7 +262,12 @@ sub get_user_from_message {
 
     # finish can clear a fetch error. Never reuse an incomplete scan.
     my $checked = ($scoped || $guest) && $sth->can('err');
-    my $fetch_error = $checked && defined($sth->err);
+    my $fetch_code = $checked ? $sth->err : undef;
+    my $fetch_error = defined $fetch_code;
+    if ($fetch_error && $scoped && $dbh->{AutoCommit}
+        && $fetch_code =~ /\A[0-9]+\z/ && _sql_lock_code($dbh, $fetch_code)) {
+        $event->{lookup_timeout} = {mask=>$fullmask, revision=>$revision, dbh=>$dbh};
+    }
     # Unscoped legacy callers keep their original result and finish policy.
     if (!$checked && $sample && $sth->can('err')) {
         local $@;
@@ -1665,6 +1670,11 @@ sub _sql_lock_timed_out {
     my ($dbh, $sth) = @_;
     return 0 unless $dbh;
     my $error = eval { ($sth && $sth->err) || $dbh->err } // 0;
+    return _sql_lock_code($dbh, $error);
+}
+
+sub _sql_lock_code {
+    my ($dbh, $error) = @_;
     return $error == 1205
         || ($error == 5 && eval { $dbh->{Driver}{Name} eq 'SQLite' });
 }
