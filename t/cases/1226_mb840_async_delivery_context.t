@@ -520,6 +520,36 @@ for my $kind (qw(report purge cache birthday reminder)) {
     package MB1806::Loop;
     sub watch_time { my ($self,%args)=@_; push @{$self->{retry}},$args{code}; 1 }
 }
+# MB1923: a blocked recipient must yield before the next claim.
+for my $disconnect (0,1) {
+    my ($bot)=fixture();
+    delete $bot->{db};
+    my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
+    $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>7});
+    my (@claims,@sent);
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        my @entries=map { +{id=>7,rows=>[{id_reminder=>$_,from_nick=>'Sam',
+            message=>'hello',created_at=>'stored'}]} } 1..3;
+        $args{on_done}->({ok=>1,value=>\@entries});
+        return 1;
+    };
+    local *Mediabot::Reminder::Repository::claim_pending=sub {
+        push @claims,$_[1];
+        return (0,'claim timeout',1) if $_[1]==1;
+        return 1;
+    };
+    local *Mediabot::UserCommands::botPrivmsg=sub {push @sent,$_[2];1};
+    Mediabot::UserCommands::deliverReminders($bot,$_,'#test','join') for qw(Alice Bob Carol);
+    (shift @{$loop->{retry}})->();
+    is_deeply([@claims,scalar @{$loop->{retry}}],[1,1],'one claim and one continuation');
+    $bot->{irc}{connected}=0 if $disconnect;
+    my $resume=shift @{$loop->{retry}};
+    $resume->() if $resume;
+    is_deeply([\@claims,scalar @sent,scalar @{$loop->{retry}},exists $bot->{_reminder_reads}?1:0],
+        [$disconnect?[1]:[1,2,3],$disconnect?0:2,0,0],
+        $disconnect?'disconnect invalidates remaining claims':'resume in order without replay');
+}
 {
     my ($bot)=fixture();
     my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
