@@ -551,12 +551,18 @@ sub _deliver_candidates {
             # MB1100: filtering/full queues refuse before any wire attempt.
             my $live = Mediabot::Helpers::current_dbh($self);
             Mediabot::Reminder::Dispatch::invalidate($self);
-            my $pending = $live && Mediabot::Reminder::Repository::release_claim(
-                $live, $r->{id_reminder}, $id_channel, $nick, $r->{from_nick}, $stored_message);
+            my @snapshot = ($r->{id_reminder}, $id_channel, $nick, $r->{from_nick}, $stored_message);
+            my ($pending, $timeout) = $live && Mediabot::Reminder::Repository::release_claim(
+                $live, @snapshot);
             eval { $self->{logger}->log($pending ? 3 : 1,
                 "deliverReminders: output refused; "
                 . ($pending ? "reminder kept pending" : "claim release not confirmed")
                 . " id=$r->{id_reminder}") } if $self->{logger};
+            if ($timeout) {
+                Mediabot::Reminder::Dispatch::retry_release($self, $live, @snapshot);
+                return 'claim_lock_timeout' if $binding;
+                last;
+            }
             next; # No recurrence until output has accepted this occurrence.
         }
 

@@ -171,8 +171,14 @@ sub release_claim {
         $affected = $sth->rows;
         1;
     };
+    my $timeout;
+    if (!$ok && wantarray) {
+        require Mediabot::Helpers;
+        $timeout = Mediabot::Helpers::_sql_lock_timed_out($dbh, $sth);
+    }
     eval { $sth->finish } if $sth;
-    return $ok && defined($affected) && $affected > 0;
+    my $released = $ok && defined($affected) && $affected > 0;
+    return wantarray ? ($released, $timeout) : $released;
 }
 
 # True for a delivered occurrence, false for a missing or non-delivered row,
