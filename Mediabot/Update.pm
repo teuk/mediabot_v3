@@ -374,7 +374,8 @@ sub _show_update_status {
     my $self = $ctx->bot;
 
     _say($ctx, "\x02Mediabot update status\x02");
-    _say($ctx, '  local: ' . (_read_local_version($self) // 'unknown'));
+    my $local = _read_local_version($self);
+    _say($ctx, '  local: ' . ($local // 'unknown'));
 
     my ($data, $why) = update_status_record($self);
     unless ($data) {
@@ -383,6 +384,20 @@ sub _show_update_status {
             ? "\x0308  last: no durable update record yet\x0f"
             : "\x0304  last: unavailable\x0f - " . ($why // 'unknown reason'));
         return 1;
+    }
+
+    # The sibling file can outlive a deployment by a different tool.
+    # A target is intent, not evidence that the version was installed.
+    if ($data->{state} eq 'success') {
+        unless (defined($local) && length($local) && ($data->{installed_version} // '') eq $local) {
+            _say($ctx, '  last: no matching update record for local version');
+            return 1;
+        }
+        if ($data->{phase} eq 'verified') {
+            _say($ctx, '  last: VERIFIED (local check only)');
+            _say($ctx, '  checked: ' . _format_update_status_time($data->{finished_at}));
+            return 1;
+        }
     }
 
     my %label = (

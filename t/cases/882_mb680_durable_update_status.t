@@ -190,6 +190,39 @@ return sub {
             'mb680-882: old-to-installed transition is visible');
         $assert->like(join("\n", @out), qr/SUCCESS/,
             'mb680-882: final result is visible');
+
+        my $local = '3.10dev-20261222_125453';
+        my $record = {state=>'success', phase=>'completed', old_version=>'3.8dev-20261206_110902',
+            installed_version=>'3.9', target_version=>$local, started_at=>1796666973, finished_at=>1796666986};
+        local *Mediabot::Update::_read_local_version = sub { $local };
+        local *Mediabot::Update::update_status_record = sub { ($record, undef) };
+        my $render = sub {
+            @out = ();
+            Mediabot::Update::update_ctx($ctx);
+            return join("\n", @out);
+        };
+        my $stale = $render->();
+        $assert->like($stale, qr/local: 3\.10dev-20261222_125453.*no matching update record/s,
+            'MB1948: installed version takes precedence over target');
+        $assert->ok($stale !~ /SUCCESS|completed|3\.9|started:|finished:|->/,
+            'MB1948: omit unrelated transition and dates');
+        delete $record->{installed_version};
+        $assert->like($render->(), qr/no matching update record/,
+            'MB1948: a target alone does not confirm installation');
+        $record->{installed_version} = $local;
+        $record->{phase} = 'verified';
+        my $check = $render->();
+        $assert->like($check, qr/VERIFIED.*checked:/s, 'MB1948: verification has its own timestamp');
+        $assert->ok($check !~ /SUCCESS|started:|finished:|->/, 'MB1948: no synthetic deployment');
+        $local = undef;
+        $assert->like($render->(), qr/local: unknown.*no matching update record/s,
+            'MB1948: missing local version cannot corroborate success');
+        for my $state (qw(failed running rolled_back)) {
+            $record->{state} = $state;
+            $record->{phase} = 'switch';
+            $assert->like($render->(), qr/phase: switch/, "MB1948: keep $state diagnostics");
+        }
+
     }
 
     # ------------------------------------------------------------------
