@@ -249,10 +249,11 @@ sub get_user_from_message {
     }
 
     require Mediabot::User::Candidate;
+    my $input = Mediabot::Auth::_hostmask_input($fullmask);
     my ($best_row, $best_reason, $best_score) =
         Mediabot::User::Candidate::select_best(
             $sth, $fullmask, $host,
-            sub { ++$sample->{rows} if $sample; $self->{auth}->hostmask_matches(@_) },
+            sub { ++$sample->{rows} if $sample; $self->{auth}->hostmask_matches(@_, $input) },
         );
 
     # finish can clear a fetch error. Never reuse an incomplete scan.

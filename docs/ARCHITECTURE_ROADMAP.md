@@ -5,6 +5,12 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1932 (2026-12-22) prepares the literal host once per uncached message
+account scan and builds IRC prefix variants lazily at most once across
+candidate rows. The cursor, specificity ranking, cloak fallback and
+authentication steps are unchanged. Case 591 covers tied masks, distinct
+prefixes on one host and scans requiring no variants.
+
 MB1931 (2026-12-22) reads the channel notice and optional membership
 together for a known JOIN account. A lock timeout ends this lookup.
 Guests and ordinary membership errors retain the notice-only read.
