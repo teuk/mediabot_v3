@@ -189,6 +189,8 @@ sub update_isupport {
         $self->{isupport}{$key} = $value;
 
         if ($key eq 'NETWORK' && $value ne '') {
+            # One-shot relay approvals belong to the network that armed them.
+            $self->{pending_delegated_bans} = [] if lc($value) ne lc($self->network_name);
             $self->{network} = $value;
         }
         elsif ($key eq 'CASEMAPPING' && $value =~ /^(?:ascii|rfc1459|strict-rfc1459)$/i) {
