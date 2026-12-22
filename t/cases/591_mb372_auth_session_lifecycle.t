@@ -480,7 +480,8 @@ for my $mode (qw(last numeric skip_db)) {
             }
             $lookup->();
         });
-        is($db->{reads}-$before,2,"$mode does not suppress a new lookup");
+        my $expected = $mode eq 'fetch' ? 1 : 2; # fetch reports lock timeout 1205
+        is($db->{reads}-$before,$expected,"$mode lookup attempts in one dispatch");
     }
     # MB1935: a failed lookup must report its own handle, even without DBI globals.
     {
@@ -500,6 +501,31 @@ for my $mode (qw(last numeric skip_db)) {
             'prepare rejected','execute rejected','execute failed'],
             'prepare and execute diagnostics stay local to the failed handle');
         is_deeply(\@warnings,[],'missing SQL detail emits no Perl warning');
+    }
+    # MB1936: the cursor can time out after a matching row, then lose err on finish.
+    {
+        local *MB1826::Cursor::err = sub { $_[0]{db}{fetch_code} };
+        local *MB1826::Cursor::finish = sub { delete $_[0]{db}{fetch_code}; 1 };
+        for my $case (['MariaDB',1205,1,1], ['SQLite',5,1,1],
+                      ['MariaDB',5,1,2], ['MariaDB',1064,1,2], ['MariaDB',1205,0,2]) {
+            my ($driver,$code,$auto,$expected) = @$case;
+            my $before = $db->{reads};
+            $dispatch->(sub {
+                local $db->{Driver} = {Name=>$driver};
+                local $db->{AutoCommit} = $auto;
+                local $db->{match} = 1;
+                for (1..2) {
+                    local $db->{fetch_code} = $code;
+                    my $guest = 1;
+                    my $user = $bot->get_user_from_message($msg, \$guest);
+                    ok(!$user && !$guest,'partial result supplies neither identity nor guest evidence');
+                }
+            });
+            is($db->{reads}-$before,$expected,"$driver fetch $code AutoCommit=$auto attempts");
+            my $after = $db->{reads};
+            $dispatch->($repeat);
+            is($db->{reads}-$after,1,'next message checks the account again');
+        }
     }
     # MB1920: an opening lock timeout is uncertainty, never guest evidence.
     {

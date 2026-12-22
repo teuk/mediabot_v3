@@ -5,6 +5,12 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1936 (2026-12-22) records a hostmask cursor lock timeout before
+finish can clear the error. A second lookup in the same PRIVMSG uses
+the existing timeout guard. Partial results establish neither identity
+nor guest status. Case 591 covers the next message, ordinary errors,
+driver-specific codes and caller-owned transactions.
+
 MB1935 (2026-12-22) reports account lookup failures from the database
 handle for prepare and the statement handle for execute. Legacy adapters
 without `errstr` retain the global DBI diagnostic. If details are missing,
