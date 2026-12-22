@@ -178,6 +178,29 @@ for my $kind (qw(global channel)) {
             [1,'',1,0],"lock drops one public message without caching, RaiseError=$raise");
         is_deeply([ignored($bot,'#room','Other!u@host'),ignored($bot,'#room',$prefix),
             scalar @{$db->{private_queries}}],[0,1,2],"next message reloads both scopes, RaiseError=$raise");
+        # MB1937: a public check can also need just one missing scope.
+        for my $missing ("chan\0#room", 'global') {
+            delete $bot->{_ignore_cache}{$missing};
+            $db->{private_queries}=[];
+            $writer->do('BEGIN EXCLUSIVE');
+            my $sender = $missing eq 'global' ? 'Other!u@host' : $prefix;
+            my $drop=eval { ignored($bot,'#room',$sender) };
+            my $exception=$@;
+            $writer->do('ROLLBACK');
+            my $scope=$missing eq 'global' ? 'global' : 'channel';
+            is_deeply([$drop,$exception,scalar @{$db->{private_queries}},
+                scalar keys %{$bot->{_ignore_cache}},exists($bot->{_ignore_cache}{$missing}) ? 1 : 0],
+                [1,'',1,1,0],"$scope lock drops message and preserves only warm scope, RaiseError=$raise");
+            is_deeply([ignored($bot,'#room','Other!u@host'),ignored($bot,'#room',$prefix),
+                scalar @{$db->{private_queries}}],[0,1,2],"$scope reloads once after unlock, RaiseError=$raise");
+        }
+        delete $bot->{_ignore_cache}{global};
+        $writer->do('BEGIN EXCLUSIVE');
+        my $private=eval { ignored($bot,undef,'Other!u@host') };
+        my $err=$@;
+        $writer->do('ROLLBACK');
+        ok($raise ? length($err) : (defined($private) && !$private && !$err),
+            "private lookup retains DBI error policy, RaiseError=$raise");
     }
 }
 

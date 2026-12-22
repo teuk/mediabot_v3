@@ -5,6 +5,12 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1937 (2026-12-22) extends the public IGNORES timeout policy to a
+single missing scope under AutoCommit. A confirmed lock timeout drops
+that message and leaves the warm scope intact. The next message can
+reload the missing rules. Case 390 covers both cache directions under
+SQLite contention with RaiseError on and off, plus private lookups.
+
 MB1936 (2026-12-22) records a hostmask cursor lock timeout before
 finish can clear the error. A second lookup in the same PRIVMSG uses
 the existing timeout guard. Partial results establish neither identity
