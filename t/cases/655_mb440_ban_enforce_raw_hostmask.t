@@ -294,9 +294,41 @@ ok($join =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/
         is_deeply($result,[],'unavailable ban lookup blocks voice without kicking');
         is_deeply($check_join->('Unknown'),['MODE #room +v Unknown'],'next JOIN retries after unlock');
     }
-    is_deeply($observer->{eligible},[qw(Neighbor Other Returned Allowed Voiced Unknown)],'only clear lookups reach Fullop');
+    is_deeply($observer->{eligible},[qw(Neighbor Other Returned Voiced Unknown)],'only clear JOINs without a membership op reach Fullop');
     is_deeply(\@resolved,['Allowed!user@edge.example','Voiced!user@edge.example','Unknown!user@edge.example'],
         'blocked and uncertain JOINs skip the entire welcome lookup');
+    # MB1939: inspect actual IRC output when membership and Fullop overlap.
+    require Mediabot::Fullop;
+    my $enabled = 1;
+    local $bot->{fullop} = Mediabot::Fullop->new(bot=>$bot, enabled_cb=>sub { $enabled });
+    $members->do("UPDATE USER_CHANNEL SET automode='OP'");
+    is_deeply($check_join->('Both'),['MODE #room +o Both'],'one op for overlapping JOIN policies');
+    is_deeply($check_join->('Both'),['MODE #room +o Both'],'later JOIN by the same nick gets its own op');
+    my $send = $irc->can('send_message');
+    for my $case (qw(refused failed cancelled pending done)) {
+        my $attempts = 0;
+        my $write = Future->new;
+        $write->fail('write failed') if $case eq 'failed';
+        $write->cancel if $case eq 'cancelled';
+        $write->done if $case eq 'done';
+        local *MB1789::IRC::send_message = sub {
+            if ($_[1] eq 'MODE' && $_[4] eq '+o' && ++$attempts == 1) {
+                return $case eq 'refused' ? 0 : $write;
+            }
+            return $send->(@_);
+        };
+        my $fallback = $case ne 'done' && $case ne 'pending';
+        is_deeply([$check_join->('Retry'), $attempts],
+            $fallback ? [['MODE #room +o Retry'],2] : [[],1],"$case membership op fallback");
+        $write->done if $case eq 'pending';
+    }
+    $enabled = 0;
+    is_deeply($check_join->('Member'),['MODE #room +o Member'],'membership still grants op alone');
+    $enabled = 1;
+    $members->do("UPDATE USER_CHANNEL SET automode='VOICE'");
+    is_deeply($check_join->('Voice'),['MODE #room +v Voice','MODE #room +o Voice'],'voice remains independent of Fullop');
+    $members->do("UPDATE USER_CHANNEL SET automode=NULL");
+    is_deeply($check_join->('Open'),['MODE #room +o Open'],'Fullop alone still grants op');
     $irc->close_now;
     $peer->close_now;
     $loop->loop_once(0) for 1..3;
