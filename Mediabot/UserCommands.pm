@@ -351,7 +351,7 @@ sub getUserName {
 
 # Get IRC real name from configuration
 sub userOnJoin {
-    my ($self, $message, $sChannel, $sNick, $op_write) = @_;
+    my ($self, $message, $sChannel, $sNick, $op_write, $current) = @_;
 
     # mb123-B1 (defensive): early return if $sChannel is not a valid channel.
     # Avant ce fix, un appel avec un $sChannel vide ou bizarre pouvait quand
@@ -391,6 +391,7 @@ sub userOnJoin {
         . ($user ? $user->id : '(none)'))
         if $self->{logger};
 
+    return if $current && !$current->();
     my $dbh = Mediabot::Helpers::current_dbh($self) or return;
     my $channel_notice;
     my $channel_notice_fetched = 0;
@@ -430,6 +431,7 @@ sub userOnJoin {
             return unless $ref; # The channel itself is absent.
             $channel_notice = $ref->{c_notice};
             $channel_notice_fetched = 1;
+            return if $current && !$current->();
             my $auto_mode = $ref->{uc_automode} // '';
             if ($auto_mode eq 'OP') {
                 my $irc = $self->{irc};
@@ -443,6 +445,7 @@ sub userOnJoin {
                 $self->{irc}->send_message("MODE", undef, ($sChannel, "+v", $sNick));
             }
 
+            return if $current && !$current->();
             my $greet = $ref->{uc_greet};
             if (defined $greet && $greet ne '') {
                 botPrivmsg($self, $sChannel, "($user->{nickname}) $greet");
@@ -485,6 +488,7 @@ sub userOnJoin {
         $self->{logger}->log(3,
             "userOnJoin() sending '$sChannel' notice to '$sNick'")
             if $self->{logger};
+        return if $current && !$current->();
         botNotice($self, $sNick, $channel_notice);
     }
 
