@@ -4919,8 +4919,12 @@ sub on_message_WHOWAS {
 sub on_message_JOIN {
     my ($self,$message,$hints) = @_;
     # Membership and moderation events belong to the installed transport.
-    return unless ref($self) && ref($mediabot->{irc})
-        && Scalar::Util::refaddr($self) == Scalar::Util::refaddr($mediabot->{irc});
+    # Recheck after callbacks that can replace the connection mid-JOIN.
+    my $current = sub {
+        return ref($self) && ref($mediabot->{irc})
+            && Scalar::Util::refaddr($self) == Scalar::Util::refaddr($mediabot->{irc});
+    };
+    return unless $current->();
 
     log_debug_args('on_message_JOIN', $message);
     my %hChannelsNicks = ();
@@ -4953,6 +4957,7 @@ sub on_message_JOIN {
         channel => $target_name, nick => $sNick, ident => $sIdent,
         host    => $sHost, is_self => $is_self); };
 
+    return unless $current->();
     if ($is_self) {
         if (defined($mediabot->{conf}->get('main.MAIN_PROG_LIVE')) && ($mediabot->{conf}->get('main.MAIN_PROG_LIVE') == 1)) {
             $mediabot->{logger}->log(0,"[LIVE] * Now talking in $target_name");
@@ -4970,6 +4975,7 @@ sub on_message_JOIN {
             Mediabot::Update::update_completion_on_join($mediabot, $target_name);
         };
         $mediabot->{logger}->log(1, "update completion JOIN hook error: $@") if $@;
+        return unless $current->();
         eval { $mediabot->{fullop}->activate_channel($target_name) if $mediabot->{fullop}; };
         if ($@) {
             (my $err = $@) =~ s/\s+/ /g;
@@ -4997,6 +5003,7 @@ sub on_message_JOIN {
             }
         }
 
+        return unless $current->();
         # Enforce active ChannelBans on JOIN: MODE +b + KICK if mask matches.
         # Resolve this once before membership modes, welcome messages and Fullop.
         my $join_is_banned = 0;
@@ -5018,22 +5025,25 @@ sub on_message_JOIN {
                     $mediabot->{logger}->log(1, "ChannelBan: JOIN lookup unavailable on $target_name, deferring Fullop");
                 } elsif ($ban) {
                     $join_is_banned = 1;
+                    return unless $current->();
                     Mediabot::ChannelCommands::enforce_join_ban($mediabot, $target_name, $sNick, $ban);
                 }
             }
         }
 
+        return unless $current->();
         my ($op_write, $welcome_failed);
         unless ($join_is_banned) {
             # MODE may already be on the wire when the welcome throws.
             # Preserve JOIN bookkeeping without issuing another automatic op.
             local $@;
-            unless (eval { $mediabot->userOnJoin($message,$target_name,$sNick, \$op_write); 1 }) {
+            unless (eval { $mediabot->userOnJoin($message,$target_name,$sNick, \$op_write, $current); 1 }) {
                 $welcome_failed = 1;
                 $mediabot->{logger}->log(1, 'JOIN welcome failed') if $mediabot->{logger};
             }
         }
 
+        return unless $current->();
         # Track last seen on JOIN
         eval { $mediabot->updateUserSeen(
             nick       => $sNick,
@@ -5042,6 +5052,7 @@ sub on_message_JOIN {
             event_type => 'join',
         ) };
 
+        return unless $current->();
         # mb474: deliver pending reminders/tells on JOIN, not only when the
         # target speaks. Before this, `!remind <nick> <msg>` (which doubles as
         # a "tell") only fired when the recipient talked on this channel; a nick
@@ -5053,6 +5064,7 @@ sub on_message_JOIN {
 
         # A queued membership +o covers only this JOIN. A refused write
         # can still fall back to Fullop. Never infer server-side op status.
+        return unless $current->();
         my $op_submitted = ref($op_write) && eval { $op_write->isa('Future') }
             ? (!$op_write->is_ready || $op_write->is_done) : $op_write;
         if ($mediabot->{fullop} && !$join_is_banned && !$welcome_failed && !$op_submitted) {
@@ -5064,6 +5076,7 @@ sub on_message_JOIN {
             }
         }
 
+        return unless $current->();
         push @{$hChannelsNicks{$target_name}}, $sNick;
         # MB1265: preserve JOINs observed during an in-progress NAMES reply.
         # Match channel spelling as channelNicksRemove does; do not create a
@@ -5080,6 +5093,7 @@ sub on_message_JOIN {
         $mediabot->{metrics}->inc('mediabot_joins_total', { channel => $target_name })
             if $mediabot->{metrics};
     }
+    return unless $current->();
     $mediabot->logBotAction($message,"join",$sNick,$target_name,"");
 }
         

@@ -342,6 +342,36 @@ ok($join =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/
         is_deeply(\@errors,['JOIN welcome failed'], "$mode exception logs one safe diagnostic");
     }
     $members->do("UPDATE USER_CHANNEL SET automode='OP'");
+    # MB1956: a synchronous callback may replace the active transport.
+    {
+        local $observer->{nickname}='Old';
+        local *MB1789::Fixture::prefix = sub { 'Old!user@edge.example' };
+        local *MB1789::Fixture::is_connected = sub { 1 };
+        my @effects;
+        local *MB1789::Fixture::send_message = sub { push @effects,"new $_[4]"; 1 };
+        local *MB1789::Fixture::updateUserSeen = sub { push @effects,'seen' };
+        local *Mediabot::UserCommands::botNotice = sub { push @effects,'notice' };
+        $members->do("UPDATE CHANNEL SET notice='welcome'");
+        $members->do("UPDATE USER_CHANNEL SET automode='VOICE',greet='hello'");
+        for my $stage (qw(observer mode greeting reminders)) {
+            local $bot->{irc}=$irc;
+            local $bot->{names}={};
+            local $bot->{joined}=[];
+            @effects=();
+            my $swap=sub { $bot->{irc}=$observer if $_[0] eq $stage };
+            local *MB1789::Fixture::observe_channel_event = sub { $swap->('observer') };
+            local *MB1789::IRC::send_message = sub { push @effects,"old $_[4]"; $swap->('mode'); 1 };
+            local *Mediabot::UserCommands::botPrivmsg = sub { push @effects,'greet'; $swap->('greeting') };
+            local *Mediabot::UserCommands::deliverReminders = sub { push @effects,'reminders'; $swap->('reminders') };
+            $handler->($irc,$observer,{target_name=>'#room'});
+            my %expected=(observer=>[],mode=>['old +v'],greeting=>['old +v','greet'],
+                reminders=>['old +v',qw(greet notice seen reminders)]);
+            is_deeply(\@effects,$expected{$stage},"replacement during $stage ends old JOIN output");
+            is_deeply([$bot->{names},$bot->{joined}],[{},[]],"replacement during $stage preserves new membership");
+        }
+        $members->do("UPDATE CHANNEL SET notice=NULL");
+        $members->do("UPDATE USER_CHANNEL SET automode='OP',greet=NULL");
+    }
     # MB1941: hold the membership acknowledgement while NAMES finishes.
     {
         local $bot->{fullop}{channel_ban}=$bans;
