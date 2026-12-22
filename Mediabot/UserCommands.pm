@@ -443,28 +443,26 @@ sub userOnJoin {
         $self->{logger}->log(4, "userOnJoin() Q2 bind: name='$sChannel'")
             if $self->{logger};
 
-        my $sth = $dbh->prepare($sql_channel);
-
-        unless ($sth) {
-            $self->{logger}->log(1,
-                "userOnJoin() channel SQL prepare error: " . $DBI::errstr . " Query: $sql_channel")
+        my ($sth, $row);
+        my $error = 'userOnJoin() channel SQL prepare error';
+        my $ok = eval {
+            $sth = $dbh->prepare($sql_channel) or die "prepare";
+            $error = 'userOnJoin() channel SQL execute error';
+            $sth->execute($sChannel) or die "execute";
+            $error = 'userOnJoin() channel SQL fetch error';
+            $row = $sth->fetchrow_hashref();
+            die "fetch" if $sth->err;
+            1;
+        };
+        # finish can clear the statement diagnostic. Only trust a complete read.
+        my $detail = $ok ? undef : eval { ($sth || $dbh)->errstr };
+        eval { $sth->finish; } if $sth;
+        unless ($ok) {
+            $self->{logger}->log(1, $error . (defined($detail) ? ": $detail" : ''))
                 if $self->{logger};
             return;
         }
-
-        if ($sth->execute($sChannel)) {
-            if (my $ref = $sth->fetchrow_hashref()) {
-                $channel_notice = $ref->{notice};
-            }
-            $sth->finish;
-        }
-        else {
-            $self->{logger}->log(1,
-                "userOnJoin() channel SQL execute error: " . $DBI::errstr . " Query: $sql_channel")
-                if $self->{logger};
-            $sth->finish;
-            return;
-        }
+        $channel_notice = $row->{notice} if $row;
     }
 
     # Send the notice to the user who just joined.
