@@ -34,6 +34,11 @@ the server granted operator status. An immediate
 refusal, failure or cancellation leaves Fullop eligible. A later write failure
 does not trigger a delayed grant. Membership `+v` remains independent.
 
+PART and KICK release the departing nickname from pending Fullop batches
+on that channel. QUIT does so across channels. A later JOIN goes through
+the normal ban and policy checks. This does not cancel a write already
+submitted to IRC or repeat a grant on completion.
+
 When a NAMES sweep requires WHO, Fullop discards the completed request
 without another policy or ban lookup if every identity is missing,
 ambiguous or invalidated. If any candidate remains, Fullop checks the
