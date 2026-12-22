@@ -35,3 +35,64 @@ The helper checks the release layout, ownership and first local Git origin.
 Mounts, links in place of release directories, unrelated checkouts, failed
 and temporary clones are excluded. A link from a retained tree to a removal
 candidate stops the plan. Do not move trees or change mounts during cleanup.
+
+## MB1949 — Deployment audit, 2026-12-22
+
+Source revision `aaf78d0445e8a4702e55de6783a15f557e7acd1f`.
+This audit compared [the native updater](deploy_update.sh) with an
+external R4 supervisor. Its dedicated `--dev` worker rotates the checkout
+itself. Its default development and stable paths call the native updater.
+The external package is separate from this repository.
+
+### Observed outcomes
+
+All 14 trials were repeated with outcome assertions. Each trial started
+with three eligible numbered archives. The pruning
+trials explicitly supplied `MEDIABOT_UPDATE_PRUNE=1` to the process.
+A controller environment variable may not reach a transient service.
+
+| Trial | R4 dedicated development | Supervised native updater |
+| --- | --- | --- |
+| Successful rotation with pruning enabled | Four archives. The standalone preview selected the oldest for removal. | Three archives on both default development and stable paths. Without the flag both kept four. |
+| First service start refused after activation | Old tree and service restored, recorded as `rolled_back`. | Both paths returned a supervisor error and left the new tree inactive. The durable record still said `success/completed`. Pruning had already run. |
+| Staged tree rename refused after archiving | Previous tree restored and restarted, recorded as `failed/switch`. | Both paths restored and restarted the previous tree, recorded as `rolled_back/activating`. |
+| Private brain copy refused for lack of space | Diagnostic passed beforehand. The service had to stop and start again. Old version active, `failed/switch`. | Default development also stopped and restarted the old version, `failed/preserve_state`. |
+
+A separate R4 trial failed the final atomic status replacement after a
+successful development restart. The supervisor returned an error. The new
+tree was active, but the file still contained `running/stop`. The repair
+command refused to overwrite it. A running record alone cannot distinguish
+a live updater from an interrupted final write.
+
+The native success record confirms on-disk activation and syntax validation.
+The supervisor checks service startup later. The [IRC reader](../Mediabot/Update.pm)
+checks the installed version on success. A matching version cannot establish
+service health. The output above was rendered offline, including for inactive
+services. No failed service was observed answering IRC.
+
+### Method and limits
+
+Use disposable Git repositories, a minimal configuration reader, stub Perl
+entry point and integrity check, and local origins. Use an annotated synthetic
+tag for the stable transition. Replace host, privilege and service operations
+with fixtures, bypass real sleeps and process discovery, and count stop and
+start calls. Inject a single rejected start, a failed move from the staged
+directory, a failed copy of a root brain or an exception at final status
+replacement in separate runs. Check supervisor exit, active tree, simulated
+service state, archive names and the durable file via the real IRC formatter.
+These tests exercised the supervisor directly without Ansible, real disk
+exhaustion, live systemd, IRC or production data.
+
+### Follow-up acceptance criteria
+
+1. Distinguish activation from service confirmation. On refused startup,
+   preserve recovery material and record the actual outcome. Reconcile
+   interrupted status writes only under lock with independent evidence
+   of the installed revision and service state.
+2. Before stopping a service, check available bytes and inodes for the
+   candidate and private state, including plugin data, brains and media.
+   Exercise insufficient space before stop and a late copy failure separately.
+3. For supervised updates, run explicitly enabled retention once after
+   confirmed startup and durable finalization. Keep the three newest eligible
+   archives plus protected trees. Skip pruning on failure, rollback,
+   diagnostics and unchanged revisions.
