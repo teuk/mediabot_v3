@@ -211,9 +211,18 @@ sub maybe_autologin {
 }
 
 
+# One input per ordered scan. No row, match result or authentication
+# state is shared, and disjoint literal hosts never need IRC variants.
+sub _hostmask_input {
+    my ($fullmask) = @_;
+    my $host = defined($fullmask) && $fullmask =~ /\@([A-Za-z0-9._-]+)\z/
+        ? lc($1) : undef;
+    return { prefix => $fullmask, host => $host };
+}
+
 # Checks if the given full hostmask matches any of the stored hostmask patterns for the user.
 sub hostmask_matches {
-    my ($self, $user_like, $fullmask) = @_;
+    my ($self, $user_like, $fullmask, $input) = @_;
 
     my ($user, $err) = $self->_resolve_user($user_like);
     return (0, undef, undef, -1) unless $user;
@@ -221,21 +230,18 @@ sub hostmask_matches {
     my @stored_masks = grep { length } map { _trim($_) } split /,/, ($user->{hostmasks} // '');
     return (0, undef, undef, -1) unless @stored_masks;
 
-    my $candidates;
-
     my $best_mask;
     my $best_rx;
     my $best_score = -1;
 
     # All candidates retain a trailing literal @host. Only reject a known
     # ASCII mismatch. Equal or ambiguous hosts still need the full glob.
-    my $host = defined($fullmask) && $fullmask =~ /\@([A-Za-z0-9._-]+)\z/
-        ? lc($1) : undef;
+    $input = _hostmask_input($fullmask) unless $input && defined($fullmask)
+        && defined($input->{prefix}) && $input->{prefix} eq $fullmask;
+    my $host = $input->{host};
     for my $mask (@stored_masks) {
         next if defined($host) && $mask =~ /\@([A-Za-z0-9._-]+)\z/ && lc($1) ne $host;
-        # Only a surviving mask needs the IRC variants. Reuse them for
-        # subsequent masks of this account, including an empty candidate set.
-        $candidates //= [_hostmask_candidates($fullmask)];
+        my $candidates = $input->{variants} //= [_hostmask_candidates($fullmask)];
         my $rx = _glob_to_re($mask);
         for my $candidate (@$candidates) {
             next unless defined $candidate && $candidate ne '';

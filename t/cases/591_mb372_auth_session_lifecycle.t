@@ -719,4 +719,35 @@ for my $mode (qw(last numeric skip_db)) {
     }
 }
 
+# MB1932: reuse prefix variants only within one ordered account scan.
+{
+    no warnings qw(once redefine);
+    my $db = bless {AutoCommit=>1, fault=>'', reads=>0}, 'MB1826::DB';
+    my $bot = bless {dbh=>$db,logger=>bless({},'MB1826::Log')}, 'MB1826::Bot';
+    my $build = \&Mediabot::Auth::_hostmask_candidates;
+    my (@built,@logins);
+    local *Mediabot::Auth::_hostmask_candidates = sub { push @built,$_[0]; goto &$build };
+    local *Mediabot::User::load_level = sub {};
+    local *Mediabot::User::maybe_autologin = sub { push @logins,$_[0]->id };
+    my @masks = ('*!*@other.test','*!ident@*.example.org','Live!ident@a.example.org',
+        'LIVE!IDENT@A.EXAMPLE.ORG','Different!*@*.org');
+    local *MB1826::Cursor::fetchrow_hashref = sub {
+        my $i = $_[0]{read}++;
+        return if $i >= @masks;
+        return {id_user=>$i+1, nickname=>"Account$i", hostmasks=>$masks[$i]};
+    };
+    my $msg = bless {mask=>'Live!~ident@a.example.org'}, 'MB1826::Message';
+    my $user = $bot->get_user_from_message($msg);
+    is_deeply([$user && $user->id,@logins],[3,3],'specific mask wins first tie and reaches autologin once');
+    is_deeply(\@built,[$msg->{mask}],'one lazy prefix expansion across matching and nonmatching accounts');
+    my $next = bless {mask=>'Other!~ident@a.example.org'}, 'MB1826::Message';
+    my $other = $bot->get_user_from_message($next);
+    is_deeply([$other && $other->id,@built],[2,$msg->{mask},$next->{mask}],
+        'a new prefix on the same host gets independent variants');
+    @masks = ('*!*@other.test','*!*@else.test');
+    my $guest;
+    $bot->get_user_from_message(bless({mask=>'Guest!id@none.test'},'MB1826::Message'),\$guest);
+    ok($guest && @built==2,'disjoint hosts need no prefix variants');
+}
+
 done_testing();
