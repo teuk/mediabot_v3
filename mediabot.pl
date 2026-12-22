@@ -4991,27 +4991,8 @@ sub on_message_JOIN {
             }
         }
 
-        $mediabot->userOnJoin($message,$target_name,$sNick);
-
-        # Track last seen on JOIN
-        eval { $mediabot->updateUserSeen(
-            nick       => $sNick,
-            channel    => $target_name,
-            userhost   => "$sIdent\@$sHost",
-            event_type => 'join',
-        ) };
-
-        # mb474: deliver pending reminders/tells on JOIN, not only when the
-        # target speaks. Before this, `!remind <nick> <msg>` (which doubles as
-        # a "tell") only fired when the recipient talked on this channel; a nick
-        # who rejoined and read silently never got the message. Delivery is
-        # per-channel and idempotent (rows are marked delivered), so firing here
-        # AND on message causes no double delivery.
-        eval { Mediabot::UserCommands::deliverReminders($mediabot, $sNick, $target_name, 'join') };
-        if ($@) { $mediabot->{logger}->log(1, "deliverReminders on JOIN error: $@"); }
-
         # Enforce active ChannelBans on JOIN: MODE +b + KICK if mask matches.
-        # A banned joiner must never receive the automatic +Fullop op first.
+        # Resolve this once before membership modes, welcome messages and Fullop.
         my $join_is_banned = 0;
         if ($mediabot->{channel_ban} && (!length($sIdent // '') || !length($sHost // ''))) {
             $join_is_banned = 1;
@@ -5035,6 +5016,27 @@ sub on_message_JOIN {
                 }
             }
         }
+
+        unless ($join_is_banned) {
+            $mediabot->userOnJoin($message,$target_name,$sNick);
+        }
+
+        # Track last seen on JOIN
+        eval { $mediabot->updateUserSeen(
+            nick       => $sNick,
+            channel    => $target_name,
+            userhost   => "$sIdent\@$sHost",
+            event_type => 'join',
+        ) };
+
+        # mb474: deliver pending reminders/tells on JOIN, not only when the
+        # target speaks. Before this, `!remind <nick> <msg>` (which doubles as
+        # a "tell") only fired when the recipient talked on this channel; a nick
+        # who rejoined and read silently never got the message. Delivery is
+        # per-channel and idempotent (rows are marked delivered), so firing here
+        # AND on message causes no double delivery.
+        eval { Mediabot::UserCommands::deliverReminders($mediabot, $sNick, $target_name, 'join') };
+        if ($@) { $mediabot->{logger}->log(1, "deliverReminders on JOIN error: $@"); }
 
         if ($mediabot->{fullop} && !$join_is_banned) {
             eval { $mediabot->{fullop}->handle_join($target_name, $sNick); };

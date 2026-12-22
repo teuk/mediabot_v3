@@ -10,7 +10,7 @@ any channel.
 
 When `+Fullop` is enabled on a channel, Mediabot:
 
-- gives `+o` to every new joiner;
+- gives `+o` to eligible joiners after the persistent ban check;
 - immediately sweeps the current NAMES list when the chanset is enabled;
 - lets ordinary users kick, change the topic and use harmless channel modes;
 - reverses an ordinary user's ban, quiet, mute, invite-only, moderated, key,
@@ -19,6 +19,12 @@ When `+Fullop` is enabled on a channel, Mediabot:
 - writes `nick: hey ho, c'est pas le genre de la maison` to the channel;
 - stores a normal persistent channel ban for the actor, then bans and kicks
   that actor with the same reason for ten minutes.
+
+On JOIN, the persistent ban check also precedes membership `+o` and
+`+v`, greetings and notices, even when Fullop is disabled. A matching
+ban triggers enforcement. If the check fails, Mediabot skips the welcome
+and automatic modes without kicking the user. The next JOIN checks again.
+Seen tracking and reminder delivery remain independent.
 
 One incoming MODE line causes at most one sanction even when it contains
 several protected changes. The existing channel-ban expiry worker removes the

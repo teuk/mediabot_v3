@@ -3,13 +3,16 @@ use warnings;
 use utf8;
 use Test::More;
 use DBI;
+use File::Temp qw(tempdir);
 use Mediabot::ChannelBan;
 use Mediabot::ChannelCommands ();
 use Future ();
 
 my @warnings;
 local $SIG{__WARN__}=sub {push @warnings,@_};
-my $db=DBI->connect('dbi:SQLite:dbname=:memory:','','',{
+my $dir=tempdir(CLEANUP=>1);
+my $dsn="dbi:SQLite:dbname=$dir/join.sqlite";
+my $db=DBI->connect($dsn,'','',{
     RaiseError=>1,PrintError=>0,sqlite_unicode=>1});
 my $bans=Mediabot::ChannelBan->new(dbh=>$db);
 my $raw='spammer!~sp@host.com';
@@ -248,6 +251,52 @@ ok($join =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/
     is_deeply($bot->{joined},[qw(Neighbor Renamed Other Returned)],'all four JOINs handled');
     is_deeply($observer->{eligible},[qw(Neighbor Other Returned)],'expiry restores Fullop eligibility');
     is_deeply([splice @wire,2],['NOTICE Guard finished'],'no gateway fallback after expiry');
+    # MB1938: run membership automodes through the actual JOIN handler.
+    require Mediabot::UserCommands;
+    local *MB1789::Fixture::userOnJoin = \&Mediabot::UserCommands::userOnJoin;
+    my @resolved;
+    local *MB1789::Fixture::get_user_from_message = sub { push @resolved, $_[1]->prefix; $observer };
+    local *MB1789::Fixture::id = sub { 42 };
+    # Isolate membership data so a locked ban table cannot hide a stray +v.
+    my $members=DBI->connect('dbi:SQLite:dbname=:memory:','','',{RaiseError=>1,PrintError=>0});
+    local $bot->{dbh} = $members;
+    $members->do('CREATE TABLE CHANNEL (id_channel INTEGER, name TEXT, notice TEXT)');
+    $members->do('CREATE TABLE USER_CHANNEL (id_channel INTEGER, id_user INTEGER, automode TEXT, greet TEXT)');
+    $members->do("INSERT INTO CHANNEL VALUES (89,'#room',NULL)");
+    $members->do("INSERT INTO USER_CHANNEL VALUES (89,42,'OP',NULL)");
+    $insert->execute(204,'Blocked!*@edge.example',undef);
+    @wire=();
+    my $check_join=sub {
+        my ($nick)=@_;
+        my $before=@{$bot->{joined}};
+        $peer->write(":$nick!user\@edge.example JOIN :#room\r\n");
+        $pump->(sub { @{$bot->{joined}} > $before });
+        # The KICK follows completion of the asynchronous +b write.
+        $pump->(sub { grep { /^KICK #room Blocked / } @wire }) if $nick eq 'Blocked';
+        $irc->send_message('NOTICE',undef,'Guard','marker');
+        $pump->(sub { grep { /^NOTICE Guard marker$/ } @wire });
+        pop @wire;
+        return [splice @wire];
+    };
+    is_deeply($check_join->('Blocked'),['MODE #room +b Blocked!*@edge.example','KICK #room Blocked Banned'],
+        'active ban precedes any membership op');
+    is_deeply($check_join->('Allowed'),['MODE #room +o Allowed'],'clear lookup retains membership op');
+    $members->do("UPDATE USER_CHANNEL SET automode='VOICE'");
+    is_deeply($check_join->('Voiced'),['MODE #room +v Voiced'],'clear lookup retains voice');
+    {
+        my $writer=DBI->connect($dsn,'','',{RaiseError=>1,PrintError=>0});
+        $db->sqlite_busy_timeout(5);
+        $writer->do('BEGIN EXCLUSIVE');
+        my $result=$check_join->('Unknown');
+        my $code=$db->err;
+        $writer->do('ROLLBACK');
+        is($code,5,'ban lookup encountered an actual SQLite lock');
+        is_deeply($result,[],'unavailable ban lookup blocks voice without kicking');
+        is_deeply($check_join->('Unknown'),['MODE #room +v Unknown'],'next JOIN retries after unlock');
+    }
+    is_deeply($observer->{eligible},[qw(Neighbor Other Returned Allowed Voiced Unknown)],'only clear lookups reach Fullop');
+    is_deeply(\@resolved,['Allowed!user@edge.example','Voiced!user@edge.example','Unknown!user@edge.example'],
+        'blocked and uncertain JOINs skip the entire welcome lookup');
     $irc->close_now;
     $peer->close_now;
     $loop->loop_once(0) for 1..3;
