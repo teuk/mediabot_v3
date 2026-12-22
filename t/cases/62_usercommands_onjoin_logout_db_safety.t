@@ -303,6 +303,39 @@ return sub {
                 "partial scan grants no membership and only timeout skips public notice, code=$code");
             $assert->ok(!$bot->{_user_cache}{$message->prefix},'partial account is never cached');
         }
+        # MB1954: a throwing resolver must not abort the rest of the JOIN.
+        {
+            local $db->{RaiseError}=1;
+            my @errors;
+            local *MB1931::Bot::log=sub { push @errors,$_[2] if $_[1]==1 };
+            for my $stage (qw(execute fetch)) {
+                @errors=();
+                my $fetched=0;
+                local $db->{Callbacks}={
+                    %{$db->{Callbacks}},
+                    ChildCallbacks=>{
+                        %{$db->{Callbacks}{ChildCallbacks}},
+                        fetchrow_hashref=>sub {
+                            return unless $stage eq 'fetch' && $fetched++;
+                            undef $_;
+                            $_[0]->set_err(5,'private cursor detail');
+                            return;
+                        },
+                    },
+                };
+                $lock_execute = $stage eq 'execute';
+                my $result=eval { $join->() };
+                my $threw=$@;
+                $writer->do('ROLLBACK') if $stage eq 'execute' && !$lock_execute;
+                $assert->is($threw ? 'exception' : $result,'1',
+                    "account $stage exception stops welcome only, without another read");
+                $assert->is(join('|',@errors),'userOnJoin() account lookup failed',
+                    "account $stage exception produces one sanitized diagnostic");
+                $assert->ok(!$bot->{_user_cache}{$message->prefix} && !@$out,
+                    "account $stage exception leaves no identity or membership output");
+                $assert->is($bot->{_hostmask_event},$outer,"$stage failure restores the outer scope");
+            }
+        }
         $assert->is($join->(),'2|#room +o Nick|greet #room (Known) wrong|notice Nick welcome',
             'next JOIN retries the account and restores membership actions');
     }

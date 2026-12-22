@@ -375,7 +375,14 @@ sub userOnJoin {
     my $user;
     {
         local $self->{_hostmask_event} = { message => $message };
-        $user = $self->get_user_from_message($message);
+        # Keep a resolver exception local to the welcome. The caller still
+        # records presence and checks reminders. Never log raw DBI exceptions.
+        local $@;
+        unless (eval { $user = $self->get_user_from_message($message); 1 }) {
+            $self->{logger}->log(1, 'userOnJoin() account lookup failed')
+                if $self->{logger};
+            return;
+        }
         return if $self->{_hostmask_event}{lookup_timeout};
     }
 
