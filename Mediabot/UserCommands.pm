@@ -369,8 +369,15 @@ sub userOnJoin {
         return;
     }
 
-    # Try to match user from the IRC message
-    my $user = $self->get_user_from_message($message);
+    # As for PRIVMSG, require a complete candidate scan before using an
+    # account. A lock timeout is not a guest result. Keep the scope local
+    # to this lookup so a nested JOIN cannot consume another event's state.
+    my $user;
+    {
+        local $self->{_hostmask_event} = { message => $message };
+        $user = $self->get_user_from_message($message);
+        return if $self->{_hostmask_event}{lookup_timeout};
+    }
 
     $self->{logger}->log(4,
         "userOnJoin() channel='$sChannel' nick='$sNick' user_id="
