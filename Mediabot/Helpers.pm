@@ -240,7 +240,11 @@ sub get_user_from_message {
     my $lookup = Mediabot::User::Lookup::open_candidates($dbh);
     my $sth = $lookup->{statement};
     unless ($lookup->{ok}) {
-        my $error = $DBI::errstr;
+        # Only legacy adapters without errstr need the global diagnostic.
+        my $failed = $sth || $dbh;
+        my $error = $failed->can('errstr') ? $failed->errstr : $DBI::errstr;
+        $error = $sth ? 'execute failed' : 'prepare failed'
+            unless defined($error) && length($error);
         if ($scoped && $dbh->{AutoCommit} && _sql_lock_timed_out($dbh, $sth)) {
             $event->{lookup_timeout} = {mask=>$fullmask, revision=>$revision, dbh=>$dbh};
         }

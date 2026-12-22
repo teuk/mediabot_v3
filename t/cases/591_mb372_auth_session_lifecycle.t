@@ -482,6 +482,25 @@ for my $mode (qw(last numeric skip_db)) {
         });
         is($db->{reads}-$before,2,"$mode does not suppress a new lookup");
     }
+    # MB1935: a failed lookup must report its own handle, even without DBI globals.
+    {
+        my $unrelated = "unrelated DB error";
+        local *DBI::errstr = \$unrelated;
+        my (@warnings,@errors);
+        local $SIG{__WARN__} = sub { push @warnings, @_ };
+        local *MB1826::Log::log = sub { push @errors,$_[2] if $_[1] == 1 };
+        local *MB1826::DB::errstr = sub { 'prepare rejected' };
+        local *MB1826::Cursor::errstr = sub { $_[0]{db}{detail} };
+        for my $case (['prepare'], ['execute','execute rejected'], ['execute']) {
+            local $db->{fault} = $case->[0];
+            local $db->{detail} = $case->[1];
+            $dispatch->($lookup);
+        }
+        is_deeply(\@errors,[map { " get_user_from_message() SQL Error: $_" }
+            'prepare rejected','execute rejected','execute failed'],
+            'prepare and execute diagnostics stay local to the failed handle');
+        is_deeply(\@warnings,[],'missing SQL detail emits no Perl warning');
+    }
     # MB1920: an opening lock timeout is uncertainty, never guest evidence.
     {
         local *MB1826::DB::err = sub { $_[0]{lock_error} };
