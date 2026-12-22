@@ -2584,6 +2584,20 @@ sub retire_join_kick {
     delete $self->{_join_kicks} unless keys %$pending;
 }
 
+# Snapshot only matching JOIN writes before sending -b. A delayed result
+# must never cancel a newer JOIN, even if the same ban ID is reused.
+sub pending_expiry_kicks {
+    my ($self, $channel, $ban) = @_;
+    my $pending = $self->{_join_kicks} or return;
+    my $entries = $pending->{_join_ban_key($self, $channel)} or return;
+    return grep {
+        defined($_->{expires_at}) && $_->{expires_at} eq $ban->{expires_at}
+            && $_->{ban_id} eq $ban->{id_channel_ban}
+            && $_->{id_channel} eq $ban->{id_channel}
+            && $_->{mask} eq $ban->{mask}
+    } values %$entries;
+}
+
 # The expiry worker and manual removal both use the persisted mask verbatim.
 sub enforce_join_ban {
     my ($self, $channel, $nick, $ban) = @_;
@@ -2591,7 +2605,8 @@ sub enforce_join_ban {
     my $irc = $self->{irc};
     my $ch = _join_ban_key($self, $channel);
     my $key = _join_ban_key($self, $nick);
-    my $token = { ban_id => $id };
+    my $token = { ban_id => $id, mask => $mask,
+        id_channel => $ban->{id_channel}, expires_at => $ban->{expires_at} };
     $self->{_join_kicks}{$ch}{$key} = $token;
     my $mode = eval { $irc->send_message('MODE', undef, $channel, '+b', $mask) };
     _channelban_after_write($mode, sub {
@@ -2602,6 +2617,7 @@ sub enforce_join_ban {
         delete $entries->{$key};
         delete $pending->{$ch} unless keys %$entries;
         delete $self->{_join_kicks} unless keys %$pending;
+        return if $token->{expired};
         unless ($sent && $self->{irc} && $self->{irc} == $irc && eval { $irc->is_connected }) {
             $self->{logger}->log(1, "ChannelBan: JOIN MODE +b unconfirmed for #$id on $channel");
             return;

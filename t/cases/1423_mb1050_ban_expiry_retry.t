@@ -88,6 +88,56 @@ sub release_1423 {
 
 my @warnings;
 local $SIG{__WARN__} = sub {push @warnings, @_};
+# MB1961: hold the JOIN +b across automatic expiry.
+for my $case (qw(immediate deferred failed cancelled retry mixed renewed)) {
+    my $b=fixture_1423();
+    $b->{hChannelsNicks}{'#one'}=['mediabot'];
+    my $now='2026-10-31 22:58:00';
+    $b->{dbh}->sqlite_create_function('NOW',0,sub { $now });
+    my $pending=Future->new;
+    {
+        local $b->{irc}{pending}=$pending;
+        for my $nick (qw(one future)) {
+            my $ban=$b->{channel_ban}->active_ban_for_join(10,"$nick!$nick\@host.example");
+            Mediabot::ChannelCommands::enforce_join_ban($b,'#one',$nick,$ban);
+        }
+    }
+    $now='2026-10-31 23:00:00';
+    my ($unban,$other)=(Future->new,Future->new);
+    $b->{channel_ban}{write_error}=1 if $case eq 'retry';
+    if ($case eq 'mixed') {
+        $b->{hChannelsNicks}{'#two'}=['mediabot'];
+        my @writes=($unban,$other);
+        $b->{irc}{before_send}=sub { $b->{irc}{pending}=shift @writes };
+    } elsif ($case ne 'immediate' && $case ne 'retry') {
+        $b->{irc}{pending}=$unban;
+    }
+    $b->process_expired_channel_bans;
+    delete @{$b->{irc}}{qw(before_send pending)};
+    if ($case eq 'renewed') {
+        $b->{dbh}->do("UPDATE CHANNEL_BAN SET expires_at='2026-11-02 00:00:00' WHERE id_channel_ban=1");
+        my $new=$b->{channel_ban}->active_ban_for_join(10,'one!one@host.example');
+        local $b->{irc}{pending}=$pending;
+        Mediabot::ChannelCommands::enforce_join_ban($b,'#one','one',$new);
+    }
+    $unban->done if $case =~ /^(deferred|mixed|renewed)$/;
+    $unban->fail('write failed') if $case eq 'failed';
+    $unban->cancel if $case eq 'cancelled';
+    $pending->done;
+    my @kicks=sort map { $_->[3] } grep { $_->[0] eq 'KICK' } @{$b->{irc}{sent}};
+    is_deeply(\@kicks,$case =~ /^(failed|cancelled|renewed)$/ ? [qw(future one)] : ['future'],
+        "$case expiry suppresses only the kick covered by a successful -b");
+    if ($case eq 'retry') {
+        delete $b->{channel_ban}{write_error};
+        is($b->process_expired_channel_bans,1,'SQL retry still retires the expired row');
+        is(scalar(grep { $_->[3] eq '-b' } @{$b->{irc}{sent}}),1,'retry never repeats -b');
+    }
+    $other->fail('other channel unavailable') if $case eq 'mixed';
+    is_deeply(active_1423($b),$case =~ /^(failed|cancelled|renewed)$/ ? [1,2,3,4] : [2,3,4],
+        "$case expiry preserves SQL accounting");
+    release_1423($b);
+}
+
 {
     my $b = fixture_1423();
     is($b->process_expired_channel_bans, 0, 'absence from both channels defers expiration');
