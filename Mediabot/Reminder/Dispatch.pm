@@ -194,12 +194,20 @@ sub _deliver_batch {
         my $next = $i + 1;
         my $owner = $bot;
         weaken($owner);
-        return if _schedule_once($bot, 0.01, sub {
+        my $resume = sub {
             return unless $owner && $owner->{_reminder_reads}
                 && $owner->{_reminder_reads} == $queue;
             _deliver_batch($owner, $queue, $batch, $rows, $cache, $until, $next);
+        };
+        return if _schedule_once($bot, 0.01, $resume);
+        # IO::Async can run a first 'later' in the current timer round.
+        # Nest one more to let ready I/O run before another blocking claim.
+        return if _schedule_once($bot, undef, sub {
+            return unless $owner && $owner->{_reminder_reads}
+                && $owner->{_reminder_reads} == $queue;
+            $resume->() unless _schedule_once($owner, undef, $resume);
         });
-        # A rejected timer must not strand the queue. Continue inline.
+        # Continue inline only if neither scheduling mechanism is available.
     }
     _arm($bot, $queue);
 }

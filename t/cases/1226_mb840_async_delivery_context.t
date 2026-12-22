@@ -521,18 +521,25 @@ for my $kind (qw(report purge cache birthday reminder)) {
     sub watch_time { my ($self,%args)=@_; push @{$self->{retry}},$args{code}; 1 }
 }
 # MB1923: a blocked recipient must yield before the next claim.
-for my $mode (qw(normal disconnect failed replay)) {
-    my $disconnect=$mode eq 'disconnect';
+for my $mode (qw(normal disconnect failed replay fallback fallback_disconnect fallback_refused)) {
+    my $disconnect=$mode =~ /disconnect$/;
+    my $fallback=$mode =~ /^fallback/;
     my $late=$mode eq 'failed' || $mode eq 'replay';
     my ($bot)=fixture();
     delete $bot->{db};
     my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
     $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>7});
-    my (@claims,@sent);
+    my (@claims,@sent,@later);
+    my $deferrals=0;
+    local *MB1806::Loop::later=sub {
+        die "defer failed" unless $fallback;
+        die "second defer failed" if ++$deferrals==2 && $mode eq 'fallback_refused';
+        push @later,$_[1];
+    };
     local *MB1806::Loop::watch_time=sub {
         my ($self,%args)=@_;
         push @{$self->{retry}},$args{code};
-        die "timer registration failed" if $mode eq 'failed' && $args{after}==0.01;
+        die "timer registration failed" if ($mode eq 'failed' || $fallback) && $args{after}==0.01;
         return 1;
     };
     local *Mediabot::AsyncWorker::start=sub {
@@ -556,6 +563,16 @@ for my $mode (qw(normal disconnect failed replay)) {
     $bot->{irc}{connected}=0 if $disconnect;
     my $resume=shift @{$loop->{retry}};
     $resume->() if $resume;
+    if ($fallback) {
+        is_deeply([\@claims,scalar @later],[[1],1],'MB1927 ignore failed timer before idle processing');
+        my $deferred=shift @later;
+        $deferred->() if $deferred;
+        unless ($mode eq 'fallback_refused') {
+            is_deeply([\@claims,scalar @later],[[1],1],'MB1927 no second claim in the same round');
+            my $next=shift @later;
+            $next->() if $next;
+        }
+    }
     if ($late) {
         $resume->() if $resume && $mode eq 'replay';
         is_deeply([\@claims,scalar @sent,scalar @{$loop->{retry}}],
