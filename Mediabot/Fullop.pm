@@ -130,7 +130,7 @@ sub enabled {
     return $enabled ? 1 : 0;
 }
 
-# Channel keys and nickname keys were folded using the previous rules.
+# Observations depend on the current identity and MODE rules.
 # Drop entire states so late write callbacks cannot touch fresh operations.
 sub _clear_channel_observations {
     my ($self) = @_;
@@ -167,6 +167,11 @@ sub _withdraw_isupport {
     return;
 }
 
+# Only the group determines argument handling, not letter order within it.
+sub _chanmode_signature {
+    return join ',', map { join '', sort split // } @_;
+}
+
 sub update_isupport {
     my ($self, @tokens) = @_;
 
@@ -201,13 +206,20 @@ sub update_isupport {
             if (length($modes) == length($prefixes)) {
                 my %map;
                 @map{split //, $modes} = split //, $prefixes;
+                # PREFIX order defines rank and the symbols identify NAMES statuses.
+                $self->_clear_channel_observations
+                    if $modes ne $self->{prefix_order}
+                    || any { $map{$_} ne $self->{prefix_modes}{$_} } keys %map;
                 $self->{prefix_modes} = \%map;
                 $self->{prefix_order} = $modes;
             }
         }
         elsif ($key eq 'CHANMODES') {
             my @groups = split /,/, $value, -1;
-            $self->{chanmode_groups} = \@groups if @groups == 4;
+            next unless @groups == 4;
+            $self->_clear_channel_observations
+                if _chanmode_signature(@groups) ne _chanmode_signature(@{$self->{chanmode_groups}});
+            $self->{chanmode_groups} = \@groups;
         }
     }
 
