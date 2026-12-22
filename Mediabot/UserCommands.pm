@@ -377,85 +377,61 @@ sub userOnJoin {
         . ($user ? $user->id : '(none)'))
         if $self->{logger};
 
-    # mb123-B1: notice retrouve, soit via Q1 (user connu), soit via Q2.
-    # On utilise une variable unique pour eviter toute confusion sur la
-    # provenance du texte de notice.
     my $dbh = Mediabot::Helpers::current_dbh($self) or return;
     my $channel_notice;
     my $channel_notice_fetched = 0;
 
     if ($user) {
-        # mb123-B1: SELECT precis au lieu de "uc.*, c.*".
-        #
-        # Avant ce fix, "SELECT uc.*, c.*" ramenait toutes les colonnes des
-        # deux tables. Resultats indesirables :
-        #   - uc.id_user et c.id_user portent le meme nom mais des valeurs
-        #     differentes (le user qui join VS l'owner du canal). Le
-        #     fetchrow_hashref ecrasait le premier par le second.
-        #   - On gaspillait 13 colonnes (description, key, chanmode, topic, ...)
-        #     pour n'en utiliser que 3 (greet, automode, notice).
-        #
-        # On selectionne maintenant explicitement les trois colonnes utiles
-        # avec des alias non-ambigus.
+        # Keep the account predicate in ON so a missing membership still
+        # returns the channel notice with NULL mode and greeting.
         my $sql = q{
-            SELECT uc.greet     AS uc_greet,
-                   uc.automode  AS uc_automode,
-                   c.notice     AS c_notice
-            FROM USER_CHANNEL AS uc
-            JOIN CHANNEL      AS c ON c.id_channel = uc.id_channel
-            WHERE c.name = ? AND uc.id_user = ?
+            SELECT uc.greet AS uc_greet, uc.automode AS uc_automode, c.notice AS c_notice
+            FROM CHANNEL AS c
+            LEFT JOIN USER_CHANNEL AS uc
+                ON uc.id_channel = c.id_channel AND uc.id_user = ?
+            WHERE c.name = ?
         };
-
-        $self->{logger}->log(4, "userOnJoin() Q1 bind: name='$sChannel' id_user=" . $user->id)
+        my $id = $user->id;
+        $self->{logger}->log(4, "userOnJoin() Q1 bind: id_user=$id name='$sChannel'")
             if $self->{logger};
 
-        my $sth = $dbh->prepare($sql);
-
-        unless ($sth) {
-            $self->{logger}->log(1,
-                "userOnJoin() SQL prepare error: " . $DBI::errstr . " Query: $sql")
+        my ($sth, $ref);
+        my $ok = eval {
+            $sth = $dbh->prepare($sql) or die "prepare";
+            $sth->execute($id, $sChannel) or die "execute";
+            $ref = $sth->fetchrow_hashref();
+            die "fetch" if $sth->err;
+            1;
+        };
+        my $timeout = !$ok && Mediabot::Helpers::_sql_lock_timed_out($dbh, $sth);
+        eval { $sth->finish } if $sth;
+        unless ($ok) {
+            $self->{logger}->log(1, $timeout
+                ? 'userOnJoin() membership lock timeout'
+                : 'userOnJoin() membership read failed; trying channel notice')
                 if $self->{logger};
-        }
-        elsif ($sth->execute($sChannel, $user->id)) {
-            if (my $ref = $sth->fetchrow_hashref()) {
-
-                # Apply auto mode if defined
-                my $auto_mode = $ref->{uc_automode};
-                if (defined $auto_mode && $auto_mode ne '') {
-                    if ($auto_mode eq 'OP') {
-                        $self->{irc}->send_message("MODE", undef, ($sChannel, "+o", $sNick));
-                    }
-                    elsif ($auto_mode eq 'VOICE') {
-                        $self->{irc}->send_message("MODE", undef, ($sChannel, "+v", $sNick));
-                    }
-                }
-
-                # Send greet message to channel if defined
-                my $greet = $ref->{uc_greet};
-                if (defined $greet && $greet ne '') {
-                    botPrivmsg($self, $sChannel, "($user->{nickname}) $greet");
-                }
-
-                # mb123-B1: on a deja le notice ici, pas besoin de Q2.
-                # Cela elimine un round-trip et garantit que le notice
-                # provient bien du *meme* canal que celui matche par Q1.
-                $channel_notice         = $ref->{c_notice};
-                $channel_notice_fetched = 1;
-            }
-
-            $sth->finish;
+            return if $timeout;
         }
         else {
-            $self->{logger}->log(1,
-                "userOnJoin() SQL execute error: " . $DBI::errstr . " Query: $sql")
-                if $self->{logger};
-            $sth->finish;
+            return unless $ref; # The channel itself is absent.
+            $channel_notice = $ref->{c_notice};
+            $channel_notice_fetched = 1;
+            my $auto_mode = $ref->{uc_automode} // '';
+            if ($auto_mode eq 'OP') {
+                $self->{irc}->send_message("MODE", undef, ($sChannel, "+o", $sNick));
+            }
+            elsif ($auto_mode eq 'VOICE') {
+                $self->{irc}->send_message("MODE", undef, ($sChannel, "+v", $sNick));
+            }
+
+            my $greet = $ref->{uc_greet};
+            if (defined $greet && $greet ne '') {
+                botPrivmsg($self, $sChannel, "($user->{nickname}) $greet");
+            }
         }
     }
 
-    # Q2: only if we didn't already fetch the notice in Q1.
-    # This is the case for unknown users (no $user object) or known users
-    # without a USER_CHANNEL row for this channel.
+    # Q2 is for guests and non-lock errors reading membership.
     unless ($channel_notice_fetched) {
         my $sql_channel = "SELECT notice FROM CHANNEL WHERE name = ?";
 

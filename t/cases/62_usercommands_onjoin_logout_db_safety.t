@@ -1,6 +1,6 @@
 # t/cases/62_usercommands_onjoin_logout_db_safety.t
 # =============================================================================
-# Static regression checks for dbLogoutUsers/userOnJoin DB safety.
+# Regression checks for dbLogoutUsers/userOnJoin DB safety.
 # =============================================================================
 
 use strict;
@@ -141,16 +141,6 @@ return sub {
     );
 
     $assert->ok(
-        $join =~ /userOnJoin\(\) SQL prepare error/,
-        'userOnJoin handles user-channel prepare failure'
-    );
-
-    $assert->ok(
-        $join =~ /userOnJoin\(\) SQL execute error/,
-        'userOnJoin handles user-channel execute failure'
-    );
-
-    $assert->ok(
         $join =~ /userOnJoin\(\) channel SQL prepare error/,
         'userOnJoin handles channel-notice prepare failure'
     );
@@ -165,8 +155,71 @@ return sub {
         'userOnJoin finishes statements in successful paths'
     );
 
-    $assert->ok(
-        $join =~ /SELECT id_channel, notice FROM CHANNEL WHERE name = \?/,
-        'userOnJoin keeps exact channel notice lookup'
-    );
+    require DBI;
+    require File::Temp;
+    require Mediabot::UserCommands;
+    {
+        package MB1931::Bot;
+        sub get_user_from_message { $_[0]{user} }
+        sub log {}
+        sub send_message { push @{$_[0]{out}},join(' ',@_[3..5]) }
+        package MB1931::User;
+        sub id { 1 }
+    }
+    my $dir=File::Temp::tempdir(CLEANUP=>1);
+    my $dsn="dbi:SQLite:dbname=$dir/join.sqlite";
+    my ($db,$writer)=map {DBI->connect($dsn,'','',{RaiseError=>1,PrintError=>0})} 1..2;
+    $db->sqlite_busy_timeout(1);
+    $db->do('CREATE TABLE CHANNEL(id_channel INTEGER PRIMARY KEY,name TEXT UNIQUE,notice TEXT)');
+    $db->do('CREATE TABLE USER_CHANNEL(id_channel INTEGER,id_user INTEGER,automode TEXT,greet TEXT)');
+    $db->do("INSERT INTO CHANNEL VALUES (7,'#room','welcome'),(8,'#else','other')");
+    $db->do("INSERT INTO USER_CHANNEL VALUES (7,2,'OP','wrong'),(8,1,'OP','wrong')");
+    my $bot=bless {dbh=>$db},'MB1931::Bot';
+    $bot->{irc}=bless {},'MB1931::Bot';
+    $bot->{logger}=bless {},'MB1931::Bot';
+    my $out=$bot->{irc}{out}=[];
+    my $reads;
+    my $lock_execute;
+    $db->{Callbacks}={
+        prepare=>sub { ++$reads; return },
+        ChildCallbacks=>{execute=>sub {
+            if ($lock_execute) {
+                $lock_execute=0;
+                $writer->do('BEGIN EXCLUSIVE');
+            }
+            return;
+        }},
+    };
+    no warnings qw(once redefine);
+    local *Mediabot::UserCommands::botNotice=sub {push @$out,"notice $_[1] $_[2]"};
+    local *Mediabot::UserCommands::botPrivmsg=sub {push @$out,"greet $_[1] $_[2]"};
+    my $run=sub {
+        @$out=();
+        $reads=0;
+        my $ok=eval {Mediabot::UserCommands::userOnJoin($bot,{},$_[0],'Nick');1};
+        return join('|',$ok?'ok':'exception',$reads,@$out);
+    };
+    $assert->is($run->('#room'),'ok|1|notice Nick welcome','guest receives only the notice');
+    $bot->{user}=bless {nickname=>'Account'},'MB1931::User';
+    $assert->is($run->('#room'),'ok|1|notice Nick welcome','no membership preserves notice without borrowing another mode');
+    $assert->is($run->('#missing'),'ok|1','missing channel needs no fallback');
+    $db->do("INSERT INTO USER_CHANNEL VALUES (7,1,'VOICE','hello')");
+    for my $raise (0,1) {
+        $db->{RaiseError}=$raise;
+        $writer->do('BEGIN EXCLUSIVE');
+        my $locked=$run->('#room');
+        $writer->do('ROLLBACK');
+        $assert->is($locked,'ok|1',"locked JOIN stops after one read, RaiseError=$raise");
+        $assert->is($run->('#room'),'ok|1|#room +v Nick|greet #room (Account) hello|notice Nick welcome',
+            "unlocked JOIN restores voice, greeting and notice, RaiseError=$raise");
+    }
+    $db->{RaiseError}=0;
+    $lock_execute=1;
+    my $blocked=$run->('#room');
+    $writer->do('ROLLBACK') unless $lock_execute;
+    $assert->is($blocked,'ok|1','timeout during execute skips notice fallback and all IRC output');
+    $db->do("UPDATE USER_CHANNEL SET automode='OP',greet=NULL WHERE id_user=1 AND id_channel=7");
+    $assert->is($run->('#room'),'ok|1|#room +o Nick|notice Nick welcome','OP with no greeting');
+    $db->do('DROP TABLE USER_CHANNEL');
+    $assert->is($run->('#room'),'ok|2|notice Nick welcome','ordinary membership error keeps notice fallback');
 };
