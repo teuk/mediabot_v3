@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1927 (2026-12-22) uses nested IO::Async deferrals when registration
+of the post-lock timer throws. This allows another I/O round before the
+next claim. If deferral also fails, delivery continues inline. Case 1226
+covers stale timers, disconnection and refusal of either deferral.
+
 MB1926 (2026-12-22) makes reminder drains, timer retries and post-lock
 continuations single-use. A failed registration leaves no runnable action.
 Case 1226 checks that late callbacks cannot repeat claims or start a
