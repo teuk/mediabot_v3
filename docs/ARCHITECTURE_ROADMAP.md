@@ -5,6 +5,30 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1934 (2026-12-22) sampled local recovery on 502f17cd with Debian 13,
+Perl 5.40.1 and IO::Async 0.805. Two separate probes covered different
+failure paths.
+
+* Run `perl tools/qualification/saturation.pl NEW.json --timed-cycles 30`
+  with a new output path. The local socket fixture delivered all 120 timed
+  messages once, in order per channel. Peak PONG latency was 1.26 ms
+  during blocked output. Connected descriptor and notifier counts
+  returned to baseline each cycle. RSS rose by 48 KiB from the
+  first to the last timed sample.
+* A separate, ad hoc Linux probe ran 600 sequential AsyncWorker jobs in
+  each of two fresh processes. Every ten jobs included eight returns,
+  one exception and one five-second sleep with a 50 ms timeout. All
+  1,200 callbacks matched the expected outcome. After each completion
+  and a nonblocking loop turn, the registry was empty, the child's
+  /proc entry was absent and the parent had six descriptors and one
+  notifier. Peak parent RSS after job 100 was 20 and 0 KiB above the
+  respective job-100 samples.
+
+This short check does not repeat the [300-cycle qualification](QUALIFICATION_ROADMAP.md)
+or measure concurrent workers under live traffic. Observe loop delays,
+RSS, child turnover and queue pressure together on DEV before drawing
+long-term conclusions.
+
 MB1933 (2026-12-22) extends the disposable Debian MariaDB probe to
 exercise the primary reconnect routine after a rejected session setup.
 It checks connection ownership, keepalive deferral, foreground recovery,
