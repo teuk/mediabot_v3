@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1924 (2026-12-22) counts each eligible reminder retry refused when
+both queue tiers fill during a failed lookup. A newer queued trigger
+still supersedes its retry. Case 1226 covers full and partial admission
+and checks that saturation logs only one warning per queue.
+
 MB1923 (2026-12-22) yields the IRC loop after a reminder claim lock
 timeout before continuing with the next recipient in the same batch.
 The queue stays busy and rechecks expiry and connection context on

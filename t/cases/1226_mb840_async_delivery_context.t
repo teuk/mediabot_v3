@@ -766,5 +766,25 @@ for my $disconnect (0,1) {
     like($out,qr/^mediabot_reminder_batch_duration_seconds_sum 0\.125$/m,'monotonic batch time');
     like($out,qr/^mediabot_reminder_queue_depth\{tier="overflow"\} 0$/m,'export drained reserve');
     unlike($out,qr/^mediabot_reminder_.*(?:guest|#test|burst\d)/mi,'no recipient labels');
+
+    # MB1924: arrivals can fill the slots freed by an in-flight batch.
+    for my $free (0,2) {
+        my $before=$metrics->get('mediabot_reminder_rejections_total');
+        my $retries=$metrics->get('mediabot_reminder_retries_total');
+        my $warnings=grep {$_ eq 'reminder lookup queue full'} @{$bot->{logger}{lines}};
+        $add->("Join$_",'join') for 1..512;
+        $tick->();
+        $add->('Join1','join'); # newer event supersedes this retry
+        $add->("New$_",'join') for 1..(15-$free);
+        (shift @done)->({ok=>0,error=>'timeout'});
+        is_deeply([
+            $metrics->get('mediabot_reminder_rejections_total')-$before,
+            $metrics->get('mediabot_reminder_retries_total')-$retries,
+            $depth->(),
+            (scalar grep {$_ eq 'reminder lookup queue full'} @{$bot->{logger}{lines}})-$warnings,
+        ],[15-$free,$free,[256,256],1],"count each eligible refusal with $free free slots, warn once");
+        $now+=31;
+        $tick->(); $tick->();
+    }
 }
 done_testing;
