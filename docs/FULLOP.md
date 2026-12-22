@@ -31,6 +31,11 @@ membership write suppresses the second `+o` for that JOIN only. An immediate
 refusal, failure or cancellation leaves Fullop eligible. A later write failure
 does not trigger a delayed grant. Membership `+v` remains independent.
 
+When a NAMES sweep requires WHO, Fullop discards the completed request
+without another policy or ban lookup if every identity is missing,
+ambiguous or invalidated. If any candidate remains, Fullop checks the
+current channel policy and live bans before granting operator status.
+
 One incoming MODE line causes at most one sanction even when it contains
 several protected changes. The existing channel-ban expiry worker removes the
 temporary ban after its deadline.
