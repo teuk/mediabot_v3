@@ -3,6 +3,7 @@ package Mediabot::Fullop;
 use strict;
 use warnings;
 use List::Util qw(any);
+use Scalar::Util qw(blessed weaken);
 use Mediabot::ChannelBan ();
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Mediabot::IRC::TextBudget qw(_irc_wire_bytes);
@@ -999,16 +1000,41 @@ sub _write_op_batch {
     return $completed;
 }
 
+# Membership writes are independent of Fullop batches and their metrics.
+# Only suppress a second grant while the original transport owns the write.
+sub track_membership_op {
+    my ($self, $channel, $nick, $write) = @_;
+    return unless blessed($write) && $write->isa('Future') && !$write->is_ready;
+    my $irc = $self->{bot} && $self->{bot}{irc} or return;
+    my $state = $self->_state_for($channel);
+    my $key = $self->_fold($nick);
+    my $token = $state->{membership_ops}{$key} = { irc => $irc };
+    weaken($token->{irc});
+    weaken($state);
+    $write->on_ready(sub {
+        return unless $state && $state->{membership_ops}
+            && ($state->{membership_ops}{$key} // 0) == $token;
+        delete $state->{membership_ops}{$key};
+        delete $state->{membership_ops} unless keys %{$state->{membership_ops}};
+    });
+    return;
+}
+
 sub _send_op_batches {
     my ($self, $channel, @nicks) = @_;
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
     return 0 unless $self->_op_transport_current($irc);
     my $state = $self->_state_for($channel);
     my %seen;
+    my $membership = $state->{membership_ops};
     @nicks = grep {
         defined($_) && !ref($_) && $_ =~ /\A[^\s,\x00\x7f]+\z/
-            && !$seen{$self->_fold($_)}++
-            && !($state->{pending_ops} && $state->{pending_ops}{$self->_fold($_)})
+            && do {
+                my $key = $self->_fold($_);
+                my $op = $membership && $membership->{$key};
+                !$seen{$key}++ && !($state->{pending_ops} && $state->{pending_ops}{$key})
+                    && !($op && $op->{irc} && $irc && $op->{irc} == $irc);
+            }
     } @nicks;
     return 0 unless @nicks;
 
@@ -1052,11 +1078,16 @@ sub forget_op_candidate {
     my @states = defined($channel) ? ($self->{channel_state}{$self->_fold($channel)})
         : values %{$self->{channel_state}};
     for my $state (@states) {
-        next unless $state && $state->{op_who};
+        next unless $state && ($state->{op_who} || $state->{membership_ops});
         my $request = $state->{op_who};
         for my $nick (@nicks) {
             next unless defined $nick;
             my $key = $self->_fold($nick);
+            if ($state->{membership_ops}) {
+                delete $state->{membership_ops}{$key};
+                delete $state->{membership_ops} unless keys %{$state->{membership_ops}};
+            }
+            next unless $request;
             delete $request->{wanted}{$key};
             delete $request->{identity}{$key};
         }

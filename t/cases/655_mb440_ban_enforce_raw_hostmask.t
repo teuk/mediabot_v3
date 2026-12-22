@@ -322,6 +322,30 @@ ok($join =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/
             $fallback ? [['MODE #room +o Retry'],2] : [[],1],"$case membership op fallback");
         $write->done if $case eq 'pending';
     }
+    # MB1941: hold the membership acknowledgement while NAMES finishes.
+    {
+        local $bot->{fullop}{channel_ban}=$bans;
+        local $bot->{fullop}{channel_id_cb}=sub { 999 };
+        my $pending=Future->new;
+        my $held=0;
+        local *MB1789::IRC::send_message = sub {
+            my $sent=$send->(@_);
+            return $pending if $_[1] eq 'MODE' && $_[4] eq '+o' && !$held++;
+            return $sent;
+        };
+        my $barrier=sub {
+            $irc->send_message('NOTICE',undef,'Guard','boundary');
+            $pump->(sub { grep { /^NOTICE Guard boundary$/ } @wire });
+            pop @wire;
+            return [splice @wire];
+        };
+        is_deeply($check_join->('Joined'),['MODE #room +o Joined'],'membership op submitted once');
+        $bot->{fullop}->sweep_channel('#ROOM','joined','Other');
+        is_deeply($barrier->(),['MODE #ROOM +o Other'],'NAMES skips only the outstanding membership op');
+        $pending->done;
+        $bot->{fullop}->sweep_channel('#room','Joined');
+        is_deeply($barrier->(),['MODE #room +o Joined'],'completion releases the nick for later sweeps');
+    }
     $enabled = 0;
     is_deeply($check_join->('Member'),['MODE #room +o Member'],'membership still grants op alone');
     $enabled = 1;

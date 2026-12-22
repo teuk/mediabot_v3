@@ -182,6 +182,35 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
         is(scalar @{$irc->{sent}},1,'no write attempted while offline');
     }
 }
+# MB1941: the overlap belongs to one membership on one connection.
+{
+    my ($g,$irc,$metrics)=writes_1708((1) x 8);
+    my ($old,$current)=(Future->new,Future->new);
+    $g->track_membership_op('#open','[Alice',$old);
+    is($g->sweep_channel('#OPEN','{alice'),0,'RFC1459 alias shares pending membership op');
+    is($g->sweep_channel('#other','{alice'),1,'another channel remains independent');
+    $g->forget_op_candidate('#open','{alice');
+    is($g->handle_join('#open','[Alice'),1,'nick reuse drops the old membership guard');
+    $g->track_membership_op('#open','[Alice',$current);
+    $old->done;
+    is($g->sweep_channel('#open','[Alice'),0,'old callback cannot release a newer write');
+    $current->cancel;
+    ok(!exists $g->{channel_state}{'#open'}{membership_ops},'cancellation drains membership tracking');
+    is($g->sweep_channel('#open','[Alice'),1,'next sweep can retry a cancelled op');
+    my $failed=Future->new;
+    $g->track_membership_op('#open','Bob',$failed);
+    $failed->fail('write failed');
+    is(scalar @{$irc->{sent}},3,'late failure never replays automatically');
+    is($g->sweep_channel('#open','Bob'),1,'failed write releases its nickname');
+    my $pending=Future->new;
+    $g->track_membership_op('#open','Carol',$pending);
+    $g->{bot}{irc}=bless {sent=>[],writes=>[1]},'MB1708::IRC';
+    is($g->sweep_channel('#open','Carol'),1,'replacement transport ignores old pending write');
+    $g->reset_channel('#open');
+    $pending->done;
+    ok(!exists $g->{channel_state}{'#open'},'completion cannot recreate a retired channel');
+    is(scalar @$metrics,5,'only Fullop writes count toward Fullop metrics');
+}
 # MB1709: a NAMES list alone cannot identify the account behind a shared gateway.
 {
     my $db = DBI->connect('dbi:SQLite:dbname=:memory:', '', '',
@@ -247,6 +276,19 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
             is_deeply($irc->{sent},\@wire,"$case grants only verified targets");
             ok(!$g->{channel_state}{'#open'}{op_who},"$case consumes WHO state");
         }
+    }
+    {
+        local $irc->{writes}=[1,1];
+        local $irc->{sent}=[];
+        my $pending=Future->new;
+        $g->track_membership_op('#open','Bob',$pending);
+        $g->sweep_channel('#open','Bob','Carol');
+        $reply->('Bob','ident','other.example');
+        $reply->('Carol','ident','other.example');
+        is($end->(),1,'WHO completion skips the pending membership target');
+        is_deeply($irc->{sent},[['WHO',undef,'#open'],['MODE',undef,'#open','+o','Carol']],
+            'remaining WHO target receives its grant');
+        $pending->done;
     }
     for my $case (qw(timeout reset recipient transport sql)) {
         $irc->{sent}=[];

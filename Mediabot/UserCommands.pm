@@ -418,8 +418,12 @@ sub userOnJoin {
             $channel_notice_fetched = 1;
             my $auto_mode = $ref->{uc_automode} // '';
             if ($auto_mode eq 'OP') {
-                my $write = $self->{irc}->send_message("MODE", undef, ($sChannel, "+o", $sNick));
+                my $irc = $self->{irc};
+                my $write = $irc->send_message("MODE", undef, ($sChannel, "+o", $sNick));
                 $$op_write = $write if ref($op_write) eq 'SCALAR';
+                my $fullop = $self->{fullop};
+                $fullop->track_membership_op($sChannel, $sNick, $write)
+                    if $fullop && $fullop->can('track_membership_op') && $self->{irc} && $self->{irc} == $irc;
             }
             elsif ($auto_mode eq 'VOICE') {
                 $self->{irc}->send_message("MODE", undef, ($sChannel, "+v", $sNick));
