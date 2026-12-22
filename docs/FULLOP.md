@@ -115,6 +115,11 @@ Mediabot consumes the server's numeric 005 (`ISUPPORT`) values:
 - `CASEMAPPING` deduplicates channel and nickname identities with the server's
   advertised IRC case rules.
 
+When the server changes to a different supported `CASEMAPPING`, Fullop
+discards saved channel modes, WHO candidates, pending op tracking and
+one-shot ban delegations. Repeating the same mapping keeps this state.
+The change itself sends no commands and cannot recall submitted writes.
+
 Numeric 324 seeds the current parameter-bearing channel state. That lets the
 guard restore an existing key, limit, redirect or throttle after an
 unauthorized removal or replacement instead of guessing its old value.

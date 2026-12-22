@@ -182,6 +182,31 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
         is(scalar @{$irc->{sent}},1,'no write attempted while offline');
     }
 }
+{
+    my ($old,$new)=(Future->new,Future->new);
+    my ($g,$irc,$metrics)=writes_1708($old,$new);
+    $g->handle_join('#open','[Alice');
+    $g->update_isupport('CASEMAPPING=ascii');
+    $g->handle_join('#open','{Alice');
+    is(scalar @{$irc->{sent}},2,'old RFC1459 target cannot suppress a distinct ASCII nick');
+    $old->done;
+    $g->handle_join('#open','{Alice');
+    is(scalar @{$irc->{sent}},2,'late completion leaves the current target pending');
+    $new->done;
+    is(scalar @$metrics,1,'only current mapping writes contribute metrics');
+}
+{
+    my ($g)=writes_1708(1);
+    $g->{delegated_service_masks}=['Relay!service@relay.example'];
+    $g->remember_channel_modes('#[room]','+k','test-key');
+    ok($g->authorize_delegated_ban(channel=>'#[room]',mask=>'*!uid123@*'),'arm delegation before change');
+    $g->update_isupport('CASEMAPPING=RFC1459','CASEMAPPING=unknown');
+    is($g->_prior_scalar_arg('#{room}','k'),'test-key','unchanged and unsupported mappings keep modes');
+    is(scalar @{$g->{pending_delegated_bans}},1,'same mapping keeps delegation');
+    $g->update_isupport('CASEMAPPING=ascii');
+    is($g->_prior_scalar_arg('#{room}','k'),undef,'distinct ASCII channel cannot inherit a key');
+    is_deeply($g->{pending_delegated_bans},[],'delegation cannot cross mapping changes');
+}
 # MB1943: distinguish nickname reuse from a spelling-only NICK.
 {
     for my $case (['ascii','Alice','ALICE',0],['rfc1459','[Alice','{alice',0],
@@ -348,6 +373,20 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
         is_deeply($irc->{sent},[['WHO',undef,'#open'],['MODE',undef,'#open','+o','Carol']],
             'remaining WHO target receives its grant');
         $pending->done;
+    }
+    # MB1944: returning to the same spelling rules must not revive an old WHO.
+    {
+        local $irc->{writes}=[(1) x 5];
+        local $irc->{sent}=[];
+        $g->sweep_channel('#open','Bob');
+        $reply->('Bob','uid1234','pool.irccloud.com');
+        $g->update_isupport('CASEMAPPING=ascii','CASEMAPPING=rfc1459');
+        is($end->(),0,'old WHO cannot grant after a mapping round trip');
+        is_deeply($irc->{sent},[['WHO',undef,'#open']],'no stale MODE on the wire');
+        $g->sweep_channel('#open','Bob');
+        $reply->('Bob','uid1234','pool.irccloud.com');
+        $g->update_isupport('CASEMAPPING=RFC1459');
+        is($end->(),1,'equivalent advertisement preserves the fresh WHO');
     }
     for my $case (qw(timeout reset recipient transport sql)) {
         $irc->{sent}=[];
