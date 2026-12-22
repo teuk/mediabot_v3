@@ -186,6 +186,24 @@ for my $case (
         is((run_1336($live,@plan,'--keep','2','--apply'))[0],0,'explicit retention override');
         ok(!-d "$live.10" && -d "$live.11" && -d "$live.12",'override keeps two backups');
         unlike(must_1336($live,@plan),qr/^WOULD_REMOVE/m,'second pass is idempotent');
+        # MB1950: supervised activation hands off to the service monitor.
+        {
+            local $ENV{MEDIABOT_UPDATE_SUPERVISED} = 1;
+            local $ENV{MEDIABOT_UPDATE_PRUNE} = 1;
+            local $ENV{MEDIABOT_UPDATE_KEEP} = 1;
+            local $ENV{MEDIABOT_UPDATE_NOTIFY_KIND} = 'channel';
+            local $ENV{MEDIABOT_UPDATE_NOTIFY_TARGET} = '#test';
+            my ($rc,$out) = run_1336($live,'bash','install/deploy_update.sh');
+            is($rc,0,'supervised activation returns to the monitor') or diag $out;
+            my $pending = JSON::PP->new->decode(slurp_1336("$tmp/.mb960-$name.update-status.json"));
+            is_deeply([@$pending{qw(state phase installed_version finished_at)}],
+                ['running','restart',slurp_1336("$live/VERSION") =~ s/\s+\z//r,undef],
+                'activated version waits for service confirmation without a finish time');
+            ok(!-e "$live/var/update.completed.json",'no premature IRC completion notice');
+            ok(-d "$live.11" && -d "$live.12",'no pruning before service confirmation');
+            unlike($out,qr/Deployment complete/,'activation alone does not announce completion');
+        }
+
 
     }
 }

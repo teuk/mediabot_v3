@@ -678,6 +678,15 @@ if ! (
     fi
 fi
 STATUS_INSTALLED_VERSION="$(head -n 1 "${PROJECT_DIR}/VERSION" 2>/dev/null | tr -d '\r\n' || true)"
+# MB1950: an external monitor owns service confirmation and retention.
+# Hand off under the same instance lock, before any completion side effect.
+if [ "${MEDIABOT_UPDATE_SUPERVISED:-0}" = 1 ]; then
+    STATUS_PHASE="restart"
+    write_update_status "running" "$STATUS_PHASE" "" \
+        || fail "cannot hand off restart status to the supervisor"
+    echo "Activation verified. Awaiting service confirmation."
+    exit 0
+fi
 status_checkpoint "completion_notice"
 echo
 
