@@ -99,7 +99,7 @@ sub enqueue {
 }
 
 sub _arm {
-    my ($bot, $queue) = @_;
+    my ($bot, $queue, $retried) = @_;
     if ($bot->getQuit || !@{$queue->{order}}) {
         delete $bot->{_reminder_reads};
         _depth($bot, undef);
@@ -108,17 +108,35 @@ sub _arm {
     $queue->{busy} = 1;
     my $loop = $bot->getLoop;
     weaken($bot);
-    my $ok = eval {
+    my $armed;
+    $armed = eval {
         $loop->watch_time(after => 0.2, code => sub {
-            return unless $bot && $bot->{_reminder_reads} && $bot->{_reminder_reads} == $queue;
+            return unless $armed && $bot && $bot->{_reminder_reads} && $bot->{_reminder_reads} == $queue;
             _drain($bot, $queue);
         });
         1;
     };
-    unless ($ok) {
-        delete $bot->{_reminder_reads};
-        _depth($bot, undef);
+    return if $armed;
+
+    # Keep both tiers busy until the next loop turn. A timer that threw
+    # after retaining its callback must never drain the retried queue.
+    unless ($retried) {
+        my $deferred = eval {
+            $loop->later(sub {
+                return unless $bot && $bot->{_reminder_reads} && $bot->{_reminder_reads} == $queue;
+                _arm($bot, $queue, 1);
+            });
+            1;
+        };
+        if ($deferred) {
+            eval { $bot->{logger}->log(1, 'reminder timer failed; retry scheduled') };
+            return;
+        }
     }
+    my $count = scalar keys %{$queue->{waiting}};
+    delete $bot->{_reminder_reads};
+    _depth($bot, undef);
+    eval { $bot->{logger}->log(1, "reminder timer unavailable; dropped $count lookups, rows remain pending") };
 }
 
 sub _current {
