@@ -111,3 +111,22 @@ the installed revision, start the unit and confirm a stable active PID
 before recording success. A rejected or unstable restart is a failure.
 Keep rollback material on failure. Standalone and IRC updates should leave
 the variable unset. A stable PID alone does not confirm IRC connectivity.
+
+## MB1951 — Capacity before shutdown
+
+After staging, the native updater and stable `--check` query the destination
+filesystem as the instance owner. The staged tree already consumes space.
+The remaining estimate covers the configuration, internal plugin data,
+root brain files, Hailo directory, legacy achievements and media. External
+plugin data stays in place. Directory scans do not follow media symlinks.
+
+The `CAPACITY` line reports available and required bytes and inodes. The
+estimate uses apparent lengths plus one filesystem block per entry, with
+64 MiB and 256 inodes reserved for metadata and growth. Filesystems that
+report zero total inodes have no usable inode counter. The byte check
+still applies. Invalid counters or a failed scan abort the check.
+
+A failed apply records phase `capacity` before process discovery. An outer
+supervisor that stops the service itself must also check before stopping.
+The estimate can overcount sparse files and hard links. It cannot reserve
+space against concurrent writes, quotas or a later change of candidate.

@@ -454,6 +454,66 @@ else
     echo
 fi
 
+status_checkpoint "capacity"
+# MB1951: the candidate already occupies space on the destination filesystem.
+# Measure the remaining copy as the instance owner, before stopping the bot.
+perl - "$TMP_CLONE_DIR" "$PROJECT_DIR" "$INSTANCE_CONF_REAL" "$PLUGIN_DATA_SOURCE" <<'CAPACITY' || fail "capacity check failed before stop"
+use strict;
+use warnings;
+use File::Find ();
+use Fcntl qw(S_ISREG S_ISDIR S_ISLNK);
+use Errno qw(ENOENT);
+my ($dest,$root,$conf,$plugins) = @ARGV;
+my ($bytes,$entries) = (0,0);
+sub account {
+    my ($path) = @_;
+    my @s = lstat($path) or die "cannot inspect private state: $!\n";
+    $bytes += $s[7];
+    ++$entries;
+}
+account($conf);
+opendir(my $dir,$root) or die "cannot list release: $!\n";
+while (defined(my $name = readdir($dir))) {
+    next unless $name =~ /\.brn\z/;
+    my $path = "$root/$name";
+    my @s = lstat($path) or die "cannot inspect brain: $!\n";
+    account($path) if S_ISREG($s[2]);
+}
+closedir($dir) or die "cannot close release: $!\n";
+my @legacy = stat("$root/var/achievements.json");
+die "cannot inspect achievements: $!\n" if !@legacy && $! != ENOENT;
+if (@legacy && S_ISREG($legacy[2])) {
+    $bytes += $legacy[7];
+    ++$entries;
+}
+for my $path ($plugins,"$root/var/hailo","$root/mp3") {
+    next unless length $path;
+    my @s = lstat($path);
+    next if !@s && $! == ENOENT;
+    # cp -a preserves the media link itself, never its external target.
+    if (@s && $path eq "$root/mp3" && S_ISLNK($s[2])) {
+        account($path);
+        next;
+    }
+    die "invalid private directory\n" unless @s && S_ISDIR($s[2]);
+    local $SIG{__WARN__} = sub { die @_ };
+    File::Find::find({no_chdir=>1, wanted=>sub { account($File::Find::name) }}, $path);
+}
+open(my $fs,'-|','stat','-f','-c','%S %a %c %d','--',$dest) or die "cannot query capacity\n";
+my $line = <$fs>;
+close($fs) or die "cannot read capacity\n";
+die "invalid capacity counters\n" unless defined($line) && $line =~ /\A([1-9]\d*) (\d+) (\d+) (\d+)\n?\z/;
+my ($block,$available,$total,$free) = ($1,$2,$3,$4);
+# Allow a block per entry for rounding, then reserve room for metadata and growth.
+my $need = $bytes + $entries * $block + 64 * 1024 * 1024;
+my $nodes = $entries + 256;
+my $left = $available * $block;
+my $inodes = $total ? $free : 'unreported';
+print "CAPACITY bytes_available=$left bytes_required=$need inodes_available=$inodes inodes_required=$nodes\n";
+die "insufficient disk space\n" if $left < $need;
+die "insufficient free inodes\n" if $total && $free < $nodes;
+CAPACITY
+
 if [ "$CHECK_ONLY" -eq 1 ]; then
     printf 'STABLE_CHECK=OK version=%s commit=%s\n' "$RELEASE_VERSION" "$TAG_COMMIT"
     exit 0

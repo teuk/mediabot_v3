@@ -255,6 +255,51 @@ for my $empty (0, 1) {
     is(must_1336($live, 'git', 'rev-parse', 'HEAD'), $installed, 'staging check leaves checkout untouched');
     ok(!-e "$live.1", 'staging check did not rotate');
 
+    # MB1951: emulate filesystem counters without filling the CI volume.
+    {
+        my $bin = "$tmp/space-bin";
+        make_path($bin, "$live/var/hailo", "$live/mp3");
+        write_1336("$bin/stat", <<'STAT', 0755);
+#!/bin/sh
+if [ "$1" = "-f" ] && [ "$3" = "%S %a %c %d" ]; then
+    echo "$MB1951_COUNTERS"
+    exit 0
+fi
+exec /usr/bin/stat "$@"
+STAT
+        local $ENV{PATH} = "$bin:$ENV{PATH}";
+        for my $file (qw(root.brn var/hailo/channel.brn mp3/track plugin-data/item var/achievements.json)) {
+            write_1336("$live/$file", 'x' x 65536, 0600);
+        }
+        for my $case (
+            ['4096 16460 50000 10000', 'bytes'],
+            ['4096 50000 50000 264', 'inodes'],
+            ['unknown', 'counters'],
+        ) {
+            local $ENV{MB1951_COUNTERS} = $case->[0];
+            my ($rc,$out) = run_1336($live,@command,'--release','3.9','--check');
+            isnt($rc,0,"capacity refuses insufficient or invalid $case->[1]");
+            like($out,qr/capacity check failed/, 'capacity failure is explicit');
+            unlike($out,qr/STABLE_CHECK=OK/, 'no approval on capacity failure');
+        }
+        ok(!-e $status_path && !-e "$live.1", 'capacity preview changes neither status nor releases');
+        local $ENV{MB1951_COUNTERS} = '4096 50000 50000 0';
+        my ($rc,$out) = run_1336($live,@command,'--release','3.9','--commit',$release);
+        isnt($rc,0,'apply rejects zero free inodes before process discovery');
+        my $failed = JSON::PP->new->decode(slurp_1336($status_path));
+        is_deeply([@$failed{qw(state phase)}],['failed','capacity'],'durable capacity refusal');
+        ok(!-e "$live.1" && -f "$live/root.brn",'live tree remains in place');
+        unlink $status_path or die $!;
+        rename "$live/mp3","$tmp/external-media" or die $!;
+        symlink "$tmp/external-media","$live/mp3" or die $!;
+        $ENV{MB1951_COUNTERS} = '4096 16463 50000 265';
+        my ($media_rc,$media_out) = run_1336($live,@command,'--release','3.9','--check');
+        is($media_rc,0,'media symlink does not charge external contents') or diag $media_out;
+        unlink "$live/mp3" or die $!;
+        rename "$tmp/external-media","$live/mp3" or die $!;
+        unlink "$live/$_" or die $! for qw(root.brn var/hailo/channel.brn mp3/track plugin-data/item var/achievements.json);
+    }
+
     for my $bad (
         [ [], qr/stable installation requires --release/, 'stable cannot use the development path' ],
         [ ['--release','3.9'], qr/stable update requires --commit/, 'apply must name the exact commit' ],
