@@ -162,6 +162,8 @@ service prefixes. Every entry is network-qualified and contains no wildcard,
 for example `ExampleNet|PolicyBot!service@services.example`. This setting does
 not grant general MODE privilege. Cronos needs no entry here: its independent
 service authority does not depend on a relay token.
+A change of network name retires outstanding delegations, even if the server
+later restores the previous name. Network name comparisons ignore case.
 
 `PROTECTED_MODES` can add site-specific mode letters to the selected network
 profile. It cannot remove the baseline safety modes.

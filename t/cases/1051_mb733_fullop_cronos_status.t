@@ -137,6 +137,26 @@ return sub {
     $r = mb733_mode($delegated, prefix => 'Mirror!service@services.example', mode => '+b', args => ['*!*@blocked.example']);
     $a->is($r->{sanctioned}, 1, 'mb733: ban token still cannot be replayed');
 
+    # MB1946: the same relay can be configured on multiple networks.
+    for my $case (
+        ['different network',0,'NETWORK=OtherNet'],
+        ['round trip',0,'NETWORK=OtherNet','NETWORK=EpiKnet'],
+        ['case only',1,'NETWORK=EPIKNET'],
+        ['empty value',1,'NETWORK='],
+    ) {
+        my ($label,$keep,@tokens)=@$case;
+        my ($policy)=mb733_guard();
+        my $arm=sub { $policy->authorize_delegated_ban(channel=>'#open',mask=>'*!uid123@*') };
+        my $consume=sub {
+            $policy->_consume_delegated_ban('#open','Mirror!service@services.example',
+                {sign=>'+',mode=>'b',category=>'A',arg=>'*!uid123@*'});
+        };
+        $a->is($arm->(),1,"$label starts with a valid delegation");
+        $policy->update_isupport(@tokens);
+        $a->is($consume->(),$keep,"$label respects the network boundary");
+        $same->([$arm->(),$consume->(),$consume->()],[1,1,0],"$label fresh delegation remains single-use");
+    }
+
     my ($cloud) = mb733_guard();
     $cloud->authorize_delegated_ban(channel => '#open', mask => '*!uid123@*', ban_id => 10);
     my $mirror = sub {
