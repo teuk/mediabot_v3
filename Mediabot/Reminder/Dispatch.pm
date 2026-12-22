@@ -98,6 +98,30 @@ sub enqueue {
     return;
 }
 
+# Publish the action only after registration succeeds. Consume it before
+# invoking user code, even when the same queue survives into the next batch.
+sub _schedule_once {
+    my ($bot, $delay, $action) = @_;
+    my $pending;
+    my $callback = sub {
+        my $run = $pending or return;
+        undef $pending;
+        $run->();
+    };
+    my $ok = eval {
+        my $loop = $bot->getLoop;
+        if (defined $delay) {
+            $loop->watch_time(after => $delay, code => $callback);
+        } else {
+            $loop->later($callback);
+        }
+        1;
+    };
+    return unless $ok;
+    $pending = $action;
+    return 1;
+}
+
 sub _arm {
     my ($bot, $queue, $retried) = @_;
     if ($bot->getQuit || !@{$queue->{order}}) {
@@ -106,28 +130,18 @@ sub _arm {
         return;
     }
     $queue->{busy} = 1;
-    my $loop = $bot->getLoop;
     weaken($bot);
-    my $armed;
-    $armed = eval {
-        $loop->watch_time(after => 0.2, code => sub {
-            return unless $armed && $bot && $bot->{_reminder_reads} && $bot->{_reminder_reads} == $queue;
-            _drain($bot, $queue);
-        });
-        1;
-    };
-    return if $armed;
+    return if _schedule_once($bot, 0.2, sub {
+        return unless $bot && $bot->{_reminder_reads} && $bot->{_reminder_reads} == $queue;
+        _drain($bot, $queue);
+    });
 
-    # Keep both tiers busy until the next loop turn. A timer that threw
-    # after retaining its callback must never drain the retried queue.
+    # Keep both tiers busy until the next loop turn.
     unless ($retried) {
-        my $deferred = eval {
-            $loop->later(sub {
-                return unless $bot && $bot->{_reminder_reads} && $bot->{_reminder_reads} == $queue;
-                _arm($bot, $queue, 1);
-            });
-            1;
-        };
+        my $deferred = _schedule_once($bot, undef, sub {
+            return unless $bot && $bot->{_reminder_reads} && $bot->{_reminder_reads} == $queue;
+            _arm($bot, $queue, 1);
+        });
         if ($deferred) {
             eval { $bot->{logger}->log(1, 'reminder timer failed; retry scheduled') };
             return;
@@ -180,15 +194,11 @@ sub _deliver_batch {
         my $next = $i + 1;
         my $owner = $bot;
         weaken($owner);
-        my $scheduled = eval {
-            $bot->getLoop->watch_time(after => 0.01, code => sub {
-                return unless $owner && $owner->{_reminder_reads}
-                    && $owner->{_reminder_reads} == $queue;
-                _deliver_batch($owner, $queue, $batch, $rows, $cache, $until, $next);
-            });
-            1;
-        };
-        return if $scheduled;
+        return if _schedule_once($bot, 0.01, sub {
+            return unless $owner && $owner->{_reminder_reads}
+                && $owner->{_reminder_reads} == $queue;
+            _deliver_batch($owner, $queue, $batch, $rows, $cache, $until, $next);
+        });
         # A rejected timer must not strand the queue. Continue inline.
     }
     _arm($bot, $queue);
