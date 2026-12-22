@@ -1230,6 +1230,83 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     print "MB1897_EXPIRY=OK timeout=1205 retry=ok fresh=preserved\n";
 }
 
+# MB1933: exercise Mediabot::DB::_connect itself, including the session
+# statements, on the disposable socket. Keep this probe's counters separate.
+{
+    package MB1933::Config;
+    sub get { $_[0]{$_[1]} }
+}
+{
+    my $conf = bless {
+        'mysql.MAIN_PROG_DDBNAME' => $name,
+        'mysql.MAIN_PROG_DBUSER' => 'root',
+    }, 'MB1933::Config';
+    my $meter = Mediabot::Metrics->new(enabled=>1);
+    my $db = bless {conf=>$conf, logger=>$log, charset_mode=>'utf8mb4'}, 'Mediabot::DB';
+    my $connect = DBI->can('connect');
+    my @opened;
+    no warnings 'redefine';
+    local *DBI::connect = sub {
+        my ($class, $requested, $user, $pass, $attrs) = @_;
+        die "unexpected reconnect configuration" unless $requested =~ /^DBI:MariaDB:database=\Q$name\E;/
+            && $user eq 'root' && $pass eq '' && $attrs->{AutoCommit}
+            && defined($attrs->{mariadb_auto_reconnect}) && !$attrs->{mariadb_auto_reconnect};
+        my $h = $connect->($class, $dsn, $user, $pass, $attrs) or die "fixture connect failed";
+        push @opened, $h;
+        return $h;
+    };
+    my $old = $db->_connect or die "initial session failed";
+    my $client = {db=>$db, logger=>$log, auth=>{}};
+    $db->bind_legacy_bot($client);
+    $db->set_metrics($meter);
+    my ($id,$schema) = $old->selectrow_array('SELECT CONNECTION_ID(), DATABASE()');
+    die "unexpected fixture session" unless $schema eq $name && $id =~ /\A[1-9][0-9]*\z/
+        && $id != $peer->selectrow_array('SELECT CONNECTION_ID()');
+    $peer->do("KILL CONNECTION $id");
+
+    my $rejected;
+    {
+        # Reject only the final SET. MariaDB executes the invalid statement.
+        my $statement = \&Mediabot::DB::_session_statement;
+        local *Mediabot::DB::_session_statement = sub {
+            my ($h,$logger,$sql,$phase) = @_;
+            if ($phase eq 'timezone') {
+                $sql = q{SET time_zone = '+99:99'};
+                $h->{HandleError} = sub {
+                    $rejected = $_[1]->err;
+                    return 0;
+                };
+            }
+            return $statement->($h,$logger,$sql,$phase);
+        };
+        die "bad session accepted" if $db->ensure_connected;
+    }
+    die "rejected session published or left open" unless ($rejected // 0) == 1298 && @opened == 2
+        && !$opened[1]{Active} && !$db->dbh
+        && $client->{dbh} == $old && $client->{auth}{dbh} == $old;
+    for my $gauge (qw(mediabot_db_up mediabot_db_connected)) {
+        die "missing down state" unless ($meter->get($gauge) // -1) == 0;
+    }
+    die "premature periodic retry" if $db->keepalive_tick || @opened != 2
+        || $meter->get('mediabot_db_keepalive_skips_total') != 1;
+
+    my $live = Mediabot::Helpers::current_dbh($client) or die "foreground recovery failed";
+    my ($new,$zone,$charset,$collation) = $live->selectrow_array(
+        'SELECT CONNECTION_ID(), @@session.time_zone, @@session.character_set_client, @@session.collation_connection');
+    die "incorrect replacement session" unless $new && $new != $id && $zone eq '+00:00'
+        && $charset eq 'utf8mb4' && $collation eq 'utf8mb4_unicode_ci'
+        && $live == $client->{dbh} && $live == $client->{auth}{dbh}
+        && $db->ensure_connected == $live && @opened == 3;
+    for my $gauge (qw(mediabot_db_up mediabot_db_connected)) {
+        die "missing recovery" unless $meter->get($gauge) == 1;
+    }
+    for my $result (qw(failed ok)) {
+        die "incorrect reconnect count" unless $meter->get('mediabot_db_reconnects_total',{result=>$result}) == 1;
+    }
+    $live->disconnect;
+    print "MB1933_RECONNECT=OK error=1298 rejected=1 skipped=1 recovered=1 reused=1 utc=ok utf8mb4=ok\n";
+}
+
 $owner->{dbh}->disconnect;
 $peer->disconnect;
 print "MB1814_WRITE_RECOVERY=OK tables=2 timeouts=2 reconnects=2\n";
