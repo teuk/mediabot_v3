@@ -125,6 +125,11 @@ changes CHANMODES groups. A pending correction cannot send its next
 command using the old rules. Reordering letters within a CHANMODES
 group preserves the current observations and pending corrections.
 
+Fullop also resets these observations when the effective `NETWORK` changes,
+including when `-NETWORK` restores a different configured name. Case-only
+changes preserve the observations. Explicit withdrawal always revokes
+one-shot ban delegations, even if the configured name matches.
+
 Numeric 324 seeds the current parameter-bearing channel state. That lets the
 guard restore an existing key, limit, redirect or throttle after an
 unauthorized removal or replacement instead of guessing its old value.
