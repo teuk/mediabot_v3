@@ -23,6 +23,7 @@ use utf8;   # mb621-B1: les litteraux de ce fichier sont des CARACTERES.
 use Exporter 'import';
 use List::Util qw(min);
 use Mediabot::Helpers;
+use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Mediabot::Channel::FloodRules ();
 use Mediabot::Channel::Registration ();
 use Mediabot::Channel::Flags ();
@@ -2557,14 +2558,49 @@ sub _channelban_after_write {
     return $complete->($write ? 1 : 0);
 }
 
+# A +b write can finish after the targeted membership has ended. Keep
+# only outstanding writes, scoped by channel and IRC nickname.
+sub _join_ban_key {
+    my ($irc, $name) = @_;
+    my $mapping = eval { $irc->isupport('CASEMAPPING') };
+    return fold_irc($name, lc($mapping || 'rfc1459'));
+}
+
+sub retire_join_kick {
+    my ($self, $channel, $nick, $new_nick) = @_;
+    my $pending = $self->{_join_kicks} or return;
+    my $irc = $self->{irc};
+    my $key = _join_ban_key($irc, $nick);
+    my $next = defined $new_nick ? _join_ban_key($irc, $new_nick) : undef;
+    return if defined $next && $next eq $key; # Same user, spelling change.
+    my @channels = defined $channel ? (_join_ban_key($irc, $channel)) : keys %$pending;
+    for my $ch (@channels) {
+        my $entries = $pending->{$ch} or next;
+        delete $entries->{$key};
+        delete $entries->{$next} if defined $next;
+        delete $pending->{$ch} if !defined $nick || !keys %$entries;
+    }
+    delete $self->{_join_kicks} unless keys %$pending;
+}
+
 # The expiry worker and manual removal both use the persisted mask verbatim.
 sub enforce_join_ban {
     my ($self, $channel, $nick, $ban) = @_;
     my ($id, $mask, $reason) = @$ban{qw(id_channel_ban mask reason)};
     my $irc = $self->{irc};
+    my $ch = _join_ban_key($irc, $channel);
+    my $key = _join_ban_key($irc, $nick);
+    my $token = {};
+    $self->{_join_kicks}{$ch}{$key} = $token;
     my $mode = eval { $irc->send_message('MODE', undef, $channel, '+b', $mask) };
     _channelban_after_write($mode, sub {
         my ($sent) = @_;
+        my $pending = $self->{_join_kicks} or return;
+        my $entries = $pending->{$ch} or return;
+        return unless $entries->{$key} && $entries->{$key} == $token;
+        delete $entries->{$key};
+        delete $pending->{$ch} unless keys %$entries;
+        delete $self->{_join_kicks} unless keys %$pending;
         unless ($sent && $self->{irc} && $self->{irc} == $irc && eval { $irc->is_connected }) {
             $self->{logger}->log(1, "ChannelBan: JOIN MODE +b unconfirmed for #$id on $channel");
             return;

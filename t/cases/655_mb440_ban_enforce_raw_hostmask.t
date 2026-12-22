@@ -130,6 +130,30 @@ for my $case (qw(nick uid failure cancelled replacement)) {
     }
     is_deeply($irc->{sent},\@wire,"$case KICK requires a completed write on the same connection");
 }
+# A channel departure is local, a nick change or QUIT is network-wide.
+for my $case (qw(part other quit rename spelling incoming self superseded)) {
+    my $old = Future->new;
+    my $irc = bless {sent=>[], mode=>$old}, 'MB1704::Transport';
+    my $bot = {irc=>$irc, logger=>bless({},'MB1704::Logger')};
+    Mediabot::ChannelCommands::enforce_join_ban($bot,'#Room','Alice',$ordinary);
+    my %args = (part=>['#room','ALICE'], other=>['#other','Alice'], quit=>[undef,'alice'],
+        rename=>[undef,'Alice','Other'], spelling=>[undef,'ALICE','alice'],
+        incoming=>[undef,'Other','Alice'], self=>['#room',undef]);
+    if ($case eq 'superseded') {
+        $irc->{mode}=Future->new;
+        Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','alice',$ordinary);
+    } else {
+        Mediabot::ChannelCommands::retire_join_kick($bot,@{$args{$case}});
+    }
+    $old->done;
+    my @kicks = map { $_->[3] } grep { $_->[0] eq 'KICK' } @{$irc->{sent}};
+    is_deeply(\@kicks, $case =~ /^(other|spelling)$/ ? ['Alice'] : [], "$case scopes delayed KICK");
+    if ($case eq 'superseded') {
+        $irc->{mode}->done;
+        is_deeply($irc->{sent}[-1],['KICK',undef,'#room','alice','Banned'],'new write retains its own KICK');
+    }
+    ok(!exists $bot->{_join_kicks},"$case releases pending state");
+}
 $now = '2026-12-15 12:01:00';
 is($bans->active_ban_for_join(3,'Alice!user@edge.example'),undef,'expiry boundary blocks reapplication');
 my %expired = map { $_->{id_channel_ban} => $_->{mask} } $bans->expired_bans(1);
@@ -371,6 +395,25 @@ ok($join =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/
         }
         $members->do("UPDATE CHANNEL SET notice=NULL");
         $members->do("UPDATE USER_CHANNEL SET automode='OP',greet=NULL");
+    }
+    # MB1957: a delayed +b completion must not kick a new holder of the nick.
+    {
+        my $pending=Future->new;
+        local *MB1789::IRC::send_message = sub {
+            my $sent=$send->(@_);
+            return $pending if $_[1] eq 'MODE' && $_[4] eq '+b';
+            return $sent;
+        };
+        my $before=@{$bot->{joined}};
+        $peer->write(":Blocked!user\@edge.example JOIN :#room\r\n"
+            . ":blocked!other\@safe.example JOIN :#room\r\n");
+        $pump->(sub { @{$bot->{joined}} >= $before+2 });
+        $pending->done;
+        $irc->send_message('NOTICE',undef,'Guard','boundary');
+        $pump->(sub { grep { /^NOTICE Guard boundary$/ } @wire });
+        pop @wire;
+        is_deeply([splice @wire],['MODE #room +b Blocked!*@edge.example','MODE #room +o blocked'],
+            'late ban confirmation cannot kick a replacement user');
     }
     # MB1941: hold the membership acknowledgement while NAMES finishes.
     {
