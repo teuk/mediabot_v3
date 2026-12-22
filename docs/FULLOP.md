@@ -26,6 +26,11 @@ ban triggers enforcement. If the check fails, Mediabot skips the welcome
 and automatic modes without kicking the user. The next JOIN checks again.
 Seen tracking and reminder delivery remain independent.
 
+When membership automode OP and Fullop both apply, a pending or successful
+membership write suppresses the second `+o` for that JOIN only. An immediate
+refusal, failure or cancellation leaves Fullop eligible. A later write failure
+does not trigger a delayed grant. Membership `+v` remains independent.
+
 One incoming MODE line causes at most one sanction even when it contains
 several protected changes. The existing channel-ban expiry worker removes the
 temporary ban after its deadline.

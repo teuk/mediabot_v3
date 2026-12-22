@@ -351,7 +351,7 @@ sub getUserName {
 
 # Get IRC real name from configuration
 sub userOnJoin {
-    my ($self, $message, $sChannel, $sNick) = @_;
+    my ($self, $message, $sChannel, $sNick, $op_write) = @_;
 
     # mb123-B1 (defensive): early return if $sChannel is not a valid channel.
     # Avant ce fix, un appel avec un $sChannel vide ou bizarre pouvait quand
@@ -418,7 +418,8 @@ sub userOnJoin {
             $channel_notice_fetched = 1;
             my $auto_mode = $ref->{uc_automode} // '';
             if ($auto_mode eq 'OP') {
-                $self->{irc}->send_message("MODE", undef, ($sChannel, "+o", $sNick));
+                my $write = $self->{irc}->send_message("MODE", undef, ($sChannel, "+o", $sNick));
+                $$op_write = $write if ref($op_write) eq 'SCALAR';
             }
             elsif ($auto_mode eq 'VOICE') {
                 $self->{irc}->send_message("MODE", undef, ($sChannel, "+v", $sNick));
