@@ -1,5 +1,22 @@
 # MariaDB connection review • MB1767
 
+## MB1933 • Recovery after failed session initialization
+
+The [Debian probe](../t/lib/MB1814WriteRecovery.pl) runs on the disposable
+upgrade database. It routes DBI connections through the fixture socket,
+keeping the primary Mediabot::DB reconnect routine and connection attributes.
+A peer terminates the test session. On the first replacement the probe
+substitutes an invalid time zone for the final SET and requires MariaDB
+error 1298. The rejected connection must be closed and never published.
+
+The next periodic check must defer, while a foreground lookup must reconnect
+immediately. The probe checks the new session ID, UTC, utf8mb4 client,
+collation, bot and Auth handle references, and reuse on the next ping.
+Both availability gauges must go down and recover. The reconnect counters
+must record exactly one failure and one success. The success marker is
+`MB1933_RECONNECT=OK`. This socket test does not measure TCP connection
+latency, network timeouts or the behavior of deployed instances.
+
 ## MB1929 • Synchronous SQL on the IRC loop
 
 Review date 2026-12-22, source `c25f88aa8e67307799f1c00b9b639bd0bc477acc`.

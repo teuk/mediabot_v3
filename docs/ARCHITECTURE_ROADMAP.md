@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1933 (2026-12-22) extends the disposable Debian MariaDB probe to
+exercise the primary reconnect routine after a rejected session setup.
+It checks connection ownership, keepalive deferral, foreground recovery,
+UTC, utf8mb4 and health metrics. See the [connection review](MARIADB_CONNECTION_REVIEW.md).
+
 MB1932 (2026-12-22) prepares the literal host once per uncached message
 account scan and builds IRC prefix variants lazily at most once across
 candidate rows. The cursor, specificity ranking, cloak fallback and
