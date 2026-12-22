@@ -59,7 +59,7 @@ my $slow='*!*@'.('*a'x25).'b';
 $db->do(q{CREATE TABLE CHANNEL_BAN (
     id_channel_ban INTEGER PRIMARY KEY,id_channel INTEGER,mask TEXT,ban_level INTEGER,
     reason TEXT,created_by INTEGER,created_by_nick TEXT,created_at TEXT,expires_at TEXT,
-    active INTEGER,source TEXT)});
+    active INTEGER,source TEXT,removed_by INTEGER,removed_by_nick TEXT,removed_at TEXT,remove_reason TEXT)});
 for my $r ([10,1,'*!*sp@'.$host,1],[30,1,'spammer!*@'.$host,1],
     [40,1,$slow,1],[50,1,'spammer!*@'.$host,0],[60,2,'spammer!*@'.$host,1]) {
     $db->do('INSERT INTO CHANNEL_BAN(id_channel_ban,id_channel,mask,active) VALUES(?,?,?,?)',undef,@$r);
@@ -129,6 +129,37 @@ for my $case (qw(nick uid failure cancelled replacement)) {
         push @wire,['KICK',undef,'#room',$nick,'Banned'] unless $case eq 'replacement';
     }
     is_deeply($irc->{sent},\@wire,"$case KICK requires a completed write on the same connection");
+}
+# MB1960: unban while the earlier JOIN write still awaits completion.
+{
+    no warnings qw(once redefine);
+    local *MB1704::Transport::message = sub { undef };
+    local *Mediabot::ChannelCommands::_channelban_reply = sub {};
+    local *Mediabot::ChannelCommands::logBot = sub {};
+    for my $case (qw(success refused unchanged)) {
+        my $irc=bless {sent=>[],mode=>Future->new},'MB1704::Transport';
+        my $bot={irc=>$irc,channel_ban=>$bans,logger=>bless({},'MB1704::Logger')};
+        local *Mediabot::ChannelCommands::_channelban_prepare = sub {
+            return ($bot,'Admin',undef,'#ROOM',3,100,[78]);
+        };
+        $db->do("INSERT INTO CHANNEL_BAN(id_channel_ban,id_channel,mask,ban_level,active) VALUES(78,3,'*!*\@test.example',75,1)");
+        my $ban=$bans->active_ban_for_join(3,'One!id@test.example');
+        Mediabot::ChannelCommands::enforce_join_ban($bot,'#room',$_,$ban) for qw(One Two);
+        Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','Alice',$ordinary);
+        my $pending=$irc->{mode};
+        $irc->{mode}=Future->new;
+        Mediabot::ChannelCommands::channelUnban_ctx($irc);
+        $db->do(q{CREATE TRIGGER keep_ban BEFORE UPDATE ON CHANNEL_BAN
+            WHEN OLD.id_channel_ban=78 BEGIN SELECT RAISE(IGNORE); END}) if $case eq 'unchanged';
+        $case eq 'refused' ? $irc->{mode}->fail('refused') : $irc->{mode}->done;
+        $db->do('DROP TRIGGER keep_ban') if $case eq 'unchanged';
+        $pending->done;
+        is($db->selectrow_array('SELECT active FROM CHANNEL_BAN WHERE id_channel_ban=78'),
+            $case eq 'success' ? 0 : 1,"$case unban persistence");
+        is_deeply([sort map { $_->[3] } grep { $_->[0] eq 'KICK' } @{$irc->{sent}}],
+            $case eq 'success' ? ['Alice'] : [qw(Alice One Two)],"$case unban scopes pending kicks by ban ID");
+        $db->do('DELETE FROM CHANNEL_BAN WHERE id_channel_ban=78');
+    }
 }
 # A channel departure is local, a nick change or QUIT is network-wide.
 for my $case (qw(part other quit rename spelling incoming self superseded)) {
