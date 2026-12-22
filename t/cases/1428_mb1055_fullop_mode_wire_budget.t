@@ -223,6 +223,31 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
     is($end->(),1,'only the verified neighboring UID remains eligible');
     is_deeply($irc->{sent}[1],['MODE',undef,'#open','+o','Bob'],'no op for banned, missing, departed or ambiguous users');
     is($end->(),0,'terminal numeric consumed once');
+    # MB1940: WHO can finish with no remaining identity to evaluate.
+    {
+        my ($checks,$reads)=(0,0);
+        local $g->{enabled_cb}=sub { ++$checks; 1 };
+        my $live=Mediabot::ChannelBan->can('live_op_masks');
+        no warnings 'redefine';
+        local *Mediabot::ChannelBan::live_op_masks=sub { ++$reads; goto &$live };
+        for my $case (qw(missing rejoined ambiguous remaining)) {
+            $irc->{sent}=[];
+            local $irc->{writes}=[1,1];
+            $g->sweep_channel('#open',qw(Alice Bob));
+            $reply->('Alice','ident','other.example') unless $case eq 'missing';
+            $reply->('Alice','other','elsewhere.example') if $case eq 'ambiguous';
+            $g->forget_op_candidate('#OPEN','alice') if $case eq 'rejoined' || $case eq 'remaining';
+            $reply->('Bob','uid1234','pool.irccloud.com') if $case eq 'remaining';
+            ($checks,$reads)=(0,0);
+            my $expected = $case eq 'remaining' ? 1 : 0;
+            is_deeply([ $end->(), $checks, $reads, $end->() ],
+                [$expected,$expected,$expected,0],"$case checks policy and bans only for remaining candidates");
+            my @wire=(['WHO',undef,'#open']);
+            push @wire,['MODE',undef,'#open','+o','Bob'] if $expected;
+            is_deeply($irc->{sent},\@wire,"$case grants only verified targets");
+            ok(!$g->{channel_state}{'#open'}{op_who},"$case consumes WHO state");
+        }
+    }
     for my $case (qw(timeout reset recipient transport sql)) {
         $irc->{sent}=[];
         $g->sweep_channel('#open','Bob');

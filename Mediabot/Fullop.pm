@@ -2,6 +2,7 @@ package Mediabot::Fullop;
 
 use strict;
 use warnings;
+use List::Util qw(any);
 use Mediabot::ChannelBan ();
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Mediabot::IRC::TextBudget qw(_irc_wire_bytes);
@@ -1150,6 +1151,9 @@ sub op_who_numeric {
     }
     return 0 unless $code == 315;
     delete $state->{op_who};
+    # NAMES alone is insufficient. A JOIN, departure or duplicate WHO
+    # row can also invalidate an identity already recorded in order.
+    return 0 unless any { $req->{wanted}{$_} } @{$req->{order}};
     return 0 unless $self->enabled($channel);
     my $masks = $self->_op_masks($channel) or return 0;
     my @safe;
