@@ -120,6 +120,11 @@ discards saved channel modes, WHO candidates, pending op tracking and
 one-shot ban delegations. Repeating the same mapping keeps this state.
 The change itself sends no commands and cannot recall submitted writes.
 
+The same reset applies when PREFIX ranks or symbols change or a mode
+changes CHANMODES groups. A pending correction cannot send its next
+command using the old rules. Reordering letters within a CHANMODES
+group preserves the current observations and pending corrections.
+
 Numeric 324 seeds the current parameter-bearing channel state. That lets the
 guard restore an existing key, limit, redirect or throttle after an
 unauthorized removal or replacement instead of guessing its old value.
