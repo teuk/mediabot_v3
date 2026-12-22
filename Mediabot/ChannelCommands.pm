@@ -2561,19 +2561,20 @@ sub _channelban_after_write {
 # A +b write can finish after the targeted membership has ended. Keep
 # only outstanding writes, scoped by channel and IRC nickname.
 sub _join_ban_key {
-    my ($irc, $name) = @_;
-    my $mapping = eval { $irc->isupport('CASEMAPPING') };
-    return fold_irc($name, lc($mapping || 'rfc1459'));
+    my ($self, $name) = @_;
+    # Keep one folding rule for the entire lifetime of the pending keys.
+    my $mapping = $self->{_join_kick_mapping} //=
+        lc(eval { $self->{irc}->isupport('CASEMAPPING') } || 'rfc1459');
+    return fold_irc($name, $mapping);
 }
 
 sub retire_join_kick {
     my ($self, $channel, $nick, $new_nick) = @_;
     my $pending = $self->{_join_kicks} or return;
-    my $irc = $self->{irc};
-    my $key = _join_ban_key($irc, $nick);
-    my $next = defined $new_nick ? _join_ban_key($irc, $new_nick) : undef;
+    my $key = _join_ban_key($self, $nick);
+    my $next = defined $new_nick ? _join_ban_key($self, $new_nick) : undef;
     return if defined $next && $next eq $key; # Same user, spelling change.
-    my @channels = defined $channel ? (_join_ban_key($irc, $channel)) : keys %$pending;
+    my @channels = defined $channel ? (_join_ban_key($self, $channel)) : keys %$pending;
     for my $ch (@channels) {
         my $entries = $pending->{$ch} or next;
         delete $entries->{$key};
@@ -2588,8 +2589,8 @@ sub enforce_join_ban {
     my ($self, $channel, $nick, $ban) = @_;
     my ($id, $mask, $reason) = @$ban{qw(id_channel_ban mask reason)};
     my $irc = $self->{irc};
-    my $ch = _join_ban_key($irc, $channel);
-    my $key = _join_ban_key($irc, $nick);
+    my $ch = _join_ban_key($self, $channel);
+    my $key = _join_ban_key($self, $nick);
     my $token = {};
     $self->{_join_kicks}{$ch}{$key} = $token;
     my $mode = eval { $irc->send_message('MODE', undef, $channel, '+b', $mask) };
