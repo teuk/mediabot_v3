@@ -51,6 +51,16 @@ ok($ch =~ /delete \$self->\{_ignore_cache\}; # mb131-B4: purge may remove channe
         return $db->SUPER::prepare($sql, @rest);
     }
     package MB1352::DBI::st; our @ISA = ('DBI::st');
+    sub fetchrow_hashref {
+        my ($sth)=@_;
+        if ($sth->{Statement} =~ /UNION ALL/ && $sth->{Database}{private_fault}
+            && $sth->{private_seen}++) {
+            $sth->{private_fetch_error}=$sth->{Database}{private_fault};
+            return undef;
+        }
+        return $sth->SUPER::fetchrow_hashref;
+    }
+    sub err { $_[0]{private_fetch_error} || $_[0]->SUPER::err }
     package MB1352::Channel;
     sub get_id { $_[0]{id} }
     package MB1352::User;
@@ -123,6 +133,64 @@ for my $kind (qw(global channel)) {
         ok(grep({ $_->[1] =~ /\[IGNORED\]/ } @{$bot->{logger}{lines}}),
             "$kind $chantype: a confirmed ignore retains its operational log");
     }
+}
+
+# MB1930: both scopes are cold only on the first public check.
+{
+    my $bot=fixture('#Mixed');
+    my $db=$bot->{dbh};
+    $db->do('INSERT INTO IGNORES VALUES(1,0,?), (2,42,?)',undef,$mask,$mask);
+    $db->{private_queries}=[];
+    my $hit=ignored($bot,'#Mixed',$prefix);
+    is_deeply([$hit,scalar @{$db->{private_queries}},scalar keys %{$bot->{_ignore_cache}}],
+        [1,1,2],'one cold public read fills both scopes');
+    like($bot->{logger}{lines}[-1][1],qr/allchans\/private/,'global match wins');
+    delete $bot->{_ignore_cache}{global};
+    $db->{private_queries}=[];
+    ignored($bot,'#Mixed',$prefix);
+    is_deeply($db->{private_queries},['SELECT hostmask FROM IGNORES WHERE id_channel = 0'],
+        'warm channel leaves only the global lookup');
+    delete $bot->{_ignore_cache};
+    $db->{private_queries}=[];
+    ignored($bot,undef,$prefix);
+    is_deeply($db->{private_queries},['SELECT hostmask FROM IGNORES WHERE id_channel = 0'],
+        'private messages read global masks only');
+}
+{
+    require File::Temp;
+    my $dir=File::Temp::tempdir(CLEANUP=>1);
+    my $dsn="dbi:SQLite:dbname=$dir/ignore.sqlite";
+    my $writer=DBI->connect($dsn,'','',{RaiseError=>1,PrintError=>0});
+    $writer->do('CREATE TABLE CHANNEL(id_channel INTEGER, name TEXT)');
+    $writer->do("INSERT INTO CHANNEL VALUES (42,'#room')");
+    $writer->do('CREATE TABLE IGNORES(id_channel INTEGER,hostmask TEXT)');
+    $writer->do('INSERT INTO IGNORES VALUES (42,?)',undef,$mask);
+    for my $raise (0,1) {
+        my $bot=fixture('#room');
+        my $db=$bot->{dbh}=DBI->connect($dsn,'','',
+            {RootClass=>'MB1352::DBI',RaiseError=>$raise,PrintError=>0,AutoCommit=>1});
+        $db->sqlite_busy_timeout(1);
+        $writer->do('BEGIN EXCLUSIVE');
+        my $blocked=eval { ignored($bot,'#room','Other!u@host') };
+        my $error=$@;
+        $writer->do('ROLLBACK');
+        is_deeply([$blocked,$error,scalar @{$db->{private_queries}},scalar keys %{$bot->{_ignore_cache}}],
+            [1,'',1,0],"lock drops one public message without caching, RaiseError=$raise");
+        is_deeply([ignored($bot,'#room','Other!u@host'),ignored($bot,'#room',$prefix),
+            scalar @{$db->{private_queries}}],[0,1,2],"next message reloads both scopes, RaiseError=$raise");
+    }
+}
+
+for my $fault (1,1205) {
+    my $bot=fixture('#room');
+    my $db=$bot->{dbh};
+    $db->do('INSERT INTO IGNORES VALUES(1,0,?), (2,42,?)',undef,'Other!*@host',$mask);
+    $db->{private_queries}=[];
+    $db->{private_fault}=$fault;
+    my $hit=ignored($bot,'#room',$prefix);
+    is_deeply([$hit,scalar @{$db->{private_queries}},scalar keys %{$bot->{_ignore_cache}}],
+        $fault==1205 ? [1,1,0] : [1,3,2],
+        "discard partial results and retry separately only for ordinary errors ($fault)");
 }
 
 # MB1353: exercise writes, reads and deletion through both registered routes.

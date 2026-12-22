@@ -3054,6 +3054,32 @@ sub mp3_ctx {
     return;
 }
 
+# Only publish complete snapshots. A lock timeout is distinct from an
+# ordinary query failure, where separate reads can still recover one scope.
+sub _read_ignore_pair {
+    my ($dbh, $channel) = @_;
+    my ($sth, @global, @local);
+    my $ok = eval {
+        $sth = $dbh->prepare(q{
+            SELECT hostmask, 1 AS is_global FROM IGNORES WHERE id_channel = 0
+            UNION ALL
+            SELECT i.hostmask, 0 FROM IGNORES i
+            JOIN CHANNEL c ON c.id_channel = i.id_channel WHERE c.name = ?
+        }) or die "ignore prepare failed";
+        $sth->execute($channel) or die "ignore execute failed";
+        while (my $row = $sth->fetchrow_hashref) {
+            my $masks = $row->{is_global} ? \@global : \@local;
+            push @$masks, ($row->{hostmask} // '');
+        }
+        die "ignore fetch failed" if $sth->err;
+        1;
+    };
+    my $timeout = !$ok && _sql_lock_timed_out($dbh, $sth);
+    eval { $sth->finish } if $sth;
+    return (undef, undef, $timeout) unless $ok;
+    return (\@global, \@local);
+}
+
 # Check if a message should be ignored based on the IGNORES table
 # (both channel-specific and global ignores).
 sub isIgnored {
@@ -3078,11 +3104,34 @@ sub isIgnored {
 
     $self->{_ignore_cache} ||= {};
 
+    my $fresh = sub {
+        my $entry = $self->{_ignore_cache}{$_[0]};
+        return $entry && $now - ($entry->{ts} // 0) < $ttl;
+    };
+    my $channel_key = defined($sChannel) && $sChannel =~ /^[#&!+]/ ? lc($sChannel) : undef;
+    my $key = defined($channel_key) ? "chan\x00$channel_key" : undef;
+    if (defined($key) && !$fresh->('global') && !$fresh->($key)) {
+        $dbh //= current_dbh($self);
+        return 0 unless $dbh;
+        if ($dbh->{AutoCommit}) {
+            my ($global, $local, $timeout) = _read_ignore_pair($dbh, $sChannel);
+            if ($timeout) {
+                $self->{logger}->log(1, 'isIgnored() public message dropped on ignore lock timeout')
+                    if $self->{logger};
+                return 1;
+            }
+            if ($global) {
+                $self->{_ignore_cache}{global} = {ts => $now, masks => $global};
+                $self->{_ignore_cache}{$key} = {ts => $now, masks => $local};
+            }
+        }
+    }
+
     my $load_ignores = sub {
         my ($cache_key, $sql, @bind) = @_;
 
         my $cached = $self->{_ignore_cache}{$cache_key};
-        if ($cached && ($now - ($cached->{ts} // 0)) < $ttl) {
+        if ($fresh->($cache_key)) {
             return @{ $cached->{masks} || [] };
         }
 
@@ -3136,9 +3185,8 @@ sub isIgnored {
     # unnecessary CHANNEL join with undef/empty channel and avoid noisy warnings.
     return 0 unless defined($sChannel) && $sChannel =~ /^[#&!+]/;
 
-    my $channel_key = lc($sChannel);
     my @channel_masks = $load_ignores->(
-        "chan\x00$channel_key",
+        $key,
         'SELECT IGNORES.hostmask FROM IGNORES JOIN CHANNEL ON CHANNEL.id_channel = IGNORES.id_channel WHERE CHANNEL.name = ?',
         $sChannel
     );
