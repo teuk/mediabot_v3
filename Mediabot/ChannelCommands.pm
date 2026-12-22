@@ -22,6 +22,7 @@ use utf8;   # mb621-B1: les litteraux de ce fichier sont des CARACTERES.
 
 use Exporter 'import';
 use List::Util qw(min);
+use Scalar::Util qw(refaddr weaken);
 use Mediabot::Helpers;
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Mediabot::Channel::FloodRules ();
@@ -2787,15 +2788,24 @@ sub channelUnban_ctx {
         _channelban_reply($ctx, "Your channel level ($actor_level) is below this ban level ($ban_level).");
         return;
     }
-    unless (eval { $self->{irc}->is_connected }) {
+    my $irc = $self->{irc};
+    unless (eval { $irc->is_connected }) {
         _channelban_reply($ctx, "IRC unavailable. Ban record left active.");
         return;
     }
 
     my $issuer = eval { $user->nickname } || $nick;
     my $uid    = eval { $user->id } || undef;
+    # A previous connection cannot settle a ban or notify a nick on its
+    # replacement. Do not retain the old transport through its write Future.
+    my $source = $irc;
+    weaken($source);
     my $complete = sub {
         my ($sent) = @_;
+        unless (ref($source) && ref($self->{irc}) && refaddr($source) == refaddr($self->{irc})) {
+            $self->{logger}->log(1, "channelban: ignored stale unban result for #$ban_id");
+            return;
+        }
         unless ($sent) {
             $self->{logger}->log(1, "channelban: MODE -b write failed for #$ban_id on $target_chan");
             _channelban_reply($ctx, "IRC write failed. Ban record left active.");
@@ -2825,7 +2835,7 @@ sub channelUnban_ctx {
     };
 
     # A local write can finish later and does not imply server acceptance.
-    my $write = eval { $self->{irc}->send_message('MODE', undef, $target_chan, '-b', $mask) };
+    my $write = eval { $irc->send_message('MODE', undef, $target_chan, '-b', $mask) };
     return _channelban_after_write($write, $complete);
 }
 

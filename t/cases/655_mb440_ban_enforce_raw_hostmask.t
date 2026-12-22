@@ -175,6 +175,38 @@ for my $case (qw(nick uid failure cancelled replacement)) {
         }
         $db->do('DELETE FROM CHANNEL_BAN WHERE id_channel_ban=78');
     }
+    # MB1963: the old MODE completion must not affect a replacement session.
+    for my $case (qw(done failed cancelled absent)) {
+        @replies=();
+        @audit=();
+        my @logs;
+        local *MB1704::Logger::log = sub { push @logs,$_[2] };
+        my $old=bless {sent=>[],mode=>Future->new},'MB1704::Transport';
+        my $live=bless {sent=>[],mode=>Future->new},'MB1704::Transport';
+        my $bot={irc=>$old,channel_ban=>$bans,logger=>bless({},'MB1704::Logger')};
+        local *Mediabot::ChannelCommands::_channelban_prepare = sub {
+            return ($bot,'Admin',undef,'#room',3,100,[71]);
+        };
+        $db->do('SAVEPOINT old_unban');
+        $db->do('UPDATE CHANNEL_BAN SET ban_level=75 WHERE id_channel_ban=71');
+        Mediabot::ChannelCommands::channelUnban_ctx($old);
+        $bot->{irc}=$live;
+        Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','Alice',$ordinary);
+        delete $bot->{irc} if $case eq 'absent';
+        $old->{mode}->done if $case eq 'done' || $case eq 'absent';
+        $old->{mode}->fail('write failed') if $case eq 'failed';
+        $old->{mode}->cancel if $case eq 'cancelled';
+        is_deeply(\@logs,['channelban: ignored stale unban result for #71'],
+            "detached $case produces one local diagnostic");
+        $bot->{irc}=$live if $case eq 'absent';
+        $live->{mode}->done;
+        is($db->selectrow_array('SELECT active FROM CHANNEL_BAN WHERE id_channel_ban=71'),
+            1,"detached $case leaves SQL active");
+        is_deeply([@replies,@audit],[],"detached $case sends no notice or success audit");
+        is_deeply([map {$_->[0]} @{$live->{sent}}],[qw(MODE KICK)],"detached $case preserves new JOIN");
+        $db->do('ROLLBACK TO old_unban');
+        $db->do('RELEASE old_unban');
+    }
 }
 # A channel departure is local, a nick change or QUIT is network-wide.
 for my $case (qw(part other quit rename spelling incoming self superseded)) {
