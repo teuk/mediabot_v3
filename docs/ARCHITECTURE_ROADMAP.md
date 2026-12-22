@@ -5,6 +5,10 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1929 (2026-12-22) maps [synchronous SQL on the IRC loop](MARIADB_CONNECTION_REVIEW.md#mb1929--synchronous-sql-on-the-irc-loop).
+Offline contention puts public ignore checks and JOIN notice fallback
+first. MariaDB latency and live traffic distribution remain unmeasured.
+
 MB1928 (2026-12-22) stops further claims for a recipient when an
 explicit output refusal is followed by a release lock timeout. With an
 event loop, retry only the conditional release once on the same AutoCommit
