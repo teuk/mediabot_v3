@@ -138,6 +138,12 @@ sub _clear_channel_observations {
     $self->{pending_delegated_bans} = [];
 }
 
+sub _set_network {
+    my ($self, $network) = @_;
+    $self->_clear_channel_observations if lc($network) ne lc($self->network_name);
+    $self->{network} = $network;
+}
+
 # Withdrawal restores the pre-advertisement policy, not the last advertised one.
 # Saved MODE state cannot be reinterpreted with a different identity/mode grammar.
 sub _withdraw_isupport {
@@ -145,7 +151,8 @@ sub _withdraw_isupport {
     return unless exists $self->{isupport}{$key};
     delete $self->{isupport}{$key};
     if ($key eq 'NETWORK') {
-        $self->{network} = $self->{configured_network};
+        $self->_set_network($self->{configured_network});
+        # Explicit withdrawal always revokes one-shot approvals.
         $self->{pending_delegated_bans} = [];
     }
     elsif ($key eq 'CASEMAPPING') {
@@ -189,9 +196,7 @@ sub update_isupport {
         $self->{isupport}{$key} = $value;
 
         if ($key eq 'NETWORK' && $value ne '') {
-            # One-shot relay approvals belong to the network that armed them.
-            $self->{pending_delegated_bans} = [] if lc($value) ne lc($self->network_name);
-            $self->{network} = $value;
+            $self->_set_network($value);
         }
         elsif ($key eq 'CASEMAPPING' && $value =~ /^(?:ascii|rfc1459|strict-rfc1459)$/i) {
             my $mapping = lc($value);

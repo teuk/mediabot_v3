@@ -136,12 +136,18 @@ sub writes_1708 {
     my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
     return ($g,$irc,$metrics);
 }
-# MB1945: a pending correction belongs to the advertised MODE grammar.
+# MB1945/MB1947: a pending correction belongs to one network and MODE grammar.
 {
     no warnings 'redefine';
     local *Mediabot::Fullop::_sanction = sub {};
     for my $case (
         ['CHANMODES=beI,,l,kimnpst',0],
+        ['NETWORK=OtherNet',0],
+        ['NETWORK=OtherNet NETWORK=FirstNet',0],
+        ['-NETWORK',0],
+        ['-NETWORK',1,'FirstNet'],
+        ['NETWORK=FIRSTNET',1],
+        ['NETWORK=',1],
         ['PREFIX=(ohv)@%+',0],
         ['PREFIX=(ov)!+',0],
         ['PREFIX=(vo)+@',0],
@@ -150,16 +156,18 @@ sub writes_1708 {
         ['PREFIX=(ov)@',1],
         ['CHANMODES=beI,k,l',1],
     ) {
-        my ($token,$keep)=@$case;
+        my ($token,$keep,$configured)=@$case;
         my $first=Future->new;
         my ($g,$irc)=writes_1708($first,1);
         $g->{privileged_cb}=sub {0};
         $g->{bot}{metrics}=undef;
+        $g->{configured_network}=$configured if defined $configured;
+        $g->update_isupport('NETWORK=FirstNet');
         $g->remember_channel_modes('#open','+k','previous');
         my $result=$g->handle_mode(channel=>'#open',prefix=>'User!id@host',
             mode_string=>'+k',mode_args=>['replacement']);
         is_deeply($irc->{sent},[['MODE',undef,'#open','-k','replacement']],"first step pending before $token");
-        $g->update_isupport($token);
+        $g->update_isupport(split / /, $token);
         $first->done;
         is_deeply([scalar @{$irc->{sent}},$result->{corrected},$g->_prior_scalar_arg('#open','k')],
             $keep ? [2,2,'previous'] : [1,0,undef],"$token only continues compatible corrections");
