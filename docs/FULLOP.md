@@ -39,6 +39,11 @@ on that channel. QUIT does so across channels. A later JOIN goes through
 the normal ban and policy checks. This does not cancel a write already
 submitted to IRC or repeat a grant on completion.
 
+On NICK, Fullop discards earlier WHO evidence for both names. A change
+that preserves the nickname under the network's CASEMAPPING keeps pending
+writes protected against duplicates. A distinct name frees the old nickname
+for reuse without transferring or replaying the grant.
+
 When a NAMES sweep requires WHO, Fullop discards the completed request
 without another policy or ban lookup if every identity is missing,
 ambiguous or invalidated. If any candidate remains, Fullop checks the

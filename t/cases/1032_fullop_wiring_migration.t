@@ -232,6 +232,7 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
     sub rename_session {push @{$_[0]{calls}},'rename';1}
     sub handle_mode {push @{$_[0]{calls}},'mode'}
     sub handle_join {push @{$_[0]{calls}},'join'}
+    sub handle_nick {push @{$_[0]{calls}}, 'nick:' . join('/', @_[1,2])}
     sub forget_departed_op {
         push @{$_[0]{calls}},'departed';
         push @{$_[0]{departures}}, [@_[1,2]];
@@ -290,6 +291,7 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
                     [[],[],{'#test'=>['Alice']}],"$event/$source: no state, auth, policy or observer side effects");
             } else {
                 ok(@{$b->{effects}}>0,"$event: installed transport still reaches handler");
+                ok(grep({$_ eq 'nick:Alice/Renamed'} @{$rec->{calls}}),'Fullop sees both nicknames') if $event eq 'NICK';
                 my $departures = $event eq 'QUIT' ? [[undef,'Alice']]
                     : $event =~ /^(PART|KICK)$/ ? [['#test','Alice']] : [];
                 is_deeply($rec->{departures} || [],$departures,"$event: scope pending Fullop cleanup to departures");
