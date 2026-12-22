@@ -3428,6 +3428,8 @@ sub on_message_KICK {
     my ($kicker_nick,$target_name,$kicked_nick,$text) = @{$hints}{qw<kicker_nick target_name kicked_nick text>};
     $mediabot->{fullop}->forget_op_candidate($target_name, $kicked_nick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
+    $mediabot->{fullop}->forget_departed_op($target_name, $kicked_nick)
+        if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_departed_op');
 
     # mb535-B1: expose channel lifecycle to the EventBus (plugin bridge).
     # is_self couvre les deux roles: le bot auteur du kick ne se commente pas,
@@ -3698,6 +3700,8 @@ sub on_message_QUIT {
     my ($sNick,$sIdent,$sHost) = $mediabot->getMessageNickIdentHost($message);
     $mediabot->{fullop}->forget_op_candidate(undef, $sNick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
+    $mediabot->{fullop}->forget_departed_op(undef, $sNick)
+        if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_departed_op');
 
     # NS1: detect netsplit QUIT — message matches "server1.net server2.net"
     # During a netsplit, dozens of QUITs arrive with this pattern.
@@ -3771,6 +3775,8 @@ sub on_message_PART {
     my ($sNick, $sIdent, $sHost) = $mediabot->getMessageNickIdentHost($message);
     $mediabot->{fullop}->forget_op_candidate($target_name, $sNick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
+    $mediabot->{fullop}->forget_departed_op($target_name, $sNick)
+        if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_departed_op');
     my @tArgs = _irc_message_args($message);
     shift @tArgs;
 

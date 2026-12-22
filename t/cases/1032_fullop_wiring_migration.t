@@ -232,6 +232,10 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
     sub rename_session {push @{$_[0]{calls}},'rename';1}
     sub handle_mode {push @{$_[0]{calls}},'mode'}
     sub handle_join {push @{$_[0]{calls}},'join'}
+    sub forget_departed_op {
+        push @{$_[0]{calls}},'departed';
+        push @{$_[0]{departures}}, [@_[1,2]];
+    }
     package MB1262::Bot;
     sub gethChannelNicks {$_[0]{hChannelsNicks}}
     sub sethChannelNicks {$_[0]{hChannelsNicks}=$_[1]}
@@ -286,6 +290,9 @@ is(scalar @{$bot->{fullop}{sweeps}},1,'detached callbacks cannot trigger another
                     [[],[],{'#test'=>['Alice']}],"$event/$source: no state, auth, policy or observer side effects");
             } else {
                 ok(@{$b->{effects}}>0,"$event: installed transport still reaches handler");
+                my $departures = $event eq 'QUIT' ? [[undef,'Alice']]
+                    : $event =~ /^(PART|KICK)$/ ? [['#test','Alice']] : [];
+                is_deeply($rec->{departures} || [],$departures,"$event: scope pending Fullop cleanup to departures");
                 my @expected=$event eq 'JOIN' ? ('Alice','Alice') : $event eq 'NICK' ? ('Renamed') : $event eq 'MODE' ? ('Alice') : ();
                 is_deeply($b->{hChannelsNicks}{'#test'},\@expected,"$event: current membership behavior retained");
                 my $effect=$event eq 'MODE' ? 'mode' : $event eq 'JOIN' ? 'join' : $event eq 'NICK' ? 'rename' : 'logout';

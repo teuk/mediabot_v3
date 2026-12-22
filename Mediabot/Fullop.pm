@@ -1071,6 +1071,21 @@ sub handle_join {
     return $self->_send_op_batches($channel, $nick);
 }
 
+# PART/KICK end one membership, QUIT ends all of them. A JOIN alone
+# may overlap a NAMES batch for the same membership, so keep its guard.
+sub forget_departed_op {
+    my ($self, $channel, $nick) = @_;
+    return unless defined $nick;
+    my $key = $self->_fold($nick);
+    my @states = defined($channel) ? ($self->{channel_state}{$self->_fold($channel)})
+        : values %{$self->{channel_state}};
+    for my $state (@states) {
+        next unless $state && $state->{pending_ops};
+        delete $state->{pending_ops}{$key};
+        delete $state->{pending_ops} unless keys %{$state->{pending_ops}};
+    }
+}
+
 # A nickname can be reused before the server finishes WHO. Drop that
 # candidate and let a new JOIN perform its own live ban check.
 sub forget_op_candidate {

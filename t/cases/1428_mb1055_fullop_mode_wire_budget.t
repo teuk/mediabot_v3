@@ -182,6 +182,45 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
         is(scalar @{$irc->{sent}},1,'no write attempted while offline');
     }
 }
+# MB1942: a departure ends suppression for that membership, not its batch.
+{
+    my ($old,$new,$other)=map { Future->new } 1..3;
+    my ($g,$irc)=writes_1708($old,$other,$new,1);
+    $g->sweep_channel('#open','[Alice','Bob');
+    $g->handle_join('#other','[Alice');
+    $g->forget_departed_op('#OPEN','{alice');
+    $g->forget_op_candidate('#open','[Alice');
+    $g->handle_join('#open','[Alice');
+    $g->sweep_channel('#open','Bob','[Alice');
+    $g->sweep_channel('#other','[Alice');
+    is_deeply($irc->{sent},[
+        ['MODE',undef,'#open','+oo','[Alice','Bob'],
+        ['MODE',undef,'#other','+o','[Alice'],
+        ['MODE',undef,'#open','+o','[Alice'],
+    ],'rejoined nick gets a fresh grant without repeating other targets');
+    $old->done;
+    $g->sweep_channel('#open','[Alice','Bob');
+    is_deeply($irc->{sent}[-1],['MODE',undef,'#open','+o','Bob'],
+        'old completion releases Bob but cannot clear the new write');
+    $new->cancel;
+    $other->done;
+    ok(!exists $g->{channel_state}{'#open'}{pending_ops},'rejoined batch drains');
+}
+{
+    my ($a,$b)=map { Future->new } 1..2;
+    my ($g,$irc)=writes_1708($a,$b,1,1);
+    $g->handle_join($_,'Alice') for ('#one','#two');
+    $g->forget_op_candidate('#one','Alice');
+    $g->handle_join('#one','Alice');
+    is(scalar @{$irc->{sent}},2,'JOIN without departure preserves pending suppression');
+    $g->forget_departed_op(undef,'ALICE');
+    is(scalar @{$irc->{sent}},2,'QUIT never sends a grant');
+    is($g->handle_join('#one','Alice') + $g->handle_join('#two','Alice'),2,
+        'fresh joins after QUIT can grant in both channels');
+    $a->fail('late error');
+    $b->done;
+    is(scalar @{$irc->{sent}},4,'late callbacks never replay a grant');
+}
 # MB1941: the overlap belongs to one membership on one connection.
 {
     my ($g,$irc,$metrics)=writes_1708((1) x 8);
