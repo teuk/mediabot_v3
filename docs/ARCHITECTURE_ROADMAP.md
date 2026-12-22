@@ -5,6 +5,12 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1930 (2026-12-22) reads global and channel ignore masks together on
+a public AutoCommit lookup when both caches are cold. A reported lock
+timeout drops that message without caching either result. Other errors
+fall back to separate reads. Private and mixed-cache paths retain their
+scope. Cases 390 and 391 cover matching, invalidation and recovery.
+
 MB1929 (2026-12-22) maps [synchronous SQL on the IRC loop](MARIADB_CONNECTION_REVIEW.md#mb1929--synchronous-sql-on-the-irc-loop).
 Offline contention puts public ignore checks and JOIN notice fallback
 first. MariaDB latency and live traffic distribution remain unmeasured.
