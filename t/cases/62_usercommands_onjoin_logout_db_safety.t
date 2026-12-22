@@ -254,6 +254,58 @@ return sub {
         }
     }
     $assert->is($run->('#room'),'ok|1|notice Nick welcome','guest notice recovers after fetch failure');
+    # MB1953: exercise the real resolver with a SQLite candidate projection.
+    {
+        require Mediabot::User;
+        require Mediabot::User::Lookup;
+        {
+            package MB1953::Message;
+            sub prefix { 'Nick!id@host' }
+        }
+        local *MB1931::Bot::get_user_from_message=\&Mediabot::Helpers::get_user_from_message;
+        local *MB1931::Bot::_dbg_auth_snapshot=sub {};
+        local *MB1931::Bot::_ensure_logged_in_state=sub {};
+        local *Mediabot::User::maybe_autologin=sub {};
+        local *Mediabot::User::load_level=sub {};
+        local *Mediabot::User::Lookup::open_candidates=sub {
+            my $sth=$_[0]->prepare(q{SELECT 2 AS id_user, 'Known' AS nickname,
+                'Nick!id@host' AS hostmasks FROM CHANNEL WHERE id_channel=7});
+            return {statement=>$sth,ok=>$sth && $sth->execute};
+        };
+        my $message=bless {},'MB1953::Message';
+        my $join=sub {
+            @$out=();
+            $reads=0;
+            Mediabot::UserCommands::userOnJoin($bot,$message,'#room','Nick');
+            return join('|',$reads,@$out);
+        };
+        local $db->{RaiseError}=0;
+        my $outer={message=>bless({},'MB1953::Message'), lookup_timeout=>{mask=>$message->prefix,
+            revision=>0,dbh=>$db}};
+        local $bot->{_hostmask_event}=$outer;
+        $writer->do('BEGIN EXCLUSIVE');
+        my $locked=$join->();
+        $writer->do('ROLLBACK');
+        $assert->is($locked,'1','account lock skips a second notice read on JOIN');
+        $assert->is($bot->{_hostmask_event},$outer,'JOIN restores the outer lookup scope');
+        for my $code (5,1) {
+            my $fetched=0;
+            local $db->{Callbacks}={
+                prepare=>sub { ++$reads; return },
+                ChildCallbacks=>{fetchrow_hashref=>sub {
+                    return unless $_[0]{Statement} =~ /AS hostmasks/ && $fetched++;
+                    undef $_;
+                    $_[0]->set_err($code,'injected cursor error');
+                    return undef;
+                }},
+            };
+            $assert->is($join->(),$code==5 ? '1' : '2|notice Nick welcome',
+                "partial scan grants no membership and only timeout skips public notice, code=$code");
+            $assert->ok(!$bot->{_user_cache}{$message->prefix},'partial account is never cached');
+        }
+        $assert->is($join->(),'2|#room +o Nick|greet #room (Known) wrong|notice Nick welcome',
+            'next JOIN retries the account and restores membership actions');
+    }
     $bot->{user}=bless {nickname=>'Account'},'MB1931::User';
     $assert->is($run->('#room'),'ok|1|notice Nick welcome','no membership preserves notice without borrowing another mode');
     $assert->is($run->('#missing'),'ok|1','missing channel needs no fallback');
