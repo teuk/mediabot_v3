@@ -5,6 +5,11 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1926 (2026-12-22) makes reminder drains, timer retries and post-lock
+continuations single-use. A failed registration leaves no runnable action.
+Case 1226 checks that late callbacks cannot repeat claims or start a
+second worker while new JOINs keep the same queue alive.
+
 MB1925 (2026-12-22) retains both reminder lookup tiers across a timer
 registration exception and tries once more on the next loop turn.
 A failed retry releases the queue and logs the lookup count without

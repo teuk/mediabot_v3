@@ -521,16 +521,26 @@ for my $kind (qw(report purge cache birthday reminder)) {
     sub watch_time { my ($self,%args)=@_; push @{$self->{retry}},$args{code}; 1 }
 }
 # MB1923: a blocked recipient must yield before the next claim.
-for my $disconnect (0,1) {
+for my $mode (qw(normal disconnect failed replay)) {
+    my $disconnect=$mode eq 'disconnect';
+    my $late=$mode eq 'failed' || $mode eq 'replay';
     my ($bot)=fixture();
     delete $bot->{db};
     my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
     $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>7});
     my (@claims,@sent);
+    local *MB1806::Loop::watch_time=sub {
+        my ($self,%args)=@_;
+        push @{$self->{retry}},$args{code};
+        die "timer registration failed" if $mode eq 'failed' && $args{after}==0.01;
+        return 1;
+    };
     local *Mediabot::AsyncWorker::start=sub {
         my ($class,%args)=@_;
         my @entries=map { +{id=>7,rows=>[{id_reminder=>$_,from_nick=>'Sam',
             message=>'hello',created_at=>'stored'}]} } 1..3;
+        # Another JOIN keeps the same queue alive after this batch.
+        Mediabot::UserCommands::deliverReminders($bot,'Dave','#test','join') if $late;
         $args{on_done}->({ok=>1,value=>\@entries});
         return 1;
     };
@@ -542,10 +552,16 @@ for my $disconnect (0,1) {
     local *Mediabot::UserCommands::botPrivmsg=sub {push @sent,$_[2];1};
     Mediabot::UserCommands::deliverReminders($bot,$_,'#test','join') for qw(Alice Bob Carol);
     (shift @{$loop->{retry}})->();
-    is_deeply([@claims,scalar @{$loop->{retry}}],[1,1],'one claim and one continuation');
+    is_deeply([@claims,scalar @{$loop->{retry}}],[1,1],'one claim and one continuation') unless $late;
     $bot->{irc}{connected}=0 if $disconnect;
     my $resume=shift @{$loop->{retry}};
     $resume->() if $resume;
+    if ($late) {
+        $resume->() if $resume && $mode eq 'replay';
+        is_deeply([\@claims,scalar @sent,scalar @{$loop->{retry}}],
+            [[1,2,3],2,1],"MB1926 stale continuation cannot repeat claims or timers: $mode");
+        next;
+    }
     is_deeply([\@claims,scalar @sent,scalar @{$loop->{retry}},exists $bot->{_reminder_reads}?1:0],
         [$disconnect?[1]:[1,2,3],$disconnect?0:2,0,0],
         $disconnect?'disconnect invalidates remaining claims':'resume in order without replay');
@@ -815,11 +831,18 @@ for my $mode (qw(recover persistent refused quit)) {
     my $retry=shift @later;
     $retry->() if $retry;
     if ($mode eq 'recover') {
+        $retry->() if $retry; # duplicate loop callback
         $timers[0]->(); # callback retained by the failing timer
         is_deeply([scalar @jobs,$metrics->get('mediabot_reminder_queue_depth',{tier=>'primary'})],
             [0,2],'failed timer cannot drain retained JOINs');
     }
     $_->() for @timers;
+    if ($mode eq 'recover') {
+        $add->('Carol');
+        $timers[-1]->(); # original drain already started its worker
+        is(scalar @jobs,1,'duplicate drain cannot start an overlapping worker');
+        $bot->{quit}=1;
+    }
     is_deeply([scalar @timers,scalar @later,scalar @jobs],
         [$mode eq 'recover' || $mode eq 'persistent'?2:1,0,$mode eq 'recover'?1:0],
         "bounded timer recovery: $mode");
