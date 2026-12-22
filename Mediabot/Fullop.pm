@@ -1090,6 +1090,20 @@ sub forget_departed_op {
 # candidate and let a new JOIN perform its own live ban check.
 sub forget_op_candidate {
     my ($self, $channel, @nicks) = @_;
+    $self->_forget_candidates($channel, 0, @nicks);
+}
+
+sub handle_nick {
+    my ($self, $old, $new) = @_;
+    # Even a spelling change invalidates WHO evidence, but an equivalent
+    # nickname is still covered by the same outstanding MODE writes.
+    my $same = defined($old) && defined($new) && $self->_fold($old) eq $self->_fold($new);
+    $self->forget_departed_op(undef, $old) unless $same;
+    $self->_forget_candidates(undef, $same, $old, $new);
+}
+
+sub _forget_candidates {
+    my ($self, $channel, $keep_membership, @nicks) = @_;
     my @states = defined($channel) ? ($self->{channel_state}{$self->_fold($channel)})
         : values %{$self->{channel_state}};
     for my $state (@states) {
@@ -1098,7 +1112,7 @@ sub forget_op_candidate {
         for my $nick (@nicks) {
             next unless defined $nick;
             my $key = $self->_fold($nick);
-            if ($state->{membership_ops}) {
+            if (!$keep_membership && $state->{membership_ops}) {
                 delete $state->{membership_ops}{$key};
                 delete $state->{membership_ops} unless keys %{$state->{membership_ops}};
             }

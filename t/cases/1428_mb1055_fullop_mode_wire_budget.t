@@ -182,6 +182,24 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
         is(scalar @{$irc->{sent}},1,'no write attempted while offline');
     }
 }
+# MB1943: distinguish nickname reuse from a spelling-only NICK.
+{
+    for my $case (['ascii','Alice','ALICE',0],['rfc1459','[Alice','{alice',0],
+                  ['ascii','[Alice','{alice',1],['rfc1459','Alice','Bob',1]) {
+        my ($mapping,$old,$new,$changed)=@$case;
+        my ($batch,$member)=map { Future->new } 1..2;
+        my ($g,$irc)=writes_1708($batch,1,1);
+        $g->update_isupport("CASEMAPPING=$mapping");
+        $g->handle_join('#one',$old);
+        $g->track_membership_op('#two',$old,$member);
+        $g->handle_nick($old,$new);
+        is(scalar @{$irc->{sent}},1,'NICK itself never issues a grant');
+        is($g->handle_join('#one',$old),$changed,"$mapping $old -> $new Fullop reuse");
+        is($g->sweep_channel('#two',$old),$changed,"$mapping $old -> $new membership reuse");
+        $batch->done;
+        $member->done;
+    }
+}
 # MB1942: a departure ends suppression for that membership, not its batch.
 {
     my ($old,$new,$other)=map { Future->new } 1..3;
@@ -268,7 +286,7 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
     $irc->{sent}=[];
     $add->(10,'*!uid123@*',1,undef);
     $add->(10,'*!*@pool.irccloud.com',1,undef);
-    my @names=qw(Alice Bob Gone Missing Visitor Renamed Ambiguous);
+    my @names=qw(Alice Bob Gone Missing Visitor Renamed Spelling Ambiguous);
     is($g->sweep_channel('#open',@names),0,'active bans defer NAMES grants');
     $g->sweep_channel('#open',@names);
     is_deeply($irc->{sent},[['WHO',undef,'#open']],'one WHO per pending channel');
@@ -282,11 +300,13 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
     $reply->('Gone','ident','gone.example');
     $reply->('Visitor','ident','visitor.example');
     $reply->('Renamed','ident','other.example');
+    $reply->('Spelling','ident','other.example');
+    $g->handle_nick('Spelling','SPELLING');
     $reply->('Ambiguous','ident','other.example');
     $reply->('Ambiguous','uid123','elsewhere.example');
     $reply->('Outside','ident','other.example');
     $g->forget_op_candidate('#open','gone');
-    $g->forget_op_candidate(undef,'Renamed','NewNick');
+    $g->handle_nick('Renamed','NewNick');
     $add->(10,'*!*@visitor.example',1,undef);
     is($end->(),1,'only the verified neighboring UID remains eligible');
     is_deeply($irc->{sent}[1],['MODE',undef,'#open','+o','Bob'],'no op for banned, missing, departed or ambiguous users');

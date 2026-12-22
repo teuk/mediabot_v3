@@ -3587,8 +3587,8 @@ sub on_message_NICK {
         %hChannelsNicks = %{$mediabot->gethChannelNicks()};
     }
     my ($old_nick,$new_nick) = @{$hints}{qw<old_nick new_nick>};
-    $mediabot->{fullop}->forget_op_candidate(undef, $old_nick, $new_nick)
-        if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
+    $mediabot->{fullop}->handle_nick($old_nick, $new_nick)
+        if $mediabot->{fullop} && $mediabot->{fullop}->can('handle_nick');
     # mb599-B1: expose nick changes to the EventBus (network-wide event, no
     # channel field — same reality as mb582's NULL id_channel). nick = the
     # OLD nick, new_nick = the new one; is_self covers the bot's own rename.
