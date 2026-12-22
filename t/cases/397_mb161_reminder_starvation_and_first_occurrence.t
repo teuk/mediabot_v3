@@ -44,6 +44,10 @@ use Mediabot::CommunityState;
 use Mediabot::UserCommands;
 use Mediabot::Channel;
 {
+    package MB1928::Bot;
+    sub getQuit { $_[0]{quit} }
+    sub getLoop { $_[0]{loop} }
+    sub watch_time { my ($self,%args)=@_; push @{$self->{timers}},$args{code}; 1 }
     package MB926::Log;
     sub log {my ($s,@v)=@_;push @{$s->{lines}},\@v;1}
     package MB926::DBI;our @ISA=('DBI');
@@ -160,6 +164,10 @@ sub run {
         $peer_db->{private_mb926}=$saved;
         push @sent,[$b->{label},$channel,$text,$states];
         die "private output refusal\n" if $a{output_throw};
+        if ($a{release}) {
+            $peer_db->do('BEGIN IMMEDIATE') or die "writer lock";
+            return 0;
+        }
         return $a{output_false}?0:1;
     };
     local $SIG{__WARN__}=sub {push @warnings,@_};
@@ -167,8 +175,32 @@ sub run {
         $db->sqlite_busy_timeout(1);
         $peer_db->do('BEGIN IMMEDIATE') or die "writer lock";
     }
+    if ($a{release}) {
+        $db->sqlite_busy_timeout(1);
+        bless $bot,'MB1928::Bot';
+        $bot->{loop}=bless {timers=>[]},'MB1928::Bot';
+        $method=sub {
+            my $rows=Mediabot::Reminder::Repository::pending_candidates($db,1,'alice');
+            $trace->{status}=Mediabot::CommunityState::_deliver_candidates(@_,1,$rows,{});
+        };
+    }
     my $ok=eval {$method->($bot,'ALICE','#test');1};
     my $error=$ok?'':"$@";
+    if ($a{release}) {
+        my $timers=$bot->{loop}{timers};
+        $trace->{timers}=scalar @$timers;
+        $peer_db->do('ROLLBACK') unless $a{release} eq 'busy';
+        $peer_db->do("UPDATE REMINDERS SET message='changed' WHERE id_reminder=10")
+            if $a{release} eq 'changed';
+        $bot->{dbh}=$peer_db if $a{release} eq 'swap';
+        $bot->{quit}=1 if $a{release} eq 'quit';
+        $bot->{_reminder_empty}={};
+        my $retry=shift @$timers;
+        if ($retry) { $retry->(); $retry->() }
+        $trace->{remaining}=scalar @$timers;
+        $trace->{cached}=exists $bot->{_reminder_empty}?1:0;
+        $peer_db->do('ROLLBACK') if $a{release} eq 'busy';
+    }
     $db->{private_mb926}=undef;
     if ($a{locked}) {
         $trace->{sent_under_lock}=scalar @sent;
@@ -184,6 +216,11 @@ sub run {
     return $out;
 }
 my %out;
+for my $mode (qw(recover busy changed swap quit)) {
+    for my $raise (0,1) {
+        $out{release}{$mode}{$raise}=run(entry=>'module',release=>$mode,raise_lock=>$raise);
+    }
+}
 for my $entry (qw(module facade)) {
     for my $race (qw(cancel delivered delete)) {
         for my $at (10,21,35) {
@@ -229,6 +266,23 @@ MB926_NATIVE
             && !$x->{error} && !@{$x->{warnings}};
     };
     my @bad;my $count=0;
+    for my $mode (qw(recover busy changed swap quit)) {
+        for my $raise (0,1) {
+            my $x=$data->{release}{$mode}{$raise};
+            my $t=$x->{trace};
+            my $s=$states->($x);
+            my $skip=$mode eq 'swap' || $mode eq 'quit';
+            my @writes=grep {/UPDATE REMINDERS SET delivered = 0/} @{$t->{finished}};
+            push @bad,"$mode/$raise" unless $unrelated->($x)
+                && ($t->{status}//'') eq 'claim_lock_timeout' && $finished->($x)==1
+                && $t->{timers}==1 && !$t->{remaining} && $t->{cached}==($skip?1:0) && @writes==($skip?1:2)
+                && $same->($sent_ids->($x),[10])
+                && $same->([@$s{10,21,35,77}],[$mode eq 'recover'?0:1,0,0,0]);
+        }
+    }
+    $assert->(!@bad,'MB1928 retry only the refused snapshot once without output or further claims'
+        . (@bad?': '.join(',',@bad):''));
+    @bad=();
     for my $entry (qw(module facade)) {
         for my $raise (0,1) {
             my $x=$data->{locked}{$entry}{$raise};

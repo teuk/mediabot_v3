@@ -122,6 +122,28 @@ sub _schedule_once {
     return 1;
 }
 
+# Only an explicit refusal followed by a lock timeout reaches this path.
+# Repair the conditional write, never replay the IRC output.
+sub retry_release {
+    my ($bot, $dbh, @snapshot) = @_;
+    return unless $bot->{loop} && $dbh->{AutoCommit};
+    weaken($dbh);
+    weaken($bot);
+    return _schedule_once($bot, 0.2, sub {
+        return unless $bot && !$bot->getQuit;
+        my $released = eval {
+            my $live = Mediabot::Helpers::current_dbh($bot);
+            if ($live && $dbh && refaddr($live) == refaddr($dbh) && $live->{AutoCommit}) {
+                invalidate($bot);
+                scalar Mediabot::Reminder::Repository::release_claim($live, @snapshot);
+            }
+        };
+        eval { $bot->{logger}->log($released ? 3 : 1, $released
+            ? "deliverReminders: release retry restored pending id=$snapshot[0]"
+            : "deliverReminders: release retry not confirmed id=$snapshot[0]") };
+    });
+}
+
 sub _arm {
     my ($bot, $queue, $retried) = @_;
     if ($bot->getQuit || !@{$queue->{order}}) {

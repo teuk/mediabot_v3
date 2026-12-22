@@ -5,6 +5,12 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB1928 (2026-12-22) stops further claims for a recipient when an
+explicit output refusal is followed by a release lock timeout. With an
+event loop, retry only the conditional release once on the same AutoCommit
+handle. No IRC output is replayed. A persistent lock can leave the row
+marked delivered. Case 397 covers recovery, changed rows and shutdown.
+
 MB1927 (2026-12-22) uses nested IO::Async deferrals when registration
 of the post-lock timer throws. This allows another I/O round before the
 next claim. If deferral also fails, delivery continues inline. Case 1226
