@@ -27,7 +27,10 @@ and automatic modes without kicking the user. The next JOIN checks again.
 Seen tracking and reminder delivery remain independent.
 
 When membership automode OP and Fullop both apply, a pending or successful
-membership write suppresses the second `+o` for that JOIN only. An immediate
+membership write suppresses the second `+o` for that JOIN. During the
+write, NAMES and WHO sweeps also skip that nickname on the same channel
+and connection. Completion releases the nickname without assuming that
+the server granted operator status. An immediate
 refusal, failure or cancellation leaves Fullop eligible. A later write failure
 does not trigger a delayed grant. Membership `+v` remains independent.
 
