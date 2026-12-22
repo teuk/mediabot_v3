@@ -1,5 +1,89 @@
 # MariaDB connection review • MB1767
 
+## MB1929 • Synchronous SQL on the IRC loop
+
+Review date 2026-12-22, source `c25f88aa8e67307799f1c00b9b639bd0bc477acc`.
+This review follows public PRIVMSG admission, JOIN handling and recurring
+tasks. Individual command handlers, plugins and network latency are outside
+the measurements. No live instance was sampled.
+
+### Where the parent can still wait
+
+| Path | Parent work | Priority |
+| --- | --- | --- |
+| Public PRIVMSG | [isIgnored](../Mediabot/Helpers.pm) runs before the incoming counter and conversation exclusions in [mediabot.pl](../mediabot.pl). Global and channel rules have separate 30 s caches. A failed global read returns an empty list and the channel read can still block. | First |
+| JOIN | [userOnJoin](../Mediabot/UserCommands.pm) resolves the account, reads membership plus notice for a known user, then falls back to the notice query even on SQL failure. [ChannelBan](../Mediabot/ChannelBan.pm) also checks active bans synchronously before Fullop. | Second |
+| Account resolution | [open_candidates](../Mediabot/User/Lookup.pm) groups users and masks. [select_best](../Mediabot/User/Candidate.pm) visits the ordered cursor. A positive hit has a 5 s cache. A confirmed guest result is reusable within the scoped message. | Size against live candidate counts |
+| Reminders | [Dispatch](../Mediabot/Reminder/Dispatch.pm) reads in a worker. Conditional claims, releases and recurrence writes still run in the parent. A deferred release can itself wait on SQL. | Monitor refusals and lock failures |
+| Hourly Auth expiry | [cleanup_stale_sessions](../Mediabot/Auth.pm) selects up to 100 pending IDs. The update and confirmation run synchronously. An unconfirmed batch remains pending. | Lower frequency |
+| Connection health | [current_dbh](../Mediabot/Helpers.pm) can enter [ensure_connected](../Mediabot/DB.pm). A ping or reconnect can block independently of query time. | Measure separately |
+
+Trace callback ownership before counting SQL in the scheduler. The normal
+loop paths through [Retention](../Mediabot/Retention.pm) and
+[ChannelReport](../Mediabot/ChannelReport.pm) execute purge and report SQL
+in workers. [Channel refresh and ban expiry](../Mediabot/Mediabot.pm) also
+use workers with the normal loop and database owner. The health report
+reads the last handle state. Worker completion and IRC delivery still
+require parent time.
+
+### Offline observations
+
+Two SQLite handles shared a disposable file. The reader used AutoCommit,
+RaiseError and PrintError off, and a 100 ms busy timeout. A second handle
+held BEGIN EXCLUSIVE across the locked samples. The logger was a no-op.
+The helpers received an existing handle without a network connection owner.
+Each row measures one isolated call. Do not add these medians together.
+
+| Scenario | Samples | Median | Observation |
+| --- | ---: | ---: | --- |
+| Public ignore check, both caches cold, unlocked | 5 | 0.09 ms | Two prepares |
+| Same check under lock | 5 | 202.10 ms | Two prepares per call, failed reads left caches cold |
+| Both caches warm under lock | 3 | <0.01 ms | Zero prepares |
+| Known JOIN under lock | 5 | 202.03 ms | Two prepares |
+| Guest JOIN under lock | 3 | 101.05 ms | One prepare |
+| Expired Auth session under lock | 3 | 101.12 ms | Pending revocation cleared after unlock in a separate sweep |
+
+JOIN used a fixed account result to isolate membership and notice reads.
+It excludes account resolution, ban enforcement and the rest of the event.
+A synthetic channel ignore mask matched immediately after unlock but was
+not applied during the failed read. A timeout does not establish an empty
+rule set.
+
+For a separate IO::Async check, arm a 10 ms timer from a callback, then
+call isIgnored five times back to back in that callback. The timer fired
+after 1,011 ms with cold caches and 10 prepares under lock, versus 13 ms
+with warm caches and no prepares. This is a burst simulation, not five
+observed IRC messages or a production PONG measurement.
+
+For account scaling, substitute an ordered SQLite cursor with one
+pre-aggregated mask per account for the MariaDB GROUP_CONCAT statement.
+Use a nonmatching guest, a fresh message scope per sample, one warm-up and
+seven timed runs. Median resolver time with literal hosts was 0.44 ms
+for 100 rows, 4.59 ms for 1,000 and 21.78 ms for 5,000. With every tenth
+mask using a wildcard host, 5,000 rows took 24.76 ms. These figures
+include cursor iteration and matching, excluding MariaDB aggregation,
+network time and successful login work.
+
+### Next decisions
+
+1. Prioritize the ignore filter. Compare a single scoped read for two cold
+   caches with the existing mixed-cache paths. Preserve global precedence,
+   private-message scope and explicit invalidation. Test a valid channel
+   rule during a failed global read. Simply skipping channel checks can
+   change moderation behavior. Define the failure policy before changing it.
+2. Distinguish a confirmed missing membership from a failed JOIN read.
+   Keep the guest notice and the legitimate fallback. Verify automodes,
+   greetings and ban decisions separately.
+3. Before changing account matching, compare rates of
+   `mediabot_account_candidates_total` and
+   `mediabot_account_lookup_duration_seconds_count` over the same interval.
+   Review the latency histogram, lookup outcomes, PRIVMSG processing time
+   and slow pings together. Ignore checks precede `mediabot_privmsg_in_total`.
+4. Repeat contention and recovery in disposable MariaDB with an independent
+   event-loop timer. Ordinary row locks need not block consistent reads.
+   Separate metadata waits, writes and reconnects. SQLite timings establish
+   control flow only. No production lock injection is needed.
+
 ## MB1892 • Deferred RSS delivery reads
 
 One ordinary `rss_delivery` worker per eligible channel uses an isolated
