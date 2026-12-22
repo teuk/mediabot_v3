@@ -96,3 +96,18 @@ exhaustion, live systemd, IRC or production data.
    confirmed startup and durable finalization. Keep the three newest eligible
    archives plus protected trees. Skip pruning on failure, rollback,
    diagnostics and unchanged revisions.
+
+## MB1950 — Supervised activation
+
+Only a supervisor that can finalize the durable record should pass
+`MEDIABOT_UPDATE_SUPERVISED=1` to the native apply process. After live
+validation, exit zero then means activation with `running/restart` in the
+status file. The updater leaves the finish time unset, skips the completion
+notice and transfers responsibility for any requested retention to the
+supervisor. Earlier errors and rollbacks retain their native diagnostics.
+
+The supervisor must identify the operation under the instance lock, verify
+the installed revision, start the unit and confirm a stable active PID
+before recording success. A rejected or unstable restart is a failure.
+Keep rollback material on failure. Standalone and IRC updates should leave
+the variable unset. A stable PID alone does not confirm IRC connectivity.
