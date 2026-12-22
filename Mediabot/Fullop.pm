@@ -130,6 +130,14 @@ sub enabled {
     return $enabled ? 1 : 0;
 }
 
+# Channel keys and nickname keys were folded using the previous rules.
+# Drop entire states so late write callbacks cannot touch fresh operations.
+sub _clear_channel_observations {
+    my ($self) = @_;
+    $self->{channel_state} = {};
+    $self->{pending_delegated_bans} = [];
+}
+
 # Withdrawal restores the pre-advertisement policy, not the last advertised one.
 # Saved MODE state cannot be reinterpreted with a different identity/mode grammar.
 sub _withdraw_isupport {
@@ -154,8 +162,7 @@ sub _withdraw_isupport {
         $self->{chanmode_groups} = [ 'beI', 'k', 'l', 'imnpst' ];
     }
     if ($key eq 'CASEMAPPING' || $key eq 'PREFIX' || $key eq 'CHANMODES') {
-        $self->{channel_state} = {};
-        $self->{pending_delegated_bans} = [];
+        $self->_clear_channel_observations;
     }
     return;
 }
@@ -180,7 +187,10 @@ sub update_isupport {
             $self->{network} = $value;
         }
         elsif ($key eq 'CASEMAPPING' && $value =~ /^(?:ascii|rfc1459|strict-rfc1459)$/i) {
-            $self->{casemapping} = lc($value);
+            my $mapping = lc($value);
+            next if $mapping eq $self->{casemapping};
+            $self->_clear_channel_observations;
+            $self->{casemapping} = $mapping;
         }
         elsif ($key eq 'MODES' && $value =~ /^\d+$/) {
             my $max = int($value);
