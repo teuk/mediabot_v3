@@ -787,4 +787,46 @@ for my $disconnect (0,1) {
         $tick->(); $tick->();
     }
 }
+# MB1925: a failed timer registration gets one deferred attempt, never a spin.
+for my $mode (qw(recover persistent refused quit)) {
+    my ($bot)=fixture();
+    my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
+    my $metrics=$bot->{metrics}=Mediabot::Metrics->new(enabled=>1);
+    my (@later,@jobs,@timers);
+    local *MB1806::Loop::later=sub {
+        die "private scheduling detail" if $mode eq 'refused';
+        push @later,$_[1];
+    };
+    local *MB1806::Loop::watch_time=sub {
+        my ($self,%args)=@_;
+        push @timers,$args{code};
+        die "private timer detail" if @timers==1 || $mode eq 'persistent';
+        return 1;
+    };
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        push @jobs,$args{on_done};
+        return 1;
+    };
+    my $add=sub { Mediabot::Reminder::Dispatch::enqueue($bot,$_[0],'#test',sub {},'join') };
+    $add->('Alice');
+    $add->('Bob') unless $mode eq 'refused';
+    $bot->{quit}=1 if $mode eq 'quit';
+    my $retry=shift @later;
+    $retry->() if $retry;
+    if ($mode eq 'recover') {
+        $timers[0]->(); # callback retained by the failing timer
+        is_deeply([scalar @jobs,$metrics->get('mediabot_reminder_queue_depth',{tier=>'primary'})],
+            [0,2],'failed timer cannot drain retained JOINs');
+    }
+    $_->() for @timers;
+    is_deeply([scalar @timers,scalar @later,scalar @jobs],
+        [$mode eq 'recover' || $mode eq 'persistent'?2:1,0,$mode eq 'recover'?1:0],
+        "bounded timer recovery: $mode");
+    $jobs[0]->({ok=>1,value=>[map {+{id=>7,rows=>[]}} 1..2]}) if @jobs;
+    my $lines=$bot->{logger}{lines};
+    ok(!$bot->{_reminder_reads} && !$metrics->get('mediabot_reminder_queue_depth',{tier=>'primary'})
+        && @$lines && !grep(/private|Alice|Bob|#test/,@$lines),
+        "idle queue and sanitized warning: $mode");
+}
 done_testing;
