@@ -258,24 +258,29 @@ my $source=do {local $/;<$fh>};close $fh;
         no warnings 'redefine';
         local *MB1704::Transport::message = sub { undef };
         for my $case ([0,'NETWORK=Beta'], [0,'NETWORK=Beta','NETWORK=Alpha'],
-                      [0,'-NETWORK'], [1,'NETWORK=ALPHA'], [1,'MODES=4']) {
+                      [0,'-NETWORK'], [1,'NETWORK=ALPHA'], [1,'MODES=4'],
+                      # MB1965: identity folding can change on the same connection.
+                      [0,'CASEMAPPING=rfc1459'], [0,'-CASEMAPPING'],
+                      [0,'CASEMAPPING=rfc1459','CASEMAPPING=ascii'],
+                      [1,'CASEMAPPING=ASCII']) {
             my ($valid,@tokens)=@$case;
             my (@replies,@audit);
+            my $alias = $tokens[-1] eq 'CASEMAPPING=rfc1459' || $tokens[-1] eq '-CASEMAPPING';
             my $irc=bless {sent=>[],mode=>Future->new},'MB1704::Transport';
             my $bot={irc=>$irc,channel_ban=>$bans,logger=>bless({},'MB1704::Logger')};
             local *Mediabot::ChannelCommands::_channelban_prepare = sub {
-                return ($bot,'Admin',undef,'#room',3,100,[71]);
+                return ($bot,'Admin',undef,'#[room]',3,100,[71]);
             };
             local *Mediabot::ChannelCommands::_channelban_reply = sub { push @replies,$_[1] };
             local *Mediabot::ChannelCommands::logBot = sub { push @audit,$_[3] };
             $db->do('SAVEPOINT network_unban');
             $db->do('UPDATE CHANNEL_BAN SET ban_level=75 WHERE id_channel_ban=71');
-            $dispatch->($bot,$irc,['Guard','NETWORK=Alpha'],{});
+            $dispatch->($bot,$irc,['Guard','NETWORK=Alpha','CASEMAPPING=ascii'],{});
             Mediabot::ChannelCommands::channelUnban_ctx($irc);
             $dispatch->($bot,$irc,['Guard',$_],{}) for @tokens;
             my $old=$irc->{mode};
             $irc->{mode}=Future->new;
-            Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','Alice',$ordinary);
+            Mediabot::ChannelCommands::enforce_join_ban($bot,$alias ? '#{room}' : '#[room]','Alice',$ordinary);
             $old->done;
             $irc->{mode}->done;
             is_deeply([$db->selectrow_array('SELECT active FROM CHANNEL_BAN WHERE id_channel_ban=71'),

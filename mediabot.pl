@@ -5156,7 +5156,7 @@ sub on_message_005 {
         next unless defined $token;
         if ($token =~ /\A-NETWORK\z/i) {
             delete @{$mediabot}{qw(_join_kicks _join_kick_network)};
-            ++$mediabot->{_unban_network_epoch};
+            ++$mediabot->{_unban_identity_epoch};
             next;
         }
         if ($token =~ /\ANETWORK=(\S+)\z/i) {
@@ -5166,7 +5166,7 @@ sub on_message_005 {
                 // '';
             if (lc($previous) ne $network) {
                 delete $mediabot->{_join_kicks};
-                ++$mediabot->{_unban_network_epoch};
+                ++$mediabot->{_unban_identity_epoch};
             }
             $mediabot->{_join_kick_network} = $network;
             next;
@@ -5174,8 +5174,10 @@ sub on_message_005 {
         my $mapping = $token =~ /\A-CASEMAPPING\z/i ? 'rfc1459'
             : $token =~ /\ACASEMAPPING=(ascii|strict-rfc1459|rfc1459)\z/i ? lc($1)
             : next;
-        delete $mediabot->{_join_kicks}
-            if ($mediabot->{_join_kick_mapping} // 'rfc1459') ne $mapping;
+        if (($mediabot->{_join_kick_mapping} // 'rfc1459') ne $mapping) {
+            delete $mediabot->{_join_kicks};
+            ++$mediabot->{_unban_identity_epoch};
+        }
         $mediabot->{_join_kick_mapping} = $mapping;
     }
     $mediabot->{logger}->log(4, "005 $features");
