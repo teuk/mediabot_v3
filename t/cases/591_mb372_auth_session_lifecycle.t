@@ -484,6 +484,8 @@ for my $mode (qw(last numeric skip_db)) {
     }
     # MB1935: a failed lookup must report its own handle, even without DBI globals.
     {
+        my $unrelated = "unrelated DB error";
+        local *DBI::errstr = \$unrelated;
         my (@warnings,@errors);
         local $SIG{__WARN__} = sub { push @warnings, @_ };
         local *MB1826::Log::log = sub { push @errors,$_[2] if $_[1] == 1 };

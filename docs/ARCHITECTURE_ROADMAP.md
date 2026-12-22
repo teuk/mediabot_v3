@@ -6,8 +6,9 @@ bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
 MB1935 (2026-12-22) reports account lookup failures from the database
-handle for prepare and the statement handle for execute. Missing details
-fall back to the failed operation. Case 591 checks both diagnostics and
+handle for prepare and the statement handle for execute. Legacy adapters
+without `errstr` retain the global DBI diagnostic. If details are missing,
+the log names the failed operation. Case 591 checks the diagnostics and
 the absence of Perl warnings. Authentication and retry rules are unchanged.
 
 MB1934 (2026-12-22) sampled local recovery on 502f17cd with Debian 13,

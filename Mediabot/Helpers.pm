@@ -240,9 +240,9 @@ sub get_user_from_message {
     my $lookup = Mediabot::User::Lookup::open_candidates($dbh);
     my $sth = $lookup->{statement};
     unless ($lookup->{ok}) {
-        # A global DBI diagnostic may belong to a different handle.
+        # Only legacy adapters without errstr need the global diagnostic.
         my $failed = $sth || $dbh;
-        my $error = $failed->can('errstr') ? $failed->errstr : undef;
+        my $error = $failed->can('errstr') ? $failed->errstr : $DBI::errstr;
         $error = $sth ? 'execute failed' : 'prepare failed'
             unless defined($error) && length($error);
         if ($scoped && $dbh->{AutoCommit} && _sql_lock_timed_out($dbh, $sth)) {
