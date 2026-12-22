@@ -2800,9 +2800,12 @@ sub channelUnban_ctx {
     # replacement. Do not retain the old transport through its write Future.
     my $source = $irc;
     weaken($source);
+    # The same transport can announce another network and then switch back.
+    my $network_epoch = $self->{_unban_network_epoch} // 0;
     my $complete = sub {
         my ($sent) = @_;
-        unless (ref($source) && ref($self->{irc}) && refaddr($source) == refaddr($self->{irc})) {
+        unless (ref($source) && ref($self->{irc}) && refaddr($source) == refaddr($self->{irc})
+                && ($self->{_unban_network_epoch} // 0) == $network_epoch) {
             $self->{logger}->log(1, "channelban: ignored stale unban result for #$ban_id");
             return;
         }

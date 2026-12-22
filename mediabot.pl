@@ -5156,6 +5156,7 @@ sub on_message_005 {
         next unless defined $token;
         if ($token =~ /\A-NETWORK\z/i) {
             delete @{$mediabot}{qw(_join_kicks _join_kick_network)};
+            ++$mediabot->{_unban_network_epoch};
             next;
         }
         if ($token =~ /\ANETWORK=(\S+)\z/i) {
@@ -5163,7 +5164,10 @@ sub on_message_005 {
             my $previous = $mediabot->{_join_kick_network}
                 // eval { $mediabot->{conf}->get('connection.CONN_SERVER_NETWORK') }
                 // '';
-            delete $mediabot->{_join_kicks} if lc($previous) ne $network;
+            if (lc($previous) ne $network) {
+                delete $mediabot->{_join_kicks};
+                ++$mediabot->{_unban_network_epoch};
+            }
             $mediabot->{_join_kick_network} = $network;
             next;
         }
