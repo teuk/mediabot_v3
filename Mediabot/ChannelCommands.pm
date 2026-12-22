@@ -2591,7 +2591,7 @@ sub enforce_join_ban {
     my $irc = $self->{irc};
     my $ch = _join_ban_key($self, $channel);
     my $key = _join_ban_key($self, $nick);
-    my $token = {};
+    my $token = { ban_id => $id };
     $self->{_join_kicks}{$ch}{$key} = $token;
     my $mode = eval { $irc->send_message('MODE', undef, $channel, '+b', $mask) };
     _channelban_after_write($mode, sub {
@@ -2718,6 +2718,19 @@ sub channelBans_ctx {
     return scalar(@bans);
 }
 
+# One persisted ban may have matched several JOINs before its removal.
+sub _retire_unbanned_kicks {
+    my ($self, $channel, $ban_id) = @_;
+    my $pending = $self->{_join_kicks} or return;
+    my $ch = _join_ban_key($self, $channel);
+    my $entries = $pending->{$ch} or return;
+    for my $key (keys %$entries) {
+        delete $entries->{$key} if ($entries->{$key}{ban_id} // '') eq $ban_id;
+    }
+    delete $pending->{$ch} unless keys %$entries;
+    delete $self->{_join_kicks} unless keys %$pending;
+}
+
 sub channelUnban_ctx {
     my ($ctx) = @_;
 
@@ -2788,6 +2801,7 @@ sub channelUnban_ctx {
             _channelban_reply($ctx, "MODE -b sent. $detail for ban #$ban_id on $target_chan.");
             return;
         }
+        _retire_unbanned_kicks($self, $target_chan, $ban_id);
         _channelban_reply($ctx, "MODE -b sent for $mask on $target_chan. Ban #$ban_id marked inactive.");
         logBot($self, $ctx->message, $target_chan, "unban", $target_chan, $mask);
         return $rows;
