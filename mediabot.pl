@@ -5150,6 +5150,17 @@ sub on_message_005 {
     my @args = _irc_message_args($message);
     shift @args; # Remove nickname (first arg)
     my $features = join(" ", @args);
+    # Pending ban writes were keyed under the previous identity rules.
+    # Process transitions in order, even if a later token restores the old rule.
+    for my $token (@args) {
+        next unless defined $token;
+        my $mapping = $token =~ /\A-CASEMAPPING\z/i ? 'rfc1459'
+            : $token =~ /\ACASEMAPPING=(ascii|strict-rfc1459|rfc1459)\z/i ? lc($1)
+            : next;
+        delete $mediabot->{_join_kicks}
+            if ($mediabot->{_join_kick_mapping} // 'rfc1459') ne $mapping;
+        $mediabot->{_join_kick_mapping} = $mapping;
+    }
     $mediabot->{logger}->log(4, "005 $features");
     eval {
         $mediabot->{wit_runtime_state}->update_isupport(@args)
@@ -5678,7 +5689,7 @@ sub _reset_irc_reconnect_state {
 
 sub reconnect {
     return if $mediabot->{irc_reconnect_in_progress};
-    delete $mediabot->{_join_kicks};
+    delete @{$mediabot}{qw(_join_kicks _join_kick_mapping)};
     eval { $mediabot->xauth->reset; };
     $mediabot->{auth}->retire_irc_sessions if $mediabot->{auth};
 

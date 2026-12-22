@@ -161,6 +161,49 @@ is_deeply([@expired{71,73}],['Alice!*@*.example','*!uid123@*'],'expiry gets the 
 
 open my $fh,'<:encoding(UTF-8)','mediabot.pl' or die $!;
 my $source=do {local $/;<$fh>};close $fh;
+# MB1958: use the actual 005 handler while a ban write is outstanding.
+{
+    my ($numeric) = $source =~ /(^sub on_message_005 \{.*?^\})/ms;
+    my $dispatch = eval q{
+        package MB1958::Hooks;
+        use Scalar::Util ();
+        our $mediabot;
+        sub log_debug_args {}
+        sub _irc_message_args { @{$_[0]} }
+    } . $numeric . q{ sub { $mediabot=shift; on_message_005(@_) } };
+    die $@ unless $dispatch;
+    no warnings 'once';
+    local *MB1704::Transport::isupport = sub { $_[0]{mapping} };
+    for my $case (
+        ['rfc1459', 0, 'CASEMAPPING=ascii'],
+        ['rfc1459', 0, 'CASEMAPPING=ascii', 'CASEMAPPING=rfc1459'],
+        ['ascii', 0, '-CASEMAPPING'],
+        ['rfc1459', 1, '-CASEMAPPING'],
+        ['strict-rfc1459', 1, 'CASEMAPPING=STRICT-RFC1459', 'MODES=4'],
+        ['ascii', 1, 'detached'],
+    ) {
+        my ($initial,$kick,@tokens)=@$case;
+        my $irc=bless {mapping=>$initial,sent=>[],mode=>Future->new},'MB1704::Transport';
+        my $bot={irc=>$irc,logger=>bless({},'MB1704::Logger')};
+        Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','N[ck]',$ordinary);
+        for my $token (@tokens) {
+            my $source_irc=$token eq 'detached' ? bless({},'MB1704::Transport') : $irc;
+            $dispatch->($bot,$source_irc,['Guard',$token eq 'detached' ? 'CASEMAPPING=rfc1459' : $token],{});
+        }
+        $irc->{mode}->done;
+        is_deeply([map {$_->[0]} @{$irc->{sent}}],$kick ? [qw(MODE KICK)] : ['MODE'],
+            "delayed JOIN ban from $initial after @tokens");
+        next unless $tokens[-1] eq 'CASEMAPPING=ascii' || $tokens[-1] eq '-CASEMAPPING';
+        $irc->{sent}=[];
+        $irc->{mode}=Future->new;
+        Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','N[ck]',$ordinary);
+        Mediabot::ChannelCommands::retire_join_kick($bot,'#room','N{ck}');
+        $irc->{mode}->done;
+        is_deeply([map {$_->[0]} @{$irc->{sent}}],
+            $tokens[-1] eq 'CASEMAPPING=ascii' ? [qw(MODE KICK)] : ['MODE'],
+            "next JOIN uses the negotiated rule after @tokens");
+    }
+}
 my ($join) = $source =~ /(^sub on_message_JOIN \{.*?^\})/ms;
 ok($join =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/
     && $join =~ /active_ban_for_join\(\$id_channel, \$raw_hostmask\)/
