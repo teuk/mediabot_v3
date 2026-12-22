@@ -134,30 +134,45 @@ for my $case (qw(nick uid failure cancelled replacement)) {
 {
     no warnings qw(once redefine);
     local *MB1704::Transport::message = sub { undef };
-    local *Mediabot::ChannelCommands::_channelban_reply = sub {};
-    local *Mediabot::ChannelCommands::logBot = sub {};
-    for my $case (qw(success refused unchanged)) {
+    my (@replies,@audit);
+    local *Mediabot::ChannelCommands::_channelban_reply = sub { push @replies, $_[1] };
+    local *Mediabot::ChannelCommands::logBot = sub { push @audit, $_[3] };
+    # MB1962: change the selected row while MODE -b is outstanding.
+    my %changes = (renewed => "expires_at='2027-01-01 00:00:00'",
+        remasked => q{mask='*!*@TEST.example'}, raised => 'ban_level=125');
+    for my $case (qw(success timed refused unchanged renewed remasked raised)) {
+        @replies=();
+        @audit=();
+        my $removed = $case eq 'success' || $case eq 'timed';
         my $irc=bless {sent=>[],mode=>Future->new},'MB1704::Transport';
         my $bot={irc=>$irc,channel_ban=>$bans,logger=>bless({},'MB1704::Logger')};
         local *Mediabot::ChannelCommands::_channelban_prepare = sub {
             return ($bot,'Admin',undef,'#ROOM',3,100,[78]);
         };
         $db->do("INSERT INTO CHANNEL_BAN(id_channel_ban,id_channel,mask,ban_level,active) VALUES(78,3,'*!*\@test.example',75,1)");
+        $db->do("UPDATE CHANNEL_BAN SET expires_at='2026-12-31 00:00:00' WHERE id_channel_ban=78")
+            if $case eq 'timed' || $case eq 'renewed';
         my $ban=$bans->active_ban_for_join(3,'One!id@test.example');
         Mediabot::ChannelCommands::enforce_join_ban($bot,'#room',$_,$ban) for qw(One Two);
         Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','Alice',$ordinary);
         my $pending=$irc->{mode};
         $irc->{mode}=Future->new;
         Mediabot::ChannelCommands::channelUnban_ctx($irc);
+        $db->do("UPDATE CHANNEL_BAN SET $changes{$case} WHERE id_channel_ban=78")
+            if exists $changes{$case};
         $db->do(q{CREATE TRIGGER keep_ban BEFORE UPDATE ON CHANNEL_BAN
             WHEN OLD.id_channel_ban=78 BEGIN SELECT RAISE(IGNORE); END}) if $case eq 'unchanged';
         $case eq 'refused' ? $irc->{mode}->fail('refused') : $irc->{mode}->done;
         $db->do('DROP TRIGGER keep_ban') if $case eq 'unchanged';
         $pending->done;
         is($db->selectrow_array('SELECT active FROM CHANNEL_BAN WHERE id_channel_ban=78'),
-            $case eq 'success' ? 0 : 1,"$case unban persistence");
+            $removed ? 0 : 1,"$case unban persistence");
         is_deeply([sort map { $_->[3] } grep { $_->[0] eq 'KICK' } @{$irc->{sent}}],
-            $case eq 'success' ? ['Alice'] : [qw(Alice One Two)],"$case unban scopes pending kicks by ban ID");
+            $removed ? ['Alice'] : [qw(Alice One Two)],"$case unban scopes pending kicks by ban ID");
+        if (exists $changes{$case}) {
+            like($replies[0],qr/MODE -b sent.*No active database row changed/,"$case reports the conflict");
+            is_deeply(\@audit,[],"$case never records a successful unban");
+        }
         $db->do('DELETE FROM CHANNEL_BAN WHERE id_channel_ban=78');
     }
 }
