@@ -203,6 +203,37 @@ my $source=do {local $/;<$fh>};close $fh;
             $tokens[-1] eq 'CASEMAPPING=ascii' ? [qw(MODE KICK)] : ['MODE'],
             "next JOIN uses the negotiated rule after @tokens");
     }
+    {
+        local *MB1704::Transport::get = sub { 'Alpha' };
+        my $irc=bless {sent=>[],mode=>Future->new},'MB1704::Transport';
+        my $bot={irc=>$irc,conf=>$irc,logger=>bless({},'MB1704::Logger')};
+        Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','Alice',$ordinary);
+        $dispatch->($bot,$irc,['Guard','NETWORK=ALPHA'],{});
+        $irc->{mode}->done;
+        is_deeply([map {$_->[0]} @{$irc->{sent}}],[qw(MODE KICK)],
+            'first announcement matching the configured network preserves the kick');
+    }
+    # MB1959: an old write cannot authorize a kick on a different network.
+    for my $case (
+        [0,'NETWORK=Beta'], [0,'NETWORK=Beta','NETWORK=Alpha'],
+        [0,'-NETWORK'], [1,'NETWORK=ALPHA'], [1,'detached'], [1,'MODES=4'],
+    ) {
+        my ($kick,@tokens)=@$case;
+        my $irc=bless {sent=>[],mode=>Future->new},'MB1704::Transport';
+        my $bot={irc=>$irc,logger=>bless({},'MB1704::Logger')};
+        $dispatch->($bot,$irc,['Guard','NETWORK=Alpha'],{});
+        Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','Alice',$ordinary);
+        my $source_irc=$tokens[0] eq 'detached' ? bless({},'MB1704::Transport') : $irc;
+        $dispatch->($bot,$source_irc,['Guard',$source_irc == $irc ? @tokens : 'NETWORK=Beta'],{});
+        $irc->{mode}->done;
+        is_deeply([map {$_->[0]} @{$irc->{sent}}],$kick ? [qw(MODE KICK)] : ['MODE'],
+            "delayed JOIN ban after @tokens");
+        $irc->{sent}=[];
+        $irc->{mode}=Future->new;
+        Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','Alice',$ordinary);
+        $irc->{mode}->done;
+        is_deeply([map {$_->[0]} @{$irc->{sent}}],[qw(MODE KICK)],"fresh ban works after @tokens");
+    }
 }
 my ($join) = $source =~ /(^sub on_message_JOIN \{.*?^\})/ms;
 ok($join =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/

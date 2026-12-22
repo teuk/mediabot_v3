@@ -5154,6 +5154,19 @@ sub on_message_005 {
     # Process transitions in order, even if a later token restores the old rule.
     for my $token (@args) {
         next unless defined $token;
+        if ($token =~ /\A-NETWORK\z/i) {
+            delete @{$mediabot}{qw(_join_kicks _join_kick_network)};
+            next;
+        }
+        if ($token =~ /\ANETWORK=(\S+)\z/i) {
+            my $network = lc $1;
+            my $previous = $mediabot->{_join_kick_network}
+                // eval { $mediabot->{conf}->get('connection.CONN_SERVER_NETWORK') }
+                // '';
+            delete $mediabot->{_join_kicks} if lc($previous) ne $network;
+            $mediabot->{_join_kick_network} = $network;
+            next;
+        }
         my $mapping = $token =~ /\A-CASEMAPPING\z/i ? 'rfc1459'
             : $token =~ /\ACASEMAPPING=(ascii|strict-rfc1459|rfc1459)\z/i ? lc($1)
             : next;
@@ -5689,7 +5702,7 @@ sub _reset_irc_reconnect_state {
 
 sub reconnect {
     return if $mediabot->{irc_reconnect_in_progress};
-    delete @{$mediabot}{qw(_join_kicks _join_kick_mapping)};
+    delete @{$mediabot}{qw(_join_kicks _join_kick_mapping _join_kick_network)};
     eval { $mediabot->xauth->reset; };
     $mediabot->{auth}->retire_irc_sessions if $mediabot->{auth};
 
