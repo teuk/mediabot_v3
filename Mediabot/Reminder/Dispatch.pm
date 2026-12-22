@@ -218,7 +218,8 @@ sub _drain {
                 my $key = $item->{key};
                 next if $item->{retried} || exists $queue->{waiting}{$key};
                 next unless _current($bot, $item);
-                last unless _queue_key($bot, $queue, $key);
+                # Count every eligible refusal, even when the first retry finds both tiers full.
+                next unless _queue_key($bot, $queue, $key);
                 $bot->{metrics}->inc('mediabot_reminder_retries_total') if $bot->{metrics};
                 $item->{retried} = 1;
                 $queue->{waiting}{$key} = $item;
