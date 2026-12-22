@@ -5023,9 +5023,15 @@ sub on_message_JOIN {
             }
         }
 
-        my $op_write;
+        my ($op_write, $welcome_failed);
         unless ($join_is_banned) {
-            $mediabot->userOnJoin($message,$target_name,$sNick, \$op_write);
+            # MODE may already be on the wire when the welcome throws.
+            # Preserve JOIN bookkeeping without issuing another automatic op.
+            local $@;
+            unless (eval { $mediabot->userOnJoin($message,$target_name,$sNick, \$op_write); 1 }) {
+                $welcome_failed = 1;
+                $mediabot->{logger}->log(1, 'JOIN welcome failed') if $mediabot->{logger};
+            }
         }
 
         # Track last seen on JOIN
@@ -5049,7 +5055,7 @@ sub on_message_JOIN {
         # can still fall back to Fullop. Never infer server-side op status.
         my $op_submitted = ref($op_write) && eval { $op_write->isa('Future') }
             ? (!$op_write->is_ready || $op_write->is_done) : $op_write;
-        if ($mediabot->{fullop} && !$join_is_banned && !$op_submitted) {
+        if ($mediabot->{fullop} && !$join_is_banned && !$welcome_failed && !$op_submitted) {
             eval { $mediabot->{fullop}->handle_join($target_name, $sNick); };
             if ($@) {
                 (my $err = $@) =~ s/\s+/ /g;

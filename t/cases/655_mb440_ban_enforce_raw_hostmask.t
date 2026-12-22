@@ -322,6 +322,26 @@ ok($join =~ /my \$raw_hostmask = "\$sNick!\$sIdent\\\@\$sHost";/
             $fallback ? [['MODE #room +o Retry'],2] : [[],1],"$case membership op fallback");
         $write->done if $case eq 'pending';
     }
+    # MB1955: the transport may have accepted MODE before throwing.
+    for my $mode (qw(OP VOICE)) {
+        $members->do('UPDATE USER_CHANNEL SET automode=?',undef,$mode);
+        my $nick="Uncertain$mode";
+        my (@effects,@errors);
+        local *MB1789::Fixture::updateUserSeen = sub { push @effects,'seen' };
+        local *Mediabot::UserCommands::deliverReminders = sub { push @effects,'reminders' };
+        local *MB1704::Logger::log = sub { push @errors,$_[2] if $_[1]==1 };
+        local *MB1789::IRC::send_message = sub {
+            my $sent = $send->(@_);
+            die "private transport detail" if $_[1] eq 'MODE';
+            return $sent;
+        };
+        my $flag = $mode eq 'OP' ? '+o' : '+v';
+        is_deeply($check_join->($nick),["MODE #room $flag $nick"],"$mode exception avoids a Fullop retry");
+        is_deeply(\@effects,[qw(seen reminders)],"$mode exception preserves presence and reminders");
+        is($bot->{names}{'#room'}[-1],$nick,"$mode exception preserves channel membership");
+        is_deeply(\@errors,['JOIN welcome failed'], "$mode exception logs one safe diagnostic");
+    }
+    $members->do("UPDATE USER_CHANNEL SET automode='OP'");
     # MB1941: hold the membership acknowledgement while NAMES finishes.
     {
         local $bot->{fullop}{channel_ban}=$bans;
