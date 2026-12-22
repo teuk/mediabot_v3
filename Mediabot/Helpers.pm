@@ -3125,16 +3125,17 @@ sub isIgnored {
     };
     my $channel_key = defined($sChannel) && $sChannel =~ /^[#&!+]/ ? lc($sChannel) : undef;
     my $key = defined($channel_key) ? "chan\x00$channel_key" : undef;
+    my $drop_on_timeout = sub {
+        $self->{logger}->log(1, 'isIgnored() public message dropped on ignore lock timeout')
+            if $self->{logger};
+        return 1;
+    };
     if (defined($key) && !$fresh->('global') && !$fresh->($key)) {
         $dbh //= current_dbh($self);
         return 0 unless $dbh;
         if ($dbh->{AutoCommit}) {
             my ($global, $local, $timeout) = _read_ignore_pair($dbh, $sChannel);
-            if ($timeout) {
-                $self->{logger}->log(1, 'isIgnored() public message dropped on ignore lock timeout')
-                    if $self->{logger};
-                return 1;
-            }
+            return $drop_on_timeout->() if $timeout;
             if ($global) {
                 $self->{_ignore_cache}{global} = {ts => $now, masks => $global};
                 $self->{_ignore_cache}{$key} = {ts => $now, masks => $local};
@@ -3147,44 +3148,57 @@ sub isIgnored {
 
         my $cached = $self->{_ignore_cache}{$cache_key};
         if ($fresh->($cache_key)) {
-            return @{ $cached->{masks} || [] };
+            return $cached->{masks} || [];
         }
 
         my @masks;
         $dbh //= current_dbh($self);
-        return () unless $dbh;
-        my $sth = $dbh->prepare($sql);
-        unless ($sth && $sth->execute(@bind)) {
-            $self->{logger}->log(1, "isIgnored() SQL Error : " . $DBI::errstr . " Query : " . $sql);
+        return [] unless $dbh;
+        # Only undef means a public lock timeout. An empty list is a valid snapshot.
+        my ($sth, $executed);
+        local $@;
+        my $ok = eval {
+            $sth = $dbh->prepare($sql);
+            $executed = $sth && $sth->execute(@bind);
+            if ($executed) {
+                while (my $ref = $sth->fetchrow_hashref()) {
+                    push @masks, ($ref->{hostmask} // '');
+                }
+            }
+            $executed && !($sth->can('err') && $sth->err);
+        };
+        unless ($ok) {
+            my $exception = $@;
+            if (defined($key) && $dbh->{AutoCommit} && _sql_lock_timed_out($dbh, $sth)) {
+                eval { $sth->finish } if $sth;
+                return undef;
+            }
+            die $exception if length $exception;
+            $self->{logger}->log(1, "isIgnored() SQL Error : " . ($DBI::errstr // 'unknown') . " Query : " . $sql)
+                unless $executed;
             $sth->finish if $sth;
-            return ();
+            return [];
         }
-
-        while (my $ref = $sth->fetchrow_hashref()) {
-            push @masks, ($ref->{hostmask} // '');
-        }
-        if ($sth->can('err') && $sth->err) {
-            $sth->finish;
-            return ();
-        }
-        $sth->finish if $sth;
+        $sth->finish;
 
         $self->{_ignore_cache}{$cache_key} = {
             ts    => $now,
             masks => \@masks,
         };
 
-        return @masks;
+        return \@masks;
     };
 
-    my @global_masks = $load_ignores->(
+    my $global_masks = $load_ignores->(
         'global',
         'SELECT hostmask FROM IGNORES WHERE id_channel = 0'
     );
 
+    return $drop_on_timeout->() unless defined $global_masks;
+
     # Auth expects a resolved user-like hash. Ignore masks have no account:
     # the sentinel ID prevents a hash-string lookup in USER for each message.
-    for my $stored (@global_masks) {
+    for my $stored (@$global_masks) {
         my ($ok, $matched_mask) = $self->{auth}->hostmask_matches({ id_user => 0, hostmasks => $stored }, $message->prefix);
 
         if ($ok) {
@@ -3200,13 +3214,14 @@ sub isIgnored {
     # unnecessary CHANNEL join with undef/empty channel and avoid noisy warnings.
     return 0 unless defined($sChannel) && $sChannel =~ /^[#&!+]/;
 
-    my @channel_masks = $load_ignores->(
+    my $channel_masks = $load_ignores->(
         $key,
         'SELECT IGNORES.hostmask FROM IGNORES JOIN CHANNEL ON CHANNEL.id_channel = IGNORES.id_channel WHERE CHANNEL.name = ?',
         $sChannel
     );
 
-    for my $stored (@channel_masks) {
+    return $drop_on_timeout->() unless defined $channel_masks;
+    for my $stored (@$channel_masks) {
         my ($ok, $matched_mask) = $self->{auth}->hostmask_matches({ id_user => 0, hostmasks => $stored }, $message->prefix);
 
         if ($ok) {
