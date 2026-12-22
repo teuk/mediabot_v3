@@ -200,6 +200,60 @@ return sub {
         return join('|',$ok?'ok':'exception',$reads,@$out);
     };
     $assert->is($run->('#room'),'ok|1|notice Nick welcome','guest receives only the notice');
+    for my $raise (0,1) {
+        $db->{RaiseError}=$raise;
+        for my $phase (qw(prepare execute)) {
+            # SQLite may defer pre-existing locks to execute. Inject prepare
+            # failure separately and keep the real writer lock for execute.
+            my $fail_prepare = $phase eq 'prepare';
+            local $db->{Callbacks} = {
+                %{$db->{Callbacks}},
+                prepare=>sub {
+                    ++$reads;
+                    if ($fail_prepare) {
+                        $fail_prepare=0;
+                        undef $_;
+                        $_[0]->set_err(1,'injected prepare failure');
+                        return undef;
+                    }
+                    return;
+                },
+            };
+            $lock_execute = $phase eq 'execute';
+            my @errors;
+            local *MB1931::Bot::log=sub { push @errors,$_[2] if $_[1]==1 };
+            my $locked=$run->('#room');
+            $writer->do('ROLLBACK') if $phase eq 'execute' && !$lock_execute;
+            $assert->like(join(' ',@errors),qr/channel SQL $phase error/,"guest $phase failure diagnosed");
+            $assert->is($locked,'ok|1',"guest notice failure at $phase stays local, RaiseError=$raise");
+            $assert->is($run->('#room'),'ok|1|notice Nick welcome',
+                "guest notice recovers after $phase, RaiseError=$raise");
+        }
+    }
+    {
+        my (@errors,$finished);
+        local *MB1931::Bot::log=sub { push @errors,$_[2] if $_[1]==1 };
+        local $db->{Callbacks}={
+            prepare=>sub { ++$reads; return },
+            ChildCallbacks=>{
+                fetchrow_hashref=>sub {
+                    undef $_;
+                    $_[0]->set_err(1,'injected fetch failure');
+                    return {notice=>'partial'};
+                },
+                finish=>sub { ++$finished; return },
+            },
+        };
+        for my $raise (0,1) {
+            $db->{RaiseError}=$raise;
+            @errors=();
+            $finished=0;
+            $assert->is($run->('#room'),'ok|1',"guest fetch error drops partial notice, RaiseError=$raise");
+            $assert->is($finished,1,'failed guest read closes its cursor once');
+            $assert->like(join(' ',@errors),qr/channel SQL fetch error/,'failed fetch is diagnosed');
+        }
+    }
+    $assert->is($run->('#room'),'ok|1|notice Nick welcome','guest notice recovers after fetch failure');
     $bot->{user}=bless {nickname=>'Account'},'MB1931::User';
     $assert->is($run->('#room'),'ok|1|notice Nick welcome','no membership preserves notice without borrowing another mode');
     $assert->is($run->('#missing'),'ok|1','missing channel needs no fallback');
