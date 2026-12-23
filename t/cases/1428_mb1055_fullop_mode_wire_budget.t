@@ -136,6 +136,41 @@ sub writes_1708 {
     my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
     return ($g,$irc,$metrics);
 }
+# MB1979: a reload can replace a channel without resetting its Fullop state.
+for my $case (qw(replaced removed other)) {
+    my ($old,$new) = (Future->new,Future->new);
+    my ($g,$irc,$metrics) = writes_1708($old,$new,1);
+    my $channels = $g->{bot}{channels} = {'#open'=>{}, '#other'=>{}};
+    $g->handle_join('#open','Alice');
+    if ($case eq 'removed') { delete $channels->{'#open'} }
+    else { $channels->{$case eq 'other' ? '#other' : '#open'} = {} }
+    my $valid = $case eq 'other';
+    $g->handle_join('#open','ALICE') if $case eq 'replaced';
+    is(scalar @{$irc->{sent}},$case eq 'replaced' ? 2 : 1,"$case old op does not block a new channel");
+    $old->done;
+    is(scalar @$metrics,$valid ? 1 : 0,"$case counts only a current op");
+    if ($case eq 'replaced') {
+        $g->handle_join('#open','Alice');
+        is(scalar @{$irc->{sent}},2,'old completion preserves the replacement write');
+        $new->done;
+        is(scalar @$metrics,1,'only the replacement op is counted');
+    }
+    ok(!$g->_state_for('#open')->{pending_ops},"$case pending ops drained");
+}
+{
+    my ($g,$irc,$metrics) = writes_1708(1,1);
+    $g->{bot}{channels}{'#open'} = {};
+    my $send = \&MB1708::IRC::send_message;
+    no warnings 'redefine';
+    local *MB1708::IRC::send_message = sub {
+        my $sent = $send->(@_);
+        $g->{bot}{channels}{'#open'} = {};
+        return $sent;
+    };
+    is($g->sweep_channel('#open',qw(Alice Bob Carol)),0,'replacement invalidates synchronous op count');
+    is(scalar @{$irc->{sent}},1,'replacement stops subsequent op batches');
+    is(scalar @$metrics,0,'replacement skips stale batch metrics');
+}
 # MB1978: a reload can replace a channel between either pair of callbacks
 # without changing the IRC transport or resetting the Fullop state.
 {
