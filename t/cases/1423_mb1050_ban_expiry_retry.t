@@ -647,6 +647,39 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
         if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
+# MB2001: a callback can arm the next relay reply in the same clock tick.
+for my $case (qw(policy privilege clock mixed)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $actor = 'Relay!service@relay.example';
+    my ($mask,$early) = ('*!uid123@*','*!uid987@*');
+    my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1}, now_cb=>sub {100},
+        privileged_cb=>sub {0}, delegated_service_masks=>[$actor]);
+    my $mixed = $case eq 'mixed';
+    $guard->authorize_delegated_ban(channel=>'#one',mask=>$early) if $mixed;
+    my $arm = sub {
+        local $guard->{enabled_cb} = sub {1};
+        local $guard->{now_cb} = sub {100};
+        $guard->authorize_delegated_ban(channel=>'#one',mask=>$mask);
+    };
+    no warnings 'redefine';
+    local *Mediabot::Fullop::_sanction = sub { 0 };
+    my %event = (channel=>'#one',prefix=>$actor,mode_string=>'+b',mode_args=>[$mask]);
+    my $result;
+    {
+        local $guard->{enabled_cb} = sub { $arm->() if $case eq 'policy'; 1 };
+        local $guard->{privileged_cb} = sub { $arm->() if $case eq 'privilege' || $mixed; 0 };
+        local $guard->{now_cb} = sub { $arm->() if $case eq 'clock'; 100 };
+        $result = $mixed ? $guard->handle_mode(%event,mode_string=>'+bb',mode_args=>[$early,$mask])
+            : $guard->handle_mode(%event);
+    }
+    is_deeply([$result->{delegated},$result->{corrected}],[$mixed ? 1 : 0,1],
+        "$case honors only authorizations present at MODE entry");
+    is_deeply($irc->{sent},[['MODE',undef,'#one','-b',$mask]],"$case corrects the earlier event");
+    is($guard->handle_mode(%event)->{delegated},1,"$case reserves the token for a later event");
+    is($guard->handle_mode(%event)->{delegated},0,"$case cannot replay the token");
+    release_1423($b);
+}
 # MB2000: an accepted relay +b is part of the same MODE sequence.
 {
     my $actor = 'Relay!service@relay.example';
