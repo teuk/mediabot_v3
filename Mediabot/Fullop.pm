@@ -1099,9 +1099,9 @@ sub _op_transport_current {
 }
 
 sub _write_op_batch {
-    my ($self, $channel, $state, $guard, $eligible, @targets) = @_;
+    my ($self, $channel, $state, $guard, $available, @targets) = @_;
     # A previous MODE write can synchronously invalidate later targets.
-    @targets = grep { $eligible->($self->_fold($_)) } @targets if $eligible;
+    @targets = grep { $available->($self->_fold($_)) } @targets;
     return 0 unless @targets;
     # The completion owns the guard. Pending targets must not retain
     # their own channel state through the guard closure.
@@ -1169,15 +1169,21 @@ sub _send_current_ops {
     return 0 unless $self->_op_transport_current($irc);
     my $state = $self->_state_for($channel);
     my %seen;
-    my $membership = $state->{membership_ops};
+    # Keep pending targets out of the initial packing, then check live
+    # state again before each write. Earlier batches can start new grants.
+    my $available = sub {
+        my ($key) = @_;
+        my $pending = $state->{pending_ops} && $state->{pending_ops}{$key};
+        return 0 if $pending && $pending->{guard} && $pending->{guard}->();
+        my $op = $state->{membership_ops} && $state->{membership_ops}{$key};
+        return 0 if $op && $op->{irc} && $irc && $op->{irc} == $irc && $op->{guard}->();
+        return !$eligible || $eligible->($key);
+    };
     @nicks = grep {
         defined($_) && !ref($_) && $_ =~ /\A[^\s,\x00\x7f]+\z/
             && do {
                 my $key = $self->_fold($_);
-                my $op = $membership && $membership->{$key};
-                my $pending = $state->{pending_ops} && $state->{pending_ops}{$key};
-                !$seen{$key}++ && !($pending && $pending->{guard} && $pending->{guard}->())
-                    && !($op && $op->{irc} && $irc && $op->{irc} == $irc && $op->{guard}->());
+                !$seen{$key}++ && $available->($key);
             }
     } @nicks;
     return 0 unless @nicks;
@@ -1197,13 +1203,13 @@ sub _send_current_ops {
             next;
         }
         if (@slice && (@slice >= $batch || !_op_batch_fits($channel, @slice, $nick))) {
-            $sent += $self->_write_op_batch($channel, $state, $guard, $eligible, @slice);
+            $sent += $self->_write_op_batch($channel, $state, $guard, $available, @slice);
             @slice = ();
             return $sent unless $mapping eq $self->{casemapping} && $guard->();
         }
         push @slice, $nick;
     }
-    $sent += $self->_write_op_batch($channel, $state, $guard, $eligible, @slice) if @slice;
+    $sent += $self->_write_op_batch($channel, $state, $guard, $available, @slice) if @slice;
     return $sent;
 }
 
