@@ -770,6 +770,25 @@ for my $field (qw(mask expires_at id_channel active)) {
         $state->mark_joined('#one');
         return $b;
     };
+    # MB1971: a transport can change identity while the read worker runs.
+    {
+        my $b = $fixture->();
+        my $page = [$b->{channel_ban}->expiry_page()];
+        $b->process_expired_channel_bans;
+        ++$b->{_ban_identity_epoch};
+        (shift @jobs)->{on_done}->({ok=>1,value=>$page});
+        is(scalar @{$b->{irc}{sent}}, 0, 'old identity cannot dispatch MODE -b');
+        is_deeply([map { $_->{label} } @jobs], [], 'discarded read schedules no SQL write');
+        $b->process_expired_channel_bans;
+        my $retry = shift @jobs;
+        is($retry->{label}, 'ban_expiry_read', 'next sweep reads under the new identity');
+        $retry->{on_done}->({ok=>1,value=>$page});
+        is(scalar @{$b->{irc}{sent}}, 1, 'fresh read dispatches exactly once');
+        my $write = shift @jobs;
+        is($write->{label}, 'ban_expiry_write', 'fresh confirmation schedules SQL');
+        $write->{on_done}->({ok=>1,value=>1}) if $write->{on_done};
+        release_1423($b);
+    }
     for my $case (qw(rejoin transport quit replace leave edit)) {
         my $b = $fixture->();
         my $page = [$b->{channel_ban}->expiry_page()];

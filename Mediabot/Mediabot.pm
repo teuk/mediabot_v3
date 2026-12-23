@@ -4251,6 +4251,7 @@ sub process_expired_channel_bans {
     return 0 unless eval { $irc->is_connected };
     if ($self->{loop} && $self->{db}) {
         my $after = $self->{_expiry_cursor};
+        my $epoch = $self->{_ban_identity_epoch} // 0;
         my $revision = $bans->{expiry_revision} // 0;
         my %snapshot;
         for my $name (keys %{$self->{channels} || {}}) {
@@ -4265,6 +4266,7 @@ sub process_expired_channel_bans {
             return unless ref($page) eq 'ARRAY' && ref($page->[0]) eq 'ARRAY';
             return unless $self->{irc} && refaddr($self->{irc}) == refaddr($irc)
                 && eval { $irc->is_connected } && $self->{channel_ban} == $bans
+                && ($self->{_ban_identity_epoch} // 0) == $epoch
                 && ($bans->{expiry_revision} // 0) == $revision;
             $self->_dispatch_expiry_page($irc, @$page, \%snapshot);
         });
