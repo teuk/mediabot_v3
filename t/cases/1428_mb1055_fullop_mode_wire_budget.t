@@ -367,6 +367,25 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
     $b->done;
     is(scalar @{$irc->{sent}},4,'late callbacks never replay a grant');
 }
+# MB1981: membership +o writes can outlive a channel reload on the same socket.
+for my $case (qw(replaced released other)) {
+    my ($g,$irc,$metrics)=writes_1708(1);
+    my ($old,$new)=(Future->new,Future->new);
+    my $channels = $g->{bot}{channels} = {'#open'=>{}, '#other'=>{}};
+    my $original = $channels->{'#open'};
+    $g->track_membership_op('#open','[Alice',$old);
+    $channels->{$case eq 'other' ? '#other' : '#open'} = {};
+    undef $original if $case eq 'released';
+    my $expected = $case eq 'other' ? 0 : 1;
+    is($g->sweep_channel('#OPEN','{alice'),$expected,"$case suppresses only the original membership");
+    is(scalar @{$irc->{sent}},$expected,"$case sends only the eligible grant");
+    $g->track_membership_op('#open','[Alice',$new);
+    $old->done;
+    is($g->handle_join('#open','{alice'),0,"$case old completion preserves the newer write");
+    $new->cancel;
+    ok(!$g->_state_for('#open')->{membership_ops},"$case releases membership tracking");
+    is(scalar @$metrics,$expected,"$case counts only Fullop grants");
+}
 # MB1941: the overlap belongs to one membership on one connection.
 {
     my ($g,$irc,$metrics)=writes_1708((1) x 8);
