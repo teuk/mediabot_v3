@@ -2688,7 +2688,8 @@ sub pending_expiry_writes {
 sub enforce_join_ban {
     my ($self, $channel, $nick, $ban) = @_;
     my ($id, $mask, $reason) = @$ban{qw(id_channel_ban mask reason)};
-    my $irc = $self->{irc};
+    my $irc = $self->{irc} or return;
+    my $current = _channelban_session_guard($self, $channel) or return;
     my $ch = _join_ban_key($self, $channel);
     my $key = _join_ban_key($self, $nick);
     my $token = { ban_id => $id, mask => $mask,
@@ -2704,13 +2705,15 @@ sub enforce_join_ban {
         delete $pending->{$ch} unless keys %$entries;
         delete $self->{_join_kicks} unless keys %$pending;
         return if $token->{expired};
-        unless ($sent && $self->{irc} && $self->{irc} == $irc && eval { $irc->is_connected }) {
+        return unless $current->('JOIN MODE', $id);
+        unless ($sent) {
             $self->{logger}->log(1, "ChannelBan: JOIN MODE +b unconfirmed for #$id on $channel");
             return;
         }
-        my $kick = eval { $irc->send_message('KICK', undef, $channel, $nick, $reason // 'Banned') };
+        my $kick = eval { $self->{irc}->send_message('KICK', undef, $channel, $nick, $reason // 'Banned') };
         _channelban_after_write($kick, sub {
             my ($kicked) = @_;
+            return unless $current->('JOIN KICK', $id);
             $self->{logger}->log($kicked ? 2 : 1, "ChannelBan: JOIN ban #$id on $channel "
                 . ($kicked ? 'MODE and KICK sent' : 'KICK write failed'));
         });
