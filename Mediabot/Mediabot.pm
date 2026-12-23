@@ -4311,14 +4311,14 @@ sub _dispatch_expiry_page {
         next unless defined($nick) && length($nick)
             && grep { lc($_) eq lc($nick) } $self->gethChannelsNicksOnChan($channel);
 
-        my @kicks = Mediabot::ChannelCommands::pending_expiry_kicks($self, $channel, $ban);
+        my @writes = Mediabot::ChannelCommands::pending_expiry_writes($self, $channel, $ban);
         my $write = eval { $irc->send_message('MODE', undef, $channel, '-b', $mask) };
         if (ref($write) && eval { $write->isa('Future') }) {
             # Retire at write completion, independent of other channels and SQL retries.
-            $write->on_done(sub { $_->{expired} = 1 for @kicks }) if @kicks;
+            $write->on_done(sub { $_->{expired} = 1 for @writes }) if @writes;
             push @{$batch->{pending}}, [$write, $ban];
         } elsif ($write) {
-            $_->{expired} = 1 for @kicks;
+            $_->{expired} = 1 for @writes;
             push @{$batch->{sent}}, $ban;
         } else {
             $self->{logger}->log(1, "channelban: MODE -b failed for expired ban #$id");

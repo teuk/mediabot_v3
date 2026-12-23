@@ -2499,6 +2499,7 @@ sub _channelban_apply {
     # A confirmed unban retires the whole pending write. A membership
     # change only retires its optional nick target, leaving the mask valid.
     my $ticket = { id_channel => $id_channel };
+    $ticket->{expiry_mask} = $mask if $duration_seconds;
     if ($opts{kick} && $target !~ /[!@*?]/) {
         $ticket->{channel} = _join_ban_key($self, $target_chan);
         $ticket->{nick} = _join_ban_key($self, $target);
@@ -2512,7 +2513,10 @@ sub _channelban_apply {
         return 1;
     };
     my $live = sub {
-        unless ($current->('ban', $id_ban)) { $release->(); return }
+        if ($ticket->{expired} || !$current->('ban', $id_ban)) {
+            $release->();
+            return;
+        }
         my $pending = $self->{_pending_ban_writes} or return;
         return $pending->{$id_ban} && $pending->{$id_ban} == $ticket;
     };
@@ -2568,7 +2572,7 @@ sub _channelban_apply {
         return unless $live->();
         logBot($self, $ctx->message, $target_chan, "ban", $target_chan, $mask, $duration_txt, $ban_level);
 
-        return unless $release->();
+        return unless $release->() && !$ticket->{expired};
         if ($opts{kick}) {
             return unless $current->('kickban', $id_ban);
             my $kick_nick = $target;
@@ -2646,18 +2650,26 @@ sub retire_join_kick {
     delete $self->{_join_kicks} unless keys %$pending;
 }
 
-# Snapshot only matching JOIN writes before sending -b. A delayed result
-# must never cancel a newer JOIN, even if the same ban ID is reused.
-sub pending_expiry_kicks {
+# Capture matching writes before sending -b. Only these tickets can be
+# retired when the write completes, even if a later ban reuses the ID.
+sub pending_expiry_writes {
     my ($self, $channel, $ban) = @_;
-    my $pending = $self->{_join_kicks} or return;
-    my $entries = $pending->{_join_ban_key($self, $channel)} or return;
-    return grep {
+    my @writes;
+    if (my $manual = $self->{_pending_ban_writes}) {
+        my $ticket = $manual->{$ban->{id_channel_ban}};
+        push @writes, $ticket if $ticket && defined $ticket->{expiry_mask}
+            && $ticket->{expiry_mask} eq $ban->{mask}
+            && $ticket->{id_channel} eq $ban->{id_channel};
+    }
+    my $pending = $self->{_join_kicks} or return @writes;
+    my $entries = $pending->{_join_ban_key($self, $channel)} or return @writes;
+    push @writes, grep {
         defined($_->{expires_at}) && $_->{expires_at} eq $ban->{expires_at}
             && $_->{ban_id} eq $ban->{id_channel_ban}
             && $_->{id_channel} eq $ban->{id_channel}
             && $_->{mask} eq $ban->{mask}
     } values %$entries;
+    return @writes;
 }
 
 # The expiry worker and manual removal both use the persisted mask verbatim.
