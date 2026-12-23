@@ -470,6 +470,19 @@ sub _remember_change {
     }
 }
 
+# A callback may process a newer event before the outer MODE reaches
+# its write loop. Record conflicts only for decisions still on the stack.
+sub _supersede_mode_decisions {
+    my ($self, $channel, $source, @changes) = @_;
+    for my $scope (@{$self->{op_sweeps} || []}) {
+        my $decision = $scope->{mode_decision} or next;
+        next if $source && $source == $decision;
+        next unless $scope->{channel} eq $self->_fold($channel);
+        $decision->{snapshot} = 1 unless $source;
+        $decision->{slots}{$self->_correction_slot($_)} = 1 for @changes;
+    }
+}
+
 sub remember_channel_modes {
     my ($self, $channel, $mode_string, @args) = @_;
     return 0 unless defined($channel) && $channel ne '';
@@ -484,6 +497,7 @@ sub remember_channel_modes {
         delete $state->{pending_corrections} unless keys %$pending;
     }
     my @changes = $self->parse_mode_changes($mode_string, @args);
+    $self->_supersede_mode_decisions($channel, undef, @changes);
     $self->_remember_change($channel, $_) for @changes;
     return scalar @changes;
 }
@@ -720,7 +734,7 @@ sub authorize_delegated_ban {
 }
 
 sub _consume_delegated_ban {
-    my ($self, $channel, $prefix, $change) = @_;
+    my ($self, $channel, $prefix, $change, $superseded) = @_;
     return 0 unless defined($change)
         && $change->{sign} eq '+'
         && $change->{mode} eq 'b'
@@ -744,7 +758,7 @@ sub _consume_delegated_ban {
         next unless $token->{target} eq $key;
         splice @$pending, $idx, 1;
 
-        $self->_remember_change($channel, $change);
+        $self->_remember_change($channel, $change) unless $superseded && $superseded->($change);
         $self->_log(3,
             "Fullop: accepted one delegated +b on $channel from $prefix");
         if ($self->{bot} && $self->{bot}{metrics}) {
@@ -1030,6 +1044,7 @@ sub handle_mode {
     my @mode_args   = @{ $args{mode_args} || [] };
 
     local $self->{op_sweeps} = $self->_op_sweeps($channel);
+    my $decision = $self->{op_sweeps}[-1]{mode_decision} = {};
     my $current = $self->_policy_guard($channel);
     return { enabled => 0, corrected => 0, sanctioned => 0, delegated => 0 }
         unless $current && $self->enabled($channel) && $current->();
@@ -1038,13 +1053,21 @@ sub handle_mode {
     return { enabled => 1, corrected => 0, sanctioned => 0, delegated => 0 }
         unless @changes;
 
+    $self->_supersede_mode_decisions($channel, $decision, @changes);
+    my $superseded = sub {
+        my ($change) = @_;
+        return 0 unless %$decision;
+        my $slot = $self->_correction_slot($change);
+        # A 324 replaces flags and parameters, not member or list modes.
+        return ($decision->{snapshot} && length($slot) == 1) || $decision->{slots}{$slot};
+    };
     my $network_service = $self->_is_epiknet_service_actor($prefix);
     my $privileged = $network_service || $self->_actor_is_privileged($message, $channel, $prefix);
     return { enabled => 1, corrected => 0, sanctioned => 0, delegated => 0 }
         unless $current->();
     my $revoked = $self->{op_sweeps}[-1]{revoked};
     if ($privileged) {
-        $self->_remember_change($channel, $_, $revoked) for @changes;
+        $self->_remember_change($channel, $_, $revoked) for grep { !$superseded->($_) } @changes;
         if ($network_service) {
             my $modes = join('', map { $_->{sign} . $_->{mode} } @changes);
             $self->_log(3,
@@ -1059,9 +1082,9 @@ sub handle_mode {
     my (@protected, @delegated);
     for my $change (@changes) {
         if (!$self->_is_protected_change($change)) {
-            $self->_remember_change($channel, $change, $revoked);
+            $self->_remember_change($channel, $change, $revoked) unless $superseded->($change);
         }
-        elsif ($self->_consume_delegated_ban($channel, $prefix, $change)) {
+        elsif ($self->_consume_delegated_ban($channel, $prefix, $change, $superseded)) {
             push @delegated, $change;
         }
         else {
@@ -1091,6 +1114,7 @@ sub handle_mode {
     my $guard = $self->_channel_write_guard($channel, $state, $irc);
     for my $change (@protected) {
         return $result unless $guard->();
+        next if $superseded->($change);
         # Policy checks and earlier repairs can outlive a nick's membership.
         next if $change->{category} eq 'status'
             && $revoked->{$self->_fold($change->{arg})};

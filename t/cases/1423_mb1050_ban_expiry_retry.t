@@ -647,6 +647,60 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
         if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
+# MB1996: nested MODE and 324 observations can precede a later repair.
+for my $case (qw(policy between snapshot other neighbor trusted)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1});
+    my $state = $guard->_state_for('#one');
+    my $nested = sub {
+        local $guard->{privileged_cb} = sub { 1 };
+        return $guard->remember_channel_modes('#ONE','+n') if $case eq 'snapshot';
+        $guard->handle_mode(channel=>$case eq 'other' ? '#two' : '#ONE',
+            prefix=>'Admin!u@host', mode_string=>'-o',
+            mode_args=>[$case eq 'neighbor' ? 'Other' : '{visitor']);
+    };
+    no warnings 'redefine';
+    local *Mediabot::Fullop::_sanction = sub { 0 };
+    local *MB1706::IRC::send_message = sub {
+        my ($self,@args) = @_;
+        push @{$self->{sent}},\@args;
+        $nested->() if $case eq 'between' && $args[-1] eq 'Bob';
+        return 1;
+    };
+    local $guard->{privileged_cb} = sub {
+        $nested->() unless $case eq 'between';
+        return $case eq 'trusted';
+    };
+    my $trusted = $case eq 'trusted';
+    my $result = $guard->handle_mode(channel=>'#one',prefix=>'Actor!u@host',
+        mode_string=>$trusted ? '+oo' : '-oo+m',mode_args=>['Bob','[Visitor']);
+    my $visitor = $case =~ /^(other|neighbor|snapshot)$/;
+    my @expected = $trusted ? () : ('Bob', ($visitor ? ('[Visitor') : ()),
+        ($case eq 'snapshot' ? () : ('-m')));
+    is_deeply([map { $_->[-1] } @{$irc->{sent}}],\@expected,"$case skips superseded writes");
+    is($result->{corrected},scalar @expected,"$case counts only live corrections");
+    is_deeply($state->{status}{o},$visitor ? {bob=>'Bob','{visitor'=>'[Visitor'} : {bob=>'Bob'},
+        "$case preserves newer status and unrelated targets");
+    release_1423($b);
+}
+{
+    my $b = fixture_1423();
+    my $actor = 'Relay!service@relay.example';
+    my $mask = '*!uid123@*';
+    my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1}, delegated_service_masks=>[$actor]);
+    my $state = $guard->_state_for('#one');
+    $guard->authorize_delegated_ban(channel=>'#one',mask=>$mask);
+    local $guard->{privileged_cb} = sub {
+        local $guard->{privileged_cb} = sub { 1 };
+        $guard->handle_mode(channel=>'#one',prefix=>'Admin!u@host',mode_string=>'-b',mode_args=>[$mask]);
+        return 0;
+    };
+    my $result = $guard->handle_mode(channel=>'#one',prefix=>$actor,mode_string=>'+b',mode_args=>[$mask]);
+    is($result->{delegated},1,'superseded relay event consumes its authorization');
+    ok(!$state->{list}{b}{$mask},'older delegated ban cannot revive a removed mask');
+    release_1423($b);
+}
 # MB1994: a repair of -o belongs to the member who lost the status.
 for my $case (qw(policy between part quit rename reuse other neighbor)) {
     my $b = fixture_1423();
