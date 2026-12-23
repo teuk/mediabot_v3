@@ -136,6 +136,34 @@ sub writes_1708 {
     my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
     return ($g,$irc,$metrics);
 }
+# MB1985: a relay reply can arrive after a reload, still inside the window.
+for my $case (qw(replace remove transport policy)) {
+    my ($g,$irc)=writes_1708(1);
+    my $channels = $g->{bot}{channels} = {'#[room]'=>{}, '#other'=>{}};
+    $g->{bot}{metrics} = undef;
+    $g->{delegated_service_masks} = ['Relay!service@relay.example'];
+    my $arm = sub { $g->authorize_delegated_ban(channel=>$_[0],mask=>'*!uid123@*') };
+    my $consume = sub {
+        $g->_consume_delegated_ban($_[0],'Relay!service@relay.example',
+            {sign=>'+',mode=>'b',category=>'A',arg=>'*!uid123@*'});
+    };
+    ok($arm->('#other'), "$case arms independent delegation");
+    if ($case eq 'policy') {
+        local $g->{enabled_cb} = sub { $channels->{'#[room]'} = {}; 1 };
+        ok(!$arm->('#[Room]'), 'reload during policy lookup prevents authorization');
+    } else {
+        ok($arm->('#[Room]'), "$case arms original channel");
+    }
+    $channels->{'#[room]'} = {} if $case eq 'replace';
+    delete $channels->{'#[room]'} if $case eq 'remove';
+    $g->{bot}{irc} = bless {},'MB1708::IRC' if $case eq 'transport';
+    ok(!$consume->('#{room}'), "$case rejects stale relay reply");
+    is_deeply($g->{channel_state},{}, "$case leaves mode cache untouched");
+    is($consume->('#other'), $case eq 'transport' ? 0 : 1, "$case scopes invalidation");
+    $channels->{'#[room]'} ||= {};
+    ok($arm->('#[room]') && $consume->('#{room}'), "$case accepts fresh RFC1459 alias");
+    ok(!$consume->('#[room]'), "$case cannot replay authorization");
+}
 # MB1984: a MODE decision belongs to the channel that received the event.
 for my $case (qw(policy channel privileged transport reset network correction other)) {
     my ($g,$irc)=writes_1708(1,1,1);
