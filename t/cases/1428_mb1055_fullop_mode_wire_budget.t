@@ -701,6 +701,56 @@ for my $case (qw(replaced released other)) {
         ok(!defined $state,'a pending WHO guard does not retain retired Fullop state');
         is($end->(),0,'drain the retired WHO before the next scenario');
     }
+    # MB1987: ISUPPORT invalidation must not let NAMES reuse a delayed WHO.
+    for my $case (qw(mapping prefix groups network pending failure expiry lazy_expiry)) {
+        local $g->{isupport} = {};
+        local $g->{casemapping} = 'rfc1459';
+        local $g->{network} = 'Original';
+        local $g->{prefix_modes} = {o=>'@',v=>'+'};
+        local $g->{prefix_order} = 'ov';
+        local $g->{chanmode_groups} = ['beI','k','l','imnpst'];
+        my $write = $case =~ /^(pending|failure)$/ ? Future->new : undef;
+        local $irc->{writes}=[$write // 1,(1) x 8];
+        local $irc->{sent}=[];
+        $g->sweep_channel('#open','Bob');
+        my %change = (prefix=>'PREFIX=(ohv)@%+', groups=>'CHANMODES=beIq,k,l,imnpst',
+            network=>'NETWORK=Next');
+        $g->update_isupport($change{$case} // 'CASEMAPPING=ascii');
+        $g->sweep_channel('#open','Bob');
+        is(scalar @{$irc->{sent}},1,"$case blocks overlapping WHO");
+        if ($case eq 'failure') {
+            $write->fail('write refused');
+        } elsif ($case =~ /expiry$/) {
+            $now += 30;
+            $g->expire_op_who if $case eq 'expiry';
+        } else {
+            $write->done if $write;
+            $reply->('Bob','uid1234','pool.irccloud.com');
+            is($end->(),0,"$case discards the pre-change identity");
+            is(scalar @{$irc->{sent}},1,"$case sends no stale +o");
+        }
+        $g->sweep_channel('#open','Bob');
+        $reply->('Bob','uid1234','pool.irccloud.com');
+        is($end->(),1,"$case allows a fresh WHO");
+    }
+    {
+        local $irc->{writes}=[(1) x 8];
+        local $irc->{sent}=[];
+        $g->update_isupport('CASEMAPPING=ascii');
+        $g->sweep_channel($_,'Bob') for ('#[room]', '#{room}');
+        $g->update_isupport('-CASEMAPPING');
+        $g->op_who_numeric($irc,315,'Other','#[room]');
+        $g->op_who_numeric($irc,315,'Bot','#{room}');
+        $g->sweep_channel('#[room]','Bob');
+        is(scalar @{$irc->{sent}},2,'one 315 cannot release two former ASCII channels');
+        $g->sweep_channel('#other','Bob');
+        is($irc->{sent}[2][2],'#other','unrelated channel remains independent');
+        $g->op_who_numeric($irc,315,'Bot','#other');
+        $g->op_who_numeric($irc,315,'Bot','#[room]');
+        $g->sweep_channel('#[room]','Bob');
+        is(scalar @{$irc->{sent}},4,'both old requests drained before alias reuse');
+        $g->op_who_numeric($irc,315,'Bot','#[room]');
+    }
     # MB1944: returning to the same spelling rules must not revive an old WHO.
     {
         local $irc->{writes}=[(1) x 5];
