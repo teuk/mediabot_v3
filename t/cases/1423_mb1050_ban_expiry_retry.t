@@ -647,6 +647,60 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
         if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
+# MB1994: a repair of -o belongs to the member who lost the status.
+for my $case (qw(policy between part quit rename reuse other neighbor)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1});
+    my $later = Future->new;
+    my $depart = sub { $guard->forget_op_candidate('#ONE','{visitor') };
+    my $sent = $irc->{sent};
+    no warnings 'redefine';
+    local *Mediabot::Fullop::_sanction = sub { 0 };
+    local *MB1706::IRC::send_message = sub {
+        my ($self,@args) = @_;
+        push @$sent,\@args;
+        $depart->() if $case eq 'between' && $args[-1] eq 'Bob';
+        return $args[-1] eq 'Bob' ? 1 : $later;
+    };
+    local $guard->{privileged_cb} = sub { $depart->() if $case eq 'policy'; 0 };
+    my $result = $guard->handle_mode(channel=>'#one',prefix=>'Actor!ident@host.example',
+        mode_string=>'-oo',mode_args=>['Bob','[Visitor']);
+    if ($case eq 'rename') {
+        $guard->handle_nick('{visitor','NewNick');
+    } elsif ($case eq 'reuse') {
+        $guard->handle_nick('Another','{visitor');
+    } elsif ($case ne 'policy' && $case ne 'between') {
+        my $channel = $case eq 'quit' ? undef : $case eq 'other' ? '#two' : '#one';
+        $guard->forget_op_candidate($channel,$case eq 'neighbor' ? 'Other' : '{visitor');
+    }
+    $later->done;
+    my $valid = $case eq 'other' || $case eq 'neighbor';
+    is_deeply([map { $_->[-1] } @$sent],$case =~ /^(policy|between)$/ ? ['Bob'] : ['Bob','[Visitor'],
+        "$case dispatches only live repairs");
+    my $state = $guard->_state_for('#one');
+    is_deeply($state->{status}{o},$valid ? {bob=>'Bob','{visitor'=>'[Visitor'} : {bob=>'Bob'},
+        "$case keeps only current status evidence");
+    is_deeply([$result->{corrected},scalar @{$b->{metrics}{events}}],$valid ? [2,2] : [1,1],
+        "$case counts only current repairs");
+    ok(!$result->{corrections_pending} && !$state->{pending_corrections},"$case settles every repair");
+    release_1423($b);
+}
+for my $rank (0,1) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1}, privileged_cb=>sub {0});
+    $guard->update_isupport($rank ? 'PREFIX=(qov)~@+' : 'CHANMODES=bqeI,k,l,imnpst');
+    my $later = $irc->{MODE} = Future->new;
+    no warnings 'redefine';
+    local *Mediabot::Fullop::_sanction = sub { 0 };
+    my $result = $guard->handle_mode(channel=>'#one',prefix=>'Actor!ident@host.example',
+        mode_string=>'+q',mode_args=>['Visitor']);
+    $guard->forget_op_candidate('#one','Visitor');
+    $later->done;
+    is($result->{corrected},$rank ? 0 : 1,$rank ? 'discard stale owner repair' : 'preserve quiet list repair');
+    release_1423($b);
+}
 # MB1993: a sanction can lose its nickname before the MODE write starts.
 for my $case (qw(policy lookup warning fallback failed other neighbor)) {
     my $b = fixture_1423();
