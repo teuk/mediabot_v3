@@ -136,6 +136,36 @@ sub writes_1708 {
     my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
     return ($g,$irc,$metrics);
 }
+# MB1991: JOIN policy can yield to membership events before the first MODE.
+for my $case (qw(part quit rename reuse rejoin other neighbor)) {
+    my ($g,$irc,$metrics)=writes_1708(1,1,1);
+    $g->_state_for('#open');
+    local $g->{enabled_cb}=sub {
+        my $channel = $case eq 'quit' ? undef : $case eq 'other' ? '#other' : '#OPEN';
+        my $nick = $case eq 'neighbor' ? 'Bob' : '{alice';
+        if ($case eq 'rename') {
+            $g->handle_nick($nick,'NewNick');
+        } elsif ($case eq 'reuse') {
+            $g->handle_nick('Bob',$nick);
+        } else {
+            $g->forget_op_candidate($channel,$nick);
+            $g->forget_departed_op($channel,$nick);
+        }
+        if ($case eq 'rejoin') {
+            local $g->{enabled_cb}=sub { 1 };
+            is($g->handle_join('#open','{alice'),1,'fresh nested JOIN makes its own decision');
+        }
+        return 1;
+    };
+    my $valid = $case eq 'other' || $case eq 'neighbor';
+    is($g->handle_join('#open','[Alice'),$valid ? 1 : 0,"$case checks the original JOIN");
+    my $target = $valid ? '[Alice' : $case eq 'rejoin' ? '{alice' : undef;
+    is_deeply($irc->{sent},$target ? [['MODE',undef,'#open','+o',$target]] : [],
+        "$case only grants the current membership");
+    is(scalar @$metrics,$target ? 1 : 0,"$case excludes stale JOIN metrics");
+    local $g->{enabled_cb}=sub { 1 };
+    is($g->handle_join('#open','[Alice'),1,"$case leaves later JOINs independent");
+}
 # MB1990: a first write can start another grant for a later batch.
 for my $case (qw(fullop membership empty other)) {
     my $pending = Future->new;
