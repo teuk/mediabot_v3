@@ -647,6 +647,52 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
         if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
+# MB1998: intermediate keys and limits never become restoration values.
+for my $case (
+    ['+k-k', [qw(temp temp)], []],
+    ['+l-l', [20], []],
+    ['+kk', [qw(temp final)], [['-k','final']]],
+    ['+ll', [20,30], [['-l']]],
+    ['-k+k', [qw(old final)], [['-k','final'],['+k','old']]],
+    ['-k+k', [qw(old old)], []],
+    ['-k+k-k', [qw(* temp temp)], []],
+    ['+kk', [qw(temp old)], [], 1],
+    ['+ll', [20,10], [], 1],
+    ['+k-k', [qw(temp temp)], [['+k','old']], 1],
+    ['+l-l', [20], [['+l','10']], 1],
+    ['+klkl', [qw(temp 20 final 30)], [['-k','final'],['+k','old'],['-l'],['+l','10']], 1],
+) {
+    my ($modes,$args,$expected,$known) = @$case;
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1}, privileged_cb=>sub {0});
+    $guard->remember_channel_modes('#one','+kl','old','10') if $known;
+    no warnings 'redefine';
+    local *Mediabot::Fullop::_sanction = sub { 0 };
+    my $result = $guard->handle_mode(channel=>'#one',prefix=>'Actor!u@host',
+        mode_string=>$modes,mode_args=>$args);
+    is_deeply([map { [@{$_}[3..$#$_]] } @{$irc->{sent}}],$expected,"$modes repairs only final parameters");
+    is($result->{corrected},scalar @$expected,"$modes counts only necessary writes");
+    release_1423($b);
+}
+{
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1}, privileged_cb=>sub {0});
+    $guard->remember_channel_modes('#one','+k','old');
+    no warnings 'redefine';
+    local *Mediabot::Fullop::_sanction = sub { 0 };
+    my $pending = $irc->{MODE} = Future->new;
+    my $result = $guard->handle_mode(channel=>'#one',prefix=>'Actor!u@host',
+        mode_string=>'+kk',mode_args=>['temp','final']);
+    is_deeply($irc->{sent},[['MODE',undef,'#one','-k','final']],'only final key removal in flight');
+    $guard->remember_channel_modes('#one','+k','newer');
+    $pending->done;
+    is(scalar @{$irc->{sent}},1,'newer 324 cancels restoration');
+    is($guard->_prior_scalar_arg('#one','k'),'newer','late completion preserves new key');
+    ok(!$result->{corrected} && !$result->{corrections_pending},'superseded sequence settles without credit');
+    release_1423($b);
+}
 # MB1997: undo the net flag/list change, not each intermediate toggle.
 for my $case (
     ['+m-m', [], []],
