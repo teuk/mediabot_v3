@@ -136,6 +136,40 @@ sub writes_1708 {
     my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
     return ($g,$irc,$metrics);
 }
+# MB1990: a first write can start another grant for a later batch.
+for my $case (qw(fullop membership empty other)) {
+    my $pending = Future->new;
+    my ($g,$irc,$metrics)=writes_1708(1,($case eq 'fullop' ? $pending : 1),(1) x 5);
+    my $send = MB1708::IRC->can('send_message');
+    no warnings 'redefine';
+    local *MB1708::IRC::send_message = sub {
+        my $result = $send->(@_);
+        if ($_[5] eq 'Alice') {
+            if ($case eq 'fullop') {
+                $g->handle_join('#OPEN','{carol');
+            } else {
+                $g->track_membership_op($case eq 'other' ? '#other' : '#OPEN','{carol',$pending);
+            }
+        }
+        return $result;
+    };
+    my @names = ('Alice','Bob','[Carol');
+    push @names,'Dave' unless $case eq 'empty';
+    my $count = $g->sweep_channel('#open',@names);
+    my @wire = (['MODE',undef,'#open','+oo','Alice','Bob']);
+    push @wire,['MODE',undef,'#OPEN','+o','{carol'] if $case eq 'fullop';
+    push @wire,$case eq 'other' ? ['MODE',undef,'#open','+oo','[Carol','Dave']
+        : ['MODE',undef,'#open','+o','Dave'] unless $case eq 'empty';
+    is_deeply($irc->{sent},\@wire,"$case preserves independent targets without duplicate MODE");
+    my $expected = $case eq 'other' ? 4 : $case eq 'empty' ? 2 : 3;
+    my $total = 0;
+    $total += $_->[1] for @$metrics;
+    is_deeply([$count,$total],[$expected,$expected],"$case counts only completed targets");
+    is($g->handle_join('#open','[Carol'),0,"$case keeps the original pending write")
+        unless $case eq 'other';
+    $pending->done;
+    is($g->handle_join('#open','[Carol'),1,"$case releases the target after completion");
+}
 # MB1989: no active bans means NAMES can grant directly, without WHO.
 for my $case (qw(policy nicklist lookup batch quit rename other empty)) {
     my ($g,$irc,$metrics)=writes_1708((1) x 5);
