@@ -477,6 +477,48 @@ for my $case (qw(rejoin reconnect replacement disconnect)) {
             'remaining WHO target receives its grant');
         $pending->done;
     }
+    # MB1980: WHO replies carry the channel name, not its local identity.
+    for my $case (qw(before_row before_end removed policy other)) {
+        local $irc->{writes}=[(1) x 5];
+        local $irc->{sent}=[];
+        local $g->{bot}{channels}={'#open'=>{}, '#other'=>{}};
+        my $channels = $g->{bot}{channels};
+        $g->sweep_channel('#open','Bob');
+        $channels->{'#open'} = {} if $case eq 'before_row';
+        $reply->('Bob','uid1234','pool.irccloud.com');
+        $channels->{'#open'} = {} if $case eq 'before_end';
+        delete $channels->{'#open'} if $case eq 'removed';
+        $channels->{'#other'} = {} if $case eq 'other';
+        if ($case eq 'before_row') {
+            $g->sweep_channel('#open','Bob');
+            is(scalar @{$irc->{sent}},1,'no overlapping WHO before the old 315');
+        }
+        my $checks = 0;
+        local $g->{enabled_cb} = sub {
+            ++$checks;
+            $channels->{'#open'} = {} if $case eq 'policy';
+            return 1;
+        };
+        my $valid = $case eq 'other';
+        is($end->(),$valid ? 1 : 0,"$case grants only on the original channel");
+        is($checks,($valid || $case eq 'policy') ? 1 : 0,"$case skips stale policy lookups");
+        is(scalar @{$irc->{sent}},$valid ? 2 : 1,"$case avoids stale MODE");
+        ok(!$g->_state_for('#open')->{op_who},"$case drains the original WHO");
+        if ($case eq 'before_row') {
+            $g->sweep_channel('#open','Bob');
+            $reply->('Bob','uid1234','pool.irccloud.com');
+            is($end->(),1,'a fresh WHO on the replacement can grant op');
+        }
+    }
+    {
+        local $irc->{writes}=[1];
+        local $irc->{sent}=[];
+        $g->sweep_channel('#open','Bob');
+        my $state = $g->{channel_state}{'#open'};
+        Scalar::Util::weaken($state);
+        $g->reset_channel('#open');
+        ok(!defined $state,'a pending WHO guard does not retain retired Fullop state');
+    }
     # MB1944: returning to the same spelling rules must not revive an old WHO.
     {
         local $irc->{writes}=[(1) x 5];
