@@ -1015,8 +1015,11 @@ sub _op_transport_current {
 }
 
 sub _write_op_batch {
-    my ($self, $channel, $state, $irc, @targets) = @_;
-    my $token = {};
+    my ($self, $channel, $state, $guard, @targets) = @_;
+    # The completion owns the guard. Pending targets must not retain
+    # their own channel state through the guard closure.
+    my $token = { guard => $guard };
+    weaken($token->{guard});
     my @keys = map { $self->_fold($_) } @targets;
     $state->{pending_ops}{$_} = $token for @keys;
     my $mapping = $self->{casemapping};
@@ -1028,9 +1031,7 @@ sub _write_op_batch {
                 if $state->{pending_ops}{$key} && $state->{pending_ops}{$key} == $token;
         }
         delete $state->{pending_ops} unless keys %{$state->{pending_ops}};
-        my $live = $self->{channel_state}{$self->_fold($channel)};
-        return unless $live && $live == $state && $mapping eq $self->{casemapping}
-            && $self->_op_transport_current($irc);
+        return unless $mapping eq $self->{casemapping} && $guard->();
         my $count = scalar @targets;
         if ($sent) {
             $completed = $count;
@@ -1080,12 +1081,14 @@ sub _send_op_batches {
             && do {
                 my $key = $self->_fold($_);
                 my $op = $membership && $membership->{$key};
-                !$seen{$key}++ && !($state->{pending_ops} && $state->{pending_ops}{$key})
+                my $pending = $state->{pending_ops} && $state->{pending_ops}{$key};
+                !$seen{$key}++ && !($pending && $pending->{guard} && $pending->{guard}->())
                     && !($op && $op->{irc} && $irc && $op->{irc} == $irc);
             }
     } @nicks;
     return 0 unless @nicks;
 
+    my $guard = $self->_channel_write_guard($channel, $state, $irc);
     my $batch = $self->{max_modes} || 4;
     $batch = 4 if $batch < 1 || $batch > 20;
     my $sent = 0;
@@ -1100,15 +1103,13 @@ sub _send_op_batches {
             next;
         }
         if (@slice && (@slice >= $batch || !_op_batch_fits($channel, @slice, $nick))) {
-            $sent += $self->_write_op_batch($channel, $state, $irc, @slice);
+            $sent += $self->_write_op_batch($channel, $state, $guard, @slice);
             @slice = ();
-            my $live = $self->{channel_state}{$self->_fold($channel)};
-            return $sent unless $live && $live == $state && $mapping eq $self->{casemapping}
-                && $self->_op_transport_current($irc);
+            return $sent unless $mapping eq $self->{casemapping} && $guard->();
         }
         push @slice, $nick;
     }
-    $sent += $self->_write_op_batch($channel, $state, $irc, @slice) if @slice;
+    $sent += $self->_write_op_batch($channel, $state, $guard, @slice) if @slice;
     return $sent;
 }
 
