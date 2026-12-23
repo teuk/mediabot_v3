@@ -759,6 +759,24 @@ sub _sanction {
         return 0;
     }
 
+    my $key = $self->_fold($channel);
+    my $state = $self->_state_for($channel);
+    # Fullop state is reset on rejoin. A channel reload can also replace
+    # the configured object without changing the socket or the Fullop state.
+    my $original = $self->{bot} && $self->{bot}{channels}{lc $channel};
+    my $bound = ref $original;
+    weaken($original) if $bound;
+    weaken($irc) if ref $irc;
+    my $current = sub {
+        my $live = $self->{channel_state}{$key};
+        return 0 unless $live && $live == $state;
+        if ($bound) {
+            my $channel_now = $self->{bot} && $self->{bot}{channels}{lc $channel};
+            return 0 unless $original && $channel_now && $channel_now == $original;
+        }
+        return $self->{send_cb} || ($irc && $self->{bot} && $self->{bot}{irc}
+            && $self->{bot}{irc} == $irc && eval { $irc->is_connected });
+    };
     my $bans = $self->{channel_ban};
     my $mask = $bans && eval { $bans->mask_from_hostmask($prefix) };
     my $id_channel = $self->_channel_id($channel);
@@ -792,6 +810,7 @@ sub _sanction {
 
     eval { $self->_announce($channel, $nick); 1 }
         or $self->_log(1, "Fullop: warning unavailable on $channel");
+    return 0 unless $current->();
     unless ($id) {
         # Preserve the kick-only fallback when no managed ban can be issued.
         $self->_log(1, "Fullop: refusing unmanaged IRC ban on $channel, attempting KICK only");
@@ -801,8 +820,6 @@ sub _sanction {
         return 0;
     }
 
-    my $key = $self->_fold($channel);
-    my $state = $self->_state_for($channel);
     # An overlapping event must not reissue the same MODE while the
     # original write can still fail and retire this exact row.
     if ($self->{pending_ban_writes}{$id_channel}{$id}) {
@@ -817,6 +834,11 @@ sub _sanction {
         delete $self->{pending_ban_writes}{$id_channel}{$id};
         delete $self->{pending_ban_writes}{$id_channel}
             unless keys %{$self->{pending_ban_writes}{$id_channel}};
+        unless ($current->()) {
+            delete $result->{sanction_pending};
+            $self->_log(1, "Fullop: stale MODE result ignored for ban #$id on $channel");
+            return;
+        }
         unless ($sent) {
             delete $result->{sanction_pending};
             my $detail = 'existing ban preserved';
@@ -834,17 +856,12 @@ sub _sanction {
             $self->_log(1, "Fullop: MODE +b write failed on $channel for ban #$id ($detail)");
             return;
         }
-        # A late completion after PART, reconnect or rejoin must not issue
-        # a KICK on the replacement membership. Keep the live expiry row.
-        unless ($self->{channel_state}{$key} && $self->{channel_state}{$key} == $state
-                && ($self->{send_cb} || ($self->{bot}{irc} && $self->{bot}{irc} == $irc
-                    && eval { $irc->is_connected }))) {
-            delete $result->{sanction_pending};
-            $self->_log(1, "Fullop: stale KICK skipped for ban #$id on $channel");
-            return;
-        }
         $self->_checked_write(sub {
             delete $result->{sanction_pending};
+            unless ($current->()) {
+                $self->_log(1, "Fullop: stale KICK result ignored for ban #$id on $channel");
+                return;
+            }
             unless ($_[0]) {
                 $self->_log(1, "Fullop: KICK write failed on $channel, preserving ban #$id");
                 return;
