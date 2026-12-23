@@ -1099,7 +1099,10 @@ sub _op_transport_current {
 }
 
 sub _write_op_batch {
-    my ($self, $channel, $state, $guard, @targets) = @_;
+    my ($self, $channel, $state, $guard, $wanted, @targets) = @_;
+    # A previous MODE write can synchronously invalidate later targets.
+    @targets = grep { $wanted->{$self->_fold($_)} } @targets if $wanted;
+    return 0 unless @targets;
     # The completion owns the guard. Pending targets must not retain
     # their own channel state through the guard closure.
     my $token = { guard => $guard };
@@ -1157,6 +1160,11 @@ sub track_membership_op {
 
 sub _send_op_batches {
     my ($self, $channel, @nicks) = @_;
+    return $self->_send_current_ops($channel, undef, @nicks);
+}
+
+sub _send_current_ops {
+    my ($self, $channel, $wanted, @nicks) = @_;
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
     return 0 unless $self->_op_transport_current($irc);
     my $state = $self->_state_for($channel);
@@ -1189,13 +1197,13 @@ sub _send_op_batches {
             next;
         }
         if (@slice && (@slice >= $batch || !_op_batch_fits($channel, @slice, $nick))) {
-            $sent += $self->_write_op_batch($channel, $state, $guard, @slice);
+            $sent += $self->_write_op_batch($channel, $state, $guard, $wanted, @slice);
             @slice = ();
             return $sent unless $mapping eq $self->{casemapping} && $guard->();
         }
         push @slice, $nick;
     }
-    $sent += $self->_write_op_batch($channel, $state, $guard, @slice) if @slice;
+    $sent += $self->_write_op_batch($channel, $state, $guard, $wanted, @slice) if @slice;
     return $sent;
 }
 
@@ -1242,7 +1250,7 @@ sub _forget_candidates {
     my @states = defined($channel) ? ($self->{channel_state}{$self->_fold($channel)})
         : values %{$self->{channel_state}};
     for my $state (@states) {
-        next unless $state && ($state->{op_who} || $state->{membership_ops});
+        next unless $state && ($state->{op_who} || $state->{finishing_who} || $state->{membership_ops});
         my $request = $state->{op_who};
         for my $nick (@nicks) {
             next unless defined $nick;
@@ -1251,6 +1259,7 @@ sub _forget_candidates {
                 delete $state->{membership_ops}{$key};
                 delete $state->{membership_ops} unless keys %{$state->{membership_ops}};
             }
+            delete $_->{$key} for @{$state->{finishing_who} || []};
             next unless $request;
             delete $request->{wanted}{$key};
             delete $request->{identity}{$key};
@@ -1400,7 +1409,11 @@ sub op_who_numeric {
     # NAMES alone is insufficient. A JOIN, departure or duplicate WHO
     # row can also invalidate an identity already recorded in order.
     return 0 unless any { $req->{wanted}{$_} } @{$req->{order}};
+    # Consume 315 once, but let membership events revoke evidence until
+    # dispatch ends. Nested completions must also invalidate outer grants.
+    local $state->{finishing_who} = [@{$state->{finishing_who} || []}, $req->{wanted}];
     return 0 unless $self->enabled($channel) && $req->{guard}->();
+    return 0 unless any { $req->{wanted}{$_} } @{$req->{order}};
     my $masks = $self->_op_masks($channel) or return 0;
     my @safe;
     for my $key (@{$req->{order}}) {
@@ -1409,7 +1422,7 @@ sub op_who_numeric {
         push @safe, $identity->[0] if $self->{channel_ban}->permits_auto_op($masks, @$identity);
     }
     return 0 unless $req->{guard}->();
-    return $self->_send_op_batches($channel, @safe);
+    return $self->_send_current_ops($channel, $req->{wanted}, @safe);
 }
 
 sub activate_channel {

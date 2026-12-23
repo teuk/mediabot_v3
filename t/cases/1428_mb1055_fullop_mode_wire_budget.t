@@ -626,6 +626,59 @@ for my $case (qw(replaced released other)) {
             'remaining WHO target receives its grant');
         $pending->done;
     }
+    # MB1988: 315 consumes the request before policy, SQL and MODE callbacks.
+    for my $case (qw(policy lookup nick quit batch other)) {
+        local $irc->{writes}=[(1) x 6];
+        local $irc->{sent}=[];
+        my @names = qw(Alice Bob Carol Dave);
+        $g->sweep_channel('#open',@names);
+        $reply->($_,'ident','other.example') for @names;
+        my $live = Mediabot::ChannelBan->can('live_op_masks');
+        my $send = MB1708::IRC->can('send_message');
+        no warnings 'redefine';
+        local $g->{enabled_cb}=sub {
+            $g->forget_op_candidate('#OPEN','carol') if $case eq 'policy';
+            $g->forget_op_candidate('#other','Carol') if $case eq 'other';
+            return 1;
+        };
+        local *Mediabot::ChannelBan::live_op_masks=sub {
+            $g->forget_op_candidate('#open','Carol') if $case eq 'lookup';
+            $g->handle_nick('Carol','CAROL') if $case eq 'nick';
+            $g->forget_op_candidate(undef,'Carol') if $case eq 'quit';
+            goto &$live;
+        };
+        local *MB1708::IRC::send_message=sub {
+            $g->forget_op_candidate('#open','Carol') if $case eq 'batch' && $_[4] eq '+oo';
+            goto &$send;
+        };
+        my $keep = $case eq 'other';
+        is($end->(),$keep ? 4 : 3,"$case counts only current WHO candidates");
+        is_deeply($irc->{sent},[['WHO',undef,'#open'],['MODE',undef,'#open','+oo','Alice','Bob'],
+            $keep ? ['MODE',undef,'#open','+oo','Carol','Dave'] : ['MODE',undef,'#open','+o','Dave']],
+            "$case preserves valid siblings across batches");
+        is($end->(),0,"$case consumes 315 once");
+    }
+    {
+        local $irc->{writes}=[(1) x 6];
+        local $irc->{sent}=[];
+        $g->sweep_channel('#open',qw(Alice Bob Carol));
+        $reply->($_,'ident','other.example') for qw(Alice Bob Carol);
+        my $send = MB1708::IRC->can('send_message');
+        no warnings 'redefine';
+        local *MB1708::IRC::send_message=sub {
+            if ($_[1] eq 'MODE' && $_[4] eq '+oo') {
+                $g->sweep_channel('#open','Carol');
+                $reply->('Carol','ident','other.example');
+                local $g->{enabled_cb}=sub { $g->forget_op_candidate('#open','Carol'); 1 };
+                is($end->(),0,'nested completion loses its departed member');
+            }
+            goto &$send;
+        };
+        is($end->(),2,'departure also invalidates the outer WHO');
+        is_deeply($irc->{sent},[['WHO',undef,'#open'],['WHO',undef,'#open'],
+            ['MODE',undef,'#open','+oo','Alice','Bob']],'no empty or stale trailing batch');
+        ok(!exists $g->_state_for('#open')->{finishing_who},'completion releases candidate lists');
+    }
     # MB1986: a second NAMES must not adopt a previous membership's WHO.
     for my $case (qw(rejoin pending failed timeout lookup)) {
         my $write = $case =~ /^(pending|failed)$/ ? Future->new : undef;
