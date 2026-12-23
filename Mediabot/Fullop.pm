@@ -74,12 +74,28 @@ sub reset_connection {
     return 1;
 }
 
+# WHO replies have no request ID. Keep the write and its original deadline
+# until 315, failure or expiry, but discard all evidence about members.
+sub _drain_op_who {
+    my ($req) = @_;
+    return unless $req && !$req->{stale};
+    $req->{stale} = 1;
+    $req->{wanted} = {};
+    $req->{identity} = {};
+    $req->{order} = [];
+    delete $req->{guard};
+}
+
 # Observations and one-shot service correlations end with channel membership.
 sub reset_channel {
     my ($self, $channel) = @_;
     return 0 unless defined($channel) && $channel ne '';
     my $key = $self->_fold($channel);
-    delete $self->{channel_state}{$key};
+    my $old = delete $self->{channel_state}{$key};
+    if ($old && (my $req = delete $old->{op_who})) {
+        _drain_op_who($req);
+        $self->_state_for($channel)->{op_who} = $req;
+    }
     $self->{pending_delegated_bans} = [
         grep { $_->{channel} ne $key } @{ $self->{pending_delegated_bans} || [] }
     ];
@@ -1262,7 +1278,7 @@ sub _sweep_enabled_channel {
     my $masks = $self->_op_masks($channel);
     return 0 unless $guard->();
     unless ($masks && @$masks) {
-        delete $state->{op_who};
+        _drain_op_who($state->{op_who});
         return $masks ? $self->_send_op_batches($channel, @nicks) : 0;
     }
 
@@ -1286,12 +1302,14 @@ sub _sweep_enabled_channel {
         wanted => \%wanted, identity => {}, order => [],
     };
     $self->_checked_write(sub {
-        return unless $state->{op_who} && $state->{op_who} == $request;
+        # A rejoin can move this request to a fresh state while writing.
+        my $live = $self->{channel_state}{$self->_fold($channel)};
+        return unless $live && $live->{op_who} && $live->{op_who} == $request;
         if ($_[0]) {
             $request->{sent} = 1;
             return;
         }
-        delete $state->{op_who};
+        delete $live->{op_who};
         $self->_log(1, "Fullop: WHO write failed on $channel, skipping op sweep");
     }, 'WHO', undef, $channel);
     return 0;
@@ -1322,12 +1340,7 @@ sub op_who_numeric {
     # WHO has no request ID. Drain stale replies through 315 or timeout
     # so a repeated NAMES cannot attach them to a replacement channel.
     if ($req->{stale} || !$req->{guard}->()) {
-        unless ($req->{stale}) {
-            $req->{stale} = 1;
-            $req->{wanted} = {};
-            $req->{identity} = {};
-            $req->{order} = [];
-        }
+        _drain_op_who($req);
         delete $state->{op_who} if $code == 315;
         return 0;
     }

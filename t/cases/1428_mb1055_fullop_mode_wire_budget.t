@@ -626,6 +626,38 @@ for my $case (qw(replaced released other)) {
             'remaining WHO target receives its grant');
         $pending->done;
     }
+    # MB1986: a second NAMES must not adopt a previous membership's WHO.
+    for my $case (qw(rejoin pending failed timeout lookup)) {
+        my $write = $case =~ /^(pending|failed)$/ ? Future->new : undef;
+        local $irc->{writes}=[$write // 1,(1) x 6];
+        local $irc->{sent}=[];
+        $g->sweep_channel('#open','Bob');
+        if ($case eq 'lookup') {
+            no warnings 'redefine';
+            local *Mediabot::ChannelBan::live_op_masks = sub { undef };
+            $g->sweep_channel('#open','Bob');
+        } else {
+            $g->reset_channel('#OPEN');
+        }
+        $g->sweep_channel('#open','Bob');
+        is_deeply($irc->{sent},[['WHO',undef,'#open']],"$case avoids overlapping WHO");
+        if ($case eq 'failed') {
+            $write->fail('write refused');
+        } elsif ($case eq 'timeout') {
+            $now += 30;
+            $g->expire_op_who;
+        } else {
+            $write->done if $write;
+            $reply->('Bob','uid1234','pool.irccloud.com');
+            is($end->(),0,"$case cannot grant from a delayed identity");
+            is(scalar @{$irc->{sent}},1,"$case emits no stale MODE");
+        }
+        $g->sweep_channel('#open','Bob');
+        $reply->('Bob','uid1234','pool.irccloud.com');
+        is($end->(),1,"$case permits fresh evidence after drain, failure or expiry");
+        is_deeply($irc->{sent},[['WHO',undef,'#open'],['WHO',undef,'#open'],
+            ['MODE',undef,'#open','+o','Bob']],"$case grants exactly once");
+    }
     # MB1980: WHO replies carry the channel name, not its local identity.
     for my $case (qw(before_row before_end removed policy other)) {
         local $irc->{writes}=[(1) x 5];
@@ -667,6 +699,7 @@ for my $case (qw(replaced released other)) {
         Scalar::Util::weaken($state);
         $g->reset_channel('#open');
         ok(!defined $state,'a pending WHO guard does not retain retired Fullop state');
+        is($end->(),0,'drain the retired WHO before the next scenario');
     }
     # MB1944: returning to the same spelling rules must not revive an old WHO.
     {
@@ -693,6 +726,7 @@ for my $case (qw(replaced released other)) {
         is($g->op_who_numeric($source,315,$case eq 'recipient'?'Other':'Bot','#open'),0,"$case cannot grant +o");
         is_deeply($irc->{sent},[['WHO',undef,'#open']],"$case has no MODE write");
         $g->reset_channel('#open');
+        is($end->(),0,"$case drains any unmatched WHO before the next scenario");
     }
     $db->disconnect;
 }
