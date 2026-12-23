@@ -749,6 +749,26 @@ sub _checked_write {
     return;
 }
 
+sub _channel_write_guard {
+    my ($self, $channel, $state, $irc) = @_;
+    # Fullop state is reset on rejoin. A channel reload can also replace
+    # the configured object without changing the socket or the Fullop state.
+    my $original = $self->{bot} && $self->{bot}{channels}{lc $channel};
+    my $bound = ref $original;
+    weaken($original) if $bound;
+    weaken($irc) if ref $irc;
+    return sub {
+        my $live = $self->{channel_state}{$self->_fold($channel)};
+        return 0 unless $live && $live == $state;
+        if ($bound) {
+            my $channel_now = $self->{bot} && $self->{bot}{channels}{lc $channel};
+            return 0 unless $original && $channel_now && $channel_now == $original;
+        }
+        return $self->{send_cb} || ($irc && $self->{bot} && $self->{bot}{irc}
+            && $self->{bot}{irc} == $irc && eval { $irc->is_connected });
+    };
+}
+
 sub _sanction {
     my ($self, $channel, $prefix, $result) = @_;
     return 0 unless defined($prefix) && $prefix =~ /\A([^!@\s]+)![^!@\s]+\@[^!@\s]+\z/;
@@ -759,24 +779,8 @@ sub _sanction {
         return 0;
     }
 
-    my $key = $self->_fold($channel);
     my $state = $self->_state_for($channel);
-    # Fullop state is reset on rejoin. A channel reload can also replace
-    # the configured object without changing the socket or the Fullop state.
-    my $original = $self->{bot} && $self->{bot}{channels}{lc $channel};
-    my $bound = ref $original;
-    weaken($original) if $bound;
-    weaken($irc) if ref $irc;
-    my $current = sub {
-        my $live = $self->{channel_state}{$key};
-        return 0 unless $live && $live == $state;
-        if ($bound) {
-            my $channel_now = $self->{bot} && $self->{bot}{channels}{lc $channel};
-            return 0 unless $original && $channel_now && $channel_now == $original;
-        }
-        return $self->{send_cb} || ($irc && $self->{bot} && $self->{bot}{irc}
-            && $self->{bot}{irc} == $irc && eval { $irc->is_connected });
-    };
+    my $current = $self->_channel_write_guard($channel, $state, $irc);
     my $bans = $self->{channel_ban};
     my $mask = $bans && eval { $bans->mask_from_hostmask($prefix) };
     my $id_channel = $self->_channel_id($channel);
@@ -886,16 +890,13 @@ sub _write_correction {
     $state->{pending_corrections}{$slot} = $token;
     $self->_checked_write(sub {
         my ($sent) = @_;
-        my $live = $self->{channel_state}{$self->_fold($channel)};
         my $pending = $state->{pending_corrections};
         my $current = $pending && $pending->{$slot} && $pending->{$slot} == $token;
         if ($current) {
             delete $pending->{$slot};
             delete $state->{pending_corrections} unless keys %$pending;
         }
-        my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
-        my $valid = $current && $live && $live == $state
-            && ($self->{send_cb} || ($irc && $irc == $job->{irc} && eval { $irc->is_connected }));
+        my $valid = $current && $job->{guard}->();
         if ($sent && $valid) {
             $self->_remember_change($channel, $_) for $self->parse_mode_changes(@$command);
             if ($index + 1 < @{$job->{commands}}) {
@@ -978,6 +979,7 @@ sub handle_mode {
         return $result;
     }
     my $state = $self->_state_for($channel);
+    my $guard = $self->_channel_write_guard($channel, $state, $irc);
     for my $change (@protected) {
         $self->_supersede_correction($state, $change);
         my @commands = $self->_correction_commands($channel, $change);
@@ -988,7 +990,7 @@ sub handle_mode {
         }
         ++$result->{corrections_pending};
         $self->_write_correction({
-            channel => $channel, state => $state, irc => $irc, result => $result,
+            channel => $channel, state => $state, guard => $guard, result => $result,
             mode => $change->{mode}, slot => $self->_correction_slot($change),
             commands => \@commands,
         }, 0);
