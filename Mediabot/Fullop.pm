@@ -428,7 +428,10 @@ sub _supersede_correction {
 }
 
 sub _remember_change {
-    my ($self, $channel, $change) = @_;
+    my ($self, $channel, $change, $revoked) = @_;
+    # A late observation must not supersede a newer member's correction.
+    return if $revoked && $change->{category} eq 'status'
+        && $revoked->{$self->_fold($change->{arg})};
     my $state = $self->_state_for($channel);
     # A newer observation supersedes any delayed inverse for this target.
     $self->_supersede_correction($state, $change);
@@ -1039,8 +1042,9 @@ sub handle_mode {
     my $privileged = $network_service || $self->_actor_is_privileged($message, $channel, $prefix);
     return { enabled => 1, corrected => 0, sanctioned => 0, delegated => 0 }
         unless $current->();
+    my $revoked = $self->{op_sweeps}[-1]{revoked};
     if ($privileged) {
-        $self->_remember_change($channel, $_) for @changes;
+        $self->_remember_change($channel, $_, $revoked) for @changes;
         if ($network_service) {
             my $modes = join('', map { $_->{sign} . $_->{mode} } @changes);
             $self->_log(3,
@@ -1055,7 +1059,7 @@ sub handle_mode {
     my (@protected, @delegated);
     for my $change (@changes) {
         if (!$self->_is_protected_change($change)) {
-            $self->_remember_change($channel, $change);
+            $self->_remember_change($channel, $change, $revoked);
         }
         elsif ($self->_consume_delegated_ban($channel, $prefix, $change)) {
             push @delegated, $change;
@@ -1089,7 +1093,7 @@ sub handle_mode {
         return $result unless $guard->();
         # Policy checks and earlier repairs can outlive a nick's membership.
         next if $change->{category} eq 'status'
-            && $self->{op_sweeps}[-1]{revoked}{$self->_fold($change->{arg})};
+            && $revoked->{$self->_fold($change->{arg})};
         $self->_supersede_correction($state, $change);
         my @commands = $self->_correction_commands($channel, $change);
         unless (@commands) {
@@ -1104,7 +1108,7 @@ sub handle_mode {
             commands => \@commands,
         }, 0);
     }
-    $self->_sanction($channel, $prefix, $result, $self->{op_sweeps}[-1]{revoked}) if $guard->();
+    $self->_sanction($channel, $prefix, $result, $revoked) if $guard->();
     return $result;
 }
 
@@ -1268,7 +1272,7 @@ sub forget_departed_op {
 # candidate and let a new JOIN perform its own live ban check.
 sub forget_op_candidate {
     my ($self, $channel, @nicks) = @_;
-    $self->_forget_candidates($channel, 0, @nicks);
+    $self->_forget_candidates($channel, 0, undef, @nicks);
 }
 
 sub handle_nick {
@@ -1277,25 +1281,36 @@ sub handle_nick {
     # nickname is still covered by the same outstanding MODE writes.
     my $same = defined($old) && defined($new) && $self->_fold($old) eq $self->_fold($new);
     $self->forget_departed_op(undef, $old) unless $same;
-    $self->_forget_candidates(undef, $same, $old, $new);
+    $self->_forget_candidates(undef, $same, $new, $old);
 }
 
 sub _forget_candidates {
-    my ($self, $channel, $keep_membership, @nicks) = @_;
+    my ($self, $channel, $keep_membership, $rename_to, @nicks) = @_;
+    push @nicks, $rename_to if defined $rename_to;
+    my @keys = map { $self->_fold($_) } grep { defined } @nicks;
+    return unless @keys;
     # Policy and nicklist callbacks can run before a channel state exists.
     for my $sweep (@{$self->{op_sweeps} || []}) {
         next if defined($channel) && $self->_fold($channel) ne $sweep->{channel};
-        $sweep->{revoked}{$self->_fold($_)} = 1 for grep { defined } @nicks;
+        $sweep->{revoked}{$_} = 1 for @keys;
     }
     my @states = defined($channel) ? ($self->{channel_state}{$self->_fold($channel)})
         : values %{$self->{channel_state}};
     for my $state (@states) {
-        next unless $state && ($state->{op_who} || $state->{finishing_who}
-            || $state->{membership_ops} || $state->{pending_kicks} || $state->{pending_corrections});
+        next unless $state;
+        # Only an explicit NICK carries observed ranks to another spelling.
+        # Clear both keys before restoring the original member's ranks.
+        if (keys %{$state->{status}}) {
+            for my $members (values %{$state->{status}}) {
+                my $carry = defined($rename_to) && defined($nicks[0]) && exists $members->{$keys[0]};
+                delete @$members{@keys};
+                $members->{$keys[-1]} = $rename_to if $carry;
+            }
+        }
+        next unless $state->{op_who} || $state->{finishing_who}
+            || $state->{membership_ops} || $state->{pending_kicks} || $state->{pending_corrections};
         my $request = $state->{op_who};
-        for my $nick (@nicks) {
-            next unless defined $nick;
-            my $key = $self->_fold($nick);
+        for my $key (@keys) {
             # Invalidate status writes only. A list mask may resemble a nick.
             if (my $pending = $state->{pending_corrections}) {
                 delete $pending->{$_ . ':' . $key} for keys %{$self->{prefix_modes}};

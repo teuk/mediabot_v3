@@ -136,6 +136,41 @@ sub writes_1708 {
     my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
     return ($g,$irc,$metrics);
 }
+# MB1995: observed PREFIX modes follow a membership, not a reusable nick.
+for my $case (qw(part quit rename spelling)) {
+    my ($g,$irc)=writes_1708(1);
+    local $g->{privileged_cb}=sub { 1 };
+    for my $channel ('#open','#other') {
+        $g->handle_mode(channel=>$channel,prefix=>'Admin!u@host',mode_string=>'+ovob',
+            mode_args=>['[Alice','[Alice','Bob','[Alice']);
+    }
+    if ($case eq 'rename' || $case eq 'spelling') {
+        $g->handle_nick('{alice',$case eq 'rename' ? 'Carol' : '{ALICE');
+    } else {
+        $g->forget_op_candidate($case eq 'quit' ? undef : '#OPEN','{alice');
+    }
+    for my $channel ('#open','#other') {
+        my $state = $g->_state_for($channel);
+        my $nick = $case eq 'rename' ? 'Carol' : $case eq 'spelling' ? '{ALICE'
+            : $case eq 'part' && $channel eq '#other' ? '[Alice' : undef;
+        my %member = defined($nick) ? ($g->_fold($nick) => $nick) : ();
+        is_deeply($state->{status}{o},{bob=>'Bob',%member},"$case scopes ops on $channel");
+        is_deeply($state->{status}{v} || {},\%member,"$case scopes voice on $channel");
+        ok($state->{list}{b}{'[Alice'},"$case retains a matching ban on $channel");
+    }
+    is_deeply($irc->{sent},[],"$case updates observations without writes");
+}
+for my $privileged (0,1) {
+    my ($g)=writes_1708(1);
+    my $state = $g->_state_for('#open');
+    local $g->{privileged_cb}=sub {
+        $g->forget_op_candidate('#open','Alice');
+        return $privileged;
+    };
+    $g->handle_mode(channel=>'#open',prefix=>'Actor!u@host',mode_string=>'+vv',
+        mode_args=>['Alice','Bob']);
+    is_deeply($state->{status}{v},{bob=>'Bob'},"privileged=$privileged skips the departed target");
+}
 # MB1991: JOIN policy can yield to membership events before the first MODE.
 for my $case (qw(part quit rename reuse rejoin other neighbor)) {
     my ($g,$irc,$metrics)=writes_1708(1,1,1);
