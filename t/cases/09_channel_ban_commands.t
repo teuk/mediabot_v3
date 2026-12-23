@@ -578,11 +578,16 @@ return sub {
     }
 
     require Future;
-    # MB1966: neither write may carry moderation effects to a new session.
-    for my $case (qw(replace network replace_fail kick_done kick_fail)) {
+    require Mediabot::AI::ConversationRuntimeState;
+    # A transport can also survive the original channel membership.
+    for my $case (qw(replace network replace_fail kick_done kick_fail
+                     rejoin channel_replaced rejoin_fail kick_rejoin)) {
         my $fullop=TestFullopDelegation->new;
         my ($bot,$irc,undef,$cb)=_make_test_bot(actor_level=>100,fullop=>$fullop,
             hostmasks=>{badnick=>'badnick!~evil@evil.example.org'});
+        my $state = $bot->{wit_runtime_state} = Mediabot::AI::ConversationRuntimeState->new;
+        $state->mark_connected;
+        $state->mark_joined('#test');
         my ($mode,$kick)=(Future->new,Future->new);
         my (@wire,@audit,@notices,@stale);
         local *Mediabot::Log::log=sub { push @stale,$_[2] if $_[1]==1 && $_[2] =~ /ignored stale/ };
@@ -596,11 +601,16 @@ return sub {
         my $late_kick=$case =~ /^kick_/;
         $mode->done if $late_kick;
         if ($case eq 'network') { ++$bot->{_ban_identity_epoch} }
-        else { $bot->{irc}=MockIRC->new(nick=>'mediabotv3') }
+        elsif ($case =~ /rejoin/) {
+            $state->mark_left('#test');
+            $state->mark_joined('#test');
+        } elsif ($case eq 'channel_replaced') {
+            $bot->{channels}{'#test'} = TestChannel->new(id=>1, name=>'#test');
+        } else { $bot->{irc}=MockIRC->new(nick=>'mediabotv3') }
         if ($late_kick) {
-            $case eq 'kick_done' ? $kick->done : $kick->fail('write failed');
+            $case ne 'kick_fail' ? $kick->done : $kick->fail('write failed');
         } else {
-            $case eq 'replace_fail' ? $mode->fail('write failed') : $mode->done;
+            $case =~ /_fail$/ ? $mode->fail('write failed') : $mode->done;
         }
         $assert->is(join(',',@wire),$late_kick ? 'old MODE,old KICK' : 'old MODE',"$case wire scope");
         $assert->is(join(',',scalar @notices,scalar @{$fullop->{calls}},@audit),
@@ -609,7 +619,25 @@ return sub {
         my $action=$late_kick ? 'kickban' : 'ban';
         $assert->is(join(',',@stale),"channelban: ignored stale $action result for #1",
             "$case logs one local warning");
+        $assert->ok(!$bot->{_pending_ban_writes},"$case releases pending writes");
         $kick->cancel unless $kick->is_ready;
+    }
+
+    for my $case (qw(absent other)) {
+        my ($bot,$irc,undef,$cb)=_make_test_bot(actor_level=>100,
+            hostmasks=>{badnick=>'badnick!~evil@evil.example.org'});
+        my $state = $bot->{wit_runtime_state} = Mediabot::AI::ConversationRuntimeState->new;
+        $state->mark_connected;
+        $state->mark_joined('#test') unless $case eq 'absent';
+        $state->mark_joined('#other');
+        my $mode = Future->new;
+        my @wire;
+        local *MockIRC::send_message = sub { push @wire,$_[1]; return $_[1] eq 'MODE' ? $mode : 1 };
+        channelKickBan_ctx(_ctx(bot=>$bot,command=>'kb',args=>['badnick','10m','75','fixture']));
+        $state->mark_left('#other');
+        $mode->done;
+        $assert->is(scalar @{$cb->{added}},$case eq 'absent' ? 0 : 1,"$case checks membership before storage");
+        $assert->is(join(',',@wire),$case eq 'absent' ? '' : 'MODE,KICK',"$case checks only the target channel");
     }
 
     # MB1967: membership can end before the manual +b write completes.
