@@ -1087,6 +1087,9 @@ sub handle_mode {
     my $guard = $self->_channel_write_guard($channel, $state, $irc);
     for my $change (@protected) {
         return $result unless $guard->();
+        # Policy checks and earlier repairs can outlive a nick's membership.
+        next if $change->{category} eq 'status'
+            && $self->{op_sweeps}[-1]{revoked}{$self->_fold($change->{arg})};
         $self->_supersede_correction($state, $change);
         my @commands = $self->_correction_commands($channel, $change);
         unless (@commands) {
@@ -1288,11 +1291,16 @@ sub _forget_candidates {
         : values %{$self->{channel_state}};
     for my $state (@states) {
         next unless $state && ($state->{op_who} || $state->{finishing_who}
-            || $state->{membership_ops} || $state->{pending_kicks});
+            || $state->{membership_ops} || $state->{pending_kicks} || $state->{pending_corrections});
         my $request = $state->{op_who};
         for my $nick (@nicks) {
             next unless defined $nick;
             my $key = $self->_fold($nick);
+            # Invalidate status writes only. A list mask may resemble a nick.
+            if (my $pending = $state->{pending_corrections}) {
+                delete $pending->{$_ . ':' . $key} for keys %{$self->{prefix_modes}};
+                delete $state->{pending_corrections} unless keys %$pending;
+            }
             if (my $kicks = $state->{pending_kicks}) {
                 delete $kicks->{$_} for grep { $kicks->{$_} eq $key } keys %$kicks;
                 delete $state->{pending_kicks} unless keys %$kicks;
