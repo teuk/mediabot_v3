@@ -871,6 +871,55 @@ for my $case (qw(replaced released other)) {
             $keep ? ['MODE',undef,'#open','+oo','Carol','Dave'] : ['MODE',undef,'#open','+o','Dave']],
             "$case preserves siblings without using the superseded identity");
     }
+    # MB2006: a local sanction can land between two outgoing +o batches.
+    for my $case (qw(actor shared other direct)) {
+        local $irc->{writes}=[(1) x 8];
+        local $irc->{sent}=[];
+        local $g->{announce_cb}=sub { 1 };
+        local $g->{bot}{metrics};
+        local $g->{channel_id_cb}=sub {
+            return 30 if $case eq 'direct';
+            return lc($_[0]) eq '#other' ? 20 : 10;
+        };
+        my $send = MB1708::IRC->can('send_message');
+        my $live = Mediabot::ChannelBan->can('live_op_masks');
+        my $reads = 0;
+        no warnings 'redefine';
+        local *Mediabot::ChannelBan::live_op_masks=sub {
+            ++$reads;
+            goto &$live;
+        };
+        local *Mediabot::ChannelBan::add_ban=sub {
+            my ($self,%args)=@_;
+            $add->($args{id_channel},$args{mask},1,undef);
+            return (42,undef);
+        };
+        my $target = $case eq 'shared' ? 'Other' : 'cAROL';
+        my $channel = $case eq 'other' ? '#other' : '#open';
+        local *MB1708::IRC::send_message=sub {
+            if ($_[1] eq 'MODE' && $_[4] eq '+oo' && $_[5] eq 'Alice') {
+                $g->_sanction($channel,$target.'!uid789@pool.irccloud.com');
+            }
+            goto &$send;
+        };
+        my $count = $g->sweep_channel('#open',qw(Alice Bob Carol Dave));
+        unless ($case eq 'direct') {
+            $reply->($_,'ident','other.example') for qw(Alice Bob);
+            $reply->('Carol','uid789','pool.irccloud.com');
+            $reply->('Dave','uid7890','pool.irccloud.com');
+            $count = $end->();
+        }
+        my $keep = $case eq 'other';
+        is($count,$keep ? 4 : 3,"$case counts only eligible targets after sanction");
+        my @ops = grep { $_->[0] eq 'MODE' && $_->[3] =~ /^\+o/ } @{$irc->{sent}};
+        is_deeply(\@ops,[['MODE',undef,'#open','+oo','Alice','Bob'],
+            $keep ? ['MODE',undef,'#open','+oo','Carol','Dave'] : ['MODE',undef,'#open','+o','Dave']],
+            "$case preserves the neighboring UID");
+        is(scalar(grep { $_->[0] eq 'KICK' && $_->[3] eq $target } @{$irc->{sent}}),1,
+            "$case still kicks the sanctioned member once");
+        is($reads,$case eq 'direct' ? 1 : 2,"$case avoids per-batch SQL");
+        $db->do('DELETE FROM CHANNEL_BAN WHERE mask = ?',undef,'*!uid789@*');
+    }
     # MB2005: 315 can arrive just before expiry or a transient clock fault.
     for my $case (qw(policy deadline before invalid rollback recovered)) {
         local $irc->{writes}=[(1) x 8];

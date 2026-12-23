@@ -708,7 +708,7 @@ sub _invalidate_timed_evidence {
     # 315 removes op_who before dispatch. A recovered clock must not
     # revive targets that were still waiting for a MODE at the fault.
     for my $state (values %{$self->{channel_state}}) {
-        %$_ = () for @{$state->{finishing_who} || []};
+        %{$_->{wanted}} = () for @{$state->{finishing_who} || []};
     }
     my $limit = defined($now) ? $now + WHO_TIMEOUT_SECONDS : undef;
     for my $req (values %{$self->{retired_who}},
@@ -913,6 +913,26 @@ sub _channel_write_guard {
     };
 }
 
+# A sanction can run inside a MODE write. Revoke unsent grants without
+# treating the actor as departed, which would cancel the pending KICK.
+sub _revoke_sanctioned_ops {
+    my ($self, $channel, $state, $nick_key, $mask) = @_;
+    my $folded = $self->_fold($channel);
+    for my $sweep (@{$self->{op_sweeps} || []}) {
+        $sweep->{blocked_ops}{$nick_key} = 1 if $sweep->{channel} eq $folded;
+    }
+    for my $req (@{$state->{finishing_who} || []}) {
+        delete $req->{wanted}{$nick_key};
+        # Another nick can match the same managed ban. Reuse JOIN's UID
+        # rules without reloading the ban list for every outgoing batch.
+        for my $key (@{$req->{order}}) {
+            next unless $req->{wanted}{$key};
+            delete $req->{wanted}{$key}
+                unless $self->{channel_ban}->permits_auto_op([$mask], @{$req->{identity}{$key}});
+        }
+    }
+}
+
 sub _sanction {
     my ($self, $channel, $prefix, $result, $revoked) = @_;
     return 0 unless defined($prefix) && $prefix =~ /\A([^!@\s]+)![^!@\s]+\@[^!@\s]+\z/;
@@ -961,6 +981,7 @@ sub _sanction {
         }
     }
 
+    $self->_revoke_sanctioned_ops($channel, $state, $nick_key, $mask) if $id && $current->();
     unless ($revoked->{$nick_key}) {
         eval { $self->_announce($channel, $nick); 1 }
             or $self->_log(1, "Fullop: warning unavailable on $channel");
@@ -1310,8 +1331,10 @@ sub track_membership_op {
 
 sub _send_op_batches {
     my ($self, $channel, @nicks) = @_;
-    my $revoked = $self->{op_sweeps}[-1]{revoked};
-    return $self->_send_current_ops($channel, sub { !$revoked->{$_[0]} }, undef, @nicks);
+    my $scope = $self->{op_sweeps}[-1];
+    return $self->_send_current_ops($channel, sub {
+        !$scope->{revoked}{$_[0]} && !$scope->{blocked_ops}{$_[0]}
+    }, undef, @nicks);
 }
 
 sub _send_current_ops {
@@ -1445,7 +1468,7 @@ sub _forget_candidates {
                 delete $state->{membership_ops}{$key};
                 delete $state->{membership_ops} unless keys %{$state->{membership_ops}};
             }
-            delete $_->{$key} for @{$state->{finishing_who} || []};
+            delete $_->{wanted}{$key} for @{$state->{finishing_who} || []};
             next unless $request;
             delete $request->{wanted}{$key};
             delete $request->{identity}{$key};
@@ -1594,7 +1617,7 @@ sub op_who_numeric {
         return 0 unless $req->{wanted}{$key};
         # A newer WHO can run between MODE batches of an older completion.
         # Its row supersedes the older identity even if the new check fails.
-        delete $_->{$key} for @{$state->{finishing_who} || []};
+        delete $_->{wanted}{$key} for @{$state->{finishing_who} || []};
         if (exists $req->{identity}{$key}) {
             delete $req->{wanted}{$key};
             return 0;
@@ -1610,7 +1633,7 @@ sub op_who_numeric {
     return 0 unless any { $req->{wanted}{$_} } @{$req->{order}};
     # Consume 315 once, but let membership events revoke evidence until
     # dispatch ends. Nested completions must also invalidate outer grants.
-    local $state->{finishing_who} = [@{$state->{finishing_who} || []}, $req->{wanted}];
+    local $state->{finishing_who} = [@{$state->{finishing_who} || []}, $req];
     return 0 unless $self->enabled($channel) && $req->{guard}->();
     return 0 unless any { $req->{wanted}{$_} } @{$req->{order}};
     my $masks = $self->_op_masks($channel) or return 0;
