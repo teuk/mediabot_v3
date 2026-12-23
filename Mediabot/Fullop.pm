@@ -1166,7 +1166,9 @@ sub handle_mode {
     }
     my $state = $self->_state_for($channel);
     my $guard = $self->_channel_write_guard($channel, $state, $irc);
-    my $skip = $self->_redundant_repairs($state, @protected);
+    # An authorized +b can already undo an earlier -b in the same MODE.
+    # Include it in wire order, but dispatch only protected changes.
+    my $skip = $self->_redundant_repairs($state, @delegated ? @changes : @protected);
     for my $change (@protected) {
         return $result unless $guard->();
         next if $superseded->($change);

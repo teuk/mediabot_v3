@@ -647,6 +647,41 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
         if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
+# MB2000: an accepted relay +b is part of the same MODE sequence.
+{
+    my $actor = 'Relay!service@relay.example';
+    my ($mask,$other) = ('*!uid123@*','*!uid1234@*');
+    for my $case (
+        ['-b+b', [$mask,$mask], []],
+        ['-bb+b', [$mask,$other,$mask], [['+b',$other]]],
+        ['-b+bm', [$mask,$mask], [['-m']]],
+        ['-b+bo-o', [$mask,$mask,'Alice','ALICE'], [['+o','ALICE']]],
+        ['+b-b', [$mask,$mask], [['+b',$mask]]],
+        ['-b+b-b', [$mask,$mask,$mask], [['+b',$mask]]],
+        ['-b+b', [$other,$mask], [['+b',$other]]],
+    ) {
+        my ($modes,$args,$expected) = @$case;
+        my $b = fixture_1423();
+        my $irc = bless $b->{irc}, 'MB1706::IRC';
+        my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1},
+            privileged_cb=>sub {0}, delegated_service_masks=>[$actor]);
+        $guard->authorize_delegated_ban(channel=>'#one',mask=>$mask);
+        my $sanctions = 0;
+        no warnings 'redefine';
+        local *Mediabot::Fullop::_sanction = sub { ++$sanctions };
+        my $result = $guard->handle_mode(channel=>'#one',prefix=>$actor,
+            mode_string=>$modes,mode_args=>$args);
+        is_deeply([map { [@{$_}[3..$#$_]] } @{$irc->{sent}}],$expected,
+            "$modes repairs only outstanding relay changes");
+        is_deeply([$result->{corrected},$result->{delegated},$sanctions],
+            [scalar @$expected,1,1],"$modes keeps delegation and sanction accounting separate");
+        is_deeply($b->{metrics}{events},['mediabot_fullop_delegated_bans_total',
+            ('mediabot_fullop_corrections_total') x scalar @$expected],"$modes reports only sent repairs");
+        ok($guard->_state_for('#one')->{list}{b}{$mask},"$modes retains the authorized ban");
+        is_deeply($guard->{pending_delegated_bans},[],"$modes consumes the token once");
+        release_1423($b);
+    }
+}
 # MB1999: one final status per PREFIX mode and folded nickname.
 for my $case (
     ['-o+o', ['[Alice','{alice'], []],
