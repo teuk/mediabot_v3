@@ -647,6 +647,38 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
         if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
+# MB1992: MODE confirms a mask, not the current owner of the nickname.
+for my $case (qw(part quit rename reuse join failure other neighbor)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb, announce_cb=>sub {1});
+    my $result = {sanctioned=>0};
+    my $mode = $irc->{MODE} = Future->new;
+    $guard->_sanction('#one','[Visitor!uid987@pool.irccloud.com',$result);
+    if ($case eq 'rename') {
+        $guard->handle_nick('{visitor','NewNick');
+    } elsif ($case eq 'reuse') {
+        $guard->handle_nick('Another','{visitor');
+    } else {
+        my $channel = $case eq 'quit' ? undef : $case eq 'other' ? '#two' : '#ONE';
+        my $nick = $case eq 'neighbor' ? 'Another' : '{visitor';
+        $guard->forget_op_candidate($channel,$nick);
+        $guard->forget_departed_op($channel,$nick) unless $case eq 'join';
+    }
+    $case eq 'failure' ? $mode->fail('write refused') : $mode->done;
+    my $valid = $case eq 'other' || $case eq 'neighbor';
+    is_deeply([map { $_->[0] } @{$irc->{sent}}],$valid ? [qw(MODE KICK)] : ['MODE'],
+        "$case only kicks the original member");
+    is_deeply(active_1423($b),$case eq 'failure' ? [1,2,3,4] : [1,2,3,4,9],
+        "$case handles the stored ban independently");
+    is_deeply($result,{sanctioned=>($valid ? 1 : 0)},"$case settles pending sanction");
+    is_deeply($b->{metrics}{events},$valid ? ['mediabot_fullop_sanctions_total'] : [],
+        "$case counts only complete sanctions");
+    ok(!$guard->_state_for('#one')->{pending_kicks} && !keys %{$guard->{pending_ban_writes}},
+        "$case releases both pending writes");
+    release_1423($b);
+}
 # MB1977: either write can complete after the original Fullop channel is gone.
 for my $case (qw(announce_reload mode_channel mode_reset_fail kick_channel kick_rejoin kick_transport kick_other)) {
     my $b = fixture_1423();
