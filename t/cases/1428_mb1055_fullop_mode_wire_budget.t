@@ -136,6 +136,47 @@ sub writes_1708 {
     my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
     return ($g,$irc,$metrics);
 }
+# MB1984: a MODE decision belongs to the channel that received the event.
+for my $case (qw(policy channel privileged transport reset network correction other)) {
+    my ($g,$irc)=writes_1708(1,1,1);
+    my $next = bless {sent=>[],writes=>[1,1,1]},'MB1708::IRC';
+    my $channels = $g->{bot}{channels} = {'#open'=>{}, '#other'=>{}};
+    my ($checks,$warnings) = (0,0);
+    $g->{bot}{metrics} = undef;
+    $g->{announce_cb} = sub { ++$warnings };
+    $g->_state_for('#open') if $case eq 'reset';
+    $g->{enabled_cb} = sub {
+        $channels->{'#open'} = {} if $case eq 'policy';
+        return 1;
+    };
+    local $g->{privileged_cb} = sub {
+        ++$checks;
+        $channels->{'#open'} = {} if $case eq 'channel' || $case eq 'privileged';
+        $channels->{'#other'} = {} if $case eq 'other';
+        $g->{bot}{irc} = $next if $case eq 'transport';
+        $g->reset_channel('#open') if $case eq 'reset';
+        $g->update_isupport('NETWORK=NewNet') if $case eq 'network';
+        return $case eq 'privileged';
+    };
+    my $send = \&MB1708::IRC::send_message;
+    no warnings 'redefine';
+    local *MB1708::IRC::send_message = sub {
+        my $sent = $send->(@_);
+        $channels->{'#open'} = {} if $case eq 'correction';
+        return $sent;
+    };
+    my $result = $g->handle_mode(channel=>'#open',prefix=>'User!id@host',
+        mode_string=>'-oo',mode_args=>['Alice','Bob']);
+    my $valid = $case eq 'other';
+    my $expected = $valid ? [qw(MODE MODE KICK)] : $case eq 'correction' ? ['MODE'] : [];
+    is_deeply([map { $_->[0] } (@{$irc->{sent}},@{$next->{sent}})],$expected,
+        "$case dispatches only on the original MODE context");
+    is_deeply([$checks,$warnings,$result->{corrected},$result->{privileged} // 0],
+        [$case eq 'policy' ? 0 : 1,$valid ? 1 : 0,$valid ? 2 : 0,0],
+        "$case ignores stale privilege decisions and sanctions");
+    ok(!exists $g->{channel_state}{'#open'},"$case leaves no stale mode cache")
+        unless $valid || $case eq 'correction';
+}
 # MB1983: the policy callback itself can reload a channel or replace IRC.
 for my $case (qw(activate sweep join reset network other disabled banned)) {
     my ($g,$irc,$metrics) = writes_1708(1,1,1);
