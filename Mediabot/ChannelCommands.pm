@@ -2496,11 +2496,26 @@ sub _channelban_apply {
     }
 
     return unless $current->('ban', $id_ban);
+    # Track only the nick-specific KICK. The stored mask and MODE outcome
+    # remain independent of whether the original member is still present.
+    my $ticket;
+    if ($opts{kick} && $target !~ /[!@*?]/) {
+        $ticket = { channel => _join_ban_key($self, $target_chan),
+                    nick    => _join_ban_key($self, $target) };
+        $self->{_manual_kicks}{refaddr($ticket)} = $ticket;
+    }
+    my $take = sub {
+        return unless $ticket && $self->{_manual_kicks};
+        my $live = delete $self->{_manual_kicks}{refaddr($ticket)};
+        delete $self->{_manual_kicks} unless keys %{$self->{_manual_kicks}};
+        return $live;
+    };
     my $mode = eval { $irc->send_message("MODE", undef, $target_chan, "+b", $mask) };
     return _channelban_after_write($mode, sub {
         my ($sent) = @_;
-        return unless $current->('ban', $id_ban);
+        unless ($current->('ban', $id_ban)) { $take->(); return }
         unless ($sent) {
+            $take->();
             # Never remove by mask or send a compensating MODE -b. Another
             # operator may have set the same mask independently.
             my ($rows, $error) = eval {
@@ -2538,23 +2553,27 @@ sub _channelban_apply {
             }
         }
 
-        return unless $current->('ban', $id_ban);
+        unless ($current->('ban', $id_ban)) { $take->(); return }
         my $duration_txt = $duration_label || 'permanent';
         my $msg = "Ban #$id_ban added on $target_chan: $mask level=$ban_level duration=$duration_txt";
         $msg .= " reason=$reason" if defined $reason && $reason ne '';
 
         _channelban_reply($ctx, $msg);
-        return unless $current->('ban', $id_ban);
+        unless ($current->('ban', $id_ban)) { $take->(); return }
         logBot($self, $ctx->message, $target_chan, "ban", $target_chan, $mask, $duration_txt, $ban_level);
 
         if ($opts{kick}) {
-            return unless $current->('kickban', $id_ban);
+            unless ($current->('kickban', $id_ban)) { $take->(); return }
             my $kick_nick = $target;
             if ($kick_nick =~ /[!@*?]/) {
                 _channelban_reply($ctx, "Kick skipped: target is a mask, not a nick.");
                 return $id_ban;
             }
 
+            unless ($take->()) {
+                _channelban_reply($ctx, "Kick skipped: channel membership changed. Ban #$id_ban remains active.");
+                return $id_ban;
+            }
             my $kick_reason = "(" . $issuer . ")" . (defined($reason) && $reason ne '' ? " $reason" : " banned");
             my $kick = eval { $self->{irc}->send_message("KICK", undef, $target_chan, $kick_nick, $kick_reason) };
             _channelban_after_write($kick, sub {
@@ -2595,10 +2614,21 @@ sub _join_ban_key {
 
 sub retire_join_kick {
     my ($self, $channel, $nick, $new_nick) = @_;
-    my $pending = $self->{_join_kicks} or return;
+    return unless $self->{_join_kicks} || $self->{_manual_kicks};
     my $key = _join_ban_key($self, $nick);
     my $next = defined $new_nick ? _join_ban_key($self, $new_nick) : undef;
     return if defined $next && $next eq $key; # Same user, spelling change.
+    if (my $manual = $self->{_manual_kicks}) {
+        my $scope = defined $channel ? _join_ban_key($self, $channel) : undef;
+        for my $id (keys %$manual) {
+            my $target = $manual->{$id};
+            next if defined $scope && $scope ne $target->{channel};
+            delete $manual->{$id} if !defined $nick || $key eq $target->{nick}
+                || (defined $next && $next eq $target->{nick});
+        }
+        delete $self->{_manual_kicks} unless keys %$manual;
+    }
+    my $pending = $self->{_join_kicks} or return;
     my @channels = defined $channel ? (_join_ban_key($self, $channel)) : keys %$pending;
     for my $ch (@channels) {
         my $entries = $pending->{$ch} or next;
