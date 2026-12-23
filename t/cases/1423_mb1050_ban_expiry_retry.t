@@ -137,6 +137,52 @@ for my $case (qw(immediate deferred failed cancelled retry mixed renewed)) {
         "$case expiry preserves SQL accounting");
     release_1423($b);
 }
+# MB1969: a manual +b may still be pending when the expiry sweep removes it.
+for my $case (qw(kb ban refused retry unrelated permanent)) {
+    no warnings qw(once redefine);
+    my $b=fixture_1423();
+    $b->{hChannelsNicks}{'#one'}=['mediabot'];
+    my (@effects,$plus,$minus);
+    my $id=$case eq 'permanent' ? 4 : $case eq 'unrelated' ? 3 : 1;
+    my $duration=$id == 4 ? 'perm' : $id == 3 ? '122m' : '1m';
+    $b->{fullop}=bless {},'MB1969::Fullop';
+    local *MB1969::Fullop::authorize_delegated_ban=sub { push @effects,'delegate' };
+    local *MB1050::IRC::message=sub { undef };
+    local *Mediabot::ChannelCommands::_channelban_prepare=sub {
+        return ($b,'Admin',undef,'#one',10,100,['Alice',$duration,'75']);
+    };
+    local *Mediabot::ChannelCommands::_channelban_known_target_level=sub { return };
+    local *Mediabot::ChannelCommands::_channelban_latest_hostmask_for_nick=sub { 'Alice!id@host.example' };
+    local *Mediabot::ChannelCommands::_channelban_reply=sub { push @effects,'notice' };
+    local *Mediabot::ChannelCommands::logBot=sub { push @effects,$_[3] };
+    local *MB1050::Bans::add_ban=sub {
+        my ($self,%args)=@_;
+        $self->{dbh}->do('UPDATE CHANNEL_BAN SET mask=? WHERE id_channel_ban=?',undef,$args{mask},$id);
+        return ($id,undef);
+    };
+    my $now='2026-10-31 22:58:00';
+    $b->{dbh}->sqlite_create_function('NOW',0,sub { $now });
+    $b->{irc}{pending}=$plus=Future->new;
+    if ($case eq 'ban') { Mediabot::ChannelCommands::channelBan_ctx($b->{irc}) }
+    else { Mediabot::ChannelCommands::channelKickBan_ctx($b->{irc}) }
+    $now='2026-10-31 23:00:00';
+    $b->{channel_ban}{write_error}=1 if $case eq 'retry';
+    $b->{irc}{pending}=$minus=Future->new;
+    $b->process_expired_channel_bans;
+    delete $b->{irc}{pending};
+    $case eq 'refused' ? $minus->fail('write failed') : $minus->done;
+    $plus->done;
+    my @wire=map { $_->[0] eq 'MODE' ? $_->[3] : $_->[0] } @{$b->{irc}{sent}};
+    is_deeply([@wire,@effects],($case eq 'refused' || $id != 1)
+        ? [qw(+b -b KICK delegate notice ban kickban)] : [qw(+b -b)],
+        "$case late manual ban respects the expiry write");
+    if ($case eq 'retry') {
+        delete $b->{channel_ban}{write_error};
+        is($b->process_expired_channel_bans,1,'SQL expiry can still complete on retry');
+    }
+    ok(!$b->{_pending_ban_writes},"$case releases completed manual writes");
+    release_1423($b);
+}
 
 {
     my $b = fixture_1423();
