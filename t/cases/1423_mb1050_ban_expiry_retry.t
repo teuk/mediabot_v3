@@ -647,6 +647,45 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
         if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
+# MB1977: either write can complete after the original Fullop channel is gone.
+for my $case (qw(announce_reload mode_channel mode_reset_fail kick_channel kick_rejoin kick_transport kick_other)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb, announce_cb=>sub {
+        $b->{channels}{'#one'} = Mediabot::Channel->new({id=>10,name=>'#one'})
+            if $case eq 'announce_reload';
+    });
+    my $result = {sanctioned=>0};
+    my $mode = $irc->{MODE} = Future->new;
+    my $kick = $irc->{KICK} = Future->new;
+    $guard->_sanction('#one','Visitor!uid987@pool.irccloud.com',$result);
+    $mode->done if $case =~ /^kick_/;
+    if ($case =~ /_channel$/) {
+        $b->{channels}{'#one'} = Mediabot::Channel->new({id=>10,name=>'#one'});
+    } elsif ($case eq 'kick_transport') {
+        $b->{irc} = bless {connected=>1,sent=>[]},'MB1706::IRC';
+    } elsif ($case eq 'mode_reset_fail') {
+        $guard->reset_connection;
+    } elsif ($case =~ /^kick_/) {
+        my $channel = $case eq 'kick_other' ? '#two' : '#one';
+        $guard->reset_channel($channel);
+        $guard->_state_for($channel);
+    }
+    $mode->fail('write failed') if $case eq 'mode_reset_fail';
+    $mode->done unless $mode->is_ready;
+    $kick->done;
+    my $valid = $case eq 'kick_other';
+    my $expected = $case eq 'announce_reload' ? [] : $case =~ /^kick_/ ? [qw(MODE KICK)] : ['MODE'];
+    is_deeply([map { $_->[0] } @{$irc->{sent}}],$expected,
+        "$case dispatches only current writes");
+    is_deeply(active_1423($b),[1,2,3,4,9],"$case preserves the stored rule");
+    is_deeply($result,{sanctioned=>($valid ? 1 : 0)},"$case settles the original result");
+    is_deeply($b->{metrics}{events},$valid ? ['mediabot_fullop_sanctions_total'] : [],
+        "$case counts only a current sanction");
+    ok(!keys %{$guard->{pending_ban_writes}},"$case releases the pending write");
+    release_1423($b);
+}
 {
     package MB1827::Owner;
     sub ensure_connected { ++$_[0]{pings}; $_[0]{dbh} }
