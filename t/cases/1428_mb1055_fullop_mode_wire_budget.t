@@ -920,6 +920,44 @@ for my $case (qw(replaced released other)) {
         is($reads,$case eq 'direct' ? 1 : 2,"$case avoids per-batch SQL");
         $db->do('DELETE FROM CHANNEL_BAN WHERE mask = ?',undef,'*!uid789@*');
     }
+    # MB2007: a failed ban insert leaves only the actor subject to KICK.
+    for my $case (qw(lookup pending batch direct other)) {
+        local $irc->{writes}=[(1) x 8];
+        local $irc->{sent}=[];
+        local $g->{announce_cb}=sub { 1 };
+        local $g->{channel_id_cb}=sub { $case eq 'direct' ? 30 : 10 };
+        my $send = MB1708::IRC->can('send_message');
+        my $channel = $case eq 'other' ? '#other' : '#OPEN';
+        my $kick = sub { $g->_sanction($channel,'cAROL!uid789@pool.irccloud.com') };
+        no warnings 'redefine';
+        local *Mediabot::ChannelBan::add_ban=sub { return (undef,'database busy') };
+        local *MB1708::IRC::send_message=sub {
+            $kick->() if $case ne 'lookup' && $case ne 'pending'
+                && $_[1] eq 'MODE' && $_[4] eq '+oo' && $_[5] eq 'Alice';
+            goto &$send;
+        };
+        my $count;
+        {
+            local $g->{enabled_cb}=sub { $kick->() if $case eq 'lookup'; 1 };
+            $count = $g->sweep_channel('#open',qw(Alice Bob Carol Dave));
+        }
+        unless ($case eq 'direct') {
+            $reply->($_,'ident','other.example') for qw(Alice Bob);
+            $reply->($_,'uid789','pool.irccloud.com') for qw(Carol Dave);
+            $kick->() if $case eq 'pending';
+            $count = $end->();
+        }
+        my $keep = $case eq 'other';
+        is($count,$keep ? 4 : 3,"$case excludes the fallback KICK target");
+        my @modes = grep { $_->[0] eq 'MODE' } @{$irc->{sent}};
+        is_deeply(\@modes,[['MODE',undef,'#open','+oo','Alice','Bob'],
+            $keep ? ['MODE',undef,'#open','+oo','Carol','Dave'] : ['MODE',undef,'#open','+o','Dave']],
+            "$case preserves the other nick without applying an unconfirmed mask");
+        is(scalar(grep { $_->[0] eq 'KICK' && $_->[2] eq $channel && $_->[3] eq 'cAROL' }
+            @{$irc->{sent}}),1,"$case keeps one fallback KICK");
+        $g->forget_op_candidate('#open','Carol');
+        is($g->handle_join('#open','Carol'),1,"$case allows a fresh unbanned JOIN");
+    }
     # MB2005: 315 can arrive just before expiry or a transient clock fault.
     for my $case (qw(policy deadline before invalid rollback recovered)) {
         local $irc->{writes}=[(1) x 8];
