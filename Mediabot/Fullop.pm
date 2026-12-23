@@ -1119,10 +1119,30 @@ sub _send_op_batches {
     return $sent;
 }
 
+# Bind the decision before enabled() can call out. Do not allocate a
+# channel state just to check policy on a disabled or retired channel.
+sub _op_policy_current {
+    my ($self, $channel) = @_;
+    return 0 unless defined($channel) && $channel =~ /^[#&!+]/;
+    my $states = $self->{channel_state};
+    my $key = $self->_fold($channel);
+    my $state = $states->{$key};
+    my $bot = $self->{bot};
+    my $irc = $bot && $bot->{irc};
+    my $original = $bot && $bot->{channels} && $bot->{channels}{lc $channel};
+    return 0 unless $self->enabled($channel);
+    return 0 unless $states == $self->{channel_state}
+        && ($state // 0) == ($states->{$key} // 0)
+        && ($bot // 0) == ($self->{bot} // 0);
+    return 1 unless $bot;
+    my $live = $bot->{channels} && $bot->{channels}{lc $channel};
+    return ($irc // 0) == ($bot->{irc} // 0) && ($original // 0) == ($live // 0);
+}
+
 sub handle_join {
     my ($self, $channel, $nick, %opts) = @_;
-    return 0 unless $self->enabled($channel);
     return 0 if $opts{banned};
+    return 0 unless $self->_op_policy_current($channel);
     return $self->_send_op_batches($channel, $nick);
 }
 
@@ -1188,7 +1208,7 @@ sub _op_masks {
 
 sub sweep_channel {
     my ($self, $channel, @nicks) = @_;
-    return 0 unless $self->enabled($channel);
+    return 0 unless $self->_op_policy_current($channel);
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
     return 0 unless $self->_op_transport_current($irc);
     my $state = $self->_state_for($channel);
@@ -1307,7 +1327,7 @@ sub op_who_numeric {
 
 sub activate_channel {
     my ($self, $channel, %opts) = @_;
-    return 0 unless $self->enabled($channel);
+    return 0 unless $self->_op_policy_current($channel);
 
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
     return 0 unless $self->_op_transport_current($irc);
