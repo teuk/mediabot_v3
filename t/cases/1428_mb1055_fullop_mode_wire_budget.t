@@ -136,6 +136,37 @@ sub writes_1708 {
     my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
     return ($g,$irc,$metrics);
 }
+# MB1978: a reload can replace a channel between either pair of callbacks
+# without changing the IRC transport or resetting the Fullop state.
+{
+    no warnings qw(once redefine);
+    local *Mediabot::Fullop::_sanction = sub {};
+    local *MB1708::Metrics::inc = sub { push @{$_[0]}, $_[1] };
+    for my $case (qw(replaced removed final other)) {
+        my ($first,$last) = (Future->new,Future->new);
+        my ($g,$irc,$metrics) = writes_1708($first,$last);
+        $g->{privileged_cb} = sub {0};
+        my $channels = $g->{bot}{channels} = {'#open'=>{}, '#other'=>{}};
+        my $original = $channels->{'#open'}; # Keep the old object alive across replacement.
+        $g->remember_channel_modes('#open','+k','previous');
+        my $result = $g->handle_mode(channel=>'#open',prefix=>'User!id@host',
+            mode_string=>'+k',mode_args=>['replacement']);
+        $first->done if $case eq 'final';
+        if ($case eq 'removed') { delete $channels->{'#open'} }
+        else { $channels->{$case eq 'other' ? '#other' : '#open'} = {} }
+        $first->done unless $first->is_ready;
+        $last->done;
+        my $valid = $case eq 'other';
+        is(scalar @{$irc->{sent}}, $valid || $case eq 'final' ? 2 : 1,
+            "$case stops before sending a stale second MODE");
+        is($g->_prior_scalar_arg('#open','k'), $case eq 'final' ? undef : 'previous',
+            "$case ignores stale cache updates");
+        is_deeply([$result->{corrected},scalar @$metrics],$valid ? [2,1] : [0,0],
+            "$case counts only a complete current correction");
+        ok(!$result->{corrections_pending} && !$g->_state_for('#open')->{pending_corrections},
+            "$case releases pending correction state");
+    }
+}
 # MB1945/MB1947: a pending correction belongs to one network and MODE grammar.
 {
     no warnings 'redefine';
