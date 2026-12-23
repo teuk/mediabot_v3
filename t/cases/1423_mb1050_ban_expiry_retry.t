@@ -770,6 +770,43 @@ for my $field (qw(mask expires_at id_channel active)) {
         $state->mark_joined('#one');
         return $b;
     };
+    # MB1972: revalidate each channel when its MODE write completes.
+    for my $case (qw(rejoin replaced other unchanged)) {
+        my $b = $fixture->();
+        my $state = $b->{wit_runtime_state};
+        $state->mark_joined('#two');
+        $b->{hChannelsNicks}{'#two'} = ['mediabot'];
+        my ($first, $second) = (Future->new, Future->new);
+        my @writes = ($first, $second);
+        my $irc = $b->{irc};
+        $irc->{before_send} = sub { $irc->{pending} = shift @writes };
+        $b->process_expired_channel_bans;
+        (shift @jobs)->{on_done}->({ok=>1,value=>[$b->{channel_ban}->expiry_page()]});
+        delete @{$irc}{qw(before_send pending)};
+        $first->done;
+        if ($case eq 'rejoin' || $case eq 'other') {
+            my $channel = $case eq 'other' ? '#one' : '#two';
+            $state->mark_left($channel);
+            $state->mark_joined($channel);
+        }
+        $b->{channels}{'#two'} = Mediabot::Channel->new({id=>20,name=>'#two'}) if $case eq 'replaced';
+        $second->done;
+        my $count = $b->{channel_ban}->mark_expired_batch($b->{_expiry_batch}{sent});
+        (shift @jobs)->{on_done}->({ok=>1,value=>$count});
+        my $stale = $case eq 'rejoin' || $case eq 'replaced';
+        is_deeply(active_1423($b), $stale ? [2,3,4] : [3,4], "$case commits only current channel writes");
+        is(scalar @{$b->{metrics}{events}}, $stale ? 1 : 2, "$case counts confirmed rows");
+        if ($stale) {
+            $b->process_expired_channel_bans;
+            (shift @jobs)->{on_done}->({ok=>1,value=>[$b->{channel_ban}->expiry_page()]});
+            is_deeply([map { $_->[2] } @{$irc->{sent}}], ['#one','#two','#two'],
+                "$case retries only the outstanding channel");
+            my $retry = $b->{channel_ban}->mark_expired_batch($b->{_expiry_batch}{sent});
+            (shift @jobs)->{on_done}->({ok=>1,value=>$retry});
+            is_deeply(active_1423($b), [3,4], "$case fresh write completes the expiry");
+        }
+        release_1423($b);
+    }
     # MB1971: a transport can change identity while the read worker runs.
     {
         my $b = $fixture->();
