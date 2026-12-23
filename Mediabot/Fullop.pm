@@ -509,7 +509,7 @@ sub _prior_scalar_arg {
 }
 
 # Multiple toggles in one MODE are already complete when we reply.
-# Compare each final flag, parameter or exact list entry with its original state.
+# Compare final flags, parameters, list entries and higher ranks with their original state.
 sub _redundant_repairs {
     my ($self, $state, @changes) = @_;
     my (%initial, %last, %skip);
@@ -531,15 +531,18 @@ sub _redundant_repairs {
             $last{$mode} = $change;
             next;
         }
-        next unless $category eq 'D' || ($category eq 'A' && defined $arg);
-        my $key = $category eq 'D' ? $mode : "$mode:$arg";
+        my $rank = $category eq 'status' && $mode ne 'o';
+        next unless $category eq 'D' || (($category eq 'A' || $rank) && defined $arg);
+        my $target = $rank ? $self->_fold($arg) : $arg;
+        my $key = $category eq 'D' ? $mode : "$mode:$target";
         if (my $previous = $last{$key}) {
             $skip{$previous} = 1;
             $skip{$change} = 1 if $initial{$key} == ($change->{sign} eq '+' ? 1 : 0);
         } else {
             # A leading removal implies prior presence even without a snapshot.
+            my $entries = $rank ? $state->{status}{$mode} : $state->{list}{$mode};
             my $known = $category eq 'D' ? $state->{simple}{$mode}
-                : $state->{list}{$mode} && $state->{list}{$mode}{$arg};
+                : $entries && exists $entries->{$target};
             $initial{$key} = ($known || $change->{sign} eq '-') ? 1 : 0;
         }
         $last{$key} = $change;
@@ -1120,9 +1123,19 @@ sub handle_mode {
         };
     }
 
+    # +o is allowed and -o is protected, so inspect both before splitting.
+    # A final deop always needs one repair, even without cached status.
+    my %last_op;
+    for my $change (@changes) {
+        next unless $change->{category} eq 'status' && $change->{mode} eq 'o';
+        my $key = $self->_fold($change->{arg});
+        $last_op{$key}{intermediate_op} = 1 if $last_op{$key};
+        $last_op{$key} = $change;
+    }
     my (@protected, @delegated);
     for my $change (@changes) {
         if (!$self->_is_protected_change($change)) {
+            next if $change->{intermediate_op};
             $self->_remember_change($channel, $change, $revoked) unless $superseded->($change);
         }
         elsif ($self->_consume_delegated_ban($channel, $prefix, $change, $superseded)) {
@@ -1161,7 +1174,7 @@ sub handle_mode {
         next if $change->{category} eq 'status'
             && $revoked->{$self->_fold($change->{arg})};
         $self->_supersede_correction($state, $change);
-        next if $skip->{$change};
+        next if $change->{intermediate_op} || $skip->{$change};
         my @commands = $self->_correction_commands($channel, $change);
         unless (@commands) {
             $self->_log(4,
