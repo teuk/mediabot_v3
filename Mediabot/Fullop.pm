@@ -757,7 +757,11 @@ sub _channel_write_guard {
     my $bound = ref $original;
     weaken($original) if $bound;
     weaken($irc) if ref $irc;
+    # A pending WHO stores the guard on the state itself.
+    weaken($self);
+    weaken($state);
     return sub {
+        return 0 unless $self && $state;
         my $live = $self->{channel_state}{$self->_fold($channel)};
         return 0 unless $live && $live == $state;
         if ($bound) {
@@ -1188,7 +1192,9 @@ sub sweep_channel {
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
     return 0 unless $self->_op_transport_current($irc);
     my $state = $self->_state_for($channel);
+    my $guard = $self->_channel_write_guard($channel, $state, $irc);
     my $masks = $self->_op_masks($channel);
+    return 0 unless $guard->();
     unless ($masks && @$masks) {
         delete $state->{op_who};
         return $masks ? $self->_send_op_batches($channel, @nicks) : 0;
@@ -1209,6 +1215,7 @@ sub sweep_channel {
     delete $state->{op_who};
     return 0 unless $irc && keys %wanted;
     my $request = $state->{op_who} = {
+        guard => $guard,
         irc => $irc, mapping => $self->{casemapping}, deadline => $now + 30,
         wanted => \%wanted, identity => {}, order => [],
     };
@@ -1246,6 +1253,18 @@ sub op_who_numeric {
         delete $state->{op_who};
         return 0;
     }
+    # WHO has no request ID. Drain stale replies through 315 or timeout
+    # so a repeated NAMES cannot attach them to a replacement channel.
+    if ($req->{stale} || !$req->{guard}->()) {
+        unless ($req->{stale}) {
+            $req->{stale} = 1;
+            $req->{wanted} = {};
+            $req->{identity} = {};
+            $req->{order} = [];
+        }
+        delete $state->{op_who} if $code == 315;
+        return 0;
+    }
     if ($code == 352) {
         return 0 unless defined $nick;
         my $key = $self->_fold($nick);
@@ -1263,7 +1282,7 @@ sub op_who_numeric {
     # NAMES alone is insufficient. A JOIN, departure or duplicate WHO
     # row can also invalidate an identity already recorded in order.
     return 0 unless any { $req->{wanted}{$_} } @{$req->{order}};
-    return 0 unless $self->enabled($channel);
+    return 0 unless $self->enabled($channel) && $req->{guard}->();
     my $masks = $self->_op_masks($channel) or return 0;
     my @safe;
     for my $key (@{$req->{order}}) {
@@ -1271,6 +1290,7 @@ sub op_who_numeric {
         my $identity = $req->{identity}{$key};
         push @safe, $identity->[0] if $self->{channel_ban}->permits_auto_op($masks, @$identity);
     }
+    return 0 unless $req->{guard}->();
     return $self->_send_op_batches($channel, @safe);
 }
 
