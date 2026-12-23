@@ -647,6 +647,32 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
         if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
+# MB2002: wall-clock adjustments must not stretch a one-shot approval.
+for my $case (qw(default rollback partial invalid boundary expired)) {
+    my $actor = 'Relay!service@relay.example';
+    my $mask = '*!uid123@*';
+    my $now = 100;
+    require Time::HiRes;
+    no warnings qw(once redefine);
+    local *Time::HiRes::clock_gettime = sub { $now };
+    my $guard = Mediabot::Fullop->new(enabled_cb=>sub {1}, delegated_service_masks=>[$actor],
+        ($case eq 'default' ? () : (now_cb=>sub { $now })));
+    my $arm = sub { $guard->authorize_delegated_ban(channel=>'#one',mask=>$mask) };
+    my $consume = sub {
+        $guard->_consume_delegated_ban('#one',$actor,
+            {sign=>'+',mode=>'b',category=>'A',arg=>$_[0] // $mask});
+    };
+    ok($arm->(),"$case arms a fresh delegation");
+    if ($case eq 'partial' || $case eq 'invalid') {
+        $now = $case eq 'invalid' ? undef : 104;
+        $consume->('*!uid987@*');
+    }
+    $now = $case eq 'rollback' ? 99 : $case eq 'partial' || $case eq 'invalid' ? 101
+        : $case eq 'boundary' ? 105 : 105.001;
+    is($consume->(),$case eq 'boundary' ? 1 : 0,"$case enforces the original time window");
+    $now = 106;
+    ok($arm->() && $consume->() && !$consume->(),"$case permits fresh one-shot approval");
+}
 # MB2001: a callback can arm the next relay reply in the same clock tick.
 for my $case (qw(policy privilege clock mixed)) {
     my $b = fixture_1423();
