@@ -871,6 +871,44 @@ for my $case (qw(replaced released other)) {
             $keep ? ['MODE',undef,'#open','+oo','Carol','Dave'] : ['MODE',undef,'#open','+o','Dave']],
             "$case preserves siblings without using the superseded identity");
     }
+    # MB2005: 315 can arrive just before expiry or a transient clock fault.
+    for my $case (qw(policy deadline before invalid rollback recovered)) {
+        local $irc->{writes}=[(1) x 8];
+        local $irc->{sent}=[];
+        my $start = $now += 100;
+        $g->sweep_channel('#open',qw(Alice Bob Carol));
+        $reply->($_,'ident','other.example') for qw(Alice Bob Carol);
+        $now += 8;
+        my $send = MB1708::IRC->can('send_message');
+        no warnings 'redefine';
+        local $g->{enabled_cb}=sub {
+            $now = $start + 30 if $case eq 'policy' && $now == $start + 8;
+            return 1;
+        };
+        local *MB1708::IRC::send_message=sub {
+            if ($_[1] eq 'MODE' && $_[4] eq '+oo') {
+                $now = $start + 30 if $case eq 'deadline';
+                $now = $start + 29.99 if $case eq 'before';
+                $now = $start + 2 if $case eq 'rollback';
+                $now = undef if $case eq 'invalid' || $case eq 'recovered';
+                if ($case eq 'recovered') {
+                    $g->expire_op_who;
+                    $now = $start + 9;
+                }
+            }
+            goto &$send;
+        };
+        my $expected = $case eq 'policy' ? 0 : $case eq 'before' ? 3 : 2;
+        is($end->(),$expected,"$case counts only timely WHO grants");
+        my @wire = (['WHO',undef,'#open']);
+        push @wire,['MODE',undef,'#open','+oo','Alice','Bob'] if $expected;
+        push @wire,['MODE',undef,'#open','+o','Carol'] if $expected == 3;
+        is_deeply($irc->{sent},\@wire,"$case checks the deadline before each batch");
+        $now = $start + 31;
+        $g->sweep_channel('#open','Carol');
+        $reply->('Carol','ident','other.example');
+        is($end->(),1,"$case allows a fresh WHO");
+    }
     # MB2003: a clock fault breaks the lifetime guarantee of an open WHO.
     for my $case (qw(rollback invalid_tick invalid_row invalid_sweep retired_tick)) {
         local $irc->{writes}=[(1) x 8];
