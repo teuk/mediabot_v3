@@ -4285,14 +4285,21 @@ sub _dispatch_expiry_page {
     $self->{_expiry_cursor} = $cursor;
     return 0 unless @$rows;
 
+    # A direct SQL read can still produce deferred IRC writes. Bind those
+    # channels before the first send, keeping SQL settlement synchronous.
+    my $async = defined $snapshot;
+    $snapshot //= {};
     my %names;
     for my $name (sort keys %{$self->{channels} || {}}) {
         my $ch = $self->{channels}{lc $name} or next;
         my $id = eval { $ch->get_id } or next;
-        $names{$id} //= eval { $ch->get_name } || $name;
+        next if exists $names{$id};
+        my $target = $names{$id} = eval { $ch->get_name } || $name;
+        $snapshot->{$target} = [$ch, Mediabot::IRC::DeliveryContext::capture_delivery_context($self, $target)]
+            unless $async;
     }
     my $batch = $self->{_expiry_batch} = {
-        async => defined $snapshot,
+        async => $async,
         started => Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()),
         sent => [], pending => [],
     };
@@ -4314,22 +4321,18 @@ sub _dispatch_expiry_page {
         next unless $channel && $id && defined($mask) && length($mask)
             && $mask !~ /[\x00-\x20\x7f]/;
         last unless $current->();
-        my $channel_current = $current;
-        my $entry;
-        if ($snapshot) {
-            $entry = $snapshot->{$channel} or next;
-            # The pending list owns the context until settlement. A late
-            # Future must not keep the transport alive through its callback.
-            my $binding = $entry;
-            Scalar::Util::weaken($binding);
-            $channel_current = sub {
-                return unless $binding && $current->();
-                my $live = $owner->{channels}{lc $channel} or return;
-                return refaddr($live) == refaddr($binding->[0])
-                    && Mediabot::IRC::DeliveryContext::delivery_context_current($owner, $binding->[1]);
-            };
-            next unless $channel_current->();
-        }
+        my $entry = $snapshot->{$channel} or next;
+        # The pending list owns the context until settlement. A late
+        # Future must not keep the transport alive through its callback.
+        my $binding = $entry;
+        Scalar::Util::weaken($binding);
+        my $channel_current = sub {
+            return unless $binding && $current->();
+            my $live = $owner->{channels}{lc $channel} or return;
+            return refaddr($live) == refaddr($binding->[0])
+                && Mediabot::IRC::DeliveryContext::delivery_context_current($owner, $binding->[1]);
+        };
+        next unless $channel_current->();
         my $nick = eval { $irc->nick_folded };
         next unless defined($nick) && length($nick)
             && grep { lc($_) eq lc($nick) } $self->gethChannelsNicksOnChan($channel);
