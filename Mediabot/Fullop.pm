@@ -705,6 +705,11 @@ sub _delegated_ban_service_masks {
 sub _invalidate_timed_evidence {
     my ($self, $now) = @_;
     $self->{pending_delegated_bans} = [];
+    # 315 removes op_who before dispatch. A recovered clock must not
+    # revive targets that were still waiting for a MODE at the fault.
+    for my $state (values %{$self->{channel_state}}) {
+        %$_ = () for @{$state->{finishing_who} || []};
+    }
     my $limit = defined($now) ? $now + WHO_TIMEOUT_SECONDS : undef;
     for my $req (values %{$self->{retired_who}},
                  map { $_->{op_who} } values %{$self->{channel_state}}) {
@@ -1239,7 +1244,12 @@ sub _op_transport_current {
 }
 
 sub _write_op_batch {
-    my ($self, $channel, $state, $guard, $available, @targets) = @_;
+    my ($self, $channel, $state, $guard, $available, $deadline, @targets) = @_;
+    # Policy lookups and earlier writes can outlive the WHO timeout.
+    if (defined $deadline) {
+        my $now = $self->_now;
+        return 0 unless defined($now) && $now < $deadline;
+    }
     # A previous MODE write can synchronously invalidate later targets.
     @targets = grep { $available->($self->_fold($_)) } @targets;
     return 0 unless @targets;
@@ -1301,11 +1311,11 @@ sub track_membership_op {
 sub _send_op_batches {
     my ($self, $channel, @nicks) = @_;
     my $revoked = $self->{op_sweeps}[-1]{revoked};
-    return $self->_send_current_ops($channel, sub { !$revoked->{$_[0]} }, @nicks);
+    return $self->_send_current_ops($channel, sub { !$revoked->{$_[0]} }, undef, @nicks);
 }
 
 sub _send_current_ops {
-    my ($self, $channel, $eligible, @nicks) = @_;
+    my ($self, $channel, $eligible, $deadline, @nicks) = @_;
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
     return 0 unless $self->_op_transport_current($irc);
     my $state = $self->_state_for($channel);
@@ -1344,13 +1354,13 @@ sub _send_current_ops {
             next;
         }
         if (@slice && (@slice >= $batch || !_op_batch_fits($channel, @slice, $nick))) {
-            $sent += $self->_write_op_batch($channel, $state, $guard, $available, @slice);
+            $sent += $self->_write_op_batch($channel, $state, $guard, $available, $deadline, @slice);
             @slice = ();
             return $sent unless $mapping eq $self->{casemapping} && $guard->();
         }
         push @slice, $nick;
     }
-    $sent += $self->_write_op_batch($channel, $state, $guard, $available, @slice) if @slice;
+    $sent += $self->_write_op_batch($channel, $state, $guard, $available, $deadline, @slice) if @slice;
     return $sent;
 }
 
@@ -1611,7 +1621,7 @@ sub op_who_numeric {
         push @safe, $identity->[0] if $self->{channel_ban}->permits_auto_op($masks, @$identity);
     }
     return 0 unless $req->{guard}->();
-    return $self->_send_current_ops($channel, sub { $req->{wanted}{$_[0]} }, @safe);
+    return $self->_send_current_ops($channel, sub { $req->{wanted}{$_[0]} }, $req->{deadline}, @safe);
 }
 
 sub activate_channel {
