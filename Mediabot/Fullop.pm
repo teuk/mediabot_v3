@@ -921,6 +921,33 @@ sub _write_correction {
     }, 'MODE', undef, $channel, @$command);
 }
 
+# Bind the decision before enabled() can call out. Do not allocate a
+# channel state just to check policy on a disabled or retired channel.
+sub _policy_guard {
+    my ($self, $channel) = @_;
+    return unless defined($channel) && $channel =~ /^[#&!+]/;
+    my $states = $self->{channel_state};
+    my $key = $self->_fold($channel);
+    my $state = $states->{$key};
+    my $bot = $self->{bot};
+    my $irc = $bot && $bot->{irc};
+    my $original = $bot && $bot->{channels} && $bot->{channels}{lc $channel};
+    return sub {
+        return 0 unless $states == $self->{channel_state}
+            && ($state // 0) == ($states->{$key} // 0)
+            && ($bot // 0) == ($self->{bot} // 0);
+        return 1 unless $bot;
+        my $live = $bot->{channels} && $bot->{channels}{lc $channel};
+        return ($irc // 0) == ($bot->{irc} // 0) && ($original // 0) == ($live // 0);
+    };
+}
+
+sub _op_policy_current {
+    my ($self, $channel) = @_;
+    my $current = $self->_policy_guard($channel) or return 0;
+    return $self->enabled($channel) && $current->();
+}
+
 sub handle_mode {
     my ($self, %args) = @_;
     my $channel     = $args{channel};
@@ -930,15 +957,19 @@ sub handle_mode {
     my $mode_string = $args{mode_string};
     my @mode_args   = @{ $args{mode_args} || [] };
 
+    my $current = $self->_policy_guard($channel);
     return { enabled => 0, corrected => 0, sanctioned => 0, delegated => 0 }
-        unless $self->enabled($channel);
+        unless $current && $self->enabled($channel) && $current->();
 
     my @changes = $self->parse_mode_changes($mode_string, @mode_args);
     return { enabled => 1, corrected => 0, sanctioned => 0, delegated => 0 }
         unless @changes;
 
     my $network_service = $self->_is_epiknet_service_actor($prefix);
-    if ($network_service || $self->_actor_is_privileged($message, $channel, $prefix)) {
+    my $privileged = $network_service || $self->_actor_is_privileged($message, $channel, $prefix);
+    return { enabled => 1, corrected => 0, sanctioned => 0, delegated => 0 }
+        unless $current->();
+    if ($privileged) {
         $self->_remember_change($channel, $_) for @changes;
         if ($network_service) {
             my $modes = join('', map { $_->{sign} . $_->{mode} } @changes);
@@ -985,6 +1016,7 @@ sub handle_mode {
     my $state = $self->_state_for($channel);
     my $guard = $self->_channel_write_guard($channel, $state, $irc);
     for my $change (@protected) {
+        return $result unless $guard->();
         $self->_supersede_correction($state, $change);
         my @commands = $self->_correction_commands($channel, $change);
         unless (@commands) {
@@ -999,7 +1031,7 @@ sub handle_mode {
             commands => \@commands,
         }, 0);
     }
-    $self->_sanction($channel, $prefix, $result);
+    $self->_sanction($channel, $prefix, $result) if $guard->();
     return $result;
 }
 
@@ -1117,26 +1149,6 @@ sub _send_op_batches {
     }
     $sent += $self->_write_op_batch($channel, $state, $guard, @slice) if @slice;
     return $sent;
-}
-
-# Bind the decision before enabled() can call out. Do not allocate a
-# channel state just to check policy on a disabled or retired channel.
-sub _op_policy_current {
-    my ($self, $channel) = @_;
-    return 0 unless defined($channel) && $channel =~ /^[#&!+]/;
-    my $states = $self->{channel_state};
-    my $key = $self->_fold($channel);
-    my $state = $states->{$key};
-    my $bot = $self->{bot};
-    my $irc = $bot && $bot->{irc};
-    my $original = $bot && $bot->{channels} && $bot->{channels}{lc $channel};
-    return 0 unless $self->enabled($channel);
-    return 0 unless $states == $self->{channel_state}
-        && ($state // 0) == ($states->{$key} // 0)
-        && ($bot // 0) == ($self->{bot} // 0);
-    return 1 unless $bot;
-    my $live = $bot->{channels} && $bot->{channels}{lc $channel};
-    return ($irc // 0) == ($bot->{irc} // 0) && ($original // 0) == ($live // 0);
 }
 
 sub handle_join {
