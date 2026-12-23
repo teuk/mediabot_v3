@@ -647,6 +647,48 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
         if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
+# MB1997: undo the net flag/list change, not each intermediate toggle.
+for my $case (
+    ['+m-m', [], []],
+    ['-m+m', [], []],
+    ['+mm-m+i', [], [['-i']]],
+    ['+b-b', ['A','A'], []],
+    ['-b+b', ['A','A'], []],
+    ['+bb-b', ['A','B','A'], [['-b','B']]],
+    ['+b-b+b', ['A','A','A'], [['-b','A']]],
+    ['+m-m', [], [['+m']], 1],
+    ['+b-b', ['A','A'], [['+b','A']], 1],
+) {
+    my ($modes,$args,$expected,$known) = @$case;
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1}, privileged_cb=>sub {0});
+    $guard->remember_channel_modes('#one','+mb','A') if $known;
+    my $sanctions = 0;
+    no warnings 'redefine';
+    local *Mediabot::Fullop::_sanction = sub { ++$sanctions };
+    my $result = $guard->handle_mode(channel=>'#one',prefix=>'Actor!u@host',
+        mode_string=>$modes,mode_args=>$args);
+    is_deeply([map { [@{$_}[3..$#$_]] } @{$irc->{sent}}],$expected,"$modes repairs only net changes");
+    is_deeply([$result->{corrected},scalar @{$b->{metrics}{events}},$sanctions],
+        [scalar @$expected,scalar @$expected,1],"$modes counts repairs and preserves sanction policy");
+    release_1423($b);
+}
+{
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1}, privileged_cb=>sub {0});
+    no warnings 'redefine';
+    local *Mediabot::Fullop::_sanction = sub { 0 };
+    my $pending = $irc->{MODE} = Future->new;
+    my %args = (channel=>'#one',prefix=>'Actor!u@host');
+    my $old = $guard->handle_mode(%args,mode_string=>'+m');
+    $guard->handle_mode(%args,mode_string=>'+m-m');
+    $pending->done;
+    is(scalar @{$irc->{sent}},1,'net zero sends no additional writes');
+    is($old->{corrected},0,'net zero still supersedes an earlier pending repair');
+    release_1423($b);
+}
 # MB1996: nested MODE and 324 observations can precede a later repair.
 for my $case (qw(policy between snapshot other neighbor trusted)) {
     my $b = fixture_1423();

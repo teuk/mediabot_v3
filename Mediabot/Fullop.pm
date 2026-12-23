@@ -508,6 +508,30 @@ sub _prior_scalar_arg {
     return $state->{scalar}{$mode};
 }
 
+# Multiple toggles in one MODE are already complete when we reply.
+# Compare the final flag or exact list entry with its original state.
+sub _redundant_repairs {
+    my ($self, $state, @changes) = @_;
+    my (%initial, %last, %skip);
+    return \%skip if @changes < 2;
+    for my $change (@changes) {
+        my ($category, $mode, $arg) = @$change{qw(category mode arg)};
+        next unless $category eq 'D' || ($category eq 'A' && defined $arg);
+        my $key = $category eq 'D' ? $mode : "$mode:$arg";
+        if (my $previous = $last{$key}) {
+            $skip{$previous} = 1;
+            $skip{$change} = 1 if $initial{$key} == ($change->{sign} eq '+' ? 1 : 0);
+        } else {
+            # A leading removal implies prior presence even without a snapshot.
+            my $known = $category eq 'D' ? $state->{simple}{$mode}
+                : $state->{list}{$mode} && $state->{list}{$mode}{$arg};
+            $initial{$key} = ($known || $change->{sign} eq '-') ? 1 : 0;
+        }
+        $last{$key} = $change;
+    }
+    return \%skip;
+}
+
 sub _correction_commands {
     my ($self, $channel, $change) = @_;
     my ($sign, $mode, $category, $arg) =
@@ -1112,6 +1136,7 @@ sub handle_mode {
     }
     my $state = $self->_state_for($channel);
     my $guard = $self->_channel_write_guard($channel, $state, $irc);
+    my $skip = $self->_redundant_repairs($state, @protected);
     for my $change (@protected) {
         return $result unless $guard->();
         next if $superseded->($change);
@@ -1119,6 +1144,7 @@ sub handle_mode {
         next if $change->{category} eq 'status'
             && $revoked->{$self->_fold($change->{arg})};
         $self->_supersede_correction($state, $change);
+        next if $skip->{$change};
         my @commands = $self->_correction_commands($channel, $change);
         unless (@commands) {
             $self->_log(4,
