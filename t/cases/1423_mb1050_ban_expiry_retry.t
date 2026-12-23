@@ -138,9 +138,12 @@ for my $case (qw(immediate deferred failed cancelled retry mixed renewed)) {
     release_1423($b);
 }
 # MB1970: validate each MODE at completion, not when the whole page settles.
-for my $case (qw(replaced identity unchanged)) {
+for my $case (qw(replaced identity rejoin channel_replaced unchanged)) {
     my $b = fixture_1423();
     $b->{hChannelsNicks}{'#one'} = $b->{hChannelsNicks}{'#two'} = ['mediabot'];
+    my $state = $b->{wit_runtime_state} = Mediabot::AI::ConversationRuntimeState->new;
+    $state->mark_connected;
+    $state->mark_joined($_) for ('#one', '#two');
     my ($first, $second) = (Future->new, Future->new);
     my @writes = ($first, $second);
     my $irc = $b->{irc};
@@ -150,6 +153,11 @@ for my $case (qw(replaced identity unchanged)) {
     $first->done;
     $b->{irc} = bless {connected => 1, sent => []}, 'MB1050::IRC' if $case eq 'replaced';
     $b->{_ban_identity_epoch}++ if $case eq 'identity';
+    if ($case eq 'rejoin') {
+        $state->mark_left('#two');
+        $state->mark_joined('#two');
+    }
+    $b->{channels}{'#two'} = Mediabot::Channel->new({id=>20,name=>'#two'}) if $case eq 'channel_replaced';
     $second->done;
     my $same = $case eq 'unchanged';
     is_deeply(active_1423($b), $same ? [3,4] : [2,3,4], "$case preserves only unconfirmed bans");
