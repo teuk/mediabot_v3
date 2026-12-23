@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use List::Util qw(any);
 use Scalar::Util qw(blessed weaken);
+use Time::HiRes ();
 use Mediabot::ChannelBan ();
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Mediabot::IRC::TextBudget qw(_irc_wire_bytes);
@@ -41,7 +42,7 @@ sub new {
         channel_state    => {},
         retired_who      => {},
         now_cb           => ref($args{now_cb}) eq 'CODE'
-                            ? $args{now_cb} : sub { time() },
+                            ? $args{now_cb} : sub { Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) },
         delegated_service_masks => ref($args{delegated_service_masks}) eq 'ARRAY'
                             ? [ @{ $args{delegated_service_masks} } ] : undef,
         pending_delegated_bans => [],
@@ -700,10 +701,17 @@ sub _delegated_ban_service_masks {
 sub _now {
     my ($self) = @_;
     my $now = eval { $self->{now_cb}->() };
-    return undef unless defined($now)
-        && !ref($now)
-        && $now =~ /^\d+(?:\.\d+)?$/;
-    return 0 + $now;
+    # A missing or regressing sample breaks the elapsed-time guarantee.
+    # Do not let a later reading revive any outstanding relay approvals.
+    unless (defined($now) && !ref($now) && $now =~ /\A[0-9]+(?:\.[0-9]+)?\z/) {
+        $self->{pending_delegated_bans} = [];
+        return undef;
+    }
+    if (defined $self->{last_now} && $now < $self->{last_now}) {
+        $self->{pending_delegated_bans} = [];
+    }
+    $self->{last_now} = 0 + $now;
+    return $self->{last_now};
 }
 
 sub _delegated_ban_key {
