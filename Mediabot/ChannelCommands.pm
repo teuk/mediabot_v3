@@ -2377,14 +2377,21 @@ sub _channelban_prepare {
 # Do not retain an old transport through its write Future. NETWORK and
 # CASEMAPPING can also change and revert without replacing the transport.
 sub _channelban_session_guard {
-    my ($self, $source) = @_;
-    weaken($source) if ref $source;
+    my ($self, $target) = @_;
+    my $channel = _channelban_channel_obj($self, $target);
+    my $bound = ref $channel;
+    weaken($channel) if $bound;
+    my $delivery = Mediabot::IRC::DeliveryContext::capture_delivery_context($self, $target);
+    return if $delivery->{runtime} && !defined $delivery->{generation};
+    weaken($delivery->{irc});
     my $epoch = $self->{_ban_identity_epoch} // 0;
     return sub {
         my ($action, $id) = @_;
-        return 1 if ref($source) && ref($self->{irc})
-            && refaddr($source) == refaddr($self->{irc})
-            && ($self->{_ban_identity_epoch} // 0) == $epoch;
+        my $live = _channelban_channel_obj($self, $target);
+        return 1 if ref($delivery->{irc})
+            && ($self->{_ban_identity_epoch} // 0) == $epoch
+            && (!$bound || ($channel && $live && refaddr($live) == refaddr($channel)))
+            && Mediabot::IRC::DeliveryContext::delivery_context_current($self, $delivery);
         $self->{logger}->log(1, "channelban: ignored stale $action result for #$id");
         return 0;
     };
@@ -2468,9 +2475,13 @@ sub _channelban_apply {
     my $reason     = $parsed->{reason};
 
     my $irc = $self->{irc};
-    my $current = _channelban_session_guard($self, $irc);
     unless (eval { $irc->is_connected }) {
         _channelban_reply($ctx, "IRC unavailable. Ban not stored.");
+        return;
+    }
+    my $current = _channelban_session_guard($self, $target_chan);
+    unless ($current) {
+        _channelban_reply($ctx, "Channel membership unavailable for $target_chan. Ban not stored.");
         return;
     }
     my $bans = $self->{channel_ban};
@@ -2870,26 +2881,14 @@ sub channelUnban_ctx {
 
     my $issuer = eval { $user->nickname } || $nick;
     my $uid    = eval { $user->id } || undef;
-    my $current = _channelban_session_guard($self, $irc);
-    # The same transport can outlive the channel that authorized this -b.
-    my $channel = _channelban_channel_obj($self, $target_chan);
-    my $bound = ref $channel;
-    weaken($channel) if $bound;
-    my $delivery = Mediabot::IRC::DeliveryContext::capture_delivery_context($self, $target_chan);
-    if ($delivery->{runtime} && !defined $delivery->{generation}) {
+    my $current = _channelban_session_guard($self, $target_chan);
+    unless ($current) {
         _channelban_reply($ctx, "Channel membership unavailable for $target_chan. Ban record left active.");
         return;
     }
-    weaken($delivery->{irc});
     my $complete = sub {
         my ($sent) = @_;
         return unless $current->('unban', $ban_id);
-        my $live = _channelban_channel_obj($self, $target_chan);
-        if (($bound && (!$channel || !$live || refaddr($live) != refaddr($channel)))
-            || !Mediabot::IRC::DeliveryContext::delivery_context_current($self, $delivery)) {
-            $self->{logger}->log(1, "channelban: ignored stale unban result for #$ban_id");
-            return;
-        }
         unless ($sent) {
             $self->{logger}->log(1, "channelban: MODE -b write failed for #$ban_id on $target_chan");
             _channelban_reply($ctx, "IRC write failed. Ban record left active.");
