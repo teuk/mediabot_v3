@@ -822,9 +822,14 @@ sub _channel_write_guard {
 }
 
 sub _sanction {
-    my ($self, $channel, $prefix, $result) = @_;
+    my ($self, $channel, $prefix, $result, $revoked) = @_;
     return 0 unless defined($prefix) && $prefix =~ /\A([^!@\s]+)![^!@\s]+\@[^!@\s]+\z/;
     my $nick = $1;
+    # Direct callers start their own membership scope. MODE already tracks
+    # departures across policy checks and corrective writes.
+    local $self->{op_sweeps} = $self->_op_sweeps($channel) unless $revoked;
+    $revoked ||= $self->{op_sweeps}[-1]{revoked};
+    my $nick_key = $self->_fold($nick);
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
     unless ($self->{send_cb} || ($irc && eval { $irc->is_connected })) {
         $self->_log(1, "Fullop: no connected transport for sanction on $channel");
@@ -864,10 +869,13 @@ sub _sanction {
         }
     }
 
-    eval { $self->_announce($channel, $nick); 1 }
-        or $self->_log(1, "Fullop: warning unavailable on $channel");
+    unless ($revoked->{$nick_key}) {
+        eval { $self->_announce($channel, $nick); 1 }
+            or $self->_log(1, "Fullop: warning unavailable on $channel");
+    }
     return 0 unless $current->();
     unless ($id) {
+        return 0 if $revoked->{$nick_key};
         # Preserve the kick-only fallback when no managed ban can be issued.
         $self->_log(1, "Fullop: refusing unmanaged IRC ban on $channel, attempting KICK only");
         $self->_checked_write(sub {
@@ -884,7 +892,7 @@ sub _sanction {
     }
     $self->{pending_ban_writes}{$id_channel}{$id} = 1;
     # A ban follows its mask. The subsequent KICK belongs to this membership.
-    $state->{pending_kicks}{$id} = $self->_fold($nick);
+    $state->{pending_kicks}{$id} = $nick_key unless $revoked->{$nick_key};
     weaken($state);
     $result ||= {};
     $result->{sanction_pending} = 1;
@@ -1018,6 +1026,7 @@ sub handle_mode {
     my $mode_string = $args{mode_string};
     my @mode_args   = @{ $args{mode_args} || [] };
 
+    local $self->{op_sweeps} = $self->_op_sweeps($channel);
     my $current = $self->_policy_guard($channel);
     return { enabled => 0, corrected => 0, sanctioned => 0, delegated => 0 }
         unless $current && $self->enabled($channel) && $current->();
@@ -1092,7 +1101,7 @@ sub handle_mode {
             commands => \@commands,
         }, 0);
     }
-    $self->_sanction($channel, $prefix, $result) if $guard->();
+    $self->_sanction($channel, $prefix, $result, $self->{op_sweeps}[-1]{revoked}) if $guard->();
     return $result;
 }
 
