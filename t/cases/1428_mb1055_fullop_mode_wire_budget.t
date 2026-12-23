@@ -136,6 +136,40 @@ sub writes_1708 {
     my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
     return ($g,$irc,$metrics);
 }
+# MB1982: one activation must stay on the original channel and transport.
+for my $case (qw(nicklist grant query reconnect reset other names_only)) {
+    my ($g,$irc,$metrics) = writes_1708(1,1,1);
+    my $next = bless {sent=>[],writes=>[1]},'MB1708::IRC';
+    my $channels = $g->{bot}{channels} = {'#open'=>{}, '#other'=>{}};
+    my $checks = 0;
+    $g->{enabled_cb} = sub { ++$checks; 1 };
+    $g->{nicklist_cb} = sub {
+        $channels->{'#open'} = {} if $case eq 'nicklist';
+        return 'Alice';
+    };
+    my $send = \&MB1708::IRC::send_message;
+    no warnings 'redefine';
+    local *MB1708::IRC::send_message = sub {
+        my $sent = $send->(@_);
+        if ($_[1] eq 'MODE' && defined $_[4]) {
+            $channels->{'#open'} = {} if $case eq 'grant';
+        } elsif ($_[1] eq 'MODE') {
+            $channels->{'#open'} = {} if $case eq 'query';
+            $channels->{'#other'} = {} if $case eq 'other';
+            $g->{bot}{irc} = $next if $case eq 'reconnect';
+            $g->reset_channel('#open') if $case eq 'reset';
+        }
+        return $sent;
+    };
+    my $count = $g->activate_channel('#open',refresh_names=>1,query_mode=>($case ne 'names_only'));
+    my @wire;
+    push @wire,['MODE',undef,'#open','+o','Alice'] unless $case eq 'nicklist';
+    push @wire,['MODE',undef,'#open'] unless $case =~ /^(nicklist|grant|names_only)$/;
+    push @wire,['NAMES',undef,'#open'] if $case eq 'other' || $case eq 'names_only';
+    is_deeply([@{$irc->{sent}},@{$next->{sent}}],\@wire,"$case limits activation to the original channel");
+    is($count,$case eq 'nicklist' || $case eq 'grant' ? 0 : 1,"$case preserves completed grants");
+    is($checks,1,"$case checks Fullop policy once per activation");
+}
 # MB1979: a reload can replace a channel without resetting its Fullop state.
 for my $case (qw(replaced removed other)) {
     my ($old,$new) = (Future->new,Future->new);
