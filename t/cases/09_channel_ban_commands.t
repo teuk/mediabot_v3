@@ -577,6 +577,7 @@ return sub {
         }
     }
 
+    require Future;
     # MB1966: neither write may carry moderation effects to a new session.
     for my $case (qw(replace network replace_fail kick_done kick_fail)) {
         my $fullop=TestFullopDelegation->new;
@@ -611,9 +612,36 @@ return sub {
         $kick->cancel unless $kick->is_ready;
     }
 
+    # MB1967: membership can end before the manual +b write completes.
+    for my $case (
+        [0,'#TEST','BadNick'], [0,undef,'badnick'], [0,undef,'badnick','Other'],
+        [0,undef,'Other','badnick'], [0,'#test',undef],
+        [1,'#other','badnick'], [1,'#test','Other'], [1,undef,'badnick','BADNICK'],
+    ) {
+        my ($kick,@event)=@$case;
+        my $label=join '/',map { $_ // '*' } @event;
+        my ($bot,$irc,undef,$cb)=_make_test_bot(actor_level=>100,
+            hostmasks=>{badnick=>'badnick!~evil@evil.example.org'});
+        my $mode=Future->new;
+        my (@wire,@audit);
+        local *Mediabot::ChannelCommands::logBot=sub { push @audit,$_[3] };
+        local *MockIRC::send_message=sub {
+            push @wire,$_[1];
+            return $_[1] eq 'MODE' ? $mode : 1;
+        };
+        channelKickBan_ctx(_ctx(bot=>$bot,command=>'kb',args=>['badnick','10m','75','fixture']));
+        Mediabot::ChannelCommands::retire_join_kick($bot,@event);
+        $mode->done;
+        $assert->is(join(',',@wire,@audit),$kick ? 'MODE,KICK,ban,kickban' : 'MODE,ban',
+            "manual kick follows membership for $label");
+        $assert->is(scalar @{$cb->{removed}},0,"$label keeps the stored ban");
+        my @skips=grep { /Kick skipped: channel membership changed/ } _notice_texts($irc);
+        $assert->is(scalar @skips,$kick ? 0 : 1,"$label reports a skipped kick once");
+        $assert->ok(!exists $bot->{_manual_kicks},"$label releases the pending target");
+    }
+
     # MB1702: storage, MODE and KICK have independent completion points.
     {
-        require Future;
         my $add = \&TestChannelBan::add_ban;
         my $remove = \&TestChannelBan::mark_removed;
         for my $case (qw(offline insert_die invalid_id mode_false mode_die mode_fail

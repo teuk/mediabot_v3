@@ -3427,7 +3427,7 @@ sub on_message_KICK {
     log_debug_args('on_message_KICK', $message);
     my ($kicker_nick,$target_name,$kicked_nick,$text) = @{$hints}{qw<kicker_nick target_name kicked_nick text>};
     Mediabot::ChannelCommands::retire_join_kick($mediabot, $target_name, $kicked_nick eq $self->nick ? undef : $kicked_nick)
-        if $mediabot->{_join_kicks};
+        if $mediabot->{_join_kicks} || $mediabot->{_manual_kicks};
     $mediabot->{fullop}->forget_op_candidate($target_name, $kicked_nick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
     $mediabot->{fullop}->forget_departed_op($target_name, $kicked_nick)
@@ -3590,7 +3590,7 @@ sub on_message_NICK {
     }
     my ($old_nick,$new_nick) = @{$hints}{qw<old_nick new_nick>};
     Mediabot::ChannelCommands::retire_join_kick($mediabot, undef, $old_nick, $new_nick)
-        if $mediabot->{_join_kicks};
+        if $mediabot->{_join_kicks} || $mediabot->{_manual_kicks};
     $mediabot->{fullop}->handle_nick($old_nick, $new_nick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('handle_nick');
     # mb599-B1: expose nick changes to the EventBus (network-wide event, no
@@ -3703,7 +3703,7 @@ sub on_message_QUIT {
     unless(defined($text)) { $text="";}
     my ($sNick,$sIdent,$sHost) = $mediabot->getMessageNickIdentHost($message);
     Mediabot::ChannelCommands::retire_join_kick($mediabot, undef, $sNick)
-        if $mediabot->{_join_kicks};
+        if $mediabot->{_join_kicks} || $mediabot->{_manual_kicks};
     $mediabot->{fullop}->forget_op_candidate(undef, $sNick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
     $mediabot->{fullop}->forget_departed_op(undef, $sNick)
@@ -3780,7 +3780,7 @@ sub on_message_PART {
 
     my ($sNick, $sIdent, $sHost) = $mediabot->getMessageNickIdentHost($message);
     Mediabot::ChannelCommands::retire_join_kick($mediabot, $target_name, $sNick eq $self->nick ? undef : $sNick)
-        if $mediabot->{_join_kicks};
+        if $mediabot->{_join_kicks} || $mediabot->{_manual_kicks};
     $mediabot->{fullop}->forget_op_candidate($target_name, $sNick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
     $mediabot->{fullop}->forget_departed_op($target_name, $sNick)
@@ -4942,7 +4942,7 @@ sub on_message_JOIN {
     my ($target_name) = @{$hints}{qw<target_name>};
     my ($sNick,$sIdent,$sHost) = $mediabot->getMessageNickIdentHost($message);
     Mediabot::ChannelCommands::retire_join_kick($mediabot, $target_name, $sNick eq $self->nick ? undef : $sNick)
-        if $mediabot->{_join_kicks};
+        if $mediabot->{_join_kicks} || $mediabot->{_manual_kicks};
     $mediabot->{fullop}->forget_op_candidate($target_name, $sNick)
         if $mediabot->{fullop} && $mediabot->{fullop}->can('forget_op_candidate');
     my $is_self = 0;
@@ -5155,7 +5155,7 @@ sub on_message_005 {
     for my $token (@args) {
         next unless defined $token;
         if ($token =~ /\A-NETWORK\z/i) {
-            delete @{$mediabot}{qw(_join_kicks _join_kick_network)};
+            delete @{$mediabot}{qw(_join_kicks _manual_kicks _join_kick_network)};
             ++$mediabot->{_ban_identity_epoch};
             next;
         }
@@ -5165,7 +5165,7 @@ sub on_message_005 {
                 // eval { $mediabot->{conf}->get('connection.CONN_SERVER_NETWORK') }
                 // '';
             if (lc($previous) ne $network) {
-                delete $mediabot->{_join_kicks};
+                delete @{$mediabot}{qw(_join_kicks _manual_kicks)};
                 ++$mediabot->{_ban_identity_epoch};
             }
             $mediabot->{_join_kick_network} = $network;
@@ -5175,7 +5175,7 @@ sub on_message_005 {
             : $token =~ /\ACASEMAPPING=(ascii|strict-rfc1459|rfc1459)\z/i ? lc($1)
             : next;
         if (($mediabot->{_join_kick_mapping} // 'rfc1459') ne $mapping) {
-            delete $mediabot->{_join_kicks};
+            delete @{$mediabot}{qw(_join_kicks _manual_kicks)};
             ++$mediabot->{_ban_identity_epoch};
         }
         $mediabot->{_join_kick_mapping} = $mapping;
@@ -5708,7 +5708,7 @@ sub _reset_irc_reconnect_state {
 
 sub reconnect {
     return if $mediabot->{irc_reconnect_in_progress};
-    delete @{$mediabot}{qw(_join_kicks _join_kick_mapping _join_kick_network)};
+    delete @{$mediabot}{qw(_join_kicks _manual_kicks _join_kick_mapping _join_kick_network)};
     eval { $mediabot->xauth->reset; };
     $mediabot->{auth}->retire_irc_sessions if $mediabot->{auth};
 
