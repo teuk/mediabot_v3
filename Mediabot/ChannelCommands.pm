@@ -2496,26 +2496,32 @@ sub _channelban_apply {
     }
 
     return unless $current->('ban', $id_ban);
-    # Track only the nick-specific KICK. The stored mask and MODE outcome
-    # remain independent of whether the original member is still present.
-    my $ticket;
+    # A confirmed unban retires the whole pending write. A membership
+    # change only retires its optional nick target, leaving the mask valid.
+    my $ticket = { id_channel => $id_channel };
     if ($opts{kick} && $target !~ /[!@*?]/) {
-        $ticket = { channel => _join_ban_key($self, $target_chan),
-                    nick    => _join_ban_key($self, $target) };
-        $self->{_manual_kicks}{refaddr($ticket)} = $ticket;
+        $ticket->{channel} = _join_ban_key($self, $target_chan);
+        $ticket->{nick} = _join_ban_key($self, $target);
     }
-    my $take = sub {
-        return unless $ticket && $self->{_manual_kicks};
-        my $live = delete $self->{_manual_kicks}{refaddr($ticket)};
-        delete $self->{_manual_kicks} unless keys %{$self->{_manual_kicks}};
-        return $live;
+    $self->{_pending_ban_writes}{$id_ban} = $ticket;
+    my $release = sub {
+        my $pending = $self->{_pending_ban_writes} or return;
+        return unless $pending->{$id_ban} && $pending->{$id_ban} == $ticket;
+        delete $pending->{$id_ban};
+        delete $self->{_pending_ban_writes} unless keys %$pending;
+        return 1;
+    };
+    my $live = sub {
+        unless ($current->('ban', $id_ban)) { $release->(); return }
+        my $pending = $self->{_pending_ban_writes} or return;
+        return $pending->{$id_ban} && $pending->{$id_ban} == $ticket;
     };
     my $mode = eval { $irc->send_message("MODE", undef, $target_chan, "+b", $mask) };
     return _channelban_after_write($mode, sub {
         my ($sent) = @_;
-        unless ($current->('ban', $id_ban)) { $take->(); return }
+        return unless $live->();
         unless ($sent) {
-            $take->();
+            $release->();
             # Never remove by mask or send a compensating MODE -b. Another
             # operator may have set the same mask independently.
             my ($rows, $error) = eval {
@@ -2553,24 +2559,25 @@ sub _channelban_apply {
             }
         }
 
-        unless ($current->('ban', $id_ban)) { $take->(); return }
+        return unless $live->();
         my $duration_txt = $duration_label || 'permanent';
         my $msg = "Ban #$id_ban added on $target_chan: $mask level=$ban_level duration=$duration_txt";
         $msg .= " reason=$reason" if defined $reason && $reason ne '';
 
         _channelban_reply($ctx, $msg);
-        unless ($current->('ban', $id_ban)) { $take->(); return }
+        return unless $live->();
         logBot($self, $ctx->message, $target_chan, "ban", $target_chan, $mask, $duration_txt, $ban_level);
 
+        return unless $release->();
         if ($opts{kick}) {
-            unless ($current->('kickban', $id_ban)) { $take->(); return }
+            return unless $current->('kickban', $id_ban);
             my $kick_nick = $target;
             if ($kick_nick =~ /[!@*?]/) {
                 _channelban_reply($ctx, "Kick skipped: target is a mask, not a nick.");
                 return $id_ban;
             }
 
-            unless ($take->()) {
+            unless (defined $ticket->{nick}) {
                 _channelban_reply($ctx, "Kick skipped: channel membership changed. Ban #$id_ban remains active.");
                 return $id_ban;
             }
@@ -2614,19 +2621,19 @@ sub _join_ban_key {
 
 sub retire_join_kick {
     my ($self, $channel, $nick, $new_nick) = @_;
-    return unless $self->{_join_kicks} || $self->{_manual_kicks};
+    return unless $self->{_join_kicks} || $self->{_pending_ban_writes};
     my $key = _join_ban_key($self, $nick);
     my $next = defined $new_nick ? _join_ban_key($self, $new_nick) : undef;
     return if defined $next && $next eq $key; # Same user, spelling change.
-    if (my $manual = $self->{_manual_kicks}) {
+    if (my $manual = $self->{_pending_ban_writes}) {
         my $scope = defined $channel ? _join_ban_key($self, $channel) : undef;
         for my $id (keys %$manual) {
             my $target = $manual->{$id};
+            next unless defined $target->{nick};
             next if defined $scope && $scope ne $target->{channel};
-            delete $manual->{$id} if !defined $nick || $key eq $target->{nick}
+            delete $target->{nick} if !defined $nick || $key eq $target->{nick}
                 || (defined $next && $next eq $target->{nick});
         }
-        delete $self->{_manual_kicks} unless keys %$manual;
     }
     my $pending = $self->{_join_kicks} or return;
     my @channels = defined $channel ? (_join_ban_key($self, $channel)) : keys %$pending;
@@ -2875,6 +2882,13 @@ sub channelUnban_ctx {
             $self->{logger}->log(1, "channelban: $detail for #$ban_id on $target_chan");
             _channelban_reply($ctx, "MODE -b sent. $detail for ban #$ban_id on $target_chan.");
             return;
+        }
+        if (my $pending = $self->{_pending_ban_writes}) {
+            my $ticket = $pending->{$ban_id};
+            if ($ticket && $ticket->{id_channel} eq $id_channel) {
+                delete $pending->{$ban_id};
+                delete $self->{_pending_ban_writes} unless keys %$pending;
+            }
         }
         _retire_unbanned_kicks($self, $target_chan, $ban_id);
         _channelban_reply($ctx, "MODE -b sent for $mask on $target_chan. Ban #$ban_id marked inactive.");

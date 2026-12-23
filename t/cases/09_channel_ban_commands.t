@@ -637,7 +637,39 @@ return sub {
         $assert->is(scalar @{$cb->{removed}},0,"$label keeps the stored ban");
         my @skips=grep { /Kick skipped: channel membership changed/ } _notice_texts($irc);
         $assert->is(scalar @skips,$kick ? 0 : 1,"$label reports a skipped kick once");
-        $assert->ok(!exists $bot->{_manual_kicks},"$label releases the pending target");
+        $assert->ok(!exists $bot->{_pending_ban_writes},"$label releases the pending target");
+    }
+
+    # MB1968: complete an unban before the earlier +b callback.
+    for my $case (qw(kb ban refused unrelated late_failure)) {
+        my $fullop=TestFullopDelegation->new;
+        my ($bot,$irc,$dbh,$cb)=_make_test_bot(actor_level=>100,fullop=>$fullop,
+            hostmasks=>{badnick=>'badnick!~evil@evil.example.org'});
+        my ($plus,$minus)=(Future->new,Future->new);
+        my (@wire,@audit,@notices);
+        local *Mediabot::ChannelCommands::logBot=sub { push @audit,$_[3] };
+        local *Mediabot::ChannelCommands::_channelban_reply=sub { push @notices,$_[1] };
+        local *MockIRC::send_message=sub {
+            push @wire,$_[1] eq 'MODE' ? $_[4] : $_[1];
+            return 1 if $_[1] eq 'KICK';
+            return $_[4] eq '+b' ? $plus : $minus;
+        };
+        my $ctx=_ctx(bot=>$bot,command=>$case eq 'ban' ? 'ban' : 'kb',args=>['badnick','10m','75','fixture']);
+        $case eq 'ban' ? channelBan_ctx($ctx) : channelKickBan_ctx($ctx);
+        $cb->{dbh}=$dbh;
+        if ($case eq 'unrelated') {
+            $cb->add_ban(id_channel=>1,mask=>'*!*@other.example.org',ban_level=>75);
+        }
+        $dbh->{unban_row}=$cb->{added}[-1];
+        channelUnban_ctx(_ctx(bot=>$bot,command=>'unban',args=>[$dbh->{unban_row}{id_channel_ban}]));
+        $case eq 'refused' ? $minus->fail('write failed') : $minus->done;
+        $case eq 'late_failure' ? $plus->fail('write failed') : $plus->done;
+        my $active=$case eq 'refused' || $case eq 'unrelated';
+        $assert->ok(!exists $bot->{_pending_ban_writes},"$case releases pending writes");
+        $assert->is(join(',',@wire),$active ? '+b,-b,KICK' : '+b,-b',"$case late MODE kick decision");
+        $assert->is(join(',',@audit),$case eq 'unrelated' ? 'unban,ban,kickban' : $active ? 'ban,kickban' : 'unban',"$case audit order");
+        $assert->is(scalar @{$fullop->{calls}},$active ? 1 : 0,"$case delegation");
+        $assert->is(scalar @notices,$active ? 2 : 1,"$case notices");
     }
 
     # MB1702: storage, MODE and KICK have independent completion points.
