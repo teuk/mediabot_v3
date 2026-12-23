@@ -4314,11 +4314,21 @@ sub _dispatch_expiry_page {
         next unless $channel && $id && defined($mask) && length($mask)
             && $mask !~ /[\x00-\x20\x7f]/;
         last unless $current->();
+        my $channel_current = $current;
+        my $entry;
         if ($snapshot) {
-            my $entry = $snapshot->{$channel} or next;
-            my $live = $self->{channels}{lc $channel} or next;
-            next unless refaddr($live) == refaddr($entry->[0])
-                && Mediabot::IRC::DeliveryContext::delivery_context_current($self, $entry->[1]);
+            $entry = $snapshot->{$channel} or next;
+            # The pending list owns the context until settlement. A late
+            # Future must not keep the transport alive through its callback.
+            my $binding = $entry;
+            Scalar::Util::weaken($binding);
+            $channel_current = sub {
+                return unless $binding && $current->();
+                my $live = $owner->{channels}{lc $channel} or return;
+                return refaddr($live) == refaddr($binding->[0])
+                    && Mediabot::IRC::DeliveryContext::delivery_context_current($owner, $binding->[1]);
+            };
+            next unless $channel_current->();
         }
         my $nick = eval { $irc->nick_folded };
         next unless defined($nick) && length($nick)
@@ -4330,12 +4340,12 @@ sub _dispatch_expiry_page {
             # Retire at write completion, independent of other channels and SQL retries.
             my $confirmed = 0;
             $write->on_done(sub {
-                return unless $current->();
+                return unless $channel_current->();
                 $confirmed = 1;
                 $_->{expired} = 1 for @writes;
             });
-            push @{$batch->{pending}}, [$write, $ban, \$confirmed];
-        } elsif ($write && $current->()) {
+            push @{$batch->{pending}}, [$write, $ban, \$confirmed, $entry];
+        } elsif ($write && $channel_current->()) {
             $_->{expired} = 1 for @writes;
             push @{$batch->{sent}}, $ban;
         } else {
