@@ -2373,6 +2373,22 @@ sub _channelban_prepare {
     return ($self, $nick, $user, $target_chan, $id_channel, $actor_level, \@args);
 }
 
+# Do not retain an old transport through its write Future. NETWORK and
+# CASEMAPPING can also change and revert without replacing the transport.
+sub _channelban_session_guard {
+    my ($self, $source) = @_;
+    weaken($source) if ref $source;
+    my $epoch = $self->{_ban_identity_epoch} // 0;
+    return sub {
+        my ($action, $id) = @_;
+        return 1 if ref($source) && ref($self->{irc})
+            && refaddr($source) == refaddr($self->{irc})
+            && ($self->{_ban_identity_epoch} // 0) == $epoch;
+        $self->{logger}->log(1, "channelban: ignored stale $action result for #$id");
+        return 0;
+    };
+}
+
 sub _channelban_apply {
     my ($ctx, %opts) = @_;
 
@@ -2450,7 +2466,9 @@ sub _channelban_apply {
     my $uid        = eval { $user->id } || undef;
     my $reason     = $parsed->{reason};
 
-    unless (eval { $self->{irc}->is_connected }) {
+    my $irc = $self->{irc};
+    my $current = _channelban_session_guard($self, $irc);
+    unless (eval { $irc->is_connected }) {
         _channelban_reply($ctx, "IRC unavailable. Ban not stored.");
         return;
     }
@@ -2477,9 +2495,11 @@ sub _channelban_apply {
         return;
     }
 
-    my $mode = eval { $self->{irc}->send_message("MODE", undef, $target_chan, "+b", $mask) };
+    return unless $current->('ban', $id_ban);
+    my $mode = eval { $irc->send_message("MODE", undef, $target_chan, "+b", $mask) };
     return _channelban_after_write($mode, sub {
         my ($sent) = @_;
+        return unless $current->('ban', $id_ban);
         unless ($sent) {
             # Never remove by mask or send a compensating MODE -b. Another
             # operator may have set the same mask independently.
@@ -2518,14 +2538,17 @@ sub _channelban_apply {
             }
         }
 
+        return unless $current->('ban', $id_ban);
         my $duration_txt = $duration_label || 'permanent';
         my $msg = "Ban #$id_ban added on $target_chan: $mask level=$ban_level duration=$duration_txt";
         $msg .= " reason=$reason" if defined $reason && $reason ne '';
 
         _channelban_reply($ctx, $msg);
+        return unless $current->('ban', $id_ban);
         logBot($self, $ctx->message, $target_chan, "ban", $target_chan, $mask, $duration_txt, $ban_level);
 
         if ($opts{kick}) {
+            return unless $current->('kickban', $id_ban);
             my $kick_nick = $target;
             if ($kick_nick =~ /[!@*?]/) {
                 _channelban_reply($ctx, "Kick skipped: target is a mask, not a nick.");
@@ -2536,6 +2559,7 @@ sub _channelban_apply {
             my $kick = eval { $self->{irc}->send_message("KICK", undef, $target_chan, $kick_nick, $kick_reason) };
             _channelban_after_write($kick, sub {
                 my ($kicked) = @_;
+                return unless $current->('kickban', $id_ban);
                 unless ($kicked) {
                     $self->{logger}->log(1, "channelban: KICK write failed on $target_chan for ban #$id_ban");
                     _channelban_reply($ctx, "KICK write failed. Ban #$id_ban remains active.");
@@ -2796,19 +2820,10 @@ sub channelUnban_ctx {
 
     my $issuer = eval { $user->nickname } || $nick;
     my $uid    = eval { $user->id } || undef;
-    # A previous connection cannot settle a ban or notify a nick on its
-    # replacement. Do not retain the old transport through its write Future.
-    my $source = $irc;
-    weaken($source);
-    # NETWORK or CASEMAPPING can change and then revert on the same transport.
-    my $identity_epoch = $self->{_unban_identity_epoch} // 0;
+    my $current = _channelban_session_guard($self, $irc);
     my $complete = sub {
         my ($sent) = @_;
-        unless (ref($source) && ref($self->{irc}) && refaddr($source) == refaddr($self->{irc})
-                && ($self->{_unban_identity_epoch} // 0) == $identity_epoch) {
-            $self->{logger}->log(1, "channelban: ignored stale unban result for #$ban_id");
-            return;
-        }
+        return unless $current->('unban', $ban_id);
         unless ($sent) {
             $self->{logger}->log(1, "channelban: MODE -b write failed for #$ban_id on $target_chan");
             _channelban_reply($ctx, "IRC write failed. Ban record left active.");
