@@ -921,8 +921,10 @@ sub _revoke_sanctioned_ops {
     for my $sweep (@{$self->{op_sweeps} || []}) {
         $sweep->{blocked_ops}{$nick_key} = 1 if $sweep->{channel} eq $folded;
     }
+    delete $state->{op_who}{wanted}{$nick_key} if $state->{op_who};
     for my $req (@{$state->{finishing_who} || []}) {
         delete $req->{wanted}{$nick_key};
+        next unless defined $mask;  # A fallback KICK applies only to this nick.
         # Another nick can match the same managed ban. Reuse JOIN's UID
         # rules without reloading the ban list for every outgoing batch.
         for my $key (@{$req->{order}}) {
@@ -981,7 +983,10 @@ sub _sanction {
         }
     }
 
-    $self->_revoke_sanctioned_ops($channel, $state, $nick_key, $mask) if $id && $current->();
+    # Revoke before announcing, since that callback can finish a WHO.
+    if (($id || !$revoked->{$nick_key}) && $current->()) {
+        $self->_revoke_sanctioned_ops($channel, $state, $nick_key, $id ? $mask : undef);
+    }
     unless ($revoked->{$nick_key}) {
         eval { $self->_announce($channel, $nick); 1 }
             or $self->_log(1, "Fullop: warning unavailable on $channel");
@@ -1505,7 +1510,7 @@ sub sweep_channel {
 # binding. A nicklist provider may reload the channel before returning.
 sub _sweep_enabled_channel {
     my ($self, $channel, $state, $irc, $guard, @nicks) = @_;
-    my $revoked = $self->{op_sweeps}[-1]{revoked};
+    my $scope = $self->{op_sweeps}[-1];
     unless (@nicks) {
         @nicks = $self->_nicklist($channel);
         return 0 unless @nicks && $guard->();
@@ -1529,7 +1534,8 @@ sub _sweep_enabled_channel {
         return 0 if $self->_fold($req->{channel}) eq $self->_fold($channel)
             || fold_irc($channel, $req->{mapping}) eq $req->{key};
     }
-    my %wanted = map { $_ => 1 } grep { !$revoked->{$_} } map { $self->_fold($_) }
+    my %wanted = map { $_ => 1 } grep { !$scope->{revoked}{$_} && !$scope->{blocked_ops}{$_} }
+        map { $self->_fold($_) }
         grep { defined($_) && !ref($_) && /\A[^,\s!@*?\x00\x7f]+\z/ } @nicks;
     my $old = $state->{op_who};
     if ($old && $old->{deadline} > $now && $old->{irc} == $irc
