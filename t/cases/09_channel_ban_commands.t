@@ -577,6 +577,40 @@ return sub {
         }
     }
 
+    # MB1966: neither write may carry moderation effects to a new session.
+    for my $case (qw(replace network replace_fail kick_done kick_fail)) {
+        my $fullop=TestFullopDelegation->new;
+        my ($bot,$irc,undef,$cb)=_make_test_bot(actor_level=>100,fullop=>$fullop,
+            hostmasks=>{badnick=>'badnick!~evil@evil.example.org'});
+        my ($mode,$kick)=(Future->new,Future->new);
+        my (@wire,@audit,@notices,@stale);
+        local *Mediabot::Log::log=sub { push @stale,$_[2] if $_[1]==1 && $_[2] =~ /ignored stale/ };
+        local *Mediabot::ChannelCommands::logBot=sub { push @audit,$_[3] };
+        local *Mediabot::ChannelCommands::_channelban_reply=sub { push @notices,$_[1] };
+        local *MockIRC::send_message=sub {
+            push @wire,($_[0] == $irc ? 'old' : 'new')." $_[1]";
+            return $_[1] eq 'MODE' ? $mode : $kick;
+        };
+        channelKickBan_ctx(_ctx(bot=>$bot,command=>'kb',args=>['badnick','10m','75','fixture']));
+        my $late_kick=$case =~ /^kick_/;
+        $mode->done if $late_kick;
+        if ($case eq 'network') { ++$bot->{_ban_identity_epoch} }
+        else { $bot->{irc}=MockIRC->new(nick=>'mediabotv3') }
+        if ($late_kick) {
+            $case eq 'kick_done' ? $kick->done : $kick->fail('write failed');
+        } else {
+            $case eq 'replace_fail' ? $mode->fail('write failed') : $mode->done;
+        }
+        $assert->is(join(',',@wire),$late_kick ? 'old MODE,old KICK' : 'old MODE',"$case wire scope");
+        $assert->is(join(',',scalar @notices,scalar @{$fullop->{calls}},@audit),
+            $late_kick ? '1,1,ban' : '0,0',"$case notices, delegations and audit stay on original session");
+        $assert->is(scalar @{$cb->{removed}},0,"$case leaves stored ban untouched");
+        my $action=$late_kick ? 'kickban' : 'ban';
+        $assert->is(join(',',@stale),"channelban: ignored stale $action result for #1",
+            "$case logs one local warning");
+        $kick->cancel unless $kick->is_ready;
+    }
+
     # MB1702: storage, MODE and KICK have independent completion points.
     {
         require Future;
