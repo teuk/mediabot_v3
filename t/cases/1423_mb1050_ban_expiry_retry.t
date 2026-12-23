@@ -647,6 +647,47 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
         if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
+# MB1993: a sanction can lose its nickname before the MODE write starts.
+for my $case (qw(policy lookup warning fallback failed other neighbor)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb);
+    my $warnings = 0;
+    $guard->{enabled_cb} = sub {
+        $guard->forget_op_candidate('#ONE','{visitor') if $case eq 'policy';
+        return 1;
+    };
+    $guard->{privileged_cb} = sub { 0 };
+    $guard->{channel_id_cb} = sub {
+        $guard->handle_nick('Another','{visitor') if $case eq 'lookup';
+        return $case eq 'fallback' ? 0 : 10;
+    };
+    $guard->{announce_cb} = sub {
+        ++$warnings;
+        $guard->forget_op_candidate($case eq 'other' ? '#two' : '#one',
+            $case eq 'neighbor' ? 'Other' : '{visitor');
+    };
+    my $prefix = '[Visitor!uid987@pool.irccloud.com';
+    $irc->{MODE} = 0 if $case eq 'failed';
+    my $result = {sanctioned=>0};
+    if ($case eq 'policy') {
+        $result = $guard->handle_mode(channel=>'#one',prefix=>$prefix,mode_string=>'+m');
+        is($result->{corrected},1,'membership change preserves mode correction');
+    } else {
+        $guard->_sanction('#one',$prefix,$result);
+    }
+    my $valid = $case eq 'other' || $case eq 'neighbor';
+    my @expected = $case eq 'fallback' ? () : $valid ? qw(MODE KICK)
+        : $case eq 'policy' ? qw(MODE MODE) : ('MODE');
+    is_deeply([map { $_->[0] } @{$irc->{sent}}],\@expected,"$case skips stale KICK only");
+    is($warnings,$case =~ /^(policy|lookup)$/ ? 0 : 1,"$case warns only the original member");
+    is_deeply(active_1423($b),$case =~ /^(fallback|failed)$/ ? [1,2,3,4] : [1,2,3,4,9],
+        "$case preserves mask handling");
+    is($result->{sanctioned},$valid ? 1 : 0,"$case reports only a complete sanction");
+    delete @$guard{qw(enabled_cb channel_id_cb announce_cb)};
+    release_1423($b);
+}
 # MB1992: MODE confirms a mask, not the current owner of the nickname.
 for my $case (qw(part quit rename reuse join failure other neighbor)) {
     my $b = fixture_1423();
