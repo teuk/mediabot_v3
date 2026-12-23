@@ -1582,6 +1582,9 @@ sub op_who_numeric {
         return 0 unless defined $nick;
         my $key = $self->_fold($nick);
         return 0 unless $req->{wanted}{$key};
+        # A newer WHO can run between MODE batches of an older completion.
+        # Its row supersedes the older identity even if the new check fails.
+        delete $_->{$key} for @{$state->{finishing_who} || []};
         if (exists $req->{identity}{$key}) {
             delete $req->{wanted}{$key};
             return 0;
