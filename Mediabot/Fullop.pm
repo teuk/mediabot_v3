@@ -509,13 +509,28 @@ sub _prior_scalar_arg {
 }
 
 # Multiple toggles in one MODE are already complete when we reply.
-# Compare the final flag or exact list entry with its original state.
+# Compare each final flag, parameter or exact list entry with its original state.
 sub _redundant_repairs {
     my ($self, $state, @changes) = @_;
     my (%initial, %last, %skip);
     return \%skip if @changes < 2;
     for my $change (@changes) {
         my ($category, $mode, $arg) = @$change{qw(category mode arg)};
+        if ($category eq 'B' || $category eq 'C') {
+            # A leading -k may supply the old key when 324 did not.
+            # Later removals describe intermediate values only.
+            if (my $previous = $last{$mode}) {
+                $skip{$previous} = 1;
+                $change->{initial_arg} = $initial{$mode};
+                $skip{$change} = 1 if $change->{sign} eq '-' && !defined $initial{$mode};
+            } else {
+                my $prior = $state->{scalar}{$mode};
+                $prior //= $arg if $category eq 'B' && $change->{sign} eq '-';
+                $initial{$mode} = $prior if defined($prior) && $prior ne '' && $prior ne '*';
+            }
+            $last{$mode} = $change;
+            next;
+        }
         next unless $category eq 'D' || ($category eq 'A' && defined $arg);
         my $key = $category eq 'D' ? $mode : "$mode:$arg";
         if (my $previous = $last{$key}) {
@@ -553,7 +568,8 @@ sub _correction_commands {
         return ([ $inverse . $mode, $arg ]);
     }
     if ($category eq 'B') {
-        my $previous = $self->_prior_scalar_arg($channel, $mode);
+        my $previous = exists $change->{initial_arg} ? $change->{initial_arg}
+            : $self->_prior_scalar_arg($channel, $mode);
         if ($sign eq '+') {
             return () if defined($previous) && defined($arg) && $previous eq $arg;
             return () unless defined($arg) && $arg ne '';
@@ -568,7 +584,8 @@ sub _correction_commands {
         return ([ '+' . $mode, $restore ]);
     }
     if ($category eq 'C') {
-        my $previous = $self->_prior_scalar_arg($channel, $mode);
+        my $previous = exists $change->{initial_arg} ? $change->{initial_arg}
+            : $self->_prior_scalar_arg($channel, $mode);
         if ($sign eq '+') {
             return () if defined($previous) && defined($arg) && $previous eq $arg;
             my @commands = ([ '-' . $mode ]);
