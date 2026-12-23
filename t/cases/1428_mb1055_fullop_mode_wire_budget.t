@@ -136,6 +136,33 @@ sub writes_1708 {
     my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
     return ($g,$irc,$metrics);
 }
+# MB1983: the policy callback itself can reload a channel or replace IRC.
+for my $case (qw(activate sweep join reset network other disabled banned)) {
+    my ($g,$irc,$metrics) = writes_1708(1,1,1);
+    my $next = bless {sent=>[],writes=>[1]},'MB1708::IRC';
+    my $channels = $g->{bot}{channels} = {'#open'=>{}, '#other'=>{}};
+    my ($checks,$lists) = (0,0);
+    $g->_state_for('#open') if $case eq 'reset';
+    local $g->{enabled_cb} = sub {
+        ++$checks;
+        $channels->{'#open'} = {} if $case eq 'activate' || $case eq 'join';
+        $channels->{'#other'} = {} if $case eq 'other';
+        $g->{bot}{irc} = $next if $case eq 'sweep';
+        $g->reset_channel('#open') if $case eq 'reset';
+        $g->update_isupport('NETWORK=NewNet') if $case eq 'network';
+        return $case ne 'disabled';
+    };
+    $g->{nicklist_cb} = sub { ++$lists; return 'Alice' };
+    my $count = $case eq 'sweep' ? $g->sweep_channel('#open','Alice')
+        : $case eq 'join' || $case eq 'banned' ? $g->handle_join('#open','Alice',banned=>($case eq 'banned'))
+        : $g->activate_channel('#open',refresh_names=>1);
+    my $valid = $case eq 'other';
+    is_deeply([map { $_->[0] } (@{$irc->{sent}},@{$next->{sent}})],
+        $valid ? [qw(MODE MODE NAMES)] : [],"$case policy applies only to the original context");
+    is_deeply([$count,scalar @$metrics,$lists,$checks],
+        [$valid ? (1,1,1) : (0,0,0),$case eq 'banned' ? 0 : 1],"$case avoids stale work and duplicate checks");
+    ok(!exists $g->{channel_state}{'#open'},"$case leaves no new state") unless $valid;
+}
 # MB1982: one activation must stay on the original channel and transport.
 for my $case (qw(nicklist grant query reconnect reset other names_only)) {
     my ($g,$irc,$metrics) = writes_1708(1,1,1);
