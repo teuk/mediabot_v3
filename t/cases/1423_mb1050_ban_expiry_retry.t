@@ -137,6 +137,39 @@ for my $case (qw(immediate deferred failed cancelled retry mixed renewed)) {
         "$case expiry preserves SQL accounting");
     release_1423($b);
 }
+# MB1970: validate each MODE at completion, not when the whole page settles.
+for my $case (qw(replaced identity unchanged)) {
+    my $b = fixture_1423();
+    $b->{hChannelsNicks}{'#one'} = $b->{hChannelsNicks}{'#two'} = ['mediabot'];
+    my ($first, $second) = (Future->new, Future->new);
+    my @writes = ($first, $second);
+    my $irc = $b->{irc};
+    $irc->{before_send} = sub { $irc->{pending} = shift @writes };
+    $b->process_expired_channel_bans;
+    delete @{$irc}{qw(before_send pending)};
+    $first->done;
+    $b->{irc} = bless {connected => 1, sent => []}, 'MB1050::IRC' if $case eq 'replaced';
+    $b->{_ban_identity_epoch}++ if $case eq 'identity';
+    $second->done;
+    my $same = $case eq 'unchanged';
+    is_deeply(active_1423($b), $same ? [3,4] : [2,3,4], "$case preserves only unconfirmed bans");
+    is(scalar @{$b->{metrics}{events}}, $same ? 2 : 1, "$case counts current confirmations only");
+    is($b->process_expired_channel_bans, 1, "$case retries the remaining ban") unless $same;
+    release_1423($b);
+}
+
+{
+    my $b = fixture_1423();
+    $b->{hChannelsNicks}{'#one'} = $b->{hChannelsNicks}{'#two'} = ['mediabot'];
+    my $irc = $b->{irc};
+    $irc->{before_send} = sub { $b->{irc} = bless {connected => 1, sent => []}, 'MB1050::IRC' };
+    is($b->process_expired_channel_bans, 0, 'replacement during synchronous MODE invalidates its result');
+    delete $irc->{before_send};
+    is_deeply([scalar @{$irc->{sent}}, scalar @{$b->{irc}{sent}}, active_1423($b)],
+        [1,0,[1,2,3,4]], 'replacement stops the page without committing or forwarding MODE');
+    release_1423($b);
+}
+
 # MB1969: a manual +b may still be pending when the expiry sweep removes it.
 for my $case (qw(kb ban refused retry unrelated permanent)) {
     no warnings qw(once redefine);
