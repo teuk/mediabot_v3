@@ -647,6 +647,56 @@ for my $case (qw(success false exception failure cancelled zero db_error kick_er
         if $case eq 'zero' || $case eq 'db_error';
     release_1423($b);
 }
+# MB1999: one final status per PREFIX mode and folded nickname.
+for my $case (
+    ['-o+o', ['[Alice','{alice'], []],
+    ['-oo', ['[Alice','{alice'], [['+o','{alice']]],
+    ['-oo+o', ['[Alice','Bob','{alice'], [['+o','Bob']]],
+    ['-o+o-o', ['[Alice','{alice','[ALICE'], [['+o','[ALICE']]],
+    ['+o-o', ['[Alice','{alice'], [['+o','{alice']]],
+    ['-o+o', ['[Alice','{alice'], [['+o','[Alice']], 'ascii'],
+    ['+q-q', ['[Alice','{alice'], []],
+    ['-q+q', ['[Alice','{alice'], []],
+    ['+qq', ['[Alice','{alice'], [['-q','{alice']]],
+    ['+q-q', ['[Alice','{alice'], [['+q','{alice']], 'known'],
+    ['-o+q-q', ['[Alice','{alice','[Alice'], [['+o','[Alice']]],
+) {
+    my ($modes,$args,$expected,$option) = @$case;
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1}, privileged_cb=>sub {0});
+    $guard->update_isupport('PREFIX=(qov)~@+');
+    $guard->update_isupport('CASEMAPPING=ascii') if ($option // '') eq 'ascii';
+    $guard->remember_channel_modes('#one','+q','[Alice') if ($option // '') eq 'known';
+    my $sanctions = 0;
+    no warnings 'redefine';
+    local *Mediabot::Fullop::_sanction = sub { ++$sanctions };
+    my $result = $guard->handle_mode(channel=>'#one',prefix=>'Actor!u@host',
+        mode_string=>$modes,mode_args=>$args);
+    is_deeply([map { [@{$_}[3..$#$_]] } @{$irc->{sent}}],$expected,"$modes repairs only final status");
+    is_deeply([$result->{corrected},scalar @{$b->{metrics}{events}},$sanctions],
+        [scalar @$expected,scalar @$expected,1],"$modes counts repairs and preserves sanctions");
+    release_1423($b);
+}
+{
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $guard = Mediabot::Fullop->new(bot=>$b, enabled_cb=>sub {1}, privileged_cb=>sub {0});
+    no warnings 'redefine';
+    local *Mediabot::Fullop::_sanction = sub { 0 };
+    my $pending = $irc->{MODE} = Future->new;
+    my %args = (channel=>'#one',prefix=>'Actor!u@host');
+    my $result = $guard->handle_mode(%args,mode_string=>'+o-o',mode_args=>['Alice','ALICE']);
+    my $state = $guard->_state_for('#one');
+    ok(!$state->{status}{o}{alice},'intermediate +o cannot confirm a pending grant');
+    $pending->fail('write refused');
+    ok(!$state->{status}{o}{alice},'failed repair leaves no invented operator');
+    is($result->{corrected},0,'failed repair receives no credit');
+    $guard->handle_mode(%args,mode_string=>'-o+o',mode_args=>['Alice','ALICE']);
+    is($state->{status}{o}{alice},'ALICE','final +o records the observed spelling');
+    is(scalar @{$irc->{sent}},1,'final +o needs no duplicate repair');
+    release_1423($b);
+}
 # MB1998: intermediate keys and limits never become restoration values.
 for my $case (
     ['+k-k', [qw(temp temp)], []],
