@@ -842,6 +842,35 @@ for my $case (qw(replaced released other)) {
             ['MODE',undef,'#open','+oo','Alice','Bob']],'no empty or stale trailing batch');
         ok(!exists $g->_state_for('#open')->{finishing_who},'completion releases candidate lists');
     }
+    # MB2004: a newer WHO row supersedes an identity still awaiting MODE.
+    for my $case (qw(banned ambiguous pending allowed unrelated)) {
+        local $irc->{writes}=[(1) x 8];
+        local $irc->{sent}=[];
+        $g->sweep_channel('#open',qw(Alice Bob Carol Dave));
+        $reply->($_,'ident','other.example') for qw(Alice Bob Carol Dave);
+        my $send = MB1708::IRC->can('send_message');
+        my $nested = 0;
+        no warnings 'redefine';
+        local *MB1708::IRC::send_message=sub {
+            if ($_[1] eq 'MODE' && $_[4] eq '+oo' && !$nested++) {
+                my $nick = $case eq 'unrelated' ? 'Other' : 'cAROL';
+                $g->sweep_channel('#open',$nick);
+                $reply->($nick,$case eq 'allowed' ? 'uid1234' : 'uid123','pool.irccloud.com');
+                $reply->($nick,'ident','other.example') if $case eq 'ambiguous';
+                is($end->(),$case eq 'allowed' ? 1 : 0,"$case uses the newer WHO policy")
+                    unless $case eq 'pending';
+            }
+            goto &$send;
+        };
+        my $keep = $case eq 'unrelated';
+        is($end->(),$keep ? 4 : 3,"$case counts only unsuperseded outer targets");
+        is($end->(),0,"$case leaves no additional grant");
+        is_deeply($irc->{sent},[['WHO',undef,'#open'],['WHO',undef,'#open'],
+            ($case eq 'allowed' ? (['MODE',undef,'#open','+o','cAROL']) : ()),
+            ['MODE',undef,'#open','+oo','Alice','Bob'],
+            $keep ? ['MODE',undef,'#open','+oo','Carol','Dave'] : ['MODE',undef,'#open','+o','Dave']],
+            "$case preserves siblings without using the superseded identity");
+    }
     # MB2003: a clock fault breaks the lifetime guarantee of an open WHO.
     for my $case (qw(rollback invalid_tick invalid_row invalid_sweep retired_tick)) {
         local $irc->{writes}=[(1) x 8];
