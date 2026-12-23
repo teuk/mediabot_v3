@@ -1099,9 +1099,9 @@ sub _op_transport_current {
 }
 
 sub _write_op_batch {
-    my ($self, $channel, $state, $guard, $wanted, @targets) = @_;
+    my ($self, $channel, $state, $guard, $eligible, @targets) = @_;
     # A previous MODE write can synchronously invalidate later targets.
-    @targets = grep { $wanted->{$self->_fold($_)} } @targets if $wanted;
+    @targets = grep { $eligible->($self->_fold($_)) } @targets if $eligible;
     return 0 unless @targets;
     # The completion owns the guard. Pending targets must not retain
     # their own channel state through the guard closure.
@@ -1164,7 +1164,7 @@ sub _send_op_batches {
 }
 
 sub _send_current_ops {
-    my ($self, $channel, $wanted, @nicks) = @_;
+    my ($self, $channel, $eligible, @nicks) = @_;
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
     return 0 unless $self->_op_transport_current($irc);
     my $state = $self->_state_for($channel);
@@ -1197,13 +1197,13 @@ sub _send_current_ops {
             next;
         }
         if (@slice && (@slice >= $batch || !_op_batch_fits($channel, @slice, $nick))) {
-            $sent += $self->_write_op_batch($channel, $state, $guard, $wanted, @slice);
+            $sent += $self->_write_op_batch($channel, $state, $guard, $eligible, @slice);
             @slice = ();
             return $sent unless $mapping eq $self->{casemapping} && $guard->();
         }
         push @slice, $nick;
     }
-    $sent += $self->_write_op_batch($channel, $state, $guard, $wanted, @slice) if @slice;
+    $sent += $self->_write_op_batch($channel, $state, $guard, $eligible, @slice) if @slice;
     return $sent;
 }
 
@@ -1247,6 +1247,11 @@ sub handle_nick {
 
 sub _forget_candidates {
     my ($self, $channel, $keep_membership, @nicks) = @_;
+    # Policy and nicklist callbacks can run before a channel state exists.
+    for my $sweep (@{$self->{op_sweeps} || []}) {
+        next if defined($channel) && $self->_fold($channel) ne $sweep->{channel};
+        $sweep->{revoked}{$self->_fold($_)} = 1 for grep { defined } @nicks;
+    }
     my @states = defined($channel) ? ($self->{channel_state}{$self->_fold($channel)})
         : values %{$self->{channel_state}};
     for my $state (@states) {
@@ -1275,8 +1280,15 @@ sub _op_masks {
     return;
 }
 
+# Separate nested sweeps so a new membership can qualify independently.
+sub _op_sweeps {
+    my ($self, $channel) = @_;
+    return [@{$self->{op_sweeps} || []}, { channel => $self->_fold($channel), revoked => {} }];
+}
+
 sub sweep_channel {
     my ($self, $channel, @nicks) = @_;
+    local $self->{op_sweeps} = $self->_op_sweeps($channel);
     return 0 unless $self->_op_policy_current($channel);
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
     return 0 unless $self->_op_transport_current($irc);
@@ -1289,6 +1301,7 @@ sub sweep_channel {
 # binding. A nicklist provider may reload the channel before returning.
 sub _sweep_enabled_channel {
     my ($self, $channel, $state, $irc, $guard, @nicks) = @_;
+    my $revoked = $self->{op_sweeps}[-1]{revoked};
     unless (@nicks) {
         @nicks = $self->_nicklist($channel);
         return 0 unless @nicks && $guard->();
@@ -1297,7 +1310,8 @@ sub _sweep_enabled_channel {
     return 0 unless $guard->();
     unless ($masks && @$masks) {
         _drain_op_who($state->{op_who});
-        return $masks ? $self->_send_op_batches($channel, @nicks) : 0;
+        return 0 unless $masks;
+        return $self->_send_current_ops($channel, sub { !$revoked->{$_[0]} }, @nicks);
     }
 
     my $now = $self->_now;
@@ -1311,7 +1325,7 @@ sub _sweep_enabled_channel {
         return 0 if $self->_fold($req->{channel}) eq $self->_fold($channel)
             || fold_irc($channel, $req->{mapping}) eq $req->{key};
     }
-    my %wanted = map { $self->_fold($_) => 1 }
+    my %wanted = map { $_ => 1 } grep { !$revoked->{$_} } map { $self->_fold($_) }
         grep { defined($_) && !ref($_) && /\A[^,\s!@*?\x00\x7f]+\z/ } @nicks;
     my $old = $state->{op_who};
     if ($old && $old->{deadline} > $now && $old->{irc} == $irc
@@ -1422,11 +1436,12 @@ sub op_who_numeric {
         push @safe, $identity->[0] if $self->{channel_ban}->permits_auto_op($masks, @$identity);
     }
     return 0 unless $req->{guard}->();
-    return $self->_send_current_ops($channel, $req->{wanted}, @safe);
+    return $self->_send_current_ops($channel, sub { $req->{wanted}{$_[0]} }, @safe);
 }
 
 sub activate_channel {
     my ($self, $channel, %opts) = @_;
+    local $self->{op_sweeps} = $self->_op_sweeps($channel);
     return 0 unless $self->_op_policy_current($channel);
 
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;

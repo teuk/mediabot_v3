@@ -136,6 +136,57 @@ sub writes_1708 {
     my $irc = $g->{bot}{irc} = bless {sent=>[],writes=>[@_]},'MB1708::IRC';
     return ($g,$irc,$metrics);
 }
+# MB1989: no active bans means NAMES can grant directly, without WHO.
+for my $case (qw(policy nicklist lookup batch quit rename other empty)) {
+    my ($g,$irc,$metrics)=writes_1708((1) x 5);
+    my @names = ('Alice','Bob','[Carol','Dave');
+    my $forget = sub { $g->forget_op_candidate('#OPEN','{carol') };
+    local $g->{enabled_cb}=sub { $forget->() if $case eq 'policy'; 1 };
+    local $g->{nicklist_cb}=sub { $forget->(); @names };
+    my $send = MB1708::IRC->can('send_message');
+    no warnings 'redefine';
+    local *MB1055::NoBans::live_op_masks=sub {
+        $forget->() if $case eq 'lookup';
+        $g->forget_op_candidate('#else','[Carol') if $case eq 'other';
+        return [];
+    };
+    local *MB1708::IRC::send_message=sub {
+        if ($_[5] eq 'Alice') {
+            $forget->() if $case eq 'batch' || $case eq 'empty';
+            $g->forget_op_candidate('#open','Dave') if $case eq 'empty';
+            $g->forget_op_candidate(undef,'[Carol') if $case eq 'quit';
+            $g->handle_nick('[Carol','NewNick') if $case eq 'rename';
+        }
+        goto &$send;
+    };
+    my $count = $case eq 'nicklist' ? $g->activate_channel('#open',query_mode=>0)
+        : $g->sweep_channel('#open',@names);
+    my @expected = (['MODE',undef,'#open','+oo','Alice','Bob']);
+    push @expected, $case eq 'other' ? ['MODE',undef,'#open','+oo','[Carol','Dave']
+        : ['MODE',undef,'#open','+o','Dave'] unless $case eq 'empty';
+    is_deeply($irc->{sent},\@expected,"$case grants only current direct candidates");
+    my $total = 0;
+    $total += $_->[1] for @$metrics;
+    my $valid = $case eq 'empty' ? 2 : $case eq 'other' ? 4 : 3;
+    is_deeply([$count,$total],[$valid,$valid],"$case accounts only for sent targets");
+    $g->{enabled_cb} = sub { 1 };
+    is($g->handle_join('#open','[Carol'),1,"$case allows a fresh membership");
+}
+{
+    my ($g,$irc)=writes_1708(1,1,1);
+    my $send = MB1708::IRC->can('send_message');
+    no warnings 'redefine';
+    local *MB1708::IRC::send_message=sub {
+        if ($_[5] eq 'Alice') {
+            $g->forget_op_candidate('#open','Carol');
+            is($g->sweep_channel('#open','Carol'),1,'fresh nested NAMES can grant');
+        }
+        goto &$send;
+    };
+    is($g->sweep_channel('#open',qw(Alice Bob Carol)),2,'outer sweep retains its exclusion');
+    is(scalar @{$irc->{sent}},2,'no duplicate grant after nested sweep');
+    ok(!exists $g->{op_sweeps},'candidate exclusions end with the sweep');
+}
 # MB1985: a relay reply can arrive after a reload, still inside the window.
 for my $case (qw(replace remove transport policy)) {
     my ($g,$irc)=writes_1708(1);
@@ -625,6 +676,19 @@ for my $case (qw(replaced released other)) {
         is_deeply($irc->{sent},[['WHO',undef,'#open'],['MODE',undef,'#open','+o','Carol']],
             'remaining WHO target receives its grant');
         $pending->done;
+    }
+    # MB1989: an early departure must also stay out of a subsequent WHO.
+    {
+        local $irc->{writes}=[1,1];
+        local $irc->{sent}=[];
+        {
+            local $g->{enabled_cb}=sub { $g->forget_op_candidate('#open','Bob'); 1 };
+            $g->sweep_channel('#open','Bob','Carol');
+        }
+        $reply->($_,'ident','other.example') for qw(Bob Carol);
+        is($end->(),1,'only the remaining WHO candidate qualifies');
+        is_deeply($irc->{sent},[['WHO',undef,'#open'],['MODE',undef,'#open','+o','Carol']],
+            'WHO cannot revive a departure during policy lookup');
     }
     # MB1988: 315 consumes the request before policy, SQL and MODE callbacks.
     for my $case (qw(policy lookup nick quit batch other)) {
