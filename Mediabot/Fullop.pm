@@ -630,10 +630,23 @@ sub _delegated_ban_key {
     return defined($host) ? 'host:' . lc($host) : undef;
 }
 
+# Keep the original lookup spelling separate from the IRC-folded match key.
+# A cleared weak reference must never match a removed channel or transport.
+sub _delegation_current {
+    my ($self, $token) = @_;
+    my $bot = $self->{bot};
+    my $live = $bot && $bot->{channels} && $bot->{channels}{$token->{lookup}};
+    my $irc = $bot && $bot->{irc};
+    return 0 if exists($token->{original}) && !$token->{original};
+    return 0 if exists($token->{irc}) && !$token->{irc};
+    return ($token->{original} // 0) == ($live // 0)
+        && ($token->{irc} // 0) == ($irc // 0);
+}
+
 sub _purge_pending_delegations {
     my ($self, $now) = @_;
     $self->{pending_delegated_bans} = [
-        grep { ($_->{expires_at} // -1) >= $now }
+        grep { ($_->{expires_at} // -1) >= $now && $self->_delegation_current($_) }
         @{ $self->{pending_delegated_bans} || [] }
     ];
     return scalar @{ $self->{pending_delegated_bans} };
@@ -642,6 +655,7 @@ sub _purge_pending_delegations {
 sub authorize_delegated_ban {
     my ($self, %args) = @_;
     my $channel = $args{channel};
+    my $current = $self->_policy_guard($channel) or return 0;
     return 0 unless $self->enabled($channel);
     return 0 unless $self->_delegated_ban_service_masks;
 
@@ -653,13 +667,22 @@ sub authorize_delegated_ban {
     $self->_purge_pending_delegations($now);
 
     my $pending = $self->{pending_delegated_bans};
-    shift @$pending while @$pending >= MAX_PENDING_DELEGATED_BANS;
-    push @$pending, {
+    return 0 unless $current->();
+    my $bot = $self->{bot};
+    my $original = $bot && $bot->{channels} && $bot->{channels}{lc $channel};
+    my $irc = $bot && $bot->{irc};
+    my $token = {
+        lookup     => lc $channel,
         channel    => $self->_fold($channel),
         target     => $key,
         ban_id     => $args{ban_id},
         expires_at => $now + DELEGATED_BAN_WINDOW_SECONDS,
     };
+
+    weaken($token->{original} = $original) if ref $original;
+    weaken($token->{irc} = $irc) if ref $irc;
+    shift @$pending while @$pending >= MAX_PENDING_DELEGATED_BANS;
+    push @$pending, $token;
 
     my $id = defined($args{ban_id}) ? " #$args{ban_id}" : '';
     $self->_log(4,
