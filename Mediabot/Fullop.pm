@@ -1160,7 +1160,8 @@ sub track_membership_op {
 
 sub _send_op_batches {
     my ($self, $channel, @nicks) = @_;
-    return $self->_send_current_ops($channel, undef, @nicks);
+    my $revoked = $self->{op_sweeps}[-1]{revoked};
+    return $self->_send_current_ops($channel, sub { !$revoked->{$_[0]} }, @nicks);
 }
 
 sub _send_current_ops {
@@ -1216,6 +1217,9 @@ sub _send_current_ops {
 sub handle_join {
     my ($self, $channel, $nick, %opts) = @_;
     return 0 if $opts{banned};
+    # A departure or nick change during policy lookup ends this JOIN.
+    # A nested rejoin gets its own scope, even for the same folded nick.
+    local $self->{op_sweeps} = $self->_op_sweeps($channel);
     return 0 unless $self->_op_policy_current($channel);
     return $self->_send_op_batches($channel, $nick);
 }
@@ -1317,7 +1321,7 @@ sub _sweep_enabled_channel {
     unless ($masks && @$masks) {
         _drain_op_who($state->{op_who});
         return 0 unless $masks;
-        return $self->_send_current_ops($channel, sub { !$revoked->{$_[0]} }, @nicks);
+        return $self->_send_op_batches($channel, @nicks);
     }
 
     my $now = $self->_now;
