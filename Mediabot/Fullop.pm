@@ -1189,12 +1189,21 @@ sub _op_masks {
 sub sweep_channel {
     my ($self, $channel, @nicks) = @_;
     return 0 unless $self->enabled($channel);
-    @nicks = $self->_nicklist($channel) unless @nicks;
-    return 0 unless @nicks;
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
     return 0 unless $self->_op_transport_current($irc);
     my $state = $self->_state_for($channel);
     my $guard = $self->_channel_write_guard($channel, $state, $irc);
+    return $self->_sweep_enabled_channel($channel, $state, $irc, $guard, @nicks);
+}
+
+# Activation and standalone sweeps share one policy decision and channel
+# binding. A nicklist provider may reload the channel before returning.
+sub _sweep_enabled_channel {
+    my ($self, $channel, $state, $irc, $guard, @nicks) = @_;
+    unless (@nicks) {
+        @nicks = $self->_nicklist($channel);
+        return 0 unless @nicks && $guard->();
+    }
     my $masks = $self->_op_masks($channel);
     return 0 unless $guard->();
     unless ($masks && @$masks) {
@@ -1302,10 +1311,14 @@ sub activate_channel {
 
     my $irc = $self->{bot} ? $self->{bot}{irc} : undef;
     return 0 unless $self->_op_transport_current($irc);
-    my $swept = $self->sweep_channel($channel);
-    return $swept unless $self->_op_transport_current($irc);
-    $self->_send('MODE', undef, $channel) if !exists($opts{query_mode}) || $opts{query_mode};
-    $self->_send('NAMES', undef, $channel) if $opts{refresh_names};
+    my $state = $self->_state_for($channel);
+    my $guard = $self->_channel_write_guard($channel, $state, $irc);
+    my $swept = $self->_sweep_enabled_channel($channel, $state, $irc, $guard);
+    if (!exists($opts{query_mode}) || $opts{query_mode}) {
+        return $swept unless $guard->();
+        $self->_send('MODE', undef, $channel);
+    }
+    $self->_send('NAMES', undef, $channel) if $opts{refresh_names} && $guard->();
     return $swept;
 }
 
