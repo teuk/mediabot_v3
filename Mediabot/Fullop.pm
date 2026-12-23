@@ -1054,14 +1054,16 @@ sub _write_op_batch {
 }
 
 # Membership writes are independent of Fullop batches and their metrics.
-# Only suppress a second grant while the original transport owns the write.
+# Only suppress a second grant on the original channel and transport.
 sub track_membership_op {
     my ($self, $channel, $nick, $write) = @_;
     return unless blessed($write) && $write->isa('Future') && !$write->is_ready;
     my $irc = $self->{bot} && $self->{bot}{irc} or return;
     my $state = $self->_state_for($channel);
     my $key = $self->_fold($nick);
-    my $token = $state->{membership_ops}{$key} = { irc => $irc };
+    my $token = $state->{membership_ops}{$key} = {
+        irc => $irc, guard => $self->_channel_write_guard($channel, $state, $irc),
+    };
     weaken($token->{irc});
     weaken($state);
     $write->on_ready(sub {
@@ -1087,7 +1089,7 @@ sub _send_op_batches {
                 my $op = $membership && $membership->{$key};
                 my $pending = $state->{pending_ops} && $state->{pending_ops}{$key};
                 !$seen{$key}++ && !($pending && $pending->{guard} && $pending->{guard}->())
-                    && !($op && $op->{irc} && $irc && $op->{irc} == $irc);
+                    && !($op && $op->{irc} && $irc && $op->{irc} == $irc && $op->{guard}->());
             }
     } @nicks;
     return 0 unless @nicks;
