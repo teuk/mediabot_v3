@@ -39,6 +39,7 @@ sub new {
         max_modes        => 4,
         casemapping      => 'rfc1459',
         channel_state    => {},
+        retired_who      => {},
         now_cb           => ref($args{now_cb}) eq 'CODE'
                             ? $args{now_cb} : sub { time() },
         delegated_service_masks => ref($args{delegated_service_masks}) eq 'ARRAY'
@@ -69,6 +70,7 @@ sub reset_connection {
     $self->{prefix_order} = 'ov';
     $self->{chanmode_groups} = [ 'beI', 'k', 'l', 'imnpst' ];
     $self->{max_modes} = 4;
+    $self->{retired_who} = {};
     $self->{channel_state} = {};
     $self->{pending_delegated_bans} = [];
     return 1;
@@ -150,6 +152,13 @@ sub enabled {
 # Drop entire states so late write callbacks cannot touch fresh operations.
 sub _clear_channel_observations {
     my ($self) = @_;
+    # ISUPPORT changes do not cancel WHO on the wire. Keep the original
+    # spelling because distinct ASCII channels may become RFC1459 aliases.
+    for my $state (values %{$self->{channel_state}}) {
+        my $req = delete $state->{op_who} or next;
+        _drain_op_who($req);
+        $self->{retired_who}{$req->{channel}} = $req;
+    }
     $self->{channel_state} = {};
     $self->{pending_delegated_bans} = [];
 }
@@ -1284,6 +1293,15 @@ sub _sweep_enabled_channel {
 
     my $now = $self->_now;
     return 0 unless defined $now;
+    # Either the original or the new mapping can identify a delayed row.
+    for my $req (values %{$self->{retired_who}}) {
+        if (!$irc || $req->{irc} != $irc || $now >= $req->{deadline}) {
+            delete $self->{retired_who}{$req->{channel}};
+            next;
+        }
+        return 0 if $self->_fold($req->{channel}) eq $self->_fold($channel)
+            || fold_irc($channel, $req->{mapping}) eq $req->{key};
+    }
     my %wanted = map { $self->_fold($_) => 1 }
         grep { defined($_) && !ref($_) && /\A[^,\s!@*?\x00\x7f]+\z/ } @nicks;
     my $old = $state->{op_who};
@@ -1297,13 +1315,19 @@ sub _sweep_enabled_channel {
     delete $state->{op_who};
     return 0 unless $irc && keys %wanted;
     my $request = $state->{op_who} = {
-        guard => $guard,
+        guard => $guard, channel => $channel, key => $self->_fold($channel),
         irc => $irc, mapping => $self->{casemapping}, deadline => $now + 30,
         wanted => \%wanted, identity => {}, order => [],
     };
     $self->_checked_write(sub {
         # A rejoin can move this request to a fresh state while writing.
         my $live = $self->{channel_state}{$self->_fold($channel)};
+        my $retired = $self->{retired_who}{$channel};
+        if ($retired && $retired == $request) {
+            if ($_[0]) { $request->{sent} = 1 }
+            else { delete $self->{retired_who}{$channel} }
+            return;
+        }
         return unless $live && $live->{op_who} && $live->{op_who} == $request;
         if ($_[0]) {
             $request->{sent} = 1;
@@ -1318,6 +1342,10 @@ sub _sweep_enabled_channel {
 sub expire_op_who {
     my ($self) = @_;
     my $now = $self->_now;
+    for my $req (values %{$self->{retired_who}}) {
+        delete $self->{retired_who}{$req->{channel}} if !defined($now)
+            || $now >= $req->{deadline} || !$self->_op_transport_current($req->{irc});
+    }
     for my $state (values %{$self->{channel_state}}) {
         my $req = $state->{op_who} or next;
         delete $state->{op_who} if !defined($now) || $now >= $req->{deadline}
@@ -1328,6 +1356,17 @@ sub expire_op_who {
 sub op_who_numeric {
     my ($self, $irc, $code, $recipient, $channel, $ident, $host, $server, $nick) = @_;
     return 0 unless defined($channel) && length($recipient // '');
+    # Match the terminator under the rules used to issue that request.
+    if ($code == 315 && $irc) {
+        for my $old (values %{$self->{retired_who}}) {
+            next unless $old->{sent} && $old->{irc} == $irc
+                && fold_irc($channel, $old->{mapping}) eq $old->{key}
+                && $self->_op_transport_current($irc)
+                && $self->_fold($recipient) eq $self->_fold($irc->nick);
+            delete $self->{retired_who}{$old->{channel}};
+            return 0;
+        }
+    }
     my $state = $self->{channel_state}{$self->_fold($channel)} or return 0;
     my $req = $state->{op_who} or return 0;
     return 0 unless $req->{sent} && $irc && $req->{irc} == $irc && $self->_op_transport_current($irc)
