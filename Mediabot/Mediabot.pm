@@ -4294,13 +4294,24 @@ sub _dispatch_expiry_page {
         started => Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()),
         sent => [], pending => [],
     };
+    # A page may straddle a reconnect or a NETWORK/CASEMAPPING change.
+    # Check each write as it settles, before waiting for its peers.
+    my ($owner, $source) = ($self, $irc);
+    Scalar::Util::weaken($owner);
+    Scalar::Util::weaken($source);
+    my $epoch = $self->{_ban_identity_epoch} // 0;
+    my $current = sub {
+        return $owner && $source && $owner->{irc}
+            && refaddr($owner->{irc}) == refaddr($source)
+            && ($owner->{_ban_identity_epoch} // 0) == $epoch
+            && eval { $source->is_connected };
+    };
     for my $ban (@$rows) {
         my ($id, $channel_id, $mask) = @$ban{qw(id_channel_ban id_channel mask)};
         my $channel = $names{$channel_id // ''};
         next unless $channel && $id && defined($mask) && length($mask)
             && $mask !~ /[\x00-\x20\x7f]/;
-        last unless $self->{irc} && refaddr($self->{irc}) == refaddr($irc)
-            && eval { $irc->is_connected };
+        last unless $current->();
         if ($snapshot) {
             my $entry = $snapshot->{$channel} or next;
             my $live = $self->{channels}{lc $channel} or next;
@@ -4315,9 +4326,14 @@ sub _dispatch_expiry_page {
         my $write = eval { $irc->send_message('MODE', undef, $channel, '-b', $mask) };
         if (ref($write) && eval { $write->isa('Future') }) {
             # Retire at write completion, independent of other channels and SQL retries.
-            $write->on_done(sub { $_->{expired} = 1 for @writes }) if @writes;
-            push @{$batch->{pending}}, [$write, $ban];
-        } elsif ($write) {
+            my $confirmed = 0;
+            $write->on_done(sub {
+                return unless $current->();
+                $confirmed = 1;
+                $_->{expired} = 1 for @writes;
+            });
+            push @{$batch->{pending}}, [$write, $ban, \$confirmed];
+        } elsif ($write && $current->()) {
             $_->{expired} = 1 for @writes;
             push @{$batch->{sent}}, $ban;
         } else {
@@ -4349,8 +4365,8 @@ sub _finish_expiry_batch {
     return 0 if $age < 30 && grep { !$_->[0]->is_ready } @$pending;
     my $sent = $batch->{sent};
     for my $entry (@$pending) {
-        my ($write, $ban) = @$entry;
-        if ($write->is_done) {
+        my ($write, $ban, $confirmed) = @$entry;
+        if ($write->is_done && $$confirmed) {
             push @$sent, $ban;
         } else {
             $write->failure if $write->is_failed;
