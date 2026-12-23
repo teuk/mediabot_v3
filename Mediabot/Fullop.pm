@@ -16,6 +16,7 @@ use utf8;
 # that mode letters have the same shape on every network (notably +q, which is
 # an owner prefix on some IRCds and a quiet list on others).
 
+use constant WHO_TIMEOUT_SECONDS => 30;
 use constant DEFAULT_BAN_SECONDS => 600;
 use constant DEFAULT_REASON      => q{hey ho, c'est pas le genre de la maison};
 use constant DELEGATED_BAN_WINDOW_SECONDS => 5;
@@ -698,17 +699,30 @@ sub _delegated_ban_service_masks {
     } @masks;
 }
 
+# A clock fault invalidates both relay approvals and WHO identities.
+# Keep untagged replies isolated until 315 or expiry. After a rollback
+# the old deadline may be arbitrarily far ahead of the new clock.
+sub _invalidate_timed_evidence {
+    my ($self, $now) = @_;
+    $self->{pending_delegated_bans} = [];
+    my $limit = defined($now) ? $now + WHO_TIMEOUT_SECONDS : undef;
+    for my $req (values %{$self->{retired_who}},
+                 map { $_->{op_who} } values %{$self->{channel_state}}) {
+        next unless $req;
+        _drain_op_who($req);
+        $req->{deadline} = $limit if defined($limit) && $req->{deadline} > $limit;
+    }
+}
+
 sub _now {
     my ($self) = @_;
     my $now = eval { $self->{now_cb}->() };
-    # A missing or regressing sample breaks the elapsed-time guarantee.
-    # Do not let a later reading revive any outstanding relay approvals.
     unless (defined($now) && !ref($now) && $now =~ /\A[0-9]+(?:\.[0-9]+)?\z/) {
-        $self->{pending_delegated_bans} = [];
+        $self->_invalidate_timed_evidence(undef);
         return undef;
     }
     if (defined $self->{last_now} && $now < $self->{last_now}) {
-        $self->{pending_delegated_bans} = [];
+        $self->_invalidate_timed_evidence($now);
     }
     $self->{last_now} = 0 + $now;
     return $self->{last_now};
@@ -1496,7 +1510,7 @@ sub _sweep_enabled_channel {
     return 0 unless $irc && keys %wanted;
     my $request = $state->{op_who} = {
         guard => $guard, channel => $channel, key => $self->_fold($channel),
-        irc => $irc, mapping => $self->{casemapping}, deadline => $now + 30,
+        irc => $irc, mapping => $self->{casemapping}, deadline => $now + WHO_TIMEOUT_SECONDS,
         wanted => \%wanted, identity => {}, order => [],
     };
     $self->_checked_write(sub {
@@ -1523,12 +1537,13 @@ sub expire_op_who {
     my ($self) = @_;
     my $now = $self->_now;
     for my $req (values %{$self->{retired_who}}) {
-        delete $self->{retired_who}{$req->{channel}} if !defined($now)
-            || $now >= $req->{deadline} || !$self->_op_transport_current($req->{irc});
+        delete $self->{retired_who}{$req->{channel}}
+            if (defined($now) && $now >= $req->{deadline})
+            || !$self->_op_transport_current($req->{irc});
     }
     for my $state (values %{$self->{channel_state}}) {
         my $req = $state->{op_who} or next;
-        delete $state->{op_who} if !defined($now) || $now >= $req->{deadline}
+        delete $state->{op_who} if (defined($now) && $now >= $req->{deadline})
             || !$self->_op_transport_current($req->{irc});
     }
 }
@@ -1552,7 +1567,7 @@ sub op_who_numeric {
     return 0 unless $req->{sent} && $irc && $req->{irc} == $irc && $self->_op_transport_current($irc)
         && $self->_fold($recipient) eq $self->_fold($irc->nick);
     my $now = $self->_now;
-    if (!defined($now) || $now >= $req->{deadline} || $req->{mapping} ne $self->{casemapping}) {
+    if ((defined($now) && $now >= $req->{deadline}) || $req->{mapping} ne $self->{casemapping}) {
         delete $state->{op_who};
         return 0;
     }

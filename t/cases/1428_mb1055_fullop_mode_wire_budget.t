@@ -842,6 +842,46 @@ for my $case (qw(replaced released other)) {
             ['MODE',undef,'#open','+oo','Alice','Bob']],'no empty or stale trailing batch');
         ok(!exists $g->_state_for('#open')->{finishing_who},'completion releases candidate lists');
     }
+    # MB2003: a clock fault breaks the lifetime guarantee of an open WHO.
+    for my $case (qw(rollback invalid_tick invalid_row invalid_sweep retired_tick)) {
+        local $irc->{writes}=[(1) x 8];
+        local $irc->{sent}=[];
+        my $start = $now += 100;
+        $g->sweep_channel('#open','Bob');
+        $now += 8;
+        $reply->('Bob','uid1234','pool.irccloud.com');
+        $g->_clear_channel_observations if $case eq 'retired_tick';
+        $now = $case eq 'rollback' ? $start + 2 : undef;
+        if ($case eq 'invalid_row') { $reply->('Other','id','host.example') }
+        elsif ($case eq 'invalid_sweep') { $g->sweep_channel('#open','Bob') }
+        else { $g->expire_op_who }
+        $now = $start + 9;
+        $g->sweep_channel('#open','Bob');
+        is(scalar @{$irc->{sent}},1,"$case prevents overlapping WHO");
+        $reply->('Bob','uid1234','pool.irccloud.com') unless $case =~ /rollback|invalid_sweep/;
+        is($end->(),0,"$case rejects pre-fault evidence and late rows");
+        is_deeply($irc->{sent},[['WHO',undef,'#open']],"$case emits no stale MODE");
+        $g->sweep_channel('#open','Bob');
+        $reply->('Bob','uid1234','pool.irccloud.com');
+        is($end->(),1,"$case permits fresh evidence after 315");
+    }
+    for my $case (qw(active retired)) {
+        local $irc->{writes}=[(1) x 8];
+        local $irc->{sent}=[];
+        $now += 100;
+        $g->sweep_channel('#open','Bob');
+        $g->_clear_channel_observations if $case eq 'retired';
+        $now -= 90;
+        $g->expire_op_who;
+        $now += 29;
+        $g->sweep_channel('#open','Bob');
+        is(scalar @{$irc->{sent}},1,"$case WHO drains after a large rollback");
+        ++$now;
+        $g->expire_op_who;
+        $g->sweep_channel('#open','Bob');
+        is(scalar @{$irc->{sent}},2,"$case WHO drain bounded by one timeout");
+        $end->();
+    }
     # MB1986: a second NAMES must not adopt a previous membership's WHO.
     for my $case (qw(rejoin pending failed timeout lookup)) {
         my $write = $case =~ /^(pending|failed)$/ ? Future->new : undef;
