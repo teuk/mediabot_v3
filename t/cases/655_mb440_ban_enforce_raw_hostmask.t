@@ -207,6 +207,54 @@ for my $case (qw(nick uid failure cancelled replacement)) {
         $db->do('ROLLBACK TO old_unban');
         $db->do('RELEASE old_unban');
     }
+    # MB1974: the connection survives a channel departure or replacement.
+    require Mediabot::AI::ConversationRuntimeState;
+    for my $case (qw(rejoin replaced other absent_channel)) {
+        @replies=();
+        @audit=();
+        my $irc=bless {sent=>[],mode=>Future->new},'MB1704::Transport';
+        my $bot={irc=>$irc,channel_ban=>$bans,logger=>bless({},'MB1704::Logger')};
+        $bot->{channels}{'#room'} = {};
+        my $state = $bot->{wit_runtime_state} = Mediabot::AI::ConversationRuntimeState->new;
+        $state->mark_connected;
+        $state->mark_joined($_) for ('#room', '#other');
+        local *Mediabot::ChannelCommands::_channelban_prepare = sub {
+            return ($bot,'Admin',undef,'#room',3,100,[71]);
+        };
+        $db->do('SAVEPOINT old_unban');
+        $db->do('UPDATE CHANNEL_BAN SET ban_level=75 WHERE id_channel_ban=71');
+        $state->mark_left('#room') if $case eq 'absent_channel';
+        Mediabot::ChannelCommands::channelUnban_ctx($irc);
+        if ($case eq 'absent_channel') {
+            is_deeply($irc->{sent}, [], 'no MODE without a live channel generation');
+            like($replies[0], qr/membership unavailable/, 'operator sees the membership failure');
+            is_deeply(\@audit, [], 'no successful audit for absent channel');
+            $db->do('ROLLBACK TO old_unban');
+            $db->do('RELEASE old_unban');
+            next;
+        }
+        my $pending = $irc->{mode};
+        $irc->{mode} = Future->new;
+        if ($case eq 'replaced') {
+            $bot->{channels}{'#room'} = {};
+        } else {
+            my $channel = $case eq 'other' ? '#other' : '#room';
+            $state->mark_left($channel);
+            $state->mark_joined($channel);
+        }
+        Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','Alice',$ordinary);
+        $pending->done;
+        $irc->{mode}->done;
+        my $stale = $case ne 'other';
+        is($db->selectrow_array('SELECT active FROM CHANNEL_BAN WHERE id_channel_ban=71'),
+            $stale ? 1 : 0,"$case manual unban respects channel identity");
+        is_deeply([scalar @replies,scalar @audit], $stale ? [0,0] : [1,1],
+            "$case only current unban reports success");
+        is_deeply([map {$_->[0]} @{$irc->{sent}}], $stale ? [qw(MODE MODE KICK)] : [qw(MODE MODE)],
+            "$case manual unban scopes the subsequent JOIN");
+        $db->do('ROLLBACK TO old_unban');
+        $db->do('RELEASE old_unban');
+    }
 }
 # A channel departure is local, a nick change or QUIT is network-wide.
 for my $case (qw(part other quit rename spelling incoming self superseded)) {

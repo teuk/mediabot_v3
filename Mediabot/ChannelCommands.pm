@@ -30,6 +30,7 @@ use Mediabot::Channel::Registration ();
 use Mediabot::Channel::Flags ();
 use Mediabot::Channel::Badwords ();
 use Mediabot::IRC::Target ();
+use Mediabot::IRC::DeliveryContext ();
 use Mediabot::DynamicTemplate qw(normalize_name);
 use Mediabot::IRC::TextBudget qw(_irc_wire_bytes _split_text_for_irc);
 
@@ -2870,9 +2871,25 @@ sub channelUnban_ctx {
     my $issuer = eval { $user->nickname } || $nick;
     my $uid    = eval { $user->id } || undef;
     my $current = _channelban_session_guard($self, $irc);
+    # The same transport can outlive the channel that authorized this -b.
+    my $channel = _channelban_channel_obj($self, $target_chan);
+    my $bound = ref $channel;
+    weaken($channel) if $bound;
+    my $delivery = Mediabot::IRC::DeliveryContext::capture_delivery_context($self, $target_chan);
+    if ($delivery->{runtime} && !defined $delivery->{generation}) {
+        _channelban_reply($ctx, "Channel membership unavailable for $target_chan. Ban record left active.");
+        return;
+    }
+    weaken($delivery->{irc});
     my $complete = sub {
         my ($sent) = @_;
         return unless $current->('unban', $ban_id);
+        my $live = _channelban_channel_obj($self, $target_chan);
+        if (($bound && (!$channel || !$live || refaddr($live) != refaddr($channel)))
+            || !Mediabot::IRC::DeliveryContext::delivery_context_current($self, $delivery)) {
+            $self->{logger}->log(1, "channelban: ignored stale unban result for #$ban_id");
+            return;
+        }
         unless ($sent) {
             $self->{logger}->log(1, "channelban: MODE -b write failed for #$ban_id on $target_chan");
             _channelban_reply($ctx, "IRC write failed. Ban record left active.");
