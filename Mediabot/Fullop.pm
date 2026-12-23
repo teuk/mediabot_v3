@@ -45,6 +45,7 @@ sub new {
         delegated_service_masks => ref($args{delegated_service_masks}) eq 'ARRAY'
                             ? [ @{ $args{delegated_service_masks} } ] : undef,
         pending_delegated_bans => [],
+        delegation_sequence => 0,
     }, $class;
 
     my $configured_network = $args{network};
@@ -758,6 +759,7 @@ sub authorize_delegated_ban {
     my $original = $bot && $bot->{channels} && $bot->{channels}{lc $channel};
     my $irc = $bot && $bot->{irc};
     my $token = {
+        sequence   => ++$self->{delegation_sequence},
         lookup     => lc $channel,
         channel    => $self->_fold($channel),
         target     => $key,
@@ -778,7 +780,8 @@ sub authorize_delegated_ban {
 }
 
 sub _consume_delegated_ban {
-    my ($self, $channel, $prefix, $change, $superseded) = @_;
+    my ($self, $channel, $prefix, $change, $superseded, $cutoff) = @_;
+    $cutoff //= $self->{delegation_sequence};
     return 0 unless defined($change)
         && $change->{sign} eq '+'
         && $change->{mode} eq 'b'
@@ -798,6 +801,7 @@ sub _consume_delegated_ban {
     my $pending = $self->{pending_delegated_bans};
     for my $idx (0 .. $#$pending) {
         my $token = $pending->[$idx];
+        next if $token->{sequence} > $cutoff;
         next unless $token->{channel} eq $channel_key;
         next unless $token->{target} eq $key;
         splice @$pending, $idx, 1;
@@ -1080,6 +1084,9 @@ sub _op_policy_current {
 
 sub handle_mode {
     my ($self, %args) = @_;
+    # Policy callbacks can arm a later reply within the same clock tick.
+    # All changes in this MODE share the same authorization boundary.
+    my $cutoff = $self->{delegation_sequence};
     my $channel     = $args{channel};
     my $message     = $args{message};
     my $prefix      = defined($args{prefix}) ? $args{prefix}
@@ -1138,7 +1145,7 @@ sub handle_mode {
             next if $change->{intermediate_op};
             $self->_remember_change($channel, $change, $revoked) unless $superseded->($change);
         }
-        elsif ($self->_consume_delegated_ban($channel, $prefix, $change, $superseded)) {
+        elsif ($self->_consume_delegated_ban($channel, $prefix, $change, $superseded, $cutoff)) {
             push @delegated, $change;
         }
         else {
