@@ -130,6 +130,41 @@ for my $case (qw(nick uid failure cancelled replacement)) {
     }
     is_deeply($irc->{sent},\@wire,"$case KICK requires a completed write on the same connection");
 }
+# MB1976: an outstanding JOIN ban can outlive the channel on the same socket.
+require Mediabot::AI::ConversationRuntimeState;
+for my $case (qw(replaced removed rejoin absent other kick_rejoin)) {
+    no warnings 'redefine';
+    my ($mode,$kick) = (Future->new,Future->new);
+    my (@wire,@logs);
+    local *MB1704::Transport::send_message = sub {
+        push @wire,$_[1];
+        return $_[1] eq 'MODE' ? $mode : $kick;
+    };
+    local *MB1704::Logger::log = sub { push @logs,$_[2] };
+    my $state = Mediabot::AI::ConversationRuntimeState->new;
+    $state->mark_connected;
+    $state->mark_joined('#room') unless $case eq 'absent';
+    $state->mark_joined('#other');
+    my $bot = {irc=>bless({},'MB1704::Transport'), logger=>bless({},'MB1704::Logger'),
+        channels=>{'#room'=>{}}, wit_runtime_state=>$state};
+    Mediabot::ChannelCommands::enforce_join_ban($bot,'#room','Alice',$ordinary);
+    $mode->done if $case eq 'kick_rejoin';
+    if ($case eq 'replaced') { $bot->{channels}{'#room'} = {} }
+    elsif ($case eq 'removed') { delete $bot->{channels}{'#room'} }
+    elsif ($case ne 'absent') {
+        my $target = $case eq 'other' ? '#other' : '#room';
+        $state->mark_left($target);
+        $state->mark_joined($target);
+    }
+    $mode->done unless $mode->is_ready;
+    $kick->done;
+    my $expected = $case eq 'absent' ? [] : $case eq 'other' || $case eq 'kick_rejoin'
+        ? [qw(MODE KICK)] : ['MODE'];
+    is_deeply(\@wire,$expected,"$case JOIN enforcement stays on the original channel");
+    is(scalar(grep { /MODE and KICK sent/ } @logs),$case eq 'other' ? 1 : 0,
+        "$case only a current KICK reports success");
+    ok(!$bot->{_join_kicks},"$case releases the pending JOIN");
+}
 # MB1960: unban while the earlier JOIN write still awaits completion.
 {
     no warnings qw(once redefine);
@@ -208,7 +243,6 @@ for my $case (qw(nick uid failure cancelled replacement)) {
         $db->do('RELEASE old_unban');
     }
     # MB1974: the connection survives a channel departure or replacement.
-    require Mediabot::AI::ConversationRuntimeState;
     for my $case (qw(rejoin replaced other absent_channel)) {
         @replies=();
         @audit=();
