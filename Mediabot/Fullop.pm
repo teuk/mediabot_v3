@@ -883,10 +883,18 @@ sub _sanction {
         return 0;
     }
     $self->{pending_ban_writes}{$id_channel}{$id} = 1;
+    # A ban follows its mask. The subsequent KICK belongs to this membership.
+    $state->{pending_kicks}{$id} = $self->_fold($nick);
+    weaken($state);
     $result ||= {};
     $result->{sanction_pending} = 1;
     $self->_checked_write(sub {
         my ($sent) = @_;
+        my $kick_current;
+        if ($state && (my $kicks = $state->{pending_kicks})) {
+            $kick_current = delete $kicks->{$id};
+            delete $state->{pending_kicks} unless keys %$kicks;
+        }
         delete $self->{pending_ban_writes}{$id_channel}{$id};
         delete $self->{pending_ban_writes}{$id_channel}
             unless keys %{$self->{pending_ban_writes}{$id_channel}};
@@ -910,6 +918,11 @@ sub _sanction {
                     ? 'new row marked inactive' : 'database correction unconfirmed';
             }
             $self->_log(1, "Fullop: MODE +b write failed on $channel for ban #$id ($detail)");
+            return;
+        }
+        unless (defined $kick_current) {
+            delete $result->{sanction_pending};
+            $self->_log(2, "Fullop: membership changed on $channel, skipping KICK for ban #$id");
             return;
         }
         $self->_checked_write(sub {
@@ -1265,11 +1278,16 @@ sub _forget_candidates {
     my @states = defined($channel) ? ($self->{channel_state}{$self->_fold($channel)})
         : values %{$self->{channel_state}};
     for my $state (@states) {
-        next unless $state && ($state->{op_who} || $state->{finishing_who} || $state->{membership_ops});
+        next unless $state && ($state->{op_who} || $state->{finishing_who}
+            || $state->{membership_ops} || $state->{pending_kicks});
         my $request = $state->{op_who};
         for my $nick (@nicks) {
             next unless defined $nick;
             my $key = $self->_fold($nick);
+            if (my $kicks = $state->{pending_kicks}) {
+                delete $kicks->{$_} for grep { $kicks->{$_} eq $key } keys %$kicks;
+                delete $state->{pending_kicks} unless keys %$kicks;
+            }
             if (!$keep_membership && $state->{membership_ops}) {
                 delete $state->{membership_ops}{$key};
                 delete $state->{membership_ops} unless keys %{$state->{membership_ops}};
