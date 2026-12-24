@@ -935,6 +935,29 @@ sub _revoke_sanctioned_ops {
     }
 }
 
+# Keep the KICK separate from the preceding mask write. Its lifetime
+# belongs to this membership, even when two nicks share the same ban.
+sub _pending_member_kick {
+    my ($state, $key) = @_;
+    my $token = $state->{kick_writes} && $state->{kick_writes}{$key};
+    return $token && $token->{guard}->() ? $token : undef;
+}
+
+sub _write_sanction_kick {
+    my ($self, $state, $current, $id, $channel, $nick, $complete) = @_;
+    my $key = $self->_fold($nick);
+    my $token = $state->{kick_writes}{$key} = { guard => $current, ban => $id };
+    weaken($state);
+    $self->_checked_write(sub {
+        # A late completion must not release a replacement member's write.
+        if ($state && $state->{kick_writes} && ($state->{kick_writes}{$key} // 0) == $token) {
+            delete $state->{kick_writes}{$key};
+            delete $state->{kick_writes} unless keys %{$state->{kick_writes}};
+        }
+        $complete->(@_);
+    }, 'KICK', undef, $channel, $nick, DEFAULT_REASON);
+}
+
 sub _sanction {
     my ($self, $channel, $prefix, $result, $revoked) = @_;
     return 0 unless defined($prefix) && $prefix =~ /\A([^!@\s]+)![^!@\s]+\@[^!@\s]+\z/;
@@ -988,6 +1011,10 @@ sub _sanction {
     if ($id || !$revoked->{$nick_key}) {
         $self->_revoke_sanctioned_ops($channel, $state, $nick_key, $id ? $mask : undef);
     }
+    if (my $pending = _pending_member_kick($state, $nick_key)) {
+        # A fallback must not suppress a new managed ban.
+        return 0 if !$id || ($pending->{ban} // '') eq $id;
+    }
     unless ($revoked->{$nick_key}) {
         eval { $self->_announce($channel, $nick); 1 }
             or $self->_log(1, "Fullop: warning unavailable on $channel");
@@ -998,9 +1025,10 @@ sub _sanction {
         # Preserve the kick-only fallback when no managed ban can be issued.
         $self->_log(1, "Fullop: refusing unmanaged IRC ban on $channel, attempting KICK only");
         return 0 unless $current->() && !$revoked->{$nick_key};
-        $self->_checked_write(sub {
+        return 0 if _pending_member_kick($state, $nick_key);
+        $self->_write_sanction_kick($state, $current, $id, $channel, $nick, sub {
             $self->_log(1, "Fullop: fallback KICK write failed on $channel") unless $_[0];
-        }, 'KICK', undef, $channel, $nick, DEFAULT_REASON);
+        });
         return 0;
     }
 
@@ -1053,7 +1081,11 @@ sub _sanction {
             $self->_log(2, "Fullop: membership changed on $channel, skipping KICK for ban #$id");
             return;
         }
-        $self->_checked_write(sub {
+        if (_pending_member_kick($state, $nick_key)) {
+            delete $result->{sanction_pending};
+            return;
+        }
+        $self->_write_sanction_kick($state, $current, $id, $channel, $nick, sub {
             delete $result->{sanction_pending};
             unless ($current->()) {
                 $self->_log(1, "Fullop: stale KICK result ignored for ban #$id on $channel");
@@ -1068,7 +1100,7 @@ sub _sanction {
             if ($self->{bot} && $self->{bot}{metrics}) {
                 $self->{bot}{metrics}->inc('mediabot_fullop_sanctions_total', { channel => $channel });
             }
-        }, 'KICK', undef, $channel, $nick, DEFAULT_REASON);
+        });
     }, 'MODE', undef, $channel, '+b', $mask);
     return $result->{sanctioned} ? 1 : 0;
 }
@@ -1459,13 +1491,18 @@ sub _forget_candidates {
             }
         }
         next unless $state->{op_who} || $state->{finishing_who}
-            || $state->{membership_ops} || $state->{pending_kicks} || $state->{pending_corrections};
+            || $state->{membership_ops} || $state->{pending_kicks} || $state->{kick_writes}
+            || $state->{pending_corrections};
         my $request = $state->{op_who};
         for my $key (@keys) {
             # Invalidate status writes only. A list mask may resemble a nick.
             if (my $pending = $state->{pending_corrections}) {
                 delete $pending->{$_ . ':' . $key} for keys %{$self->{prefix_modes}};
                 delete $state->{pending_corrections} unless keys %$pending;
+            }
+            if (my $writes = $state->{kick_writes}) {
+                delete $writes->{$key};
+                delete $state->{kick_writes} unless keys %$writes;
             }
             if (my $kicks = $state->{pending_kicks}) {
                 delete $kicks->{$_} for grep { $kicks->{$_} eq $key } keys %$kicks;
