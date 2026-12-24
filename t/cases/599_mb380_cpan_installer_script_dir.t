@@ -149,12 +149,22 @@ system('tar', 'czf', "$install/good.tgz", '-C', $install, 'Hailo-0.75') == 0
     or die "cannot create Hailo fixture";
 copy("$install/good.tgz", "$install/short.tgz") or die $!;
 truncate("$install/short.tgz", (-s "$install/good.tgz") - 8) or die $!;
-for my $name (qw(wget curl tar make)) {
+for my $name (qw(wget curl tar make timeout)) {
     open my $fh, '>', "$fakebin/$name" or die $!;
     print {$fh} <<'SH';
 #!/usr/bin/env bash
 set -eu
 case "${0##*/}" in
+  timeout)
+    # Check the production limits, then exercise real timeouts in milliseconds.
+    test "$1" = --kill-after=5s
+    test "$2" = 120s
+    shift 2
+    case "$MB2020_FAIL" in
+      *_stall) exec "$MB_REAL_TIMEOUT" --kill-after=1s 0.5s "$@" ;;
+      *) exec "$@" ;;
+    esac
+    ;;
   wget|curl)
     tool=${0##*/}
     url=${!#}
@@ -168,6 +178,8 @@ case "${0##*/}" in
     echo "$tool $url" >> "$MB380_INSTALL_DIR/transfers"
     echo partial > "$archive"
     case "$MB2020_FAIL" in
+      wget_stall) [[ "$url" == https://www.cpan.org/* ]] || "$MB_REAL_SLEEP" 2 ;;
+      curl_both_stall) "$MB_REAL_SLEEP" 2 ;;
       wget) exit 4 ;;
       curl) exit 22 ;;
       *_retry) [[ "$url" == https://www.cpan.org/* ]] || exit 7 ;;
@@ -197,7 +209,7 @@ esac
 SH
     close $fh;
 }
-chmod 0755, "$fakebin/curl";
+chmod 0755, "$fakebin/curl", "$fakebin/timeout";
 # Restrict PATH so a host wget cannot hide the curl-only case.
 for my $tool (qw(bash dirname touch chmod date tee mktemp rm mkdir gzip cp)) {
     my ($path) = grep { -x $_ } map { "$_/$tool" } split /:/, $ENV{PATH};
@@ -205,10 +217,15 @@ for my $tool (qw(bash dirname touch chmod date tee mktemp rm mkdir gzip cp)) {
 }
 my ($real_tar) = grep { -x $_ } map { "$_/tar" } split /:/, $ENV{PATH};
 local $ENV{MB_REAL_TAR} = $real_tar or die "tar unavailable";
+my ($timeout) = grep { -x $_ } map { "$_/timeout" } split /:/, $ENV{PATH};
+my ($sleep) = grep { -x $_ } map { "$_/sleep" } split /:/, $ENV{PATH};
+local $ENV{MB_REAL_TIMEOUT} = $timeout or die "timeout unavailable";
+local $ENV{MB_REAL_SLEEP} = $sleep or die "sleep unavailable";
 local $ENV{PATH} = $fakebin;
-my %failure = (wget => 4, tar => 2, curl => 22, curl_both_short => 1, curl_both_incomplete => 2, missing => 127);
-for my $stage (qw(wget tar success wget_retry wget_short wget_incomplete
-                  curl curl_ok curl_retry curl_short curl_both_short curl_both_incomplete missing)) {
+my %failure = (wget => 4, tar => 2, curl => 22, curl_both_short => 1, curl_both_incomplete => 2,
+               curl_both_stall => 124, missing => 127);
+for my $stage (qw(wget tar success wget_retry wget_short wget_incomplete wget_stall
+                  curl curl_ok curl_retry curl_short curl_both_short curl_both_incomplete curl_both_stall missing)) {
     unlink "$fakebin/wget" or die $! if $stage eq 'curl';
     unlink "$fakebin/curl" or die $! if $stage eq 'missing';
     local $ENV{MB2020_FAIL} = $stage;
@@ -217,13 +234,13 @@ for my $stage (qw(wget tar success wget_retry wget_short wget_incomplete
     if ($stage ne 'missing') {
         my $tool = $stage =~ /^curl/ ? 'curl' : 'wget';
         my @hosts = ('cpan.metacpan.org');
-        push @hosts, 'www.cpan.org' if $stage =~ /^(wget|curl)(_retry|_(both_)?(short|incomplete))?$/;
+        push @hosts, 'www.cpan.org' if $stage =~ /^(wget|curl)(_retry|_(both_)?(short|incomplete|stall))?$/;
         open my $log, '<', "$install/transfers" or die $!;
         my @calls = <$log>;
         is_deeply(\@calls, [map { "$tool https://$_/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz\n" } @hosts],
             "pinned sources in order ($stage)");
     }
-    if ($stage =~ /_(short|incomplete)$/) {
+    if ($stage =~ /_(short|incomplete|stall)$/) {
         my $count = 0;
         if (open my $extract, '<', "$install/extractions") {
             $count++ while <$extract>;

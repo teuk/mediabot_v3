@@ -247,8 +247,10 @@ if ! perl -MHailo -e "exit 0;" &>/dev/null; then
             ok_failed 127 "Hailo download requires curl or wget."
         fi
         command -v gzip >/dev/null 2>&1 || ok_failed 127 "Hailo requires gzip."
+        command -v timeout >/dev/null 2>&1 || ok_failed 127 "Hailo download requires timeout."
         fetch_hailo() {
-            "${download[@]}" "$1" >>"$CPAN_LOGFILE" 2>&1 || return $?
+            # Bound the entire transfer, including downloader retries and redirects.
+            timeout --kill-after=5s 120s "${download[@]}" "$1" >>"$CPAN_LOGFILE" 2>&1 || return $?
             # A mirror may report success for a truncated response.
             gzip -t Hailo-0.75.tar.gz >>"$CPAN_LOGFILE" 2>&1 || return $?
             # A complete gzip stream can still lack the required build script.
