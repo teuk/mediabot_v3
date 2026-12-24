@@ -238,7 +238,14 @@ if ! perl -MHailo -e "exit 0;" &>/dev/null; then
         workdir=$(mktemp -d /tmp/mediabot-hailo.XXXXXXXX) || exit 1
         trap 'rm -rf -- "$workdir"' EXIT
         cd "$workdir" || exit 1
-        wget https://cpan.metacpan.org/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz >>"$CPAN_LOGFILE" 2>&1
+        hailo_url=https://cpan.metacpan.org/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz
+        if command -v wget >/dev/null 2>&1; then
+            wget "$hailo_url" >>"$CPAN_LOGFILE" 2>&1
+        elif command -v curl >/dev/null 2>&1; then
+            curl -q -fsSL --proto '=https' -o Hailo-0.75.tar.gz "$hailo_url" >>"$CPAN_LOGFILE" 2>&1
+        else
+            ok_failed 127 "Hailo download requires curl or wget."
+        fi
         ok_failed $?
         tar xzf Hailo-0.75.tar.gz >>"$CPAN_LOGFILE" 2>&1
         ok_failed $?
