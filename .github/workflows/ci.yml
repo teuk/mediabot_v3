@@ -90,10 +90,15 @@ jobs:
             echo 'Hailo is already available.'
           elif cpanm --notest --local-lib "$GITHUB_WORKSPACE/local" Hailo; then
             echo 'Hailo installed from CPAN.'
+          elif cpanm --notest --local-lib "$GITHUB_WORKSPACE/local" \
+            https://cpan.metacpan.org/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz; then
+            echo 'Hailo installed from the supported 0.75 archive.'
           else
-            echo 'Normal Hailo installation failed; using the supported 0.75 fallback.'
-            cpanm --notest --local-lib "$GITHUB_WORKSPACE/local" \
-              https://cpan.metacpan.org/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz
+            echo '::warning::Retrying Hailo 0.75 from www.cpan.org with a fresh cache.'
+            HAILO_HOME="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mediabot-hailo.XXXXXX")"
+            PERL_CPANM_HOME="$HAILO_HOME" PERL_CPANM_OPT='--from https://www.cpan.org' \
+              cpanm --notest --local-lib "$GITHUB_WORKSPACE/local" \
+                https://www.cpan.org/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz
           fi
 
           perl -MHailo -e 'print "Hailo $Hailo::VERSION is available\n"'
