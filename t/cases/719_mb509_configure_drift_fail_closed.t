@@ -105,4 +105,27 @@ PERL
             $assert->is(scalar @reports, 0, "no review report published after $case");
         }
     }
+
+    # Feed the interactive selector decimal row numbers and decline every change.
+    for my $row (2 .. 10) {
+        my $file = sprintf '%s/install/migrations/202601%02d_example.sql', $tmp, $row;
+        open my $fh, '>', $file or die $!;
+        close $fh;
+    }
+    open my $helper, '>', "$tmp/install/configure_config.pl" or die $!;
+    print {$helper} 'print "fixture_db";';
+    close $helper;
+    local $ENV{MB2029_CASE} = 'success';
+    for my $choice (qw(1 08 09 010 10 00010 0 11 18446744073709551617)) {
+        local $ENV{MB2030_CHOICE} = $choice;
+        my $output = qx{printf '%s\\n' y "\$MB2030_CHOICE" n '' | bash "\$MB2029_ROOT/configure" -c "\$MB2029_ROOT/mediabot.conf" --drift-only 2>&1};
+        $assert->is($?, 1 << 8, "unresolved drift after choice $choice");
+        if ($choice =~ /^(?:0|11|18446744073709551617)$/) {
+            $assert->like($output, qr/Out of range/, "reject out-of-range choice $choice");
+            $assert->unlike($output, qr/Migration: /, "no migration selected for $choice");
+        } else {
+            my $expected = sprintf '202601%02d_example.sql', $choice;
+            $assert->like($output, qr/Migration: \Q$expected\E/, "decimal choice $choice selects $expected");
+        }
+    }
 };
