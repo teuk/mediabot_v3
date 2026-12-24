@@ -22,7 +22,7 @@ def dependency_block():
 
 
 class Retry(unittest.TestCase):
-    def execute(self, failures=0, log=True, verify_rc=0):
+    def execute(self, failures=0, log=True, verify_rc=0, bad_primary=False):
         tmp = tempfile.TemporaryDirectory(prefix='mb734-cpan-contract-')
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -42,13 +42,15 @@ p=Path(os.environ['TEST_CALLS'])
 rows=p.read_text().splitlines() if p.exists() else []
 home=Path(os.environ['PERL_CPANM_HOME'])
 assert home.is_dir() and not list(home.iterdir()), 'fresh attempt state required'
-assert os.environ['PERL_CPANM_OPT']=='--from https://cpan.metacpan.org'
+source=os.environ['PERL_CPANM_OPT']
+assert source in ('--from https://cpan.metacpan.org','--from https://www.cpan.org')
 assert sys.argv[1:]==['--notest','--local-lib',os.environ['GITHUB_WORKSPACE']+'/local','--installdeps','.']
 assert Path('cpanfile').is_file(), 'dependencies must come from the exported candidate'
-with p.open('a') as f: f.write(json.dumps({'home':str(home),'args':sys.argv[1:]})+'\\n')
+with p.open('a') as f: f.write(json.dumps({'home':str(home),'args':sys.argv[1:],'source':source})+'\\n')
 assert (Path(os.environ['GITHUB_WORKSPACE'])/'local/already-installed').read_text()=='keep me'
 (home/'partial.tar.gz').write_bytes(b'partial archive')
-if len(rows)<int(os.environ['TEST_FAILURES']):
+truncated=os.environ['TEST_BAD_PRIMARY']=='1' and source=='--from https://cpan.metacpan.org'
+if truncated or len(rows)<int(os.environ['TEST_FAILURES']):
  if os.environ['TEST_LOG']=='1': (home/'build.log').write_text('gzip: stdin: unexpected end of file\\n')
  sys.exit(17)
 (Path(os.environ['GITHUB_WORKSPACE'])/'local/new-module').write_text('installed')
@@ -63,7 +65,7 @@ if len(rows)<int(os.environ['TEST_FAILURES']):
         env = dict(os.environ, PATH=str(fake)+os.pathsep+os.environ['PATH'],
                    GITHUB_WORKSPACE=str(workspace), MEDIABOT_CANDIDATE_ROOT=str(candidate),
                    RUNNER_TEMP=str(runner), PERL_CPANM_OPT='--from https://cpan.metacpan.org',
-                   TEST_CALLS=str(calls), TEST_FAILURES=str(failures), TEST_LOG=str(int(log)),
+                   TEST_BAD_PRIMARY=str(int(bad_primary)), TEST_CALLS=str(calls), TEST_FAILURES=str(failures), TEST_LOG=str(int(log)),
                    TEST_DELAYS=str(root/'delays'), TEST_VERIFY=str(root/'verified'))
         result = subprocess.run(['bash','-e','-o','pipefail','-c',dependency_block()], cwd=candidate,
                                 env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=10)
@@ -85,10 +87,21 @@ if len(rows)<int(os.environ['TEST_FAILURES']):
         self.assertEqual(len(rows),2); self.assertEqual(delays,['5']); self.assertTrue(verified)
         self.assertIn('gzip: stdin: unexpected end of file',result.stdout)
 
+    def test_repeated_truncation_on_primary_recovers_on_second_source(self):
+        result, rows, delays, verified = self.execute(bad_primary=True)
+        self.assertEqual(result.returncode,0,result.stdout)
+        self.assertEqual([r['source'] for r in rows],
+                         ['--from https://cpan.metacpan.org','--from https://www.cpan.org'])
+        self.assertEqual(delays,['5'])
+        self.assertTrue(verified)
+
     def test_third_attempt_can_recover(self):
         result, rows, delays, verified = self.execute(failures=2)
         self.assertEqual(result.returncode,0,result.stdout)
-        self.assertEqual(len(rows),3); self.assertEqual(delays,['5','10']); self.assertTrue(verified)
+        self.assertEqual([r['source'] for r in rows],
+                         ['--from https://cpan.metacpan.org','--from https://www.cpan.org',
+                          '--from https://cpan.metacpan.org'])
+        self.assertEqual(delays,['5','10']); self.assertTrue(verified)
 
     def test_permanent_failure_preserves_exit_code_and_stops_before_verifier(self):
         result, rows, delays, verified = self.execute(failures=99)
