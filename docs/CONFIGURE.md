@@ -202,6 +202,10 @@ successful exit returns status `2`. Diagnostics stay on standard error.
 
 Generated SQL is **never** applied automatically.
 
+The guided selector reads row numbers in decimal. For example, `010` selects
+row 10. Zero and numbers beyond the last displayed row are rejected before
+confirmation.
+
 The optional guided selector can only run an official migration after an
 explicit selection and confirmation. The drift checker is then run again with
 `--strict --types --indexes`. If drift remains unresolved, `configure` exits
