@@ -246,11 +246,17 @@ if ! perl -MHailo -e "exit 0;" &>/dev/null; then
         else
             ok_failed 127 "Hailo download requires curl or wget."
         fi
-        if ! "${download[@]}" "https://cpan.metacpan.org/$hailo_path" >>"$CPAN_LOGFILE" 2>&1; then
-            messageln "Hailo download failed, retrying once from www.cpan.org"
+        command -v gzip >/dev/null 2>&1 || ok_failed 127 "Hailo requires gzip."
+        fetch_hailo() {
+            "${download[@]}" "$1" >>"$CPAN_LOGFILE" 2>&1 || return $?
+            # A mirror may report success for a truncated response.
+            gzip -t Hailo-0.75.tar.gz >>"$CPAN_LOGFILE" 2>&1
+        }
+        if ! fetch_hailo "https://cpan.metacpan.org/$hailo_path"; then
+            messageln "Hailo transfer or gzip check failed, retrying once from www.cpan.org"
             # Otherwise wget can save the retry as .1 beside a partial archive.
             rm -f -- Hailo-0.75.tar.gz || exit 1
-            "${download[@]}" "https://www.cpan.org/$hailo_path" >>"$CPAN_LOGFILE" 2>&1
+            fetch_hailo "https://www.cpan.org/$hailo_path"
             ok_failed $?
         fi
         tar xzf Hailo-0.75.tar.gz >>"$CPAN_LOGFILE" 2>&1
