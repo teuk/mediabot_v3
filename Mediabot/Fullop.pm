@@ -1015,6 +1015,16 @@ sub _sanction {
         # A fallback must not suppress a new managed ban.
         return 0 if !$id || ($pending->{ban} // '') eq $id;
     }
+    # Warning callbacks can re-enter before MODE owns the stored row.
+    # A fallback has no row, so scope it to the folded nick instead.
+    my $key = $id ? "ban:$id_channel:$id" : "kick:$nick_key";
+    return 0 if $state->{announcing}{$key};
+    local $state->{announcing}{$key} = 1;
+    if ($id && $self->{pending_ban_writes}{$id_channel}
+            && $self->{pending_ban_writes}{$id_channel}{$id}) {
+        $self->_log(2, "Fullop: MODE +b already pending for ban #$id on $channel");
+        return 0;
+    }
     unless ($revoked->{$nick_key}) {
         eval { $self->_announce($channel, $nick); 1 }
             or $self->_log(1, "Fullop: warning unavailable on $channel");
@@ -1032,12 +1042,6 @@ sub _sanction {
         return 0;
     }
 
-    # An overlapping event must not reissue the same MODE while the
-    # original write can still fail and retire this exact row.
-    if ($self->{pending_ban_writes}{$id_channel}{$id}) {
-        $self->_log(2, "Fullop: MODE +b already pending for ban #$id on $channel");
-        return 0;
-    }
     $self->{pending_ban_writes}{$id_channel}{$id} = 1;
     # A ban follows its mask. The subsequent KICK belongs to this membership.
     $state->{pending_kicks}{$id} = $nick_key unless $revoked->{$nick_key};
