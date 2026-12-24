@@ -944,9 +944,9 @@ sub _pending_member_kick {
 }
 
 sub _write_sanction_kick {
-    my ($self, $state, $current, $id, $channel, $nick, $complete) = @_;
+    my ($self, $state, $token, $channel, $nick, $complete) = @_;
     my $key = $self->_fold($nick);
-    my $token = $state->{kick_writes}{$key} = { guard => $current, ban => $id };
+    $state->{kick_writes}{$key} = $token;
     weaken($state);
     $self->_checked_write(sub {
         # A late completion must not release a replacement member's write.
@@ -978,7 +978,7 @@ sub _sanction {
     my $bans = $self->{channel_ban};
     my $mask = $bans && eval { $bans->mask_from_hostmask($prefix) };
     # A duplicate lookup may fail and trigger a fallback KICK before
-    # the original MODE has settled. Match the requested mask because an
+    # the original MODE or KICK settles. Match the requested mask because an
     # existing stored ban can cover more than this individual identity.
     my $requested = $mask;
     my $id_channel = $self->_channel_id($channel);
@@ -986,6 +986,10 @@ sub _sanction {
     if ($mask && ($id_channel // '') =~ /\A[1-9][0-9]*\z/) {
         my $targets = $state->{pending_kicks} && $state->{pending_kicks}{$nick_key};
         my $pending = $targets && $targets->{$requested};
+        # Only a managed KICK carries the original ban request. A fallback
+        # must leave storage available for a later managed sanction.
+        my $kick = $state->{kick_writes} && $state->{kick_writes}{$nick_key};
+        $pending ||= $kick if $kick && $kick->{ban} && $kick->{requested} eq $requested;
         if ($pending && $pending->{channel_id} eq $id_channel && $pending->{guard}->()) {
             $self->_revoke_sanctioned_ops($channel, $state, $nick_key, $pending->{mask});
             return 0;
@@ -1046,7 +1050,7 @@ sub _sanction {
         $self->_log(1, "Fullop: refusing unmanaged IRC ban on $channel, attempting KICK only");
         return 0 unless $current->() && !$revoked->{$nick_key};
         return 0 if _pending_member_kick($state, $nick_key);
-        $self->_write_sanction_kick($state, $current, $id, $channel, $nick, sub {
+        $self->_write_sanction_kick($state, { guard => $current }, $channel, $nick, sub {
             $self->_log(1, "Fullop: fallback KICK write failed on $channel") unless $_[0];
         });
         return 0;
@@ -1054,7 +1058,10 @@ sub _sanction {
 
     $self->{pending_ban_writes}{$id_channel}{$id} = 1;
     # A ban follows its mask. The subsequent KICK belongs to this membership.
-    my $token = { channel_id => $id_channel, mask => $mask, guard => $current };
+    my $token = {
+        channel_id => $id_channel, mask => $mask, guard => $current,
+        ban => $id, requested => $requested,
+    };
     $state->{pending_kicks}{$nick_key}{$requested} = $token unless $revoked->{$nick_key};
     weaken($state);
     $result ||= {};
@@ -1103,7 +1110,7 @@ sub _sanction {
             delete $result->{sanction_pending};
             return;
         }
-        $self->_write_sanction_kick($state, $current, $id, $channel, $nick, sub {
+        $self->_write_sanction_kick($state, $token, $channel, $nick, sub {
             delete $result->{sanction_pending};
             unless ($current->()) {
                 $self->_log(1, "Fullop: stale KICK result ignored for ban #$id on $channel");
