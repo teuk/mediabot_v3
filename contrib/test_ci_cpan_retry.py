@@ -119,6 +119,25 @@ if truncated or len(rows)<int(os.environ['TEST_FAILURES']):
         self.assertEqual(result.returncode,23,result.stdout)
         self.assertEqual(len(rows),1); self.assertTrue(verified)
 
+    def test_primary_ci_retries_only_failed_perl_setup(self):
+        text = (ROOT/'.github/workflows/ci.yml').read_text()
+        steps = text.split('\n      - name: ')
+        setup = [s for s in steps if 'uses: shogo82148/actions-setup-perl@' in s]
+        self.assertEqual(len(setup), 2)
+        first, retry = setup
+        self.assertEqual(steps.index(retry), steps.index(first) + 1)
+        self.assertIn('        id: perl_setup\n', first)
+        self.assertIn('        continue-on-error: true\n', first)
+        self.assertIn("        if: steps.perl_setup.outcome == 'failure'\n", retry)
+        self.assertNotIn('continue-on-error:', retry)
+        self.assertIn("          PERL_CPANM_OPT: '--from https://www.cpan.org'\n", retry)
+        self.assertIn('          PERL_CPANM_HOME: ${{ runner.temp }}/mediabot-cpanm-retry\n', retry)
+        for setting in ('uses:', 'perl-version:', 'install-modules-with:', 'install-modules-args:'):
+            line = next(line for line in first.splitlines() if line.strip().startswith(setting))
+            self.assertIn(line, retry.splitlines())
+        self.assertIn('enable-modules-cache: true', first)
+        self.assertIn('enable-modules-cache: false', retry)
+
     def test_hailo_install_paths(self):
         archive = '/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz'
         primary = 'https://cpan.metacpan.org'

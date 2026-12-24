@@ -71,12 +71,28 @@ jobs:
           TCL
 
       - name: Set up Perl and install cpanfile dependencies
+        id: perl_setup
+        continue-on-error: true
         uses: shogo82148/actions-setup-perl@v1.41.1
         with:
           perl-version: ${{ env.PERL_VERSION }}
           install-modules-with: cpanm
           install-modules-args: --notest
           enable-modules-cache: true
+
+      # Retry the complete setup so Perl and its local library are both
+      # configured. Keep installed modules and skip a second cache restore.
+      - name: Retry Perl setup with the alternate CPAN source
+        if: steps.perl_setup.outcome == 'failure'
+        uses: shogo82148/actions-setup-perl@v1.41.1
+        env:
+          PERL_CPANM_OPT: '--from https://www.cpan.org'
+          PERL_CPANM_HOME: ${{ runner.temp }}/mediabot-cpanm-retry
+        with:
+          perl-version: ${{ env.PERL_VERSION }}
+          install-modules-with: cpanm
+          install-modules-args: --notest
+          enable-modules-cache: false
 
       # Hailo is deliberately absent from cpanfile. The fallback mirrors the
       # supported installer and is rechecked even when the module cache hits.
