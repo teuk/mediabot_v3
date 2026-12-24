@@ -982,7 +982,7 @@ sub _sanction {
     # existing stored ban can cover more than this individual identity.
     my $requested = $mask;
     my $id_channel = $self->_channel_id($channel);
-    my ($id, $new, $warning_key);
+    my ($id, $new, $request_key, $request);
     if ($mask && ($id_channel // '') =~ /\A[1-9][0-9]*\z/) {
         my $targets = $state->{pending_kicks} && $state->{pending_kicks}{$nick_key};
         my $pending = $targets && $targets->{$requested};
@@ -990,14 +990,19 @@ sub _sanction {
         # must leave storage available for a later managed sanction.
         my $kick = $state->{kick_writes} && $state->{kick_writes}{$nick_key};
         $pending ||= $kick if $kick && $kick->{ban} && $kick->{requested} eq $requested;
-        # The warning can re-enter before MODE is queued. Use its confirmed
-        # mask while the same membership and channel binding are current.
-        $warning_key = "request:$id_channel:$nick_key!$requested";
-        $pending ||= $state->{announcing}{$warning_key};
+        # Storage and warning callbacks can both re-enter before MODE.
+        $request_key = "request:$id_channel:$nick_key!$requested";
+        $pending ||= $state->{announcing}{$request_key};
         if ($pending && $pending->{channel_id} eq $id_channel && $pending->{guard}->()) {
             $self->_revoke_sanctioned_ops($channel, $state, $nick_key, $pending->{mask});
             return 0;
         }
+        # Until storage confirms a mask, only revoke the actor's grants.
+        $request = {
+            channel_id => $id_channel,
+            guard => sub { !$revoked->{$nick_key} && $current->() },
+        };
+        local $state->{announcing}{$request_key} = $request;
         my ($inserted, $error) = eval {
             $bans->add_ban(
                 id_channel      => $id_channel,
@@ -1044,10 +1049,8 @@ sub _sanction {
         return 0;
     }
     unless ($revoked->{$nick_key}) {
-        local $state->{announcing}{$warning_key} = {
-            channel_id => $id_channel, mask => $mask,
-            guard => sub { !$revoked->{$nick_key} && $current->() },
-        } if $id;
+        $request->{mask} = $mask if $id;
+        local $state->{announcing}{$request_key} = $request if $id;
         eval { $self->_announce($channel, $nick); 1 }
             or $self->_log(1, "Fullop: warning unavailable on $channel");
     }
