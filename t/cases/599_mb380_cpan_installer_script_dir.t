@@ -39,6 +39,38 @@ for my $cmd (qw(cpan make gcc)) {
 like($configure_src, qr/command -v curl.*command -v wget/s, 'configure accepts curl or wget as download tool');
 
 my $tmp = tempdir(CLEANUP => 1);
+# Exercise the real config helper without any build, database or sudo tools.
+{
+    my $wizard = "$tmp/wizard";
+    my $bin = "$wizard/bin";
+    make_path($bin, "$wizard/install");
+    for my $file (qw(configure mediabot.sample.conf install/configure_config.pl)) {
+        copy("$root/$file", "$wizard/$file") or die $!;
+    }
+    chmod 0755, "$wizard/install/configure_config.pl";
+    for my $tool (qw(bash dirname date tee chmod mktemp mkdir cat rm perl)) {
+        my ($path) = grep { -x $_ } map { "$_/$tool" } split /:/, $ENV{PATH};
+        symlink $path, "$bin/$tool" or die "link $tool: $!";
+    }
+    open my $uid, '>', "$bin/id" or die $!;
+    print {$uid} "#!/bin/sh\necho 1000\n";
+    close $uid;
+    chmod 0755, "$bin/id";
+    local $ENV{PATH} = $bin;
+    local $ENV{MB_WIZARD} = $wizard;
+    my $run = 'bash "$MB_WIZARD/configure" --yes';
+    my $full = qx{$run 2>&1};
+    isnt($?, 0, 'full install still requires CPAN');
+    like($full, qr/Required command not found: cpan/, 'missing CPAN reported before setup');
+    ok(!-e "$wizard/mediabot.conf", 'failed preflight leaves config untouched');
+    for my $mode (qw(fresh existing)) {
+        my $output = qx{$run --sync-only 2>&1};
+        is($?, 0, "sync-only succeeds without install tools ($mode)") or diag $output;
+        like($output, qr/Configuration synchronization completed/, "sync-only completes audit ($mode)");
+        ok(-s "$wizard/mediabot.conf", "configuration present ($mode)");
+    }
+}
+
 my $install = "$tmp/install";
 my $outside = "$tmp/outside";
 my $fakebin = "$tmp/fakebin";
