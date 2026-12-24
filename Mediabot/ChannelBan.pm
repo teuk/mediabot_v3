@@ -775,6 +775,13 @@ sub mark_removed {
         @bind  = ($selector);
     }
 
+    # Fullop knows the mask sent to IRC, but the database computes its
+    # expiry. Match the bytes in the UPDATE even on case-insensitive columns.
+    if (exists $args{expected_mask}) {
+        $where .= ' AND HEX(mask) = HEX(?)';
+        push @bind, $args{expected_mask};
+    }
+
     # A deferred manual -b must still match the rule authorized before
     # the IRC write. Creation rollback callers do not use this snapshot.
     if (exists $args{expected_ban}) {

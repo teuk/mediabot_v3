@@ -1025,6 +1025,26 @@ for my $case (qw(success failed cancelled reused neighbor changed reload)) {
     }
     release_1423($b);
 }
+# MB2016: a delayed MODE failure must not retire a different mask at the same ID.
+for my $case (qw(unchanged changed case_only cancelled)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb, announce_cb=>sub { 1 });
+    my $mode = $irc->{MODE} = Future->new;
+    $guard->_sanction('#one','Visitor!uid987@pool.irccloud.com');
+    my $same = $case eq 'unchanged';
+    my $mask = $case eq 'case_only' ? '*!UID987@*' : '*!uid988@*';
+    $b->{dbh}->do('UPDATE CHANNEL_BAN SET mask=? WHERE id_channel_ban=9',undef,$mask) unless $same;
+    $case eq 'cancelled' ? $mode->cancel : $mode->fail('write refused');
+    is_deeply(active_1423($b),$same ? [1,2,3,4] : [1,2,3,4,9],
+        "$case only rolls back the original mask");
+    is($b->{dbh}->selectrow_array('SELECT removed_by_nick FROM CHANNEL_BAN WHERE id_channel_ban=9'),
+        $same ? 'Mediabot +Fullop' : undef,"$case preserves unrelated removal metadata");
+    like(join(' ',@{$b->{logger}{rows}}),$same ? qr/new row marked inactive/ : qr/correction unconfirmed/,
+        "$case reports only confirmed rollback");
+    release_1423($b);
+}
 # MB2015: a failed MODE still owns its row during the rollback callback.
 for my $case (qw(before after busy cancelled exception shared)) {
     my $b = fixture_1423();
