@@ -142,18 +142,28 @@ for my $name (qw(wget curl tar make)) {
 #!/usr/bin/env bash
 set -eu
 case "${0##*/}" in
-  wget)
-    [ "$MB2020_FAIL" != wget ] || exit 4
-    touch Hailo-0.75.tar.gz
-    ;;
-  curl)
-    test "$*" = "-q -fsSL --proto =https -o Hailo-0.75.tar.gz https://cpan.metacpan.org/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz"
-    [ "$MB2020_FAIL" != curl ] || exit 22
-    touch Hailo-0.75.tar.gz
+  wget|curl)
+    tool=${0##*/}
+    url=${!#}
+    archive=Hailo-0.75.tar.gz
+    test ! -e "$archive"
+    if [ "$tool" = curl ]; then
+        test "$*" = "-q -fsSL --proto =https -o $archive $url"
+    else
+        test "$*" = "$url"
+    fi
+    echo "$tool $url" >> "$MB380_INSTALL_DIR/transfers"
+    echo partial > "$archive"
+    case "$MB2020_FAIL" in
+      wget) exit 4 ;;
+      curl) exit 22 ;;
+      *_retry) [[ "$url" == https://www.cpan.org/* ]] || exit 7 ;;
+    esac
+    echo complete > "$archive"
     ;;
   tar)
     [ "$MB2020_FAIL" != tar ] || exit 2
-    test -f Hailo-0.75.tar.gz
+    test "$( < Hailo-0.75.tar.gz )" = complete
     mkdir -p Hailo-0.75
     ;;
   make)
@@ -172,12 +182,21 @@ for my $tool (qw(bash dirname touch chmod date tee mktemp rm mkdir)) {
 }
 local $ENV{PATH} = $fakebin;
 my %failure = (wget => 4, tar => 2, curl => 22, missing => 127);
-for my $stage (qw(wget tar success curl curl_ok missing)) {
+for my $stage (qw(wget tar success wget_retry curl curl_ok curl_retry missing)) {
     unlink "$fakebin/wget" or die $! if $stage eq 'curl';
     unlink "$fakebin/curl" or die $! if $stage eq 'missing';
     local $ENV{MB2020_FAIL} = $stage;
-    unlink "$install/build.cwd", "$install/hailo.installed";
+    unlink "$install/transfers", "$install/build.cwd", "$install/hailo.installed";
     my $status = system('bash', '-c', $cmd);
+    if ($stage ne 'missing') {
+        my $tool = $stage =~ /^curl/ ? 'curl' : 'wget';
+        my @hosts = ('cpan.metacpan.org');
+        push @hosts, 'www.cpan.org' if $stage =~ /^(wget|curl)(_retry)?$/;
+        open my $log, '<', "$install/transfers" or die $!;
+        my @calls = <$log>;
+        is_deeply(\@calls, [map { "$tool https://$_/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz\n" } @hosts],
+            "pinned sources in order ($stage)");
+    }
     if (!exists $failure{$stage}) {
         is($status, 0, "fresh Hailo fallback succeeds ($stage)") or next;
         open my $fh, '<', "$install/build.cwd" or die $!;

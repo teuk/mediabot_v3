@@ -238,15 +238,21 @@ if ! perl -MHailo -e "exit 0;" &>/dev/null; then
         workdir=$(mktemp -d /tmp/mediabot-hailo.XXXXXXXX) || exit 1
         trap 'rm -rf -- "$workdir"' EXIT
         cd "$workdir" || exit 1
-        hailo_url=https://cpan.metacpan.org/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz
+        hailo_path=authors/id/A/AV/AVAR/Hailo-0.75.tar.gz
         if command -v wget >/dev/null 2>&1; then
-            wget "$hailo_url" >>"$CPAN_LOGFILE" 2>&1
+            download=(wget)
         elif command -v curl >/dev/null 2>&1; then
-            curl -q -fsSL --proto '=https' -o Hailo-0.75.tar.gz "$hailo_url" >>"$CPAN_LOGFILE" 2>&1
+            download=(curl -q -fsSL --proto '=https' -o Hailo-0.75.tar.gz)
         else
             ok_failed 127 "Hailo download requires curl or wget."
         fi
-        ok_failed $?
+        if ! "${download[@]}" "https://cpan.metacpan.org/$hailo_path" >>"$CPAN_LOGFILE" 2>&1; then
+            messageln "Hailo download failed, retrying once from www.cpan.org"
+            # Otherwise wget can save the retry as .1 beside a partial archive.
+            rm -f -- Hailo-0.75.tar.gz || exit 1
+            "${download[@]}" "https://www.cpan.org/$hailo_path" >>"$CPAN_LOGFILE" 2>&1
+            ok_failed $?
+        fi
         tar xzf Hailo-0.75.tar.gz >>"$CPAN_LOGFILE" 2>&1
         ok_failed $?
         cd Hailo-0.75 || exit 1
