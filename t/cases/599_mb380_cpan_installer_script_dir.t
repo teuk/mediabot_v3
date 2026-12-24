@@ -136,7 +136,7 @@ ok(!-e "$outside/cpan_install_details.log", 'no detail log leaks into caller dir
 
 # Leave a previous build behind and fail each preparation stage in turn.
 make_path("$install/Hailo-0.75");
-for my $name (qw(wget tar make)) {
+for my $name (qw(wget curl tar make)) {
     open my $fh, '>', "$fakebin/$name" or die $!;
     print {$fh} <<'SH';
 #!/usr/bin/env bash
@@ -144,6 +144,11 @@ set -eu
 case "${0##*/}" in
   wget)
     [ "$MB2020_FAIL" != wget ] || exit 4
+    touch Hailo-0.75.tar.gz
+    ;;
+  curl)
+    test "$*" = "-q -fsSL --proto =https -o Hailo-0.75.tar.gz https://cpan.metacpan.org/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz"
+    [ "$MB2020_FAIL" != curl ] || exit 22
     touch Hailo-0.75.tar.gz
     ;;
   tar)
@@ -159,18 +164,28 @@ esac
 SH
     close $fh;
 }
-for my $stage (qw(wget tar success)) {
+chmod 0755, "$fakebin/curl";
+# Restrict PATH so a host wget cannot hide the curl-only case.
+for my $tool (qw(bash dirname touch chmod date tee mktemp rm mkdir)) {
+    my ($path) = grep { -x $_ } map { "$_/$tool" } split /:/, $ENV{PATH};
+    symlink $path, "$fakebin/$tool" or die "link $tool: $!";
+}
+local $ENV{PATH} = $fakebin;
+my %failure = (wget => 4, tar => 2, curl => 22, missing => 127);
+for my $stage (qw(wget tar success curl curl_ok missing)) {
+    unlink "$fakebin/wget" or die $! if $stage eq 'curl';
+    unlink "$fakebin/curl" or die $! if $stage eq 'missing';
     local $ENV{MB2020_FAIL} = $stage;
     unlink "$install/build.cwd", "$install/hailo.installed";
     my $status = system('bash', '-c', $cmd);
-    if ($stage eq 'success') {
-        is($status, 0, 'fresh Hailo fallback succeeds');
+    if (!exists $failure{$stage}) {
+        is($status, 0, "fresh Hailo fallback succeeds ($stage)") or next;
         open my $fh, '<', "$install/build.cwd" or die $!;
         chomp(my $build = <$fh> // '');
         isnt($build, "$install/Hailo-0.75", 'build ignores stale source tree');
         ok(!-e $build, 'temporary build removed');
     } else {
-        is($status, ($stage eq 'wget' ? 4 : 2) << 8, "propagates $stage failure");
+        is($status, $failure{$stage} << 8, "propagates $stage failure");
         ok(!-e "$install/build.cwd", "no stale build after $stage failure");
     }
     ok(-d "$install/Hailo-0.75", 'previous tree left alone');

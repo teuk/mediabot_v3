@@ -53,7 +53,7 @@ return sub {
 
     $assert->like(
         $src,
-        qr/wget https:\/\/cpan\.metacpan\.org\/authors\/id\/A\/AV\/AVAR\/Hailo-0\.75\.tar\.gz/,
+        qr/hailo_url=https:\/\/cpan\.metacpan\.org\/authors\/id\/A\/AV\/AVAR\/Hailo-0\.75\.tar\.gz.*?wget "\$hailo_url"/s,
         'manual Hailo fallback still downloads the pinned Hailo archive'
     );
 
