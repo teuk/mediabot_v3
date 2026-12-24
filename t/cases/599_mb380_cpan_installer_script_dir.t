@@ -77,6 +77,23 @@ my $tmp = tempdir(CLEANUP => 1);
         like($output, qr/Configuration synchronization completed/, "sync-only completes audit ($mode)");
         ok(-s "$wizard/mediabot.conf", "configuration present ($mode)");
     }
+    # An existing config previously let the drift-only branch exit successfully
+    # without invoking a checker when database operations were disabled.
+    my $target = "$wizard/isolated";
+    make_path($target);
+    copy("$wizard/mediabot.conf", "$target/existing.conf") or die $!;
+    open my $log, '>', "$wizard/configure.log" or die $!;
+    print {$log} "previous run\n";
+    close $log;
+    for my $flags ('--drift-only --skip-db', '--skip-db --drift-only') {
+        my $output = qx{$run -c "$target/existing.conf" $flags 2>&1};
+        is($?, 2 << 8, "reject conflicting options ($flags)");
+        like($output, qr/--drift-only cannot be combined with --skip-db/, 'report both conflicting options');
+    }
+    ok(!-e "$target/run" && !-e "$target/config-backups", 'invalid request creates no directories');
+    open my $previous, '<', "$wizard/configure.log" or die $!;
+    is(do { local $/; <$previous> }, "previous run\n", 'invalid request preserves the previous log');
+    close $previous;
     my $audit = qx{$run --skip-cpan --skip-db 2>&1};
     is($?, 0, 'existing config can skip both installers') or diag $audit;
     like($audit, qr/Final strict configuration audit/, 'skipping installers retains strict audit');

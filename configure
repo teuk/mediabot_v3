@@ -34,7 +34,7 @@ Options:
       --sync-only       Synchronize/complete the config and stop
       --skip-db         Skip database creation/drift checks
       --skip-cpan       Skip Perl module installation
-      --drift-only      Run database drift workflow only
+      --drift-only      Run database drift workflow only (incompatible with --skip-db)
   -y, --yes             Accept safe default answers where supported
   -s <file>             Legacy server configuration mode
   -l                    List servers in legacy -s mode
@@ -234,6 +234,11 @@ while [[ $# -gt 0 ]]; do
         *) fail "Unknown option: $1" ;;
     esac
 done
+
+if [[ "$DRIFT_ONLY" -eq 1 && "$SKIP_DB" -eq 1 ]]; then
+    printf '%s\n' 'ERROR: --drift-only cannot be combined with --skip-db' >&2
+    exit 2
+fi
 
 if [[ -n "$LEGACY_SERVER_CONF" ]]; then
     LEGACY_SERVER_CONF="$(absolute_path "$LEGACY_SERVER_CONF")"
