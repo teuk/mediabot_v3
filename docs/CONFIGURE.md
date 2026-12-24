@@ -202,6 +202,10 @@ successful exit returns status `2`. Diagnostics stay on standard error.
 
 Generated SQL is **never** applied automatically.
 
+If listing or sorting the official migrations fails, the wizard keeps the
+review report, returns the failing command’s status and hides the partial
+list. An empty directory leaves the drift unresolved without offering a choice.
+
 The guided selector reads row numbers in decimal. For example, `010` selects
 row 10. Zero and numbers beyond the last displayed row are rejected before
 confirmation.

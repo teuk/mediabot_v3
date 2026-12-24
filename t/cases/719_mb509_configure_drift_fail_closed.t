@@ -128,4 +128,24 @@ PERL
             $assert->like($output, qr/Migration: \Q$expected\E/, "decimal choice $choice selects $expected");
         }
     }
+
+    # A producer may emit valid rows before reporting a read or sort error.
+    for my $stage (qw(find sort cut)) {
+        my $stub = "$tmp/bin/$stage";
+        open my $cmd, '>', $stub or die $!;
+        print {$cmd} "#!/bin/sh\n";
+        print {$cmd} $stage eq 'find' ? "echo 20260101_example.sql\n" : "cat\n";
+        print {$cmd} "exit 37\n";
+        close $cmd;
+        chmod 0755, $stub;
+        my $output = qx{bash "\$MB2029_ROOT/configure" --drift-only --yes 2>&1};
+        $assert->is($?, 37 << 8, "propagate $stage failure after partial output");
+        $assert->unlike($output, qr/Official migration files|20260101_example/, "hide partial list after $stage failure");
+        $assert->like($output, qr/Cannot list official migrations/, "explain $stage failure");
+        unlink $stub or die $!;
+    }
+    unlink $_ or die $! for File::Glob::bsd_glob("$tmp/install/migrations/*.sql");
+    my $empty = qx{bash "\$MB2029_ROOT/configure" --drift-only --yes 2>&1};
+    $assert->is($?, 1 << 8, 'empty directory leaves unresolved drift');
+    $assert->unlike($empty, qr/Cannot list official migrations|^\s*1\)/m, 'no phantom row or error on empty list');
 };
