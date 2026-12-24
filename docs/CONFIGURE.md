@@ -152,7 +152,11 @@ install/cpan_install_details.log
 ```
 
 The main wizard checks `cpan`, `make`, `gcc`, and a download tool before it
-creates or updates the database.
+creates or updates the database. For configuration work alone, use
+`./configure --sync-only` as the dedicated non-root user. This mode runs the
+Perl configuration helper and audit without requiring CPAN, build tools,
+a downloader, the MySQL client or sudo. If combined with `--drift-only`,
+the drift workflow takes precedence.
 
 The runtime uses the `DBD::MariaDB` CPAN driver. If that module is not already
 installed, the wizard also requires `mariadb_config` or `mysql_config` so CPAN
