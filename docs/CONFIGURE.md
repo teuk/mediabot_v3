@@ -204,7 +204,11 @@ explicit selection and confirmation. The drift checker is then run again with
 non-zero instead of reporting a successful configuration. Use `--sync-only` or
 `--skip-db` when the intent is configuration maintenance without DB validation.
 
-Run only the drift workflow with:
+Combining `--drift-only` with `--skip-db` requests a database check while
+disabling it. The wizard reports the conflict on standard error and exits
+with status `2` before writing the log or creating directories.
+
+To check the database alone, run the following command.
 
 ```bash
 ./configure --config mediabot.conf --drift-only
