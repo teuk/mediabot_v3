@@ -7,6 +7,10 @@ use strict;
 use warnings;
 BEGIN { use FindBin qw($Bin); unshift @INC, "$Bin/../lib", "$Bin/../.."; }
 use File::Spec;
+use File::Temp ();
+use File::Glob ();
+use File::Path ();
+use File::Copy ();
 
 sub _slurp_719 {
     my ($p) = @_;
@@ -61,4 +65,44 @@ return sub {
     $assert->like($cfgdoc,
         qr/exits\s+non-zero/i,
         'configure documentation states fail-closed behavior');
+
+    # Exercise the actual wizard with a local checker and no database access.
+    my $tmp = File::Temp::tempdir(CLEANUP => 1);
+    File::Path::make_path("$tmp/bin", "$tmp/tools", "$tmp/install/migrations");
+    File::Copy::copy('configure', "$tmp/configure") or die $!;
+    for my $file (qw(mediabot.conf mediabot.sample.conf install/configure_config.pl
+                     install/migrations/20260101_example.sql bin/id bin/mysql bin/sudo)) {
+        open my $fh, '>', "$tmp/$file" or die $!;
+        print {$fh} $file eq 'bin/id' ? "#!/bin/sh\necho 1000\n" : "#!/bin/sh\nexit 99\n";
+        close $fh;
+        chmod 0755, "$tmp/$file";
+    }
+    open my $checker, '>', "$tmp/tools/check_schema_drift.pl" or die $!;
+    print {$checker} <<'PERL';
+exit 1 if grep { $_ eq '--strict' } @ARGV;
+warn "generator diagnostic\n";
+print "report output\n" unless $ENV{MB2029_CASE} eq 'empty';
+exit($ENV{MB2029_CASE} eq 'failure' ? 42 : 0);
+PERL
+    close $checker;
+    local $ENV{PATH} = "$tmp/bin:$ENV{PATH}";
+    local $ENV{MB2029_ROOT} = $tmp;
+    for my $case (qw(failure empty success)) {
+        local $ENV{MB2029_CASE} = $case;
+        my $output = qx{bash "\$MB2029_ROOT/configure" --drift-only --yes 2>&1};
+        my $rc = $?;
+        my @reports = File::Glob::bsd_glob("$tmp/run/schema_drift_*.txt");
+        my @partial = File::Glob::bsd_glob("$tmp/run/*.partial");
+        $assert->is(scalar @partial, 0, "no partial report after $case");
+        $assert->like($output, qr/generator diagnostic/, "diagnostic remains visible ($case)");
+        if ($case eq 'success') {
+            $assert->is($rc, 1 << 8, 'valid preview still leaves unresolved drift');
+            $assert->like($output, qr/20260101_example\.sql/, 'valid preview lists official migrations');
+            $assert->is(scalar @reports, 1, 'one review report published');
+        } else {
+            $assert->is($rc, ($case eq 'failure' ? 42 : 2) << 8, "report $case status propagated");
+            $assert->unlike($output, qr/Official migration files|20260101_example/, "no selector after report $case");
+            $assert->is(scalar @reports, 0, "no review report published after $case");
+        }
+    }
 };

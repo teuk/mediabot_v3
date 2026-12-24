@@ -195,6 +195,10 @@ perl tools/check_schema_drift.pl --conf=mediabot.conf --strict --types --indexes
 
 If drift is found, it writes a review report under `run/` using the same
 type/index-aware checks and lists the official files in `install/migrations/`.
+The wizard publishes a `.txt` report only after the generator succeeds with
+nonempty output. If generation fails, the wizard stops before migration
+selection and returns the generator’s exit code. Empty output after a
+successful exit returns status `2`. Diagnostics stay on standard error.
 
 Generated SQL is **never** applied automatically.
 
