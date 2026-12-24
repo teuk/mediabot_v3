@@ -987,6 +987,63 @@ for my $rank (0,1) {
     is($result->{corrected},$rank ? 0 : 1,$rank ? 'discard stale owner repair' : 'preserve quiet list repair');
     release_1423($b);
 }
+# MB2009: the MODE may be complete while its KICK is still pending.
+for my $case (qw(success failed cancelled fallback reuse neighbor)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $fallback = $case eq 'fallback';
+    my $warnings = 0;
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb,
+        channel_id_cb=>sub { $fallback ? 0 : 10 }, announce_cb=>sub { ++$warnings });
+    my $first = $irc->{KICK} = Future->new;
+    my $prefix = '[Visitor!uid987@pool.irccloud.com';
+    $guard->_sanction('#one',$prefix);
+    $cb->{duplicate} = 1;
+    my $second = $irc->{KICK} = Future->new;
+    $guard->forget_op_candidate('#ONE','{visitor') if $case eq 'reuse';
+    my $next = $case eq 'neighbor' ? 'Other!uid987@pool.irccloud.com' : '{visitor!uid987@pool.irccloud.com';
+    $guard->_sanction('#one',$next);
+    my $independent = $case eq 'reuse' || $case eq 'neighbor';
+    my @commands = $fallback ? ('KICK') : $independent ? qw(MODE KICK MODE KICK) : qw(MODE KICK);
+    is_deeply([map { $_->[0] } @{$irc->{sent}}],\@commands,"$case isolates pending KICK by membership");
+    is($warnings,$independent ? 2 : 1,"$case warns once per pending sanction");
+    if ($case eq 'failed') { $first->fail('write refused') }
+    elsif ($case eq 'cancelled') { $first->cancel }
+    else { $first->done }
+    if ($case eq 'reuse') {
+        $guard->_sanction('#one',$next);
+        is(scalar @{$irc->{sent}},4,'late completion leaves the replacement KICK protected');
+    }
+    $second->done;
+    my $count = $fallback || $case =~ /^(failed|cancelled)$/ ? 0 : $independent ? 2 : 1;
+    is(scalar @{$b->{metrics}{events}},$count,"$case counts each completed sanction once");
+    my $before = scalar @{$irc->{sent}};
+    $irc->{KICK} = 1;
+    $guard->_sanction('#one',$next);
+    is(scalar @{$irc->{sent}} - $before,$fallback ? 1 : 2,"$case permits a later retry");
+    release_1423($b);
+}
+{
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $id = 0;
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb,
+        channel_id_cb=>sub { $id }, announce_cb=>sub { 1 });
+    my $kick = $irc->{KICK} = Future->new;
+    my $prefix = 'Visitor!uid987@pool.irccloud.com';
+    $guard->_sanction('#one',$prefix);
+    $id = 10;
+    my $result = {sanctioned=>0};
+    $guard->_sanction('#one',$prefix,$result);
+    is_deeply([map { $_->[0] } @{$irc->{sent}}],[qw(KICK MODE)],
+        'a pending fallback permits the managed ban without a second KICK');
+    $kick->done;
+    is_deeply(active_1423($b),[1,2,3,4,9],'the managed rule remains active');
+    ok(!$result->{sanction_pending},'no second KICK result left pending');
+    release_1423($b);
+}
 # MB2008: storage and diagnostic callbacks can outlive the original target.
 for my $case (qw(store_reload store_transport log_part log_nick log_rejoin log_transport log_other)) {
     my $b = fixture_1423();
