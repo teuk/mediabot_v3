@@ -136,6 +136,12 @@ ok(!-e "$outside/cpan_install_details.log", 'no detail log leaks into caller dir
 
 # Leave a previous build behind and fail each preparation stage in turn.
 make_path("$install/Hailo-0.75");
+# Real gzip data, with a second copy missing its trailer. Both transfers
+# return success so the installer must check the data before extraction.
+system('tar', 'czf', "$install/good.tgz", '-C', $install, 'Hailo-0.75') == 0
+    or die "cannot create Hailo fixture";
+copy("$install/good.tgz", "$install/short.tgz") or die $!;
+truncate("$install/short.tgz", (-s "$install/good.tgz") - 8) or die $!;
 for my $name (qw(wget curl tar make)) {
     open my $fh, '>', "$fakebin/$name" or die $!;
     print {$fh} <<'SH';
@@ -159,11 +165,17 @@ case "${0##*/}" in
       curl) exit 22 ;;
       *_retry) [[ "$url" == https://www.cpan.org/* ]] || exit 7 ;;
     esac
-    echo complete > "$archive"
+    if [[ "$MB2020_FAIL" == curl_both_short ||
+          ( "$MB2020_FAIL" == *_short && "$url" == https://cpan.metacpan.org/* ) ]]; then
+        cp "$MB380_INSTALL_DIR/short.tgz" "$archive"
+    else
+        cp "$MB380_INSTALL_DIR/good.tgz" "$archive"
+    fi
     ;;
   tar)
     [ "$MB2020_FAIL" != tar ] || exit 2
-    test "$( < Hailo-0.75.tar.gz )" = complete
+    echo extraction >> "$MB380_INSTALL_DIR/extractions"
+    gzip -t Hailo-0.75.tar.gz
     mkdir -p Hailo-0.75
     ;;
   make)
@@ -176,26 +188,33 @@ SH
 }
 chmod 0755, "$fakebin/curl";
 # Restrict PATH so a host wget cannot hide the curl-only case.
-for my $tool (qw(bash dirname touch chmod date tee mktemp rm mkdir)) {
+for my $tool (qw(bash dirname touch chmod date tee mktemp rm mkdir gzip cp)) {
     my ($path) = grep { -x $_ } map { "$_/$tool" } split /:/, $ENV{PATH};
     symlink $path, "$fakebin/$tool" or die "link $tool: $!";
 }
 local $ENV{PATH} = $fakebin;
-my %failure = (wget => 4, tar => 2, curl => 22, missing => 127);
-for my $stage (qw(wget tar success wget_retry curl curl_ok curl_retry missing)) {
+my %failure = (wget => 4, tar => 2, curl => 22, curl_both_short => 1, missing => 127);
+for my $stage (qw(wget tar success wget_retry wget_short curl curl_ok curl_retry curl_short curl_both_short missing)) {
     unlink "$fakebin/wget" or die $! if $stage eq 'curl';
     unlink "$fakebin/curl" or die $! if $stage eq 'missing';
     local $ENV{MB2020_FAIL} = $stage;
-    unlink "$install/transfers", "$install/build.cwd", "$install/hailo.installed";
+    unlink "$install/extractions", "$install/transfers", "$install/build.cwd", "$install/hailo.installed";
     my $status = system('bash', '-c', $cmd);
     if ($stage ne 'missing') {
         my $tool = $stage =~ /^curl/ ? 'curl' : 'wget';
         my @hosts = ('cpan.metacpan.org');
-        push @hosts, 'www.cpan.org' if $stage =~ /^(wget|curl)(_retry)?$/;
+        push @hosts, 'www.cpan.org' if $stage =~ /^(wget|curl)(_retry|_short|_both_short)?$/;
         open my $log, '<', "$install/transfers" or die $!;
         my @calls = <$log>;
         is_deeply(\@calls, [map { "$tool https://$_/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz\n" } @hosts],
             "pinned sources in order ($stage)");
+    }
+    if ($stage =~ /_short$/) {
+        my $count = 0;
+        if (open my $extract, '<', "$install/extractions") {
+            $count++ while <$extract>;
+        }
+        is($count, $stage eq 'curl_both_short' ? 0 : 1, "only extract valid gzip data ($stage)");
     }
     if (!exists $failure{$stage}) {
         is($status, 0, "fresh Hailo fallback succeeds ($stage)") or next;
