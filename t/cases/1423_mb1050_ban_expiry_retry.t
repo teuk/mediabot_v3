@@ -1026,13 +1026,21 @@ for my $case (qw(success failed cancelled reused neighbor changed reload)) {
     release_1423($b);
 }
 # MB2010: the warning itself may trigger another sanction before MODE.
-for my $case (qw(pending nested delayed failed fallback neighbor)) {
+for my $case (qw(pending nested delayed failed busy busy_failed fallback neighbor)) {
     my $b = fixture_1423();
     my $irc = bless $b->{irc}, 'MB1706::IRC';
     my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
     my $fallback = $case eq 'fallback' || $case eq 'neighbor';
     my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb,
         channel_id_cb=>sub { $fallback ? 0 : 10 });
+    # MB2013: a second storage attempt inside the warning can be busy.
+    my $calls = 0;
+    my $insert = $cb->can('add_ban');
+    no warnings 'redefine';
+    local *MB1706::Bans::add_ban = sub {
+        return (undef,'database busy') if ++$calls > 1 && $case =~ /^busy/;
+        goto &$insert;
+    };
     my $warnings = 0;
     my $alias = '{visitor!uid987@pool.irccloud.com';
     $guard->{announce_cb} = sub {
@@ -1041,7 +1049,7 @@ for my $case (qw(pending nested delayed failed fallback neighbor)) {
         $guard->_sanction('#one',$case eq 'neighbor' ? 'Other!u@host' : $alias);
     };
     $irc->{MODE} = Future->new if $case eq 'pending' || $case eq 'delayed';
-    $irc->{MODE} = 0 if $case eq 'failed';
+    $irc->{MODE} = 0 if $case eq 'failed' || $case eq 'busy_failed';
     my $result = {sanctioned=>0};
     $guard->_sanction('#one','[Visitor!uid987@pool.irccloud.com',$result);
     if ($case eq 'pending') {
@@ -1053,7 +1061,8 @@ for my $case (qw(pending nested delayed failed fallback neighbor)) {
         ok($result->{sanction_pending},'original writer owns the pending MODE');
         $irc->{MODE}->fail('write refused');
     }
-    my $failed = $case eq 'failed' || $case eq 'delayed';
+    my $failed = $case eq 'failed' || $case eq 'delayed' || $case eq 'busy_failed';
+    is($calls,1,"$case uses one storage attempt for the managed sanction") unless $fallback;
     is($warnings,$case eq 'neighbor' ? 2 : 1,"$case warns once per sanction");
     my @expected = $case eq 'neighbor' ? qw(KICK KICK) : $fallback ? ('KICK')
         : $failed ? ('MODE') : qw(MODE KICK);
@@ -1062,6 +1071,30 @@ for my $case (qw(pending nested delayed failed fallback neighbor)) {
         "$case leaves rollback with the original writer");
     is(scalar @{$b->{metrics}{events}},$fallback || $failed ? 0 : 1,
         "$case counts only the original successful sanction");
+    delete $guard->{announce_cb};
+    release_1423($b);
+}
+for my $case (qw(reused changed exception)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb);
+    my ($calls,$warnings) = (0,0);
+    my $insert = $cb->can('add_ban');
+    no warnings 'redefine';
+    local *MB1706::Bans::add_ban = sub { ++$calls; goto &$insert };
+    my $prefix = 'Visitor!uid987@pool.irccloud.com';
+    $guard->{announce_cb} = sub {
+        return if ++$warnings > 1;
+        $cb->{duplicate} = 1;
+        die "warning unavailable\n" if $case eq 'exception';
+        $guard->forget_op_candidate('#one','Visitor') if $case eq 'reused';
+        $guard->_sanction('#one',$case eq 'changed' ? 'Visitor!uid988@pool.irccloud.com' : $prefix);
+    };
+    $guard->_sanction('#one',$prefix);
+    $guard->_sanction('#one',$prefix) if $case eq 'exception';
+    is($calls,2,"$case permits a distinct or later storage attempt");
+    ok(!keys %{$guard->_state_for('#one')->{announcing}},"$case releases warning guards");
     delete $guard->{announce_cb};
     release_1423($b);
 }
