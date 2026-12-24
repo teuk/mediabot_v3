@@ -987,6 +987,41 @@ for my $rank (0,1) {
     is($result->{corrected},$rank ? 0 : 1,$rank ? 'discard stale owner repair' : 'preserve quiet list repair');
     release_1423($b);
 }
+# MB2008: storage and diagnostic callbacks can outlive the original target.
+for my $case (qw(store_reload store_transport log_part log_nick log_rejoin log_transport log_other)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $stored = $case =~ /^store_/;
+    my $warnings = 0;
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb,
+        channel_id_cb=>sub { $stored ? 10 : 0 }, announce_cb=>sub { ++$warnings });
+    my $insert = $cb->can('add_ban');
+    no warnings 'redefine';
+    local *MB1706::Bans::add_ban = sub {
+        my @result = $insert->(@_);
+        $b->{channels}{'#one'} = Mediabot::Channel->new({id=>10,name=>'#one'}) if $case eq 'store_reload';
+        $b->{irc} = bless {connected=>1,sent=>[]},'MB1706::IRC' if $case eq 'store_transport';
+        return @result;
+    };
+    local *MB1050::Log::log = sub {
+        return 1 unless $_[2] =~ /attempting KICK only/;
+        $guard->forget_op_candidate('#ONE','{visitor') if $case eq 'log_part';
+        $guard->handle_nick('Another','{visitor') if $case eq 'log_nick';
+        $guard->reset_channel('#one') if $case eq 'log_rejoin';
+        $guard->reset_channel('#two') if $case eq 'log_other';
+        $b->{irc} = bless {connected=>1,sent=>[]},'MB1706::IRC' if $case eq 'log_transport';
+        return 1;
+    };
+    $guard->_sanction('#one','[Visitor!uid987@pool.irccloud.com');
+    is($warnings,$stored ? 0 : 1,"$case warns only on the original channel and transport");
+    my @sent = @{$irc->{sent}};
+    push @sent,@{$b->{irc}{sent}} if $irc != $b->{irc};
+    is_deeply([map { $_->[0] } @sent],$case eq 'log_other' ? ['KICK'] : [],
+        "$case dispatches only a current fallback KICK");
+    is_deeply(active_1423($b),$stored ? [1,2,3,4,9] : [1,2,3,4],"$case preserves storage outcome");
+    release_1423($b);
+}
 # MB1993: a sanction can lose its nickname before the MODE write starts.
 for my $case (qw(policy lookup warning fallback failed other neighbor)) {
     my $b = fixture_1423();
