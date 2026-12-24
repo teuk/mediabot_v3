@@ -987,6 +987,44 @@ for my $rank (0,1) {
     is($result->{corrected},$rank ? 0 : 1,$rank ? 'discard stale owner repair' : 'preserve quiet list repair');
     release_1423($b);
 }
+# MB2011: a busy retry must not bypass a pending MODE with a fallback KICK.
+for my $case (qw(success failed cancelled reused neighbor changed reload)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb, announce_cb=>sub { 1 });
+    my $insert = $cb->can('add_ban');
+    my $calls = 0;
+    no warnings 'redefine';
+    local *MB1706::Bans::add_ban = sub {
+        return (undef,'database busy') if ++$calls > 1;
+        goto &$insert;
+    };
+    my $mode = $irc->{MODE} = Future->new;
+    my $prefix = '[Visitor!uid987@pool.irccloud.com';
+    $guard->_sanction('#one',$prefix);
+    $guard->forget_op_candidate('#ONE','{visitor') if $case eq 'reused';
+    $b->{channels}{'#one'} = Mediabot::Channel->new({id=>10,name=>'#one'}) if $case eq 'reload';
+    my $next = $case eq 'neighbor' ? 'Other!uid987@pool.irccloud.com'
+        : $case eq 'changed' ? '{visitor!uid988@pool.irccloud.com' : '{visitor!uid987@pool.irccloud.com';
+    $guard->_sanction('#one',$next);
+    my $same = $case =~ /^(success|failed|cancelled)$/;
+    is($calls,$same ? 1 : 2,"$case skips storage only for an identical pending sanction");
+    is_deeply([map { $_->[0] } @{$irc->{sent}}],$same ? ['MODE'] : [qw(MODE KICK)],
+        "$case never falls back for an identical pending MODE");
+    if ($case eq 'failed') { $mode->fail('write refused') }
+    elsif ($case eq 'cancelled') { $mode->cancel }
+    else { $mode->done }
+    if ($same) {
+        is_deeply([map { $_->[0] } @{$irc->{sent}}],$case eq 'success' ? [qw(MODE KICK)] : ['MODE'],
+            "$case lets the original write decide whether to kick");
+        is_deeply(active_1423($b),$case eq 'success' ? [1,2,3,4,9] : [1,2,3,4],
+            "$case preserves database rollback");
+        $guard->_sanction('#one',$prefix);
+        is($calls,2,"$case releases the storage guard for a fresh attempt");
+    }
+    release_1423($b);
+}
 # MB2010: the warning itself may trigger another sanction before MODE.
 for my $case (qw(pending nested delayed failed fallback neighbor)) {
     my $b = fixture_1423();

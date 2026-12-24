@@ -977,9 +977,19 @@ sub _sanction {
     my $current = $self->_channel_write_guard($channel, $state, $irc);
     my $bans = $self->{channel_ban};
     my $mask = $bans && eval { $bans->mask_from_hostmask($prefix) };
+    # A duplicate lookup may fail and trigger a fallback KICK before
+    # the original MODE has settled. Match the requested mask because an
+    # existing stored ban can cover more than this individual identity.
+    my $requested = $mask;
     my $id_channel = $self->_channel_id($channel);
     my ($id, $new);
     if ($mask && ($id_channel // '') =~ /\A[1-9][0-9]*\z/) {
+        my $targets = $state->{pending_kicks} && $state->{pending_kicks}{$nick_key};
+        my $pending = $targets && $targets->{$requested};
+        if ($pending && $pending->{channel_id} eq $id_channel && $pending->{guard}->()) {
+            $self->_revoke_sanctioned_ops($channel, $state, $nick_key, $pending->{mask});
+            return 0;
+        }
         my ($inserted, $error) = eval {
             $bans->add_ban(
                 id_channel      => $id_channel,
@@ -1044,15 +1054,19 @@ sub _sanction {
 
     $self->{pending_ban_writes}{$id_channel}{$id} = 1;
     # A ban follows its mask. The subsequent KICK belongs to this membership.
-    $state->{pending_kicks}{$id} = $nick_key unless $revoked->{$nick_key};
+    my $token = { channel_id => $id_channel, mask => $mask, guard => $current };
+    $state->{pending_kicks}{$nick_key}{$requested} = $token unless $revoked->{$nick_key};
     weaken($state);
     $result ||= {};
     $result->{sanction_pending} = 1;
     $self->_checked_write(sub {
         my ($sent) = @_;
-        my $kick_current;
-        if ($state && (my $kicks = $state->{pending_kicks})) {
-            $kick_current = delete $kicks->{$id};
+        my $kicks = $state && $state->{pending_kicks};
+        my $targets = $kicks && $kicks->{$nick_key};
+        my $kick_current = $targets && ($targets->{$requested} // 0) == $token;
+        if ($kick_current) {
+            delete $targets->{$requested};
+            delete $kicks->{$nick_key} unless keys %$targets;
             delete $state->{pending_kicks} unless keys %$kicks;
         }
         delete $self->{pending_ban_writes}{$id_channel}{$id};
@@ -1080,7 +1094,7 @@ sub _sanction {
             $self->_log(1, "Fullop: MODE +b write failed on $channel for ban #$id ($detail)");
             return;
         }
-        unless (defined $kick_current) {
+        unless ($kick_current) {
             delete $result->{sanction_pending};
             $self->_log(2, "Fullop: membership changed on $channel, skipping KICK for ban #$id");
             return;
@@ -1509,7 +1523,7 @@ sub _forget_candidates {
                 delete $state->{kick_writes} unless keys %$writes;
             }
             if (my $kicks = $state->{pending_kicks}) {
-                delete $kicks->{$_} for grep { $kicks->{$_} eq $key } keys %$kicks;
+                delete $kicks->{$key};
                 delete $state->{pending_kicks} unless keys %$kicks;
             }
             if (!$keep_membership && $state->{membership_ops}) {
