@@ -1079,6 +1079,21 @@ sub _sanction {
     $result->{sanction_pending} = 1;
     $self->_checked_write(sub {
         my ($sent) = @_;
+        # Keep the row and membership reserved until rollback returns.
+        # A nested sanction must not reuse a rule being deactivated.
+        my $live = $current->();
+        my $detail = 'existing ban preserved';
+        if ($live && !$sent && $new) {
+            my ($rows, $error) = eval {
+                $bans->mark_removed(
+                    id_channel => $id_channel, selector => $id,
+                    removed_by_nick => 'Mediabot +Fullop',
+                    remove_reason => 'Fullop MODE +b write failed',
+                );
+            };
+            $detail = !$@ && !$error && ($rows // '') eq '1'
+                ? 'new row marked inactive' : 'database correction unconfirmed';
+        }
         my $kicks = $state && $state->{pending_kicks};
         my $targets = $kicks && $kicks->{$nick_key};
         my $kick_current = $targets && ($targets->{$requested} // 0) == $token;
@@ -1090,25 +1105,13 @@ sub _sanction {
         delete $self->{pending_ban_writes}{$id_channel}{$id};
         delete $self->{pending_ban_writes}{$id_channel}
             unless keys %{$self->{pending_ban_writes}{$id_channel}};
-        unless ($current->()) {
+        unless ($live) {
             delete $result->{sanction_pending};
             $self->_log(1, "Fullop: stale MODE result ignored for ban #$id on $channel");
             return;
         }
         unless ($sent) {
             delete $result->{sanction_pending};
-            my $detail = 'existing ban preserved';
-            if ($new) {
-                my ($rows, $error) = eval {
-                    $bans->mark_removed(
-                        id_channel => $id_channel, selector => $id,
-                        removed_by_nick => 'Mediabot +Fullop',
-                        remove_reason => 'Fullop MODE +b write failed',
-                    );
-                };
-                $detail = !$@ && !$error && ($rows // '') eq '1'
-                    ? 'new row marked inactive' : 'database correction unconfirmed';
-            }
             $self->_log(1, "Fullop: MODE +b write failed on $channel for ban #$id ($detail)");
             return;
         }

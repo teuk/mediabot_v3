@@ -1025,6 +1025,46 @@ for my $case (qw(success failed cancelled reused neighbor changed reload)) {
     }
     release_1423($b);
 }
+# MB2015: a failed MODE still owns its row during the rollback callback.
+for my $case (qw(before after busy cancelled exception shared)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb, announce_cb=>sub { 1 });
+    my $mode = $irc->{MODE} = Future->new;
+    my $result = {sanctioned=>0};
+    $guard->_sanction('#one','[Visitor!uid987@pool.irccloud.com',$result);
+    $irc->{MODE} = 1;
+    $cb->{duplicate} = 1;
+    my $insert = $cb->can('add_ban');
+    my $remove = $cb->can('mark_removed');
+    my $calls = 0;
+    no warnings qw(redefine once);
+    local *MB1706::Bans::add_ban = sub {
+        ++$calls;
+        return (undef,'database busy') if $case eq 'busy';
+        goto &$insert;
+    };
+    local *MB1706::Bans::mark_removed = sub {
+        my @rows;
+        @rows = $remove->(@_) if $case eq 'after';
+        my $nick = $case eq 'shared' ? 'Other' : '{visitor';
+        $guard->_sanction('#one',$nick.'!uid987@pool.irccloud.com');
+        die "rollback unavailable" if $case eq 'exception';
+        return @rows if $case eq 'after';
+        goto &$remove;
+    };
+    $case eq 'cancelled' ? $mode->cancel : $mode->fail('write refused');
+    is($calls,$case eq 'shared' ? 1 : 0,"$case avoids duplicate storage during rollback");
+    is_deeply([map { $_->[0] } @{$irc->{sent}}],['MODE'],"$case never replays the retiring rule");
+    is_deeply(active_1423($b),$case eq 'exception' ? [1,2,3,4,9] : [1,2,3,4],
+        "$case preserves the actual rollback outcome");
+    is_deeply($result,{sanctioned=>0},"$case settles the original failure");
+    my $before = $calls;
+    $guard->_sanction('#one','{visitor!uid987@pool.irccloud.com');
+    is($calls,$before + 1,"$case permits storage after rollback returns");
+    release_1423($b);
+}
 # MB2014: storage callbacks can re-enter before a ban row is confirmed.
 for my $case (qw(insert lookup exception failed changed reused)) {
     my $b = fixture_1423();
