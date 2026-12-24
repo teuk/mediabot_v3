@@ -162,13 +162,24 @@ run_drift_workflow() {
         return "$rc"
     fi
 
-    local stamp preview
+    local stamp preview report
     stamp="$(date +'%Y%m%d_%H%M%S')"
-    preview="$RUN_DIR/schema_drift_${stamp}.txt"
-    log "Drift detected. Writing a review-only report to $preview"
-    set +e
-    perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --generate-migration --types --indexes >"$preview" 2>&1
-    set -e
+    preview="$(mktemp "$RUN_DIR/schema_drift_${stamp}.XXXXXX.partial")"
+    report="${preview%.partial}.txt"
+    if perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --generate-migration --types --indexes >"$preview"; then
+        if [[ ! -s "$preview" ]]; then
+            rm -f -- "$preview"
+            log "Drift report is empty. Migration selection cancelled."
+            return 2
+        fi
+    else
+        rc=$?
+        rm -f -- "$preview"
+        log "Drift report generation failed (exit $rc). Migration selection cancelled."
+        return "$rc"
+    fi
+    mv -- "$preview" "$report"
+    log "Drift detected. Review-only report written to $report"
 
     printf '\nOfficial migration files (oldest first):\n'
     mapfile -t migrations < <(
@@ -207,7 +218,7 @@ run_drift_workflow() {
         log "Re-running drift check after guided migration step"
         perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes
     else
-        log "Database drift remains unresolved. Review $preview and install/migrations/ before continuing."
+        log "Database drift remains unresolved. Review $report and install/migrations/ before continuing."
         return 1
     fi
 }
