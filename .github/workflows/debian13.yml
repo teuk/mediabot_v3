@@ -217,8 +217,14 @@ jobs:
           CPAN_INSTALL_RC=1
           for CPAN_ATTEMPT in 1 2 3; do
             CPAN_ATTEMPT_HOME="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mediabot-cpanm.XXXXXX")"
-            echo "CPAN dependency installation: attempt $CPAN_ATTEMPT/3"
-            if PERL_CPANM_HOME="$CPAN_ATTEMPT_HOME" \
+            # Fresh local state cannot repair a truncated archive served
+            # repeatedly by one endpoint. Switch only the second attempt.
+            CPAN_SOURCE="$PERL_CPANM_OPT"
+            if [ "$CPAN_ATTEMPT" -eq 2 ]; then
+              CPAN_SOURCE='--from https://www.cpan.org'
+            fi
+            echo "CPAN dependency installation: attempt $CPAN_ATTEMPT/3 ($CPAN_SOURCE)"
+            if PERL_CPANM_OPT="$CPAN_SOURCE" PERL_CPANM_HOME="$CPAN_ATTEMPT_HOME" \
               cpanm --notest --local-lib "$GITHUB_WORKSPACE/local" --installdeps .; then
               CPAN_INSTALL_RC=0
               break
