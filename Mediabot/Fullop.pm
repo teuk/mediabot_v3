@@ -984,7 +984,8 @@ sub _sanction {
     }
 
     # Revoke before announcing, since that callback can finish a WHO.
-    if (($id || !$revoked->{$nick_key}) && $current->()) {
+    return 0 unless $current->();
+    if ($id || !$revoked->{$nick_key}) {
         $self->_revoke_sanctioned_ops($channel, $state, $nick_key, $id ? $mask : undef);
     }
     unless ($revoked->{$nick_key}) {
@@ -996,6 +997,7 @@ sub _sanction {
         return 0 if $revoked->{$nick_key};
         # Preserve the kick-only fallback when no managed ban can be issued.
         $self->_log(1, "Fullop: refusing unmanaged IRC ban on $channel, attempting KICK only");
+        return 0 unless $current->() && !$revoked->{$nick_key};
         $self->_checked_write(sub {
             $self->_log(1, "Fullop: fallback KICK write failed on $channel") unless $_[0];
         }, 'KICK', undef, $channel, $nick, DEFAULT_REASON);
