@@ -1066,7 +1066,7 @@ for my $case (qw(pending nested delayed failed fallback neighbor)) {
     release_1423($b);
 }
 # MB2009: the MODE may be complete while its KICK is still pending.
-for my $case (qw(success failed cancelled fallback reuse neighbor)) {
+for my $case (qw(success failed cancelled fallback reuse neighbor changed)) {
     my $b = fixture_1423();
     my $irc = bless $b->{irc}, 'MB1706::IRC';
     my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
@@ -1074,15 +1074,26 @@ for my $case (qw(success failed cancelled fallback reuse neighbor)) {
     my $warnings = 0;
     my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb,
         channel_id_cb=>sub { $fallback ? 0 : 10 }, announce_cb=>sub { ++$warnings });
+    # MB2012: count storage calls even when the wire output is identical.
+    my ($adds,$reads) = (0,0);
+    my $insert = $cb->can('add_ban');
+    my $lookup = $cb->can('active_ban_for_join');
+    no warnings qw(redefine once);
+    local *MB1706::Bans::add_ban = sub { ++$adds; goto &$insert };
+    local *MB1706::Bans::active_ban_for_join = sub { ++$reads; goto &$lookup };
     my $first = $irc->{KICK} = Future->new;
     my $prefix = '[Visitor!uid987@pool.irccloud.com';
     $guard->_sanction('#one',$prefix);
     $cb->{duplicate} = 1;
     my $second = $irc->{KICK} = Future->new;
     $guard->forget_op_candidate('#ONE','{visitor') if $case eq 'reuse';
-    my $next = $case eq 'neighbor' ? 'Other!uid987@pool.irccloud.com' : '{visitor!uid987@pool.irccloud.com';
+    my $next = $case eq 'neighbor' ? 'Other!uid987@pool.irccloud.com'
+        : $case eq 'changed' ? '{visitor!uid988@pool.irccloud.com' : '{visitor!uid987@pool.irccloud.com';
     $guard->_sanction('#one',$next);
     my $independent = $case eq 'reuse' || $case eq 'neighbor';
+    my $distinct = $independent || $case eq 'changed';
+    is_deeply([$adds,$reads],$fallback ? [0,0] : $distinct ? [2,1] : [1,0],
+        "$case avoids repeat storage only for the same pending managed KICK");
     my @commands = $fallback ? ('KICK') : $independent ? qw(MODE KICK MODE KICK) : qw(MODE KICK);
     is_deeply([map { $_->[0] } @{$irc->{sent}}],\@commands,"$case isolates pending KICK by membership");
     is($warnings,$independent ? 2 : 1,"$case warns once per pending sanction");
@@ -1096,9 +1107,12 @@ for my $case (qw(success failed cancelled fallback reuse neighbor)) {
     $second->done;
     my $count = $fallback || $case =~ /^(failed|cancelled)$/ ? 0 : $independent ? 2 : 1;
     is(scalar @{$b->{metrics}{events}},$count,"$case counts each completed sanction once");
+    is_deeply([$adds,$reads],[2,1],'old completion keeps replacement storage protected') if $case eq 'reuse';
     my $before = scalar @{$irc->{sent}};
     $irc->{KICK} = 1;
-    $guard->_sanction('#one',$next);
+    my $before_adds = $adds;
+    $guard->_sanction('#one',$case eq 'changed' ? $prefix : $next);
+    is($adds - $before_adds,1,"$case releases storage after completion") unless $fallback;
     is(scalar @{$irc->{sent}} - $before,$fallback ? 1 : 2,"$case permits a later retry");
     release_1423($b);
 }
