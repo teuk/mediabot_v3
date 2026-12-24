@@ -1025,6 +1025,49 @@ for my $case (qw(success failed cancelled reused neighbor changed reload)) {
     }
     release_1423($b);
 }
+# MB2014: storage callbacks can re-enter before a ban row is confirmed.
+for my $case (qw(insert lookup exception failed changed reused)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb, announce_cb=>sub { 1 });
+    my $insert = $cb->can('add_ban');
+    my $lookup = $cb->can('active_ban_for_join');
+    my $calls = 0;
+    my $alias = '{visitor!uid987@pool.irccloud.com';
+    if ($case eq 'lookup') {
+        $cb->{duplicate} = 1;
+        $b->{dbh}->do('UPDATE CHANNEL_BAN SET mask=? WHERE id_channel_ban=3',undef,'*!uid987@*');
+    }
+    no warnings qw(redefine once);
+    local *MB1706::Bans::add_ban = sub {
+        return (undef,'database busy') if ++$calls > 1;
+        $guard->forget_op_candidate('#one','{visitor') if $case eq 'reused';
+        $guard->_sanction('#one',$case eq 'changed' ? '{visitor!uid988@pool.irccloud.com' : $alias)
+            unless $case eq 'lookup';
+        die "storage unavailable" if $case eq 'exception';
+        goto &$insert;
+    };
+    local *MB1706::Bans::active_ban_for_join = sub {
+        $guard->_sanction('#one',$alias);
+        goto &$lookup;
+    };
+    $irc->{MODE} = 0 if $case eq 'failed';
+    $irc->{KICK} = Future->new if $case eq 'changed';
+    $guard->_sanction('#one','[Visitor!uid987@pool.irccloud.com');
+    my $distinct = $case eq 'changed' || $case eq 'reused';
+    $irc->{KICK}->done if $case eq 'changed';
+    is($calls,$distinct ? 2 : 1,"$case isolates storage by membership and mask");
+    my @expected = $case eq 'exception' ? ('KICK') : $case eq 'failed' ? ('MODE')
+        : $distinct ? qw(KICK MODE) : qw(MODE KICK);
+    is_deeply([map { $_->[0] } @{$irc->{sent}}],\@expected,"$case keeps the original dispatch order");
+    is_deeply(active_1423($b),$case =~ /^(lookup|failed|exception)$/ ? [1,2,3,4] : [1,2,3,4,9],
+        "$case preserves stored rules and rollback");
+    my $before = $calls;
+    $guard->_sanction('#one',$alias);
+    is($calls,$before + 1,"$case releases the guard for a later attempt");
+    release_1423($b);
+}
 # MB2010: the warning itself may trigger another sanction before MODE.
 for my $case (qw(pending nested delayed failed busy busy_failed fallback neighbor)) {
     my $b = fixture_1423();
