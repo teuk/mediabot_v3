@@ -63,12 +63,24 @@ my $tmp = tempdir(CLEANUP => 1);
     isnt($?, 0, 'full install still requires CPAN');
     like($full, qr/Required command not found: cpan/, 'missing CPAN reported before setup');
     ok(!-e "$wizard/mediabot.conf", 'failed preflight leaves config untouched');
+    for my $case (['--skip-cpan', 'mysql'], ['--skip-db', 'cpan'],
+                  ['--drift-only', 'mysql'], ['--sync-only --drift-only', 'mysql']) {
+        my ($flags, $required) = @$case;
+        my $output = qx{$run $flags 2>&1};
+        isnt($?, 0, "$flags still checks enabled phases");
+        like($output, qr/Required command not found: \Q$required\E/, "$flags requires $required");
+        ok(!-e "$wizard/mediabot.conf", "$flags stops before config changes");
+    }
     for my $mode (qw(fresh existing)) {
         my $output = qx{$run --sync-only 2>&1};
         is($?, 0, "sync-only succeeds without install tools ($mode)") or diag $output;
         like($output, qr/Configuration synchronization completed/, "sync-only completes audit ($mode)");
         ok(-s "$wizard/mediabot.conf", "configuration present ($mode)");
     }
+    my $audit = qx{$run --skip-cpan --skip-db 2>&1};
+    is($?, 0, 'existing config can skip both installers') or diag $audit;
+    like($audit, qr/Final strict configuration audit/, 'skipping installers retains strict audit');
+    like($audit, qr/Configuration completed/, 'existing config completes without installer tools');
 }
 
 my $install = "$tmp/install";
