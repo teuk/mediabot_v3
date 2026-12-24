@@ -119,6 +119,45 @@ if truncated or len(rows)<int(os.environ['TEST_FAILURES']):
         self.assertEqual(result.returncode,23,result.stdout)
         self.assertEqual(len(rows),1); self.assertTrue(verified)
 
+    def test_hailo_install_paths(self):
+        archive = '/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz'
+        primary = 'https://cpan.metacpan.org'
+        alternate = 'https://www.cpan.org'
+        for name in ('ci.yml', 'debian13.yml'):
+            text = (ROOT/'.github/workflows'/name).read_text()
+            start = text.index('          if perl -MHailo')
+            end = text.index('\n          fi\n',start) + len('\n          fi\n')
+            block = text[start:end]
+            for failures in (-1, 0, 1, 2, 3):
+                with self.subTest(workflow=name, failures=failures), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    calls = root/'calls'
+                    # Exercise the actual shell with a cached module or failed downloads.
+                    fixture = r"""
+perl() { [[ "$FAILURES" == -1 ]] ; }
+cpanm() {
+    [[ "$1" == --notest && "$2" == --local-lib && "$3" == "$GITHUB_WORKSPACE/local" ]] || return 42
+    if [[ "$4" == https://www.cpan.org/* ]]; then
+        [[ -d "$PERL_CPANM_HOME" && -z "$(ls -A "$PERL_CPANM_HOME")" ]] || return 43
+    fi
+    echo "$PERL_CPANM_OPT $4" >> "$CALLS"
+    if (( $(wc -l < "$CALLS") <= FAILURES )); then
+        echo 'gzip: stdin: unexpected end of file' >&2
+        return 17
+    fi
+}
+"""
+                    env = dict(os.environ, GITHUB_WORKSPACE=str(root/'workspace with spaces'),
+                               RUNNER_TEMP=tmp, CALLS=str(calls), FAILURES=str(failures),
+                               PERL_CPANM_OPT='--from '+primary, PERL_CPANM_HOME=tmp)
+                    result = subprocess.run(['bash','-euo','pipefail','-c',fixture+block],
+                                            env=env,capture_output=True,text=True,timeout=10)
+                    self.assertEqual(result.returncode,17 if failures == 3 else 0,result.stderr)
+                    expected = ['--from '+primary+' Hailo', '--from '+primary+' '+primary+archive,
+                                '--from '+alternate+' '+alternate+archive]
+                    self.assertEqual(calls.read_text().splitlines() if calls.exists() else [],
+                                     expected[:failures+1])
+
     def test_https_mirror_is_shared_by_both_ci_workflows(self):
         for name in ('ci.yml','debian13.yml'):
             text=(ROOT/'.github/workflows'/name).read_text()
