@@ -62,6 +62,7 @@ print {$perl} <<'SH';
 #!/usr/bin/env bash
 set -eu
 case "$*" in
+  Makefile.PL) test -f Makefile.PL || exit 2 ;;
   *'-MHailo'*)
     if [ -n "${MB2020_FAIL:-}" ]; then
       test -f "$MB380_INSTALL_DIR/hailo.installed" || exit 1
@@ -136,6 +137,12 @@ ok(!-e "$outside/cpan_install_details.log", 'no detail log leaks into caller dir
 
 # Leave a previous build behind and fail each preparation stage in turn.
 make_path("$install/Hailo-0.75");
+# First archive lacks the build script but passes gzip verification.
+system('tar', 'czf', "$install/incomplete.tgz", '-C', $install, 'Hailo-0.75') == 0
+    or die "cannot create incomplete Hailo fixture";
+open my $build_script, '>', "$install/Hailo-0.75/Makefile.PL" or die $!;
+print {$build_script} "1;\n";
+close $build_script;
 # Real gzip data, with a second copy missing its trailer. Both transfers
 # return success so the installer must check the data before extraction.
 system('tar', 'czf', "$install/good.tgz", '-C', $install, 'Hailo-0.75') == 0
@@ -168,15 +175,19 @@ case "${0##*/}" in
     if [[ "$MB2020_FAIL" == curl_both_short ||
           ( "$MB2020_FAIL" == *_short && "$url" == https://cpan.metacpan.org/* ) ]]; then
         cp "$MB380_INSTALL_DIR/short.tgz" "$archive"
+    elif [[ "$MB2020_FAIL" == curl_both_incomplete ||
+            ( "$MB2020_FAIL" == *_incomplete && "$url" == https://cpan.metacpan.org/* ) ]]; then
+        cp "$MB380_INSTALL_DIR/incomplete.tgz" "$archive"
     else
         cp "$MB380_INSTALL_DIR/good.tgz" "$archive"
     fi
     ;;
   tar)
-    [ "$MB2020_FAIL" != tar ] || exit 2
-    echo extraction >> "$MB380_INSTALL_DIR/extractions"
-    gzip -t Hailo-0.75.tar.gz
-    mkdir -p Hailo-0.75
+    if [ "$1" = xzf ]; then
+        [ "$MB2020_FAIL" != tar ] || exit 2
+        echo extraction >> "$MB380_INSTALL_DIR/extractions"
+    fi
+    exec "$MB_REAL_TAR" "$@"
     ;;
   make)
     echo "$PWD" >> "$MB380_INSTALL_DIR/build.cwd"
@@ -192,9 +203,12 @@ for my $tool (qw(bash dirname touch chmod date tee mktemp rm mkdir gzip cp)) {
     my ($path) = grep { -x $_ } map { "$_/$tool" } split /:/, $ENV{PATH};
     symlink $path, "$fakebin/$tool" or die "link $tool: $!";
 }
+my ($real_tar) = grep { -x $_ } map { "$_/tar" } split /:/, $ENV{PATH};
+local $ENV{MB_REAL_TAR} = $real_tar or die "tar unavailable";
 local $ENV{PATH} = $fakebin;
-my %failure = (wget => 4, tar => 2, curl => 22, curl_both_short => 1, missing => 127);
-for my $stage (qw(wget tar success wget_retry wget_short curl curl_ok curl_retry curl_short curl_both_short missing)) {
+my %failure = (wget => 4, tar => 2, curl => 22, curl_both_short => 1, curl_both_incomplete => 2, missing => 127);
+for my $stage (qw(wget tar success wget_retry wget_short wget_incomplete
+                  curl curl_ok curl_retry curl_short curl_both_short curl_both_incomplete missing)) {
     unlink "$fakebin/wget" or die $! if $stage eq 'curl';
     unlink "$fakebin/curl" or die $! if $stage eq 'missing';
     local $ENV{MB2020_FAIL} = $stage;
@@ -203,18 +217,18 @@ for my $stage (qw(wget tar success wget_retry wget_short curl curl_ok curl_retry
     if ($stage ne 'missing') {
         my $tool = $stage =~ /^curl/ ? 'curl' : 'wget';
         my @hosts = ('cpan.metacpan.org');
-        push @hosts, 'www.cpan.org' if $stage =~ /^(wget|curl)(_retry|_short|_both_short)?$/;
+        push @hosts, 'www.cpan.org' if $stage =~ /^(wget|curl)(_retry|_(both_)?(short|incomplete))?$/;
         open my $log, '<', "$install/transfers" or die $!;
         my @calls = <$log>;
         is_deeply(\@calls, [map { "$tool https://$_/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz\n" } @hosts],
             "pinned sources in order ($stage)");
     }
-    if ($stage =~ /_short$/) {
+    if ($stage =~ /_(short|incomplete)$/) {
         my $count = 0;
         if (open my $extract, '<', "$install/extractions") {
             $count++ while <$extract>;
         }
-        is($count, $stage eq 'curl_both_short' ? 0 : 1, "only extract valid gzip data ($stage)");
+        is($count, exists $failure{$stage} ? 0 : 1, "only extract a usable archive ($stage)");
     }
     if (!exists $failure{$stage}) {
         is($status, 0, "fresh Hailo fallback succeeds ($stage)") or next;

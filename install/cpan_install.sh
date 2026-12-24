@@ -250,10 +250,12 @@ if ! perl -MHailo -e "exit 0;" &>/dev/null; then
         fetch_hailo() {
             "${download[@]}" "$1" >>"$CPAN_LOGFILE" 2>&1 || return $?
             # A mirror may report success for a truncated response.
-            gzip -t Hailo-0.75.tar.gz >>"$CPAN_LOGFILE" 2>&1
+            gzip -t Hailo-0.75.tar.gz >>"$CPAN_LOGFILE" 2>&1 || return $?
+            # A complete gzip stream can still lack the required build script.
+            tar tzf Hailo-0.75.tar.gz Hailo-0.75/Makefile.PL >>"$CPAN_LOGFILE" 2>&1
         }
         if ! fetch_hailo "https://cpan.metacpan.org/$hailo_path"; then
-            messageln "Hailo transfer or gzip check failed, retrying once from www.cpan.org"
+            messageln "Hailo transfer or archive check failed, retrying once from www.cpan.org"
             # Otherwise wget can save the retry as .1 beside a partial archive.
             rm -f -- Hailo-0.75.tar.gz || exit 1
             fetch_hailo "https://www.cpan.org/$hailo_path"
