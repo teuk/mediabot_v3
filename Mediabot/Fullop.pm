@@ -1086,7 +1086,7 @@ sub _sanction {
         if ($live && !$sent && $new) {
             my ($rows, $error) = eval {
                 $bans->mark_removed(
-                    id_channel => $id_channel, selector => $id,
+                    id_channel => $id_channel, selector => $id, expected_mask => $mask,
                     removed_by_nick => 'Mediabot +Fullop',
                     remove_reason => 'Fullop MODE +b write failed',
                 );
