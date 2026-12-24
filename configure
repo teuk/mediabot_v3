@@ -250,17 +250,20 @@ fi
 
 need_cmd perl
 need_cmd mktemp
-# Sync stops after the configuration audit. Drift mode takes precedence below.
-if [[ "$SYNC_ONLY" -eq 0 || "$DRIFT_ONLY" -eq 1 ]]; then
+# Drift mode runs before sync-only. Check each phase before any writes.
+if [[ "$SYNC_ONLY" -eq 0 && "$DRIFT_ONLY" -eq 0 && "$SKIP_CPAN" -eq 0 ]]; then
     need_cmd cpan
     need_cmd make
     need_cmd gcc
-    need_cmd mysql
     need_cmd sudo
-    need_cmd find
     if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
         fail "Required download command not found: install curl or wget before running configure"
     fi
+fi
+if [[ "$SKIP_DB" -eq 0 && ( "$SYNC_ONLY" -eq 0 || "$DRIFT_ONLY" -eq 1 ) ]]; then
+    need_cmd mysql
+    need_cmd sudo
+    need_cmd find
 fi
 
 cd "$APP_DIR"

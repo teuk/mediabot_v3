@@ -151,8 +151,13 @@ install/cpan_install.log
 install/cpan_install_details.log
 ```
 
-The main wizard checks `cpan`, `make`, `gcc`, and a download tool before it
-creates or updates the database. For configuration work alone, use
+The wizard checks prerequisites before writing configuration files.
+With `--skip-cpan` or `--drift-only`, it skips checks for `cpan`, `make`,
+`gcc` and a downloader. With `--skip-db`, it skips the MySQL client and
+`find` checks. Both installation phases require `sudo` when enabled.
+Skipping installation assumes any required Perl modules are already installed.
+
+For configuration work alone, use
 `./configure --sync-only` as the dedicated non-root user. This mode runs the
 Perl configuration helper and audit without requiring CPAN, build tools,
 a downloader, the MySQL client or sudo. If combined with `--drift-only`,
