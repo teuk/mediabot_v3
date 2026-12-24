@@ -62,6 +62,11 @@ print {$perl} <<'SH';
 #!/usr/bin/env bash
 set -eu
 case "$*" in
+  *'-MHailo'*)
+    if [ -n "${MB2020_FAIL:-}" ]; then
+      test -f "$MB380_INSTALL_DIR/hailo.installed" || exit 1
+    fi
+    ;;
   *'-MIO::Async::Loop'*)
     if [ ! -f "${MB380_INSTALL_DIR}/io_async.installed" ]; then
       exit 1
@@ -128,5 +133,47 @@ ok(-f "$install/cpan_install.log", 'summary log is written under install directo
 ok(-f "$install/cpan_install_details.log", 'detail log is written under install directory');
 ok(!-e "$outside/cpan_install.log", 'no summary log leaks into caller directory');
 ok(!-e "$outside/cpan_install_details.log", 'no detail log leaks into caller directory');
+
+# Leave a previous build behind and fail each preparation stage in turn.
+make_path("$install/Hailo-0.75");
+for my $name (qw(wget tar make)) {
+    open my $fh, '>', "$fakebin/$name" or die $!;
+    print {$fh} <<'SH';
+#!/usr/bin/env bash
+set -eu
+case "${0##*/}" in
+  wget)
+    [ "$MB2020_FAIL" != wget ] || exit 4
+    touch Hailo-0.75.tar.gz
+    ;;
+  tar)
+    [ "$MB2020_FAIL" != tar ] || exit 2
+    test -f Hailo-0.75.tar.gz
+    mkdir -p Hailo-0.75
+    ;;
+  make)
+    echo "$PWD" >> "$MB380_INSTALL_DIR/build.cwd"
+    if [ "${1:-}" = install ]; then touch "$MB380_INSTALL_DIR/hailo.installed"; fi
+    ;;
+esac
+SH
+    close $fh;
+}
+for my $stage (qw(wget tar success)) {
+    local $ENV{MB2020_FAIL} = $stage;
+    unlink "$install/build.cwd", "$install/hailo.installed";
+    my $status = system('bash', '-c', $cmd);
+    if ($stage eq 'success') {
+        is($status, 0, 'fresh Hailo fallback succeeds');
+        open my $fh, '<', "$install/build.cwd" or die $!;
+        chomp(my $build = <$fh> // '');
+        isnt($build, "$install/Hailo-0.75", 'build ignores stale source tree');
+        ok(!-e $build, 'temporary build removed');
+    } else {
+        is($status, ($stage eq 'wget' ? 4 : 2) << 8, "propagates $stage failure");
+        ok(!-e "$install/build.cwd", "no stale build after $stage failure");
+    }
+    ok(-d "$install/Hailo-0.75", 'previous tree left alone');
+}
 
 done_testing();

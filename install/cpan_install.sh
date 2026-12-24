@@ -233,17 +233,23 @@ done
 
 if ! perl -MHailo -e "exit 0;" &>/dev/null; then
     messageln "Installing Hailo manually as fallback after CPAN attempt"
-    wget https://cpan.metacpan.org/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz
-    tar xzf Hailo-0.75.tar.gz
-    chown -R mediabot: Hailo-0.75
-    cd Hailo-0.75 || exit 1
-    perl Makefile.PL >>"$CPAN_LOGFILE" 2>&1
-    ok_failed $?
-    make >>"$CPAN_LOGFILE" 2>&1
-    ok_failed $?
-    make install >>"$CPAN_LOGFILE" 2>&1
-    ok_failed $?
-    cd "$SCRIPT_DIR" || exit 1
+    # Never reuse an archive or a source tree left by an earlier attempt.
+    (
+        workdir=$(mktemp -d /tmp/mediabot-hailo.XXXXXXXX) || exit 1
+        trap 'rm -rf -- "$workdir"' EXIT
+        cd "$workdir" || exit 1
+        wget https://cpan.metacpan.org/authors/id/A/AV/AVAR/Hailo-0.75.tar.gz >>"$CPAN_LOGFILE" 2>&1
+        ok_failed $?
+        tar xzf Hailo-0.75.tar.gz >>"$CPAN_LOGFILE" 2>&1
+        ok_failed $?
+        cd Hailo-0.75 || exit 1
+        perl Makefile.PL >>"$CPAN_LOGFILE" 2>&1
+        ok_failed $?
+        make >>"$CPAN_LOGFILE" 2>&1
+        ok_failed $?
+        make install >>"$CPAN_LOGFILE" 2>&1
+        ok_failed $?
+    ) || exit $?
 else
     messageln "Hailo already available, skipping manual fallback installation"
 fi
