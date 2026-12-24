@@ -987,6 +987,46 @@ for my $rank (0,1) {
     is($result->{corrected},$rank ? 0 : 1,$rank ? 'discard stale owner repair' : 'preserve quiet list repair');
     release_1423($b);
 }
+# MB2010: the warning itself may trigger another sanction before MODE.
+for my $case (qw(pending nested delayed failed fallback neighbor)) {
+    my $b = fixture_1423();
+    my $irc = bless $b->{irc}, 'MB1706::IRC';
+    my $cb = bless $b->{channel_ban}, 'MB1706::Bans';
+    my $fallback = $case eq 'fallback' || $case eq 'neighbor';
+    my $guard = Mediabot::Fullop->new(bot=>$b, channel_ban=>$cb,
+        channel_id_cb=>sub { $fallback ? 0 : 10 });
+    my $warnings = 0;
+    my $alias = '{visitor!uid987@pool.irccloud.com';
+    $guard->{announce_cb} = sub {
+        return if ++$warnings > 1 || $case eq 'pending';
+        $cb->{duplicate} = 1;
+        $guard->_sanction('#one',$case eq 'neighbor' ? 'Other!u@host' : $alias);
+    };
+    $irc->{MODE} = Future->new if $case eq 'pending' || $case eq 'delayed';
+    $irc->{MODE} = 0 if $case eq 'failed';
+    my $result = {sanctioned=>0};
+    $guard->_sanction('#one','[Visitor!uid987@pool.irccloud.com',$result);
+    if ($case eq 'pending') {
+        $cb->{duplicate} = 1;
+        $guard->_sanction('#one',$alias);
+        $irc->{MODE}->done;
+    }
+    if ($case eq 'delayed') {
+        ok($result->{sanction_pending},'original writer owns the pending MODE');
+        $irc->{MODE}->fail('write refused');
+    }
+    my $failed = $case eq 'failed' || $case eq 'delayed';
+    is($warnings,$case eq 'neighbor' ? 2 : 1,"$case warns once per sanction");
+    my @expected = $case eq 'neighbor' ? qw(KICK KICK) : $fallback ? ('KICK')
+        : $failed ? ('MODE') : qw(MODE KICK);
+    is_deeply([map { $_->[0] } @{$irc->{sent}}],\@expected,"$case keeps one dispatch per target");
+    is_deeply(active_1423($b),$fallback || $failed ? [1,2,3,4] : [1,2,3,4,9],
+        "$case leaves rollback with the original writer");
+    is(scalar @{$b->{metrics}{events}},$fallback || $failed ? 0 : 1,
+        "$case counts only the original successful sanction");
+    delete $guard->{announce_cb};
+    release_1423($b);
+}
 # MB2009: the MODE may be complete while its KICK is still pending.
 for my $case (qw(success failed cancelled fallback reuse neighbor)) {
     my $b = fixture_1423();
