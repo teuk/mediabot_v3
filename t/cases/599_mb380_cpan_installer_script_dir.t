@@ -59,6 +59,24 @@ my $tmp = tempdir(CLEANUP => 1);
     local $ENV{PATH} = $bin;
     local $ENV{MB_WIZARD} = $wizard;
     my $run = 'bash "$MB_WIZARD/configure" --yes';
+    my $check = qx{$run --check 2>&1};
+    is($?, 1 << 8, 'missing tools fail preflight');
+    like($check, qr/command not found: cpan.*command not found: gcc.*command not found: mysql/s,
+        'report build and database tools together');
+    like($check, qr/apt-get install [^\n]*build-essential[^\n]*mariadb-client/, 'one Debian command');
+    my @sudo_missing = $check =~ /Required command not found: sudo/g;
+    is(scalar @sudo_missing, 1, 'report shared sudo requirement once');
+    ok(!-e "$wizard/configure.log" && !-e "$wizard/run" && !-e "$wizard/mediabot.conf",
+        'failed check writes nothing');
+    chmod 0644, "$wizard/install/configure_config.pl" or die $!;
+    my $lite = qx{bash "$wizard/configure" --sync-only --check </dev/null 2>&1};
+    is($?, 0, 'config-only preflight works without install tools or stdin') or diag $lite;
+    like($lite, qr/Prerequisites OK.*sync-only/s, 'preview selected mode');
+    unlike($lite, qr/apt-get|Configuration completed/, 'no install instructions or false completion');
+    ok(!-e "$wizard/configure.log" && !-e "$wizard/config-backups", 'successful check writes nothing');
+    my $quoted = qx{$run --check --sync-only -c "My Bot/test.conf" 2>&1};
+    like($quoted, qr{\./configure -c .*My\\ Bot/test\.conf --sync-only --yes}, 'keep flags and escape spaces in continuation');
+    ok(!-e "$wizard/My Bot", 'no new config parent during preview');
     my $full = qx{$run 2>&1};
     isnt($?, 0, 'full install still requires CPAN');
     like($full, qr/Required command not found: cpan/, 'missing CPAN reported before setup');
@@ -228,10 +246,47 @@ PERL
     open my $saved, '<', "$wizard/configure.log" or die $!;
     is(do { local $/; <$saved> }, "previous run\n", 'invalid destinations preserve previous log');
     close $saved;
+    my $invalid = qx{$run --check --sync-only -c "$target/directory" 2>&1};
+    isnt($?, 0, 'check rejects invalid destination');
+    my $legacy = qx{$run --check -s "$target/existing.conf" 2>&1};
+    is($?, 2 << 8, 'check never starts the legacy wizard');
+    open my $kept, '<', "$wizard/configure.log" or die $!;
+    is(do { local $/; <$kept> }, "previous run\n", 'preflight errors leave existing log intact');
+    close $kept;
     my $audit = qx{$run --skip-cpan --skip-db 2>&1};
     is($?, 0, 'existing config can skip both installers') or diag $audit;
     like($audit, qr/Final strict configuration audit/, 'skipping installers retains strict audit');
     like($audit, qr/Configuration completed/, 'existing config completes without installer tools');
+    # Real config generation and audit, stub all external installation phases.
+    make_path("$wizard/tools");
+    for my $name (qw(cpan gcc make curl sudo mysql find mariadb_config tar sha256sum)) {
+        symlink "$bin/id", "$bin/$name" or die $!;
+    }
+    for my $file (qw(install/configure.pl tools/check_schema_drift.pl install/cpan_install.sh)) {
+        open my $stub, '>', "$wizard/$file" or die $!;
+        print {$stub} "#!/bin/sh\nexit 0\n" if $file =~ /sh$/;
+        close $stub;
+        chmod 0755, "$wizard/$file";
+    }
+    my $preview = qx{bash "$wizard/configure" --check -c "$target/new.conf" </dev/null 2>&1};
+    is($?, 0, 'ready fresh preflight');
+    like($preview, qr/Prerequisites OK.*fresh/s, 'identify fresh setup');
+    ok(!-e "$target/new.conf" && !-e "$target/run", 'preview leaves destination untouched');
+    my $fresh = qx{$run -c "$target/new.conf" 2>&1};
+    is($?, 0, 'simulated fresh wizard completes') or diag $fresh;
+    my @steps = $fresh =~ /\[(\d+\/\d+)\]/g;
+    is(join(',', @steps), '1/6,2/6,3/6,4/6,5/6,6/6', 'all fresh steps in order');
+    like($fresh, qr/Configuration completed.*perl -I\. -c mediabot\.pl/s, 'offer a first syntax check');
+    ok(-s "$target/new.conf", 'real config written only by wizard');
+    my $short = qx{$run --skip-cpan --skip-db -c "$target/short.conf" 2>&1};
+    is($?, 0, 'fresh wizard can skip database and CPAN') or diag $short;
+    my @short_steps = $short =~ /\[(\d+\/\d+)\]/g;
+    is(join(',', @short_steps), '1/3,2/3,3/3', 'count only active steps');
+    unlike($short, qr/Next check.*check_schema_drift/, 'no database instructions when skipped');
+    my $again = qx{bash "$wizard/configure" --check -c "$target/new.conf" </dev/null 2>&1};
+    like($again, qr/Prerequisites OK.*existing/s, 'recognize an existing installation');
+    my @backups = glob "$target/config-backups/*";
+    is(scalar @backups, 0, 'preview does not back up or merge an existing file');
 }
 
 my $install = "$tmp/install";

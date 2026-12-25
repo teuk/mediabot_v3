@@ -13,6 +13,25 @@ both fresh and existing Mediabot v3 installations.
 The wizard uses `mediabot.sample.conf` as its source of truth. It does not keep a
 second hand-written list of settings.
 
+## Quick start
+
+Run `./configure` from the project directory as the dedicated Mediabot user.
+The wizard checks the tools it needs automatically. For a preview first, run
+`./configure --check`. This optional check takes no input and does not create
+a configuration, change the log, run sudo or connect to a database. It checks
+the selected tools and configuration path, not credentials, sudo permissions
+or server availability. It cannot be combined with legacy `-s` or `-l`.
+
+If tools are missing, the wizard lists them together and prints one Debian 13
+command for an administrator to run. It never runs the package manager.
+Use the [Debian preparation instructions](../README.md#quick-installation-on-debian-13)
+for the base system and MariaDB service. Return to the dedicated user after
+installing any missing packages.
+
+When the check passes, copy the suggested command. It keeps your options
+and quotes the chosen path for Bash. To preview just a configuration merge
+or creation, use `./configure --check --sync-only`.
+
 ## Safety model
 
 The configuration flow:
@@ -67,6 +86,13 @@ Run as the dedicated Mediabot user:
 cd /home/mediabot/mediabot_v3 || exit 1
 ./configure
 ```
+
+Have your database administrator access, IRC server, nickname and console
+channel ready. Press Enter to accept a displayed default. The database and
+IRC helpers still ask their own questions with `--yes`. The wizard numbers
+the active stages and adjusts the total for skipped phases. It does not
+start the bot. After the final audit, review the private configuration and
+run `perl -I. -c mediabot.pl` before starting.
 
 The fresh path:
 
@@ -305,6 +331,7 @@ touching the database or IRC records:
 
 ```text
 -c, --config FILE   choose the config path
+--check             preview tools and configuration path without writes
 --sync-only         merge/audit config and stop
 --skip-db           skip database creation and drift checks
 --skip-cpan         skip Perl dependency installation
