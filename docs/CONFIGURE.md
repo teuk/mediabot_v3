@@ -58,7 +58,11 @@ It creates a database and local account named `mediabot`, generates a
 password in the private configuration and installs Perl modules via CPAN.
 It refuses an existing configuration, database or account. It does not
 start the bot. Use `./configure --quick --check` to preview prerequisites
-without connecting. It cannot predict account or database conflicts.
+without connecting. Both commands check the SQL schema, IRC setup script,
+schema checker and CPAN scripts before prompting or invoking sudo. If a
+file is missing, empty or unreadable, restore it from the same release.
+Both CPAN shell scripts also need execute permission. The preview cannot
+predict account or database conflicts.
 
 Cancellation before confirmation leaves files untouched. After confirmation,
 a later failure can leave a configuration or partially completed installation.
