@@ -301,6 +301,32 @@ SH
         unlink "$tmp/applied" or die $! if -e "$tmp/applied";
     }
 
+    # Record actual row paths, including a padded repeat followed by a
+    # different selection. A declined row must remain available.
+    open my $recorder, '>', "$tmp/bin/sudo" or die $!;
+    print {$recorder} <<'SH';
+#!/bin/sh
+echo "$3" >> "$MB2029_ROOT/applied"
+SH
+    close $recorder;
+    my $one = "install/migrations/20260101_example.sql\n";
+    my $two = "install/migrations/20260102_example.sql\n";
+    for my $scenario (
+        [repeat => "y\n1\ny\n1\ny\n\n", $one],
+        [padded => "y\n1\ny\n001\n2\ny\n\n", $one . $two],
+        [declined => "y\n1\nn\n01\ny\n\n", $one],
+    ) {
+        my ($label, $input, $expected) = @$scenario;
+        local $ENV{MB2045_INPUT} = $input;
+        local $ENV{MB2033_RC} = 42;
+        my $output = qx{printf '%s' "\$MB2045_INPUT" | bash "\$MB2029_ROOT/configure" -c "\$MB2029_ROOT/mediabot.conf" --drift-only 2>&1};
+        $assert->is($?, 42 << 8, "preserve strict recheck after $label");
+        $assert->is(_slurp_719("$tmp/applied"), $expected, "apply only intended rows ($label)");
+        my $skips = () = $output =~ /already applied in this session/g;
+        $assert->is($skips, $label eq 'declined' ? 0 : 1, "report only successful repeats ($label)");
+        unlink "$tmp/applied" or die $!;
+    }
+
     # A single filename must never create extra rows or redraw the menu.
     for my $char ("\n", "\r", "\t") {
         my $name = "$tmp/install/migrations/extra$char" . "row.sql";
