@@ -228,6 +228,10 @@ If listing or sorting the official migrations fails, the wizard keeps the
 review report, returns the failing command’s status and hides the partial
 list. An empty directory leaves the drift unresolved without offering a choice.
 
+The wizard reads each filename as a single record. If a name contains a
+control character such as a newline or tab, it exits with status 2 before
+displaying any choices. The review report remains available.
+
 The guided selector reads row numbers in decimal. For example, `010` selects
 row 10. Zero and numbers beyond the last displayed row are rejected before
 confirmation.

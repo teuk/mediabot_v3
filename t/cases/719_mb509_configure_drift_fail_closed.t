@@ -236,12 +236,25 @@ SH
         unlink "$tmp/applied" or die $! if -e "$tmp/applied";
     }
 
+    # A single filename must never create extra rows or redraw the menu.
+    for my $char ("\n", "\r", "\t") {
+        my $name = "$tmp/install/migrations/extra$char" . "row.sql";
+        open my $file, '>', $name or die $!;
+        close $file;
+        my $output = qx{bash "\$MB2029_ROOT/configure" --drift-only --yes 2>&1};
+        my $code = ord $char;
+        $assert->is($?, 2 << 8, "reject filename containing control byte $code");
+        $assert->unlike($output, qr/Official migration files|row\.sql/, "hide menu for control byte $code");
+        $assert->like($output, qr/control character/, "explain invalid filename ($code)");
+        unlink $name or die $!;
+    }
+
     # A producer may emit valid rows before reporting a read or sort error.
     for my $stage (qw(find sort cut)) {
         my $stub = "$tmp/bin/$stage";
         open my $cmd, '>', $stub or die $!;
         print {$cmd} "#!/bin/sh\n";
-        print {$cmd} $stage eq 'find' ? "echo 20260101_example.sql\n" : "cat\n";
+        print {$cmd} $stage eq 'find' ? "printf '20260101_example.sql\\000'\n" : "cat\n";
         print {$cmd} "exit 37\n";
         close $cmd;
         chmod 0755, $stub;
