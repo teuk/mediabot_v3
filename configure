@@ -386,7 +386,7 @@ save_quick_checkpoint() {
 
 resume_quick() {
     local -a saved=()
-    local current
+    local current rc=0 verifier="$INSTALL_DIR/cpan_install.sh" helper="$INSTALL_DIR/install_perl_module.sh"
     lock_quick_config
     [[ -f "$checkpoint" && ! -L "$checkpoint" && -O "$checkpoint" &&
         "$(stat -c %a "$checkpoint")" == 600 ]] || fail "No private checkpoint for this configuration."
@@ -398,8 +398,17 @@ resume_quick() {
     [[ "$current" == "${saved[2]}" ]] || fail "Configuration or checkpoint changed. Review before retrying."
     perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
     log "Resuming quick setup after database import."
-    if ! "$INSTALL_DIR/cpan_install.sh" --verify-only; then
+    [[ -f "$verifier" && -x "$verifier" && -r "$verifier" ]] ||
+        fail "Missing or non-executable $verifier. Restore the installer and retry --resume."
+    "$verifier" --verify-only || rc=$?
+    # Only status 1 reports unavailable modules. Never escalate execution errors.
+    if [[ "$rc" -eq 1 ]]; then
+        [[ -f "$helper" && -x "$helper" ]] ||
+            fail "Missing or non-executable $helper. Restore the installer and retry --resume."
         install_perl_dependencies
+    elif [[ "$rc" -ne 0 ]]; then
+        printf 'ERROR: Perl module verification failed (exit %s). Check %s and retry --resume.\n' "$rc" "$verifier" >&2
+        return "$rc"
     fi
     # Verify the original credentials and schema before touching IRC records.
     perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes
