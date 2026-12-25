@@ -211,7 +211,12 @@ row 10. Zero and numbers beyond the last displayed row are rejected before
 confirmation.
 
 The optional guided selector can only run an official migration after an
-explicit selection and confirmation. The drift checker is then run again with
+explicit selection and confirmation. After confirmation, the wizard checks
+that the selected SQL file still exists and is nonempty. If this check fails,
+it exits with status `2` before invoking sudo. The migration helper also
+rejects missing or empty files before calling MySQL.
+
+The drift checker is then run again with
 `--strict --types --indexes`. If drift remains unresolved, `configure` exits
 non-zero instead of reporting a successful configuration. Use `--sync-only` or
 `--skip-db` when the intent is configuration maintenance without DB validation.

@@ -129,6 +129,40 @@ PERL
         }
     }
 
+    # Change the listed file while the selector is open. The fake sudo exits
+    # 99, so a stale selection must fail before reaching it.
+    File::Copy::copy('install/db_migrate.sh', "$tmp/install/db_migrate.sh") or die $!;
+    open my $mysql, '>', "$tmp/bin/mysql" or die $!;
+    print {$mysql} "#!/bin/sh\necho mysql-called\n";
+    close $mysql;
+    open my $mutator, '>', "$tmp/install/configure_config.pl" or die $!;
+    print {$mutator} <<'PERL';
+my $sql = 'install/migrations/20260101_example.sql';
+unlink $sql or die $! unless $ENV{MB2032_CASE} eq 'valid';
+if ($ENV{MB2032_CASE} eq 'empty') {
+    open my $empty, '>', $sql or die $!;
+    close $empty;
+}
+print 'fixture_db';
+PERL
+    close $mutator;
+    for my $case (qw(valid empty missing)) {
+        local $ENV{MB2032_CASE} = $case;
+        open my $row, '>', "$tmp/install/migrations/20260101_example.sql" or die $!;
+        print {$row} "SELECT 1;\n";
+        close $row;
+        my $output = qx{printf '%s\\n' y 1 y '' | bash "\$MB2029_ROOT/configure" -c "\$MB2029_ROOT/mediabot.conf" --drift-only 2>&1};
+        if ($case eq 'valid') {
+            $assert->is($?, 99 << 8, 'confirmed nonempty migration reaches fake sudo');
+            next;
+        }
+        $assert->is($?, 2 << 8, "block $case migration before sudo");
+        $assert->like($output, qr/Migration file unavailable or empty/, "explain $case selection");
+        my $direct = qx{bash "\$MB2029_ROOT/install/db_migrate.sh" fixture_db install/migrations/20260101_example.sql 2>&1};
+        $assert->is($?, 1 << 8, "helper rejects $case migration");
+        $assert->unlike($direct, qr/mysql-called|Migration applied successfully/, "no mysql or success for $case file");
+    }
+
     # A producer may emit valid rows before reporting a read or sort error.
     for my $stage (qw(find sort cut)) {
         my $stub = "$tmp/bin/$stage";
