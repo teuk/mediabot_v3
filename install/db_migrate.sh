@@ -94,6 +94,11 @@ if [ ! -f "$MIGRATION_PATH" ]; then
     exit 1
 fi
 
+if [ ! -s "$MIGRATION_PATH" ]; then
+    echo "ERROR: migration file is empty: $MIGRATION_PATH" >&2
+    exit 1
+fi
+
 case "$MIGRATION_PATH" in
     *$'\n'*|*";"*|*"'"*|*'"'*)
         echo "ERROR: unsafe migration path: $MIGRATION_PATH" >&2

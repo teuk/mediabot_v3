@@ -226,6 +226,11 @@ run_drift_workflow() {
             selected="${migrations[$((choice - 1))]}"
             printf 'Database : %s\nMigration: %s\n' "$db_name" "$selected"
             if ask_yes_no "Apply this official migration with the root MySQL account?" "n"; then
+                # The inventory may have changed while awaiting confirmation.
+                if [[ ! -f "$INSTALL_DIR/migrations/$selected" || ! -s "$INSTALL_DIR/migrations/$selected" ]]; then
+                    log "Migration file unavailable or empty: $selected. Refresh the migration list."
+                    return 2
+                fi
                 sudo "$INSTALL_DIR/db_migrate.sh" "$db_name" "install/migrations/$selected" root
             fi
         done
