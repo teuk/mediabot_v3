@@ -92,6 +92,11 @@ before calling sudo. Restore the reported installer file and its permissions
 from the same release, then repeat the original resume command. The CPAN
 installation helper is required only when the verifier reports missing modules.
 
+When modules are missing, resume checks the build tools and sudo before
+starting CPAN. If tools are missing, it prints a single Debian package
+command. Run that command as root, then retry the same resume command as
+the Mediabot user. If the modules already load, these checks are skipped.
+
 Resume checks the schema with the saved credentials before writing IRC records.
 It accepts an already committed matching setup without repeating the inserts.
 The checkpoint is removed after the final strict checks succeed.
