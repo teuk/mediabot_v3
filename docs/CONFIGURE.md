@@ -65,6 +65,32 @@ a later failure can leave a configuration or partially completed installation.
 Inspect `configure.log` and the database state before retrying.
 Keep any existing credentials. The quick path never resets an existing account.
 
+## Resume an interrupted quick installation
+
+When the database import finishes, the wizard prints a recovery command.
+Run it as the same user from the project directory. Keep the original
+configuration and the private checkpoint in its `run/` directory.
+
+```bash
+./configure --resume
+```
+
+For a custom path use `./configure --resume -c /path/to/mediabot.conf`.
+The checkpoint holds the approved IRC server, console channel and a
+fingerprint of these choices and the configuration. It contains no password.
+A nonblocking lock prevents simultaneous resumes. A missing checkpoint,
+changed configuration or conflicting IRC records stops recovery.
+
+Resume verifies the Perl modules and invokes the installer only if needed.
+It checks the schema with the saved credentials before writing IRC records.
+It accepts an already committed matching setup without repeating the inserts.
+The checkpoint is removed after the final strict checks succeed.
+
+If database creation or schema import itself failed, no checkpoint exists.
+Inspect the database and log before any retry. Resume never recreates a
+database, changes a password or replays schema SQL. Classic installations
+do not create checkpoints.
+
 ## Safety model
 
 The configuration flow:
@@ -174,7 +200,9 @@ operator-facing CPAN installation policy.
 The quick setup test uses a separate copy of the candidate and a temporary
 MariaDB data directory with TCP disabled. It runs the wizard as `mbquick`,
 checks the private configuration and queries the saved IRC network, server
-and console channel. It also checks that a second installation cannot reuse
+and console channel. It restores an in-flight checkpoint to exercise resume
+after the IRC commit and checks that the configuration stays identical.
+It also checks that a second installation cannot reuse
 the database, then reconnects with the generated credentials for a strict
 drift check. The test scans captured output for the generated password.
 
@@ -375,6 +403,7 @@ touching the database or IRC records:
 
 ```text
 -c, --config FILE   choose the config path
+--resume            resume a quick install after successful SQL import
 --quick             guided fresh install with local MariaDB
 --check             preview tools and configuration path without writes
 --sync-only         merge/audit config and stop

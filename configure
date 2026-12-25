@@ -23,6 +23,7 @@ DRIFT_ONLY=0
 ASSUME_YES=0
 CHECK_ONLY=0
 QUICK=0
+RESUME=0
 LOG_READY=0
 
 usage() {
@@ -35,6 +36,7 @@ Usage:
   ./configure --check      Check prerequisites without changing files
 
 Options:
+      --resume          Continue interrupted quick setup after SQL import (-c for custom path)
       --quick           Three IRC questions and explicit confirmation (fresh only)
   -c, --config <file>   Configuration file (default: $APP_DIR/mediabot.conf)
       --check           Check tools and config path without writing or prompting
@@ -355,6 +357,56 @@ SQL
         mediabot < "$INSTALL_DIR/mediabot.sql"
 )
 
+# Resume only after the complete SQL import. Never replay database creation.
+lock_quick_config() {
+    [[ -f "$CONFIG_FILE" && ! -L "$CONFIG_FILE" && -O "$CONFIG_FILE" ]] || fail "Expected an owned configuration file."
+    exec 9<"$CONFIG_FILE"
+    flock -n 9 || fail "Another quick installation is active."
+}
+
+quick_fingerprint() {
+    { printf '%s\n' "$quick_server" "$quick_channel"; cat -- "$CONFIG_FILE"; } | sha256sum
+}
+
+save_quick_checkpoint() {
+    local fingerprint tmp
+    fingerprint=$(quick_fingerprint)
+    tmp=$(mktemp "$RUN_DIR/.quick.XXXXXXXX")
+    if ! printf '%s\n' "$quick_server" "$quick_channel" "$fingerprint" >"$tmp" ||
+        ! mv -T -- "$tmp" "$checkpoint"; then
+        rm -f -- "$tmp"
+        fail "Cannot save quick setup checkpoint."
+    fi
+    printf 'If interrupted, resume with: ./configure --resume -c %q\n' "$CONFIG_FILE"
+}
+
+resume_quick() {
+    local -a saved=()
+    local current
+    lock_quick_config
+    [[ -f "$checkpoint" && ! -L "$checkpoint" && -O "$checkpoint" &&
+        "$(stat -c %a "$checkpoint")" == 600 ]] || fail "No private checkpoint for this configuration."
+    mapfile -t saved <"$checkpoint"
+    [[ ${#saved[@]} == 3 ]] || fail "Incomplete quick setup checkpoint."
+    quick_server=${saved[0]}
+    quick_channel=${saved[1]}
+    current=$(quick_fingerprint)
+    [[ "$current" == "${saved[2]}" ]] || fail "Configuration or checkpoint changed. Review before retrying."
+    perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
+    log "Resuming quick setup after database import."
+    if ! "$INSTALL_DIR/cpan_install.sh" --verify-only; then
+        install_perl_dependencies
+    fi
+    # Verify the original credentials and schema before touching IRC records.
+    perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes
+    perl "$INSTALL_DIR/configure.pl" --conf="$CONFIG_FILE" --resume-quick \
+        --quick-server="$quick_server" --quick-channel="$quick_channel"
+    perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes
+    perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
+    rm -- "$checkpoint"
+    log "Configuration completed after resume"
+}
+
 quick_prompt() {
     local label=$1 default=$2 pattern=$3 answer
     while true; do
@@ -398,6 +450,7 @@ while [[ $# -gt 0 ]]; do
             CONFIG_FILE="$2"
             shift 2
             ;;
+        --resume) RESUME=1; shift ;;
         --quick) QUICK=1; shift ;;
         --check) CHECK_ONLY=1; shift ;;
         --sync-only) SYNC_ONLY=1; shift ;;
@@ -415,6 +468,13 @@ while [[ $# -gt 0 ]]; do
         *) fail "Unknown option: $1" ;;
     esac
 done
+
+if [[ "$RESUME" -eq 1 && ( -n "$LEGACY_SERVER_CONF" || "$LEGACY_LIST" -eq 1 ||
+    "$QUICK" -eq 1 || "$CHECK_ONLY" -eq 1 || "$SYNC_ONLY" -eq 1 || "$DRIFT_ONLY" -eq 1 ||
+    "$SKIP_DB" -eq 1 || "$SKIP_CPAN" -eq 1 || "$ASSUME_YES" -eq 1 ) ]]; then
+    printf '%s\n' 'ERROR: --resume accepts only an optional -c configuration path.' >&2
+    exit 2
+fi
 
 if [[ "$QUICK" -eq 1 && ( "$SYNC_ONLY" -eq 1 || "$DRIFT_ONLY" -eq 1 || "$SKIP_DB" -eq 1 || "$SKIP_CPAN" -eq 1 || -n "$LEGACY_SERVER_CONF" || "$LEGACY_LIST" -eq 1 ) ]]; then
     printf '%s\n' 'ERROR: --quick requires a full fresh install. Use -c, --check or --yes only.' >&2
@@ -444,6 +504,19 @@ fi
 [[ -f "$SAMPLE_CONF" ]] || fail "Missing $SAMPLE_CONF"
 # All calls use the Perl interpreter, including on extracted archives.
 [[ -f "$CONFIG_HELPER" && -r "$CONFIG_HELPER" ]] || fail "Missing or unreadable $CONFIG_HELPER"
+
+if [[ "$RESUME" -eq 1 || "$QUICK" -eq 1 ]]; then
+    command -v flock >/dev/null || fail "Quick setup requires flock (util-linux)."
+    if [[ -z "$CONFIG_FILE" ]]; then CONFIG_FILE="$APP_DIR/mediabot.conf"; fi
+    cd "$APP_DIR"
+    CONFIG_FILE="$(absolute_path "$CONFIG_FILE")"
+    checkpoint="$(dirname "$CONFIG_FILE")/run/${CONFIG_FILE##*/}.quick-resume"
+    if [[ "$RESUME" -eq 1 ]]; then
+        resume_quick
+        exit 0
+    fi
+    [[ ! -e "$checkpoint" && ! -L "$checkpoint" ]] || fail "Unfinished quick installation. Use ./configure --resume with the same configuration."
+fi
 
 need_cmd perl perl
 need_cmd mktemp coreutils
@@ -663,12 +736,14 @@ if [[ "$INSTALL_MODE" == "fresh" ]]; then
     if [[ "$SKIP_DB" -eq 0 ]]; then
         fresh_step "Set up the database and application user"
         if [[ "$QUICK" -eq 1 ]]; then
+            lock_quick_config
             quick_database || {
                 rc=$?
                 log "Quick setup stopped (exit $rc). Configuration created at $CONFIG_FILE. Check the local database and account before retrying." || :
                 exit "$rc"
             }
             unset quick_password
+            save_quick_checkpoint
         else
             sudo "$INSTALL_DIR/db_install.sh" -c "$CONFIG_FILE"
         fi
@@ -705,6 +780,7 @@ fresh_step "Verify configuration"
 log "Final strict configuration audit"
 perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
 
+if [[ "$QUICK" -eq 1 ]]; then rm -- "$checkpoint"; fi
 log "Configuration completed"
 log "Config file : $CONFIG_FILE"
 log "Backups     : $CONFIG_DIR/config-backups"

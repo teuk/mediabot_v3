@@ -14,8 +14,9 @@ use POSIX qw(strftime);
 
 my $CONFIG_FILE;
 my $HELP;
-my ($quick_server, $quick_channel);
+my ($quick_server, $quick_channel, $resume_quick);
 GetOptions(
+    'resume-quick' => \$resume_quick,
     'quick-server=s'  => \$quick_server,
     'quick-channel=s' => \$quick_channel,
     'conf=s' => \$CONFIG_FILE,
@@ -47,14 +48,31 @@ my $dbh = dbConnect(
 
 log_messageln("Connected to the Mediabot database. Existing values are offered as defaults.");
 
-if (defined $quick_server || defined $quick_channel) {
+if ($resume_quick || defined $quick_server || defined $quick_channel) {
     die "Invalid quick setup server or channel\n"
         unless defined $quick_server && $quick_server =~ /\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z/
             && defined $quick_channel && $quick_channel =~ /\A#[A-Za-z0-9_-]{1,63}\z/;
     my $network = cfg('connection.CONN_SERVER_NETWORK', 1);
     $dbh->begin_work;
-    die "Quick setup needs an empty IRC configuration\n"
-        if $dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM NETWORK) OR EXISTS(SELECT 1 FROM CHANNEL)');
+    if ($dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM NETWORK) OR EXISTS(SELECT 1 FROM CHANNEL) OR EXISTS(SELECT 1 FROM SERVERS)')) {
+        die "Quick setup needs an empty IRC configuration\n" unless $resume_quick;
+        # A previous run may have committed just before losing its terminal.
+        my ($matches) = $dbh->selectrow_array(q{
+            SELECT (SELECT COUNT(*) FROM NETWORK) = 1
+               AND (SELECT COUNT(*) FROM SERVERS) = 1
+               AND (SELECT COUNT(*) FROM CHANNEL) = 1
+               AND EXISTS(SELECT 1 FROM NETWORK JOIN SERVERS USING(id_network)
+                          WHERE BINARY network_name = ? AND BINARY server_hostname = ?)
+               AND EXISTS(SELECT 1 FROM CHANNEL WHERE BINARY name = ?
+                          AND description = 'console' AND auto_join = 1
+                          AND BINARY chanmode = '+stn' AND `key` IS NULL)
+        }, undef, $network, $quick_server, $quick_channel);
+        die "Existing IRC records differ from the saved plan. Review before resuming.\n" unless $matches;
+        $dbh->commit;
+        log_messageln("IRC settings already saved. No duplicate entries added.");
+        $dbh->disconnect;
+        exit 0;
+    }
     my $id = ensure_network($network);
     addIrcServer($id, $quick_server);
     addConsoleChannel($quick_channel, '');

@@ -6,6 +6,7 @@ use File::Temp qw(tempdir);
 use File::Path qw(make_path);
 use File::Copy qw(copy);
 use Cwd qw(abs_path);
+use Fcntl qw(LOCK_EX LOCK_NB);
 
 my $root = abs_path('.') || '.';
 my $cpan_script = "$root/install/cpan_install.sh";
@@ -56,7 +57,7 @@ my $tmp = tempdir(CLEANUP => 1);
         chmod 0755, "$dir/$path";
     };
     $stub->('install/mediabot.sql', "SELECT 1;\n");
-    $stub->('tools/check_schema_drift.pl', 'exit 0;');
+    $stub->('tools/check_schema_drift.pl', 'exit ($ENV{MB53_DRIFT} || 0);');
     for my $tool (qw(bin/cpan bin/make bin/gcc bin/mariadb_config bin/curl install/cpan_install.sh)) {
         $stub->($tool, "#!/bin/sh\nexit 0\n");
     }
@@ -64,6 +65,7 @@ my $tmp = tempdir(CLEANUP => 1);
     $stub->('bin/sudo', <<'SH');
 #!/bin/sh
 echo sudo >> "$MB51_DIR/events"
+if [ "${MB53_STOP:-0}" = 1 ] && [ "$1" = "$MB51_DIR/install/cpan_install.sh" ]; then exit 47; fi
 MB51_UID=0 exec "$@"
 SH
     $stub->('bin/mysql', <<'SH');
@@ -84,7 +86,7 @@ sub available_drivers { 'MariaDB' }
 sub connect { bless {}, 'DBI' }
 sub do { 1 }
 sub begin_work { 1 }
-sub selectrow_array { 0 }
+sub selectrow_array { $ENV{MB53_CONFLICT} && $_[1] =~ /^SELECT EXISTS/ ? 1 : 0 }
 sub prepare { bless { Database => $_[0], query => $_[1] }, 'DBI' }
 sub fetchrow_hashref { return }
 sub execute {
@@ -159,6 +161,64 @@ PERL
     isnt($?, 0, 'failed provisioning stops quick setup');
     unlike($failed, qr/Configuration completed/, 'no false success after provisioning failure');
     like($read->('events'), qr/create\n\z/, 'no CPAN or IRC activity after failed provisioning');
+    # Stop in the CPAN phase after provisioning. Verify resume never
+    # regenerates credentials, provisions again or repeats an IRC import.
+    $ENV{MB51_RC} = 0;
+    local $ENV{MB53_STOP} = 1;
+    my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
+    my $partial = qx{printf '%s\\n' irc.libera.chat RetryBot '#retry' y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
+    is($?, 47 << 8, 'interrupt quick install after database setup');
+    like($partial, qr/--resume/, 'show the recovery command');
+    my $marker = 'run/resume.conf.quick-resume';
+    ok(-f "$dir/$marker", 'save private checkpoint after provisioning');
+    ok(!-e "$dir/run/failed.conf.quick-resume", 'no checkpoint on failed SQL');
+    ok(!-e "$dir/run/mediabot.conf.quick-resume", 'no checkpoint after success');
+    if (-f "$dir/$marker") {
+        my $before = $read->('events');
+        my $original = $read->('resume.conf');
+        my ($secret) = $original =~ /^MAIN_PROG_DBPASS=(\w+)$/m;
+        unlike($read->($marker), qr/\Q$secret\E/, 'no credentials in checkpoint');
+        is((stat "$dir/$marker")[2] & 0777, 0600, 'private checkpoint');
+        {
+            open my $owner, '<', "$dir/resume.conf" or die $!;
+            flock($owner, LOCK_EX | LOCK_NB) or die $!;
+            my $locked = qx{$resume </dev/null 2>&1};
+            isnt($?, 0, 'reject concurrent resume');
+            like($locked, qr/Another quick installation/, 'explain active installation');
+            close $owner;
+        }
+        $stub->('resume.conf', $original . "# changed\n");
+        chmod 0600, "$dir/resume.conf";
+        my $changed = qx{$resume </dev/null 2>&1};
+        isnt($?, 0, 'reject changed configuration');
+        is($read->('events'), $before, 'no actions on mismatch');
+        $stub->('resume.conf', $original);
+        chmod 0600, "$dir/resume.conf";
+        {
+            local $ENV{MB53_DRIFT} = 42;
+            my $drift = qx{$resume </dev/null 2>&1};
+            is($?, 42 << 8, 'preserve failed database recheck status');
+            ok(-e "$dir/$marker", 'retain checkpoint on failed recheck');
+            is($read->('events'), $before, 'no IRC writes before a clean recheck');
+        }
+        {
+            local $ENV{MB53_CONFLICT} = 1;
+            my $mismatch = qx{$resume </dev/null 2>&1};
+            isnt($?, 0, 'stop on conflicting IRC settings');
+            is($read->('events'), $before, 'no overwrites on IRC mismatch');
+            ok(-e "$dir/$marker", 'retain checkpoint for review');
+        }
+        my $result = qx{$resume </dev/null 2>&1};
+        is($?, 0, 'resume when dependencies are available') or diag $result;
+        is($read->('resume.conf') eq $original ? 1 : 0, 1, 'configuration and password unchanged');
+        my $delta = substr($read->('events'), length $before);
+        unlike($delta, qr/sudo|create/, 'no database creation or CPAN reinstall');
+        like($delta, qr/NETWORK Libera.*SERVERS 1 irc\.libera\.chat.*CHANNEL #retry/s, 'resume reviewed IRC settings');
+        ok(!-e "$dir/$marker", 'remove checkpoint on success');
+        my $repeat = qx{$resume </dev/null 2>&1};
+        isnt($?, 0, 'completed run cannot be resumed again');
+    }
+
 }
 
 # Exercise the real config helper without any build, database or sudo tools.
