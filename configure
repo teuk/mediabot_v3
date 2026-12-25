@@ -178,7 +178,16 @@ run_drift_workflow() {
         log "Drift report generation failed (exit $rc). Migration selection cancelled."
         return "$rc"
     fi
-    mv -- "$preview" "$report"
+    # Never overwrite an earlier report or move the preview into a directory.
+    # Some mv versions return success when -n skips an existing destination.
+    rc=0
+    mv -nT -- "$preview" "$report" || rc=$?
+    if [[ "$rc" -ne 0 || -e "$preview" ]]; then
+        if [[ "$rc" -eq 0 ]]; then rc=2; fi
+        rm -f -- "$preview"
+        log "Cannot publish drift report at $report (exit $rc). Migration selection cancelled."
+        return "$rc"
+    fi
     log "Drift detected. Review-only report written to $report"
 
     # Process substitution hides producer failures from mapfile. Collect the

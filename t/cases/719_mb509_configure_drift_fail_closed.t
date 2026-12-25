@@ -108,6 +108,50 @@ PERL
         }
     }
 
+    # Control the temporary name so the final path can already exist.
+    {
+        local $ENV{MB2029_CASE} = 'success';
+        my $base = "$tmp/run/schema_drift_fixture";
+        open my $alloc, '>', "$tmp/bin/mktemp" or die $!;
+        print {$alloc} <<'SH';
+#!/bin/sh
+path="$MB2029_ROOT/run/schema_drift_fixture.partial"
+: > "$path" || exit 1
+echo "$path"
+SH
+        close $alloc;
+        chmod 0755, "$tmp/bin/mktemp";
+        for my $case (qw(error file directory)) {
+            if ($case eq 'error') {
+                open my $mv, '>', "$tmp/bin/mv" or die $!;
+                print {$mv} "#!/bin/sh\nexit 39\n";
+                close $mv;
+                chmod 0755, "$tmp/bin/mv";
+            } elsif ($case eq 'file') {
+                open my $old, '>', "$base.txt" or die $!;
+                print {$old} "previous report\n";
+                close $old;
+            } else {
+                mkdir "$base.txt" or die $!;
+            }
+            my $output = qx{bash "\$MB2029_ROOT/configure" --drift-only --yes 2>&1};
+            my $status = $?;
+            $assert->ok($case eq 'error' ? $status == (39 << 8) : $status != 0, "publication failure status ($case)");
+            $assert->like($output, qr/Cannot publish drift report/, "explain failed publication ($case)");
+            $assert->unlike($output, qr/Review-only report written|Official migration files/, "stop before selection ($case)");
+            $assert->ok(!-e "$base.partial", "discard temporary report ($case)");
+            if ($case eq 'error') {
+                unlink "$tmp/bin/mv" or die $!;
+            } elsif ($case eq 'file') {
+                $assert->is(_slurp_719("$base.txt"), "previous report\n", 'keep the previous report');
+                unlink "$base.txt" or die $!;
+            } else {
+                $assert->ok(-d "$base.txt" && !-e "$base.txt/schema_drift_fixture.partial", 'leave destination directory untouched');
+            }
+        }
+        unlink "$tmp/bin/mktemp" or die $!;
+    }
+
     # Feed the interactive selector decimal row numbers and decline every change.
     for my $row (2 .. 10) {
         my $file = sprintf '%s/install/migrations/202601%02d_example.sql', $tmp, $row;
