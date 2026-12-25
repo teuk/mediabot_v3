@@ -363,8 +363,6 @@ if [[ "$SKIP_DB" -eq 0 && ( "$SYNC_ONLY" -eq 0 || "$DRIFT_ONLY" -eq 1 ) ]]; then
 fi
 
 cd "$APP_DIR"
-: >"$LOG_FILE" || fail "Cannot write $LOG_FILE"
-chmod 600 "$LOG_FILE"
 
 if [[ -z "$CONFIG_FILE" ]]; then
     default_conf="$APP_DIR/mediabot.conf"
@@ -376,13 +374,20 @@ if [[ -z "$CONFIG_FILE" ]]; then
     fi
 fi
 CONFIG_FILE="$(absolute_path "$CONFIG_FILE")"
+# Keep the previous run's diagnostics until configuration selection succeeds.
+if [[ "$DRIFT_ONLY" -eq 1 && ! -f "$CONFIG_FILE" ]]; then
+    printf 'ERROR: Configuration not found: %s\n' "$CONFIG_FILE" >&2
+    exit 1
+fi
+
+: >"$LOG_FILE" || fail "Cannot write $LOG_FILE"
+chmod 600 "$LOG_FILE"
 CONFIG_DIR="$(dirname "$CONFIG_FILE")"
 RUN_DIR="$CONFIG_DIR/run"
 mkdir -p "$RUN_DIR" "$CONFIG_DIR/config-backups"
 chmod 750 "$RUN_DIR" "$CONFIG_DIR/config-backups"
 
 if [[ "$DRIFT_ONLY" -eq 1 ]]; then
-    [[ -f "$CONFIG_FILE" ]] || fail "Configuration not found: $CONFIG_FILE"
     run_drift_workflow
     exit 0
 fi
