@@ -397,6 +397,13 @@ if [[ ! "${EVAL_VALUE,,}" =~ ^[[:space:]]*(0|no|false|off)?[[:space:]]*$ ]]; the
     if ask_yes_no "Disable Partyline eval now?" "y"; then
         printf 'main.PARTYLINE_EVAL_ENABLED=0\n' >"$OVERLAY_FILE"
         merge_overlay "$OVERLAY_FILE"
+        # Verify the explicit value requested above before any later phase.
+        EVAL_VALUE="$(get_conf main.PARTYLINE_EVAL_ENABLED)" || {
+            rc=$?
+            log "Cannot verify main.PARTYLINE_EVAL_ENABLED after update (exit $rc)."
+            exit "$rc"
+        }
+        [[ "$EVAL_VALUE" == "0" ]] || fail "Cannot verify main.PARTYLINE_EVAL_ENABLED after update: expected 0."
     elif [[ $? -eq 2 ]]; then
         log "Input closed before confirmation. Partyline eval setting unchanged. Configuration stopped."
         exit 2

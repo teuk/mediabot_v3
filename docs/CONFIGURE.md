@@ -44,6 +44,11 @@ surrounding whitespace. The wizard preserves these values even with `--yes`.
 
 For enabled or unrecognized values, the wizard warns and offers to set
 the option to `0`. Press Enter to accept the default or use `--yes` for unattended setup.
+After confirmation, the wizard reads the saved setting again and requires
+the requested value `0`. A mismatch stops the wizard with status `1`. A
+failed read preserves the helper’s exit code. This check also applies to
+`--sync-only`.
+
 If input closes before the response is complete, the wizard exits with
 status `2` and leaves the eval setting unchanged. The earlier configuration
 merge and backup still take place. A strict final audit refuses to call a

@@ -86,6 +86,18 @@ if (defined $ENV{MB2036_RC} && $ARGV[-1] eq 'main.PARTYLINE_EVAL_ENABLED') {
     print "partial-value" if $ENV{MB2036_RC} == 42;
     exit $ENV{MB2036_RC};
 }
+if (my $case = $ENV{MB2037_CASE}) {
+    my $marker = "$ENV{MB_WIZARD}/$case.overlay";
+    if (grep { $_ eq '--overlay' } @ARGV) {
+        open my $fh, '>', $marker or die $!;
+        close $fh;
+        exit 0 if $case eq 'unchanged';
+    }
+    if ($case eq 'unreadable' && -e $marker && $ARGV[-1] eq 'main.PARTYLINE_EVAL_ENABLED') {
+        print "0";
+        exit 42;
+    }
+}
 exec $^X, "$0.real", @ARGV or die $!;
 PERL
     close $wrapper;
@@ -97,6 +109,20 @@ PERL
         like($output, qr/Cannot read main\.PARTYLINE_EVAL_ENABLED/, 'identify the failed lookup');
         unlike($output, qr/partial-value|Configuration synchronization completed|Auditing configuration coverage/,
             'discard partial output and stop before audit or success');
+    }
+    # Exercise confirmed disablement when the write or its verification fails.
+    for my $case (qw(unchanged unreadable)) {
+        local $ENV{MB2037_CASE} = $case;
+        my $file = "$wizard/$case.conf";
+        open my $conf, '>', $file or die $!;
+        print {$conf} "[main]\nPARTYLINE_EVAL_ENABLED=1\n";
+        close $conf;
+        my $output = qx{$run -c "$file" --sync-only 2>&1};
+        is($?, ($case eq 'unchanged' ? 1 : 42) << 8, "fail closed after eval update ($case)");
+        ok(-e "$wizard/$case.overlay", 'attempted the confirmed update');
+        like($output, qr/Cannot verify main\.PARTYLINE_EVAL_ENABLED/, 'identify verification failure');
+        unlike($output, qr/Configuration synchronization completed|Auditing configuration coverage/,
+            'stop before audit or success when disablement is unverified');
     }
     rename "$helper.real", $helper or die $!;
     # Existing disabled values should agree with strict audit, even at EOF.
