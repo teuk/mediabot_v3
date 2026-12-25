@@ -158,6 +158,21 @@ SH
         open my $fh, '>', $file or die $!;
         close $fh;
     }
+    # Even a complete confirmation must not reach fake sudo (exit 99)
+    # when the database lookup fails or returns an unusable identifier.
+    for my $case (qw(error empty invalid)) {
+        local $ENV{MB2029_CASE} = 'success';
+        open my $lookup, '>', "$tmp/install/configure_config.pl" or die $!;
+        print {$lookup} $case eq 'error' ? 'print "fixture_db"; exit 41;'
+                      : $case eq 'empty' ? 'print "\n";' : 'print "bad-name";';
+        close $lookup;
+        my $output = qx{printf '%s\\n' y 1 y '' | bash "\$MB2029_ROOT/configure" -c "\$MB2029_ROOT/mediabot.conf" --drift-only 2>&1};
+        my $expected = $case eq 'error' ? 41 : 2;
+        $assert->is($?, $expected << 8, "stop before sudo on $case database lookup");
+        $assert->like($output, qr/mysql\.MAIN_PROG_DDBNAME/, "identify database setting ($case)");
+        $assert->unlike($output, qr/Migration: |bad-name/, "no confirmation or invalid value ($case)");
+    }
+
     open my $helper, '>', "$tmp/install/configure_config.pl" or die $!;
     print {$helper} 'print "fixture_db";';
     close $helper;
