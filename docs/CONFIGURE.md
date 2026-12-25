@@ -27,14 +27,18 @@ The configuration flow:
 - normalizes duplicate active keys and sections;
 - never applies generated drift SQL automatically.
 
-The dangerous setting remains:
+New configurations disable Partyline eval by default.
 
 ```ini
 PARTYLINE_EVAL_ENABLED=0
 ```
 
-If an existing config has it enabled, the wizard warns and proposes disabling
-it. Press Enter to accept the default or use `--yes` for unattended setup.
+For existing configurations, the wizard and strict audit recognize `0`,
+`no`, `false`, `off` and an empty value as disabled, ignoring case and
+surrounding whitespace. The wizard preserves these values even with `--yes`.
+
+For enabled or unrecognized values, the wizard warns and offers to set
+the option to `0`. Press Enter to accept the default or use `--yes` for unattended setup.
 If input closes before the response is complete, the wizard exits with
 status `2` and leaves the eval setting unchanged. The earlier configuration
 merge and backup still take place. A strict final audit refuses to call a

@@ -77,6 +77,28 @@ my $tmp = tempdir(CLEANUP => 1);
         like($output, qr/Configuration synchronization completed/, "sync-only completes audit ($mode)");
         ok(-s "$wizard/mediabot.conf", "configuration present ($mode)");
     }
+    # Existing disabled values should agree with strict audit, even at EOF.
+    for my $value ('0', 'off', 'No', 'FALSE', 'off  ', '', 'on', 'unknown') {
+        my $file = "$wizard/alias-$value.conf";
+        open my $conf, '>', $file or die $!;
+        print {$conf} "[main]\nPARTYLINE_EVAL_ENABLED=$value\n";
+        close $conf;
+        my $output = qx{bash "\$MB_WIZARD/configure" -c "$file" --sync-only </dev/null 2>&1};
+        my $rc = $?;
+        my $audit_output = qx{perl "\$MB_WIZARD/install/configure_config.pl" --config "$file" --sample "\$MB_WIZARD/mediabot.sample.conf" --mode audit --strict 2>&1};
+        is($rc == 0 ? 1 : 0, $? == 0 ? 1 : 0, "sync and strict audit agree for '$value'") or diag $audit_output;
+        if ($value eq 'on' || $value eq 'unknown') {
+            is($rc, 2 << 8, "confirmation still required for '$value'");
+            like($output, qr/WARNING: PARTYLINE_EVAL_ENABLED=/, "warn for '$value'");
+            next;
+        }
+        is($rc, 0, "sync accepts disabled '$value' without input");
+        unlike($output, qr/WARNING: PARTYLINE_EVAL_ENABLED=/, "no false warning for '$value'");
+        my $auto = qx{$run -c "$file" --sync-only 2>&1};
+        is($?, 0, "automatic sync accepts '$value'") or diag $auto;
+        my $stored = qx{perl "\$MB_WIZARD/install/configure_config.pl" --config "$file" --get main.PARTYLINE_EVAL_ENABLED};
+        is($stored, "$value\n", "automatic sync preserves '$value'");
+    }
     # A default-yes prompt still needs a complete line in interactive mode.
     for my $case (qw(eof partial_yes partial_no enter yes automatic)) {
         my $file = "$wizard/$case.conf";
