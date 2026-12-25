@@ -29,7 +29,7 @@ Examples:
   $0 --defaults-extra-file /root/.mediabot-mysql.cnf mediabotv3 install/migrations/20260816_achievements_db.sql
 
 Notes:
-  - The migration file must be inside install/migrations/
+  - The migration file must be a regular file inside install/migrations/ (no symbolic links)
   - Import is done through mysql SOURCE with utf8mb4 explicitly set
   - Without --defaults-extra-file, mysql keeps the historical interactive -p prompt
   - --defaults-extra-file must be a private regular file (no group/other permissions)
@@ -88,6 +88,11 @@ case "$MIGRATION" in
         exit 1
         ;;
 esac
+
+if [ -L "$MIGRATION_PATH" ]; then
+    echo "ERROR: migration file must not be a symbolic link" >&2
+    exit 1
+fi
 
 if [ ! -f "$MIGRATION_PATH" ]; then
     echo "ERROR: migration file not found: $MIGRATION_PATH" >&2

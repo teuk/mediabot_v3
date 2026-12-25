@@ -220,17 +220,24 @@ PERL
         my $output = qx{printf '%s\\n' y 1 y '' | bash "\$MB2029_ROOT/configure" -c "\$MB2029_ROOT/mediabot.conf" --drift-only 2>&1};
         if ($case eq 'valid') {
             $assert->is($?, 99 << 8, 'confirmed nonempty migration reaches fake sudo');
-            next;
+        } else {
+            $assert->is($?, 2 << 8, "block $case migration before sudo");
+            $assert->like($output, qr/Migration file unavailable or empty/, "explain $case selection");
         }
-        $assert->is($?, 2 << 8, "block $case migration before sudo");
-        $assert->like($output, qr/Migration file unavailable or empty/, "explain $case selection");
-        if ($case eq 'link') {
-            unlink "$tmp/install/migrations/20260101_example.sql" or die $!;
-            next;
+        my $file = 'install/migrations/20260101_example.sql';
+        for my $path ($file, "$tmp/$file") {
+            local $ENV{MB2043_SQL} = $path;
+            my $direct = qx{bash "\$MB2029_ROOT/install/db_migrate.sh" fixture_db "\$MB2043_SQL" 2>&1};
+            if ($case eq 'valid') {
+                $assert->is($?, 0, "helper accepts regular file $path");
+                $assert->like($direct, qr/mysql-called/, "regular file reaches fake mysql ($path)");
+                next;
+            }
+            $assert->is($?, 1 << 8, "helper rejects $case migration ($path)");
+            $assert->unlike($direct, qr/mysql-called|Migration applied successfully/, "no mysql or success for $case ($path)");
+            $assert->like($direct, qr/symbolic link/, "explain rejected link ($path)") if $case eq 'link';
         }
-        my $direct = qx{bash "\$MB2029_ROOT/install/db_migrate.sh" fixture_db install/migrations/20260101_example.sql 2>&1};
-        $assert->is($?, 1 << 8, "helper rejects $case migration");
-        $assert->unlike($direct, qr/mysql-called|Migration applied successfully/, "no mysql or success for $case file");
+        unlink "$tmp/$file" or die $! if $case eq 'link';
     }
 
     local $ENV{MB2032_CASE} = 'valid';
