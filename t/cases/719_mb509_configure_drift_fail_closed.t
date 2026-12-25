@@ -351,6 +351,19 @@ SH
         unlink "$tmp/applied" or die $!;
     }
 
+    # A typo during a follow-up check must not destroy the partial import log.
+    {
+        my $prior = _slurp_719("$tmp/configure.log");
+        my $output = qx{bash "\$MB2029_ROOT/configure" -c "\$MB2029_ROOT/typo/missing.conf" --drift-only 2>&1};
+        $assert->is($?, 1 << 8, 'missing drift config still fails');
+        $assert->like($output, qr/Configuration not found: .*missing\.conf/, 'identify the missing config');
+        $assert->ok(!-e "$tmp/typo", 'no directory tree for a mistyped path');
+        $assert->is(scalar _slurp_719("$tmp/configure.log"), $prior, 'missing config preserves partial import history');
+        my $eof = qx{bash "\$MB2029_ROOT/configure" --drift-only </dev/null 2>&1};
+        $assert->ok($? != 0, 'closed input cancels configuration selection');
+        $assert->is(scalar _slurp_719("$tmp/configure.log"), $prior, 'closed prompt preserves partial import history');
+    }
+
     # A single filename must never create extra rows or redraw the menu.
     for my $char ("\n", "\r", "\t") {
         my $name = "$tmp/install/migrations/extra$char" . "row.sql";

@@ -260,8 +260,11 @@ that status without announcing success.
 For each confirmed import, `configure.log` records the filename and whether
 the helper completed or failed. On failure, the wizard records the exit code,
 returns it immediately and skips all remaining choices. Earlier changes may
-still be present. Save the log before restarting the wizard (each run clears
-it) and check the database state before retrying. A completed helper call
+still be present. Save the log before retrying and check the database state.
+The wizard clears the log after configuration selection. Closing the file
+prompt leaves the previous log intact. If `--drift-only` cannot find the
+selected file, it exits with status 1 before clearing the log or creating
+directories. A completed helper call
 alone does not establish that the database is in sync.
 
 Pressing Enter at the migration menu or reaching end of input closes the
