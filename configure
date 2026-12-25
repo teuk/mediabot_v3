@@ -386,7 +386,11 @@ fi
 
 chmod 600 "$CONFIG_FILE"
 
-EVAL_VALUE="$(get_conf main.PARTYLINE_EVAL_ENABLED 2>/dev/null || printf '0')"
+EVAL_VALUE="$(get_conf main.PARTYLINE_EVAL_ENABLED)" || {
+    rc=$?
+    log "Cannot read main.PARTYLINE_EVAL_ENABLED after configuration merge (exit $rc)."
+    exit "$rc"
+}
 # Keep disabled spellings in sync with audit_config in configure_config.pl.
 if [[ ! "${EVAL_VALUE,,}" =~ ^[[:space:]]*(0|no|false|off)?[[:space:]]*$ ]]; then
     log "WARNING: PARTYLINE_EVAL_ENABLED=$EVAL_VALUE is dangerous and is never enabled by this wizard."
