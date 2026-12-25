@@ -257,6 +257,13 @@ SQL path without printing that path. Neither check locks the file during
 import. If the MySQL client exits with a nonzero status, the helper returns
 that status without announcing success.
 
+For each confirmed import, `configure.log` records the filename and whether
+the helper completed or failed. On failure, the wizard records the exit code,
+returns it immediately and skips all remaining choices. Earlier changes may
+still be present. Save the log before restarting the wizard (each run clears
+it) and check the database state before retrying. A completed helper call
+alone does not establish that the database is in sync.
+
 Pressing Enter at the migration menu or reaching end of input closes the
 selector. The confirmation prompt requires a complete line. If input closes
 before the newline, the pending migration remains unapplied. The drift checker then runs again with

@@ -274,8 +274,14 @@ run_drift_workflow() {
                     log "Migration file changed: $selected. Refresh the migration list."
                     return 2
                 fi
-                sudo "$INSTALL_DIR/db_migrate.sh" "$db_name" "install/migrations/$selected" root
+                sudo "$INSTALL_DIR/db_migrate.sh" "$db_name" "install/migrations/$selected" root || {
+                    rc=$?
+                    # A logging failure must not replace the import status.
+                    log "Migration failed: $selected (exit $rc). Check database state before retrying." || :
+                    return "$rc"
+                }
                 applied_rows[choice]=1
+                log "Migration helper completed: $selected"
             elif [[ $? -eq 2 ]]; then
                 break  # Input closed before a complete confirmation.
             fi
