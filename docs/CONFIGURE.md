@@ -242,10 +242,12 @@ row 10. Zero and numbers beyond the last displayed row are rejected before
 confirmation.
 
 The optional guided selector can only run an official migration after an
-explicit selection and confirmation. After confirmation, the wizard checks
-that the selected SQL file still exists and is nonempty. If this check fails,
-it exits with status `2` before invoking sudo. The migration helper also
-rejects missing or empty files before calling MySQL.
+explicit selection and confirmation. The wizard uses `sha256sum` to compare
+the selected SQL file immediately before the prompt and after confirmation.
+Both checks require a readable, nonempty regular file and reject symbolic
+links. If either check fails or the contents differ, the wizard exits with
+status `2` before sudo. Refresh the list and review the file again.
+This check does not lock the file during the subsequent import.
 
 Pressing Enter at the migration menu or reaching end of input closes the
 selector. The confirmation prompt requires a complete line. If input closes

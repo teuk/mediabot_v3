@@ -11,6 +11,7 @@ use File::Temp ();
 use File::Glob ();
 use File::Path ();
 use File::Copy ();
+use IPC::Open2 ();
 
 sub _slurp_719 {
     my ($p) = @_;
@@ -156,6 +157,7 @@ SH
     for my $row (2 .. 10) {
         my $file = sprintf '%s/install/migrations/202601%02d_example.sql', $tmp, $row;
         open my $fh, '>', $file or die $!;
+        print {$fh} "SELECT 1;\n";
         close $fh;
     }
     # Even a complete confirmation must not reach fake sudo (exit 99)
@@ -200,6 +202,9 @@ SH
     print {$mutator} <<'PERL';
 my $sql = 'install/migrations/20260101_example.sql';
 unlink $sql or die $! unless $ENV{MB2032_CASE} eq 'valid';
+if ($ENV{MB2032_CASE} eq 'link') {
+    symlink '20260102_example.sql', $sql or die $!;
+}
 if ($ENV{MB2032_CASE} eq 'empty') {
     open my $empty, '>', $sql or die $!;
     close $empty;
@@ -207,7 +212,7 @@ if ($ENV{MB2032_CASE} eq 'empty') {
 print 'fixture_db';
 PERL
     close $mutator;
-    for my $case (qw(valid empty missing)) {
+    for my $case (qw(valid empty missing link)) {
         local $ENV{MB2032_CASE} = $case;
         open my $row, '>', "$tmp/install/migrations/20260101_example.sql" or die $!;
         print {$row} "SELECT 1;\n";
@@ -219,6 +224,10 @@ PERL
         }
         $assert->is($?, 2 << 8, "block $case migration before sudo");
         $assert->like($output, qr/Migration file unavailable or empty/, "explain $case selection");
+        if ($case eq 'link') {
+            unlink "$tmp/install/migrations/20260101_example.sql" or die $!;
+            next;
+        }
         my $direct = qx{bash "\$MB2029_ROOT/install/db_migrate.sh" fixture_db install/migrations/20260101_example.sql 2>&1};
         $assert->is($?, 1 << 8, "helper rejects $case migration");
         $assert->unlike($direct, qr/mysql-called|Migration applied successfully/, "no mysql or success for $case file");
@@ -228,6 +237,34 @@ PERL
     open my $first, '>', "$tmp/install/migrations/20260101_example.sql" or die $!;
     print {$first} "SELECT 1;\n";
     close $first;
+    # Wait for the selected row before replacing the SQL with same-size
+    # content. Do not send confirmation until the write has completed.
+    {
+        local $SIG{ALRM} = sub { die "Timed out waiting for migration confirmation" };
+        alarm 15;
+        my $pid = IPC::Open2::open2(my $out, my $in, 'bash', "$tmp/configure",
+            '-c', "$tmp/mediabot.conf", '--drift-only');
+        print {$in} "y\n1\n";
+        my $transcript = '';
+        while (my $line = <$out>) {
+            $transcript .= $line;
+            next unless $line =~ /^Migration: 20260101_example\.sql/;
+            open my $sql, '>', "$tmp/install/migrations/20260101_example.sql" or die $!;
+            print {$sql} "SELECT 2;\n";
+            close $sql or die $!;
+            print {$in} "y\n\n";
+            last;
+        }
+        close $in;
+        $transcript .= join '', <$out>;
+        close $out;
+        waitpid $pid, 0;
+        alarm 0;
+        $assert->is($?, 2 << 8, 'changed SQL does not reach fake sudo');
+        $assert->like($transcript, qr/Migration: 20260101_example\.sql/, 'observed the selected row');
+        $assert->like($transcript, qr/Migration file changed/, 'explain stale confirmation');
+    }
+
     # Simulate one completed migration, then close input instead of sending
     # a blank menu choice. The strict check must still decide the outcome.
     open my $sudo, '>', "$tmp/bin/sudo" or die $!;

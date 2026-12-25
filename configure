@@ -142,6 +142,11 @@ get_conf() {
     perl "$CONFIG_HELPER" --config "$CONFIG_FILE" --get "$1"
 }
 
+migration_digest() {
+    [[ -f "$1" && ! -L "$1" && -s "$1" ]] || return 2
+    sha256sum < "$1"
+}
+
 run_drift_workflow() {
     [[ "$SKIP_DB" -eq 0 ]] || return 0
     [[ -f "$CONFIG_FILE" ]] || fail "Cannot check database drift without $CONFIG_FILE"
@@ -224,7 +229,7 @@ run_drift_workflow() {
     printf '\nGenerated SQL is never applied automatically. Review the report first.\n'
 
     if [[ "${#migrations[@]}" -gt 0 ]] && ask_yes_no "Open the guided official-migration selector now?" "n"; then
-        local db_name choice selected count=${#migrations[@]}
+        local db_name choice selected sql_path before after count=${#migrations[@]}
         db_name="$(get_conf mysql.MAIN_PROG_DDBNAME)" || {
             rc=$?
             log "Cannot read mysql.MAIN_PROG_DDBNAME (exit $rc). Migration selection cancelled."
@@ -248,11 +253,19 @@ run_drift_workflow() {
                 continue
             fi
             selected="${migrations[$((choice - 1))]}"
+            sql_path="$INSTALL_DIR/migrations/$selected"
+            before="$(migration_digest "$sql_path")" || {
+                log "Migration file unavailable or empty: $selected. Refresh the migration list."
+                return 2
+            }
             printf 'Database : %s\nMigration: %s\n' "$db_name" "$selected"
             if ask_yes_no "Apply this official migration with the root MySQL account?" "n"; then
-                # The inventory may have changed while awaiting confirmation.
-                if [[ ! -f "$INSTALL_DIR/migrations/$selected" || ! -s "$INSTALL_DIR/migrations/$selected" ]]; then
+                after="$(migration_digest "$sql_path")" || {
                     log "Migration file unavailable or empty: $selected. Refresh the migration list."
+                    return 2
+                }
+                if [[ "$before" != "$after" ]]; then
+                    log "Migration file changed: $selected. Refresh the migration list."
                     return 2
                 fi
                 sudo "$INSTALL_DIR/db_migrate.sh" "$db_name" "install/migrations/$selected" root
