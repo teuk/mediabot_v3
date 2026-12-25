@@ -218,6 +218,10 @@ nonempty output. If generation fails, the wizard stops before migration
 selection and returns the generator’s exit code. Empty output after a
 successful exit returns status `2`. Diagnostics stay on standard error.
 
+If the report destination already exists or the rename fails, the wizard
+removes its temporary report and stops before migration selection. Existing
+reports and directories are preserved.
+
 Generated SQL is **never** applied automatically.
 
 If listing or sorting the official migrations fails, the wizard keeps the
