@@ -337,12 +337,11 @@ else
     log "Fresh installation detected: $CONFIG_FILE"
 fi
 
+# Register each path only after mktemp has successfully created it.
 DEFAULTS_FILE="$(make_overlay)"
+trap 'rm -f -- "$DEFAULTS_FILE"' EXIT
 OVERLAY_FILE="$(make_overlay)"
-cleanup() {
-    rm -f "${DEFAULTS_FILE:-}" "${OVERLAY_FILE:-}"
-}
-trap cleanup EXIT
+trap 'rm -f -- "$DEFAULTS_FILE" "$OVERLAY_FILE"' EXIT
 chmod 600 "$DEFAULTS_FILE" "$OVERLAY_FILE"
 
 YTDLP_PATH="$(command -v yt-dlp 2>/dev/null || true)"

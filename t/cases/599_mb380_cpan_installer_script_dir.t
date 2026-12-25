@@ -71,6 +71,33 @@ my $tmp = tempdir(CLEANUP => 1);
         like($output, qr/Required command not found: \Q$required\E/, "$flags requires $required");
         ok(!-e "$wizard/mediabot.conf", "$flags stops before config changes");
     }
+    # Simulate mktemp failing before either allocation, including stray stdout.
+    rename "$bin/mktemp", "$bin/mktemp.real" or die $!;
+    open my $allocator, '>', "$bin/mktemp" or die $!;
+    print {$allocator} <<'SH';
+#!/bin/sh
+if [ "$MB2038_FAIL" = second ] && [ ! -e "$MB_WIZARD/first.tmp" ]; then
+    : > "$MB_WIZARD/first.tmp" || exit 1
+    echo "$MB_WIZARD/first.tmp"
+    exit 0
+fi
+echo "$MB_WIZARD/keep"
+exit 43
+SH
+    close $allocator;
+    chmod 0755, "$bin/mktemp";
+    for my $stage (qw(first second)) {
+        local $ENV{MB2038_FAIL} = $stage;
+        local $ENV{OVERLAY_FILE} = "$wizard/keep";
+        open my $keep, '>', "$wizard/keep" or die $!;
+        close $keep;
+        my $output = qx{$run --sync-only 2>&1};
+        is($?, 43 << 8, "preserve $stage allocation failure") or diag $output;
+        ok(!-e "$wizard/first.tmp", "no leftover defaults file after $stage failure");
+        ok(-f "$wizard/keep", 'only remove successfully allocated files');
+        ok(!-e "$wizard/mediabot.conf", 'failed allocation leaves configuration untouched');
+    }
+    rename "$bin/mktemp.real", "$bin/mktemp" or die $!;
     for my $mode (qw(fresh existing)) {
         my $output = qx{$run --sync-only 2>&1};
         is($?, 0, "sync-only succeeds without install tools ($mode)") or diag $output;
