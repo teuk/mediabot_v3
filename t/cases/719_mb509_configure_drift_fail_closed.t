@@ -37,7 +37,7 @@ return sub {
         qr/--generate-migration --types --indexes >"\$preview"/,
         'generated review plan includes type and index drift');
     $assert->like($configure,
-        qr/perl "\$DRIFT_TOOL" --conf "\$CONFIG_FILE" --strict --types --indexes\n\s*else/,
+        qr/Re-running drift check after guided migration step"\s+rc=0\s+perl "\$DRIFT_TOOL" --conf "\$CONFIG_FILE" --strict --types --indexes\b/,
         'post-migration configure check uses the complete strict mode');
 
     $assert->unlike($configure, qr/run_drift_workflow \|\| true/,
@@ -293,6 +293,12 @@ SH
         my $output = qx{printf '%s' "\$MB2033_INPUT" | bash "\$MB2029_ROOT/configure" -c "\$MB2029_ROOT/mediabot.conf" --drift-only 2>&1};
         $assert->is($?, $ENV{MB2033_RC} << 8, "EOF preserves the strict recheck status ($case)");
         $assert->like($output, qr/Re-running drift check/, "EOF reaches the strict recheck ($case)");
+        my $log = _slurp_719("$tmp/configure.log");
+        my $expected = $case eq 'clean' ? 'in sync (exit 0)'
+                     : $case eq 'error' ? 'checker failed (exit 42)'
+                     : 'unresolved drift (exit 1)';
+        my @results = $log =~ /Final drift check: ([^\n]+)/g;
+        $assert->is(join('|', @results), $expected, "log one final result ($case)");
         if ($case eq 'unconfirmed' || $case eq 'partial') {
             $assert->ok(!-e "$tmp/applied", 'EOF at confirmation never approves a migration');
         } else {

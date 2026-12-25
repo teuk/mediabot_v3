@@ -267,8 +267,11 @@ alone does not establish that the database is in sync.
 Pressing Enter at the migration menu or reaching end of input closes the
 selector. The confirmation prompt requires a complete line. If input closes
 before the newline, the pending migration remains unapplied. The drift checker then runs again with
-`--strict --types --indexes`. If drift remains unresolved, `configure` exits
-non-zero instead of reporting a successful configuration. Use `--sync-only` or
+`--strict --types --indexes`. The final entry in `configure.log` for this
+check distinguishes a synchronized database (exit 0), unresolved drift
+(exit 1) and a checker failure (other nonzero status). The wizard preserves
+the checker’s exit code and exits non-zero if the check fails or drift remains.
+Use `--sync-only` or
 `--skip-db` when the intent is configuration maintenance without DB validation.
 
 Combining `--drift-only` with `--skip-db` requests a database check while
