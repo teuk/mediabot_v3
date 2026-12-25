@@ -58,7 +58,7 @@ my $tmp = tempdir(CLEANUP => 1);
     };
     $stub->('install/mediabot.sql', "SELECT 1;\n");
     $stub->('tools/check_schema_drift.pl', 'exit ($ENV{MB53_DRIFT} || 0);');
-    for my $tool (qw(bin/cpan bin/make bin/gcc bin/mariadb_config bin/curl install/cpan_install.sh)) {
+    for my $tool (qw(bin/cpan bin/make bin/gcc bin/mariadb_config bin/curl install/cpan_install.sh install/install_perl_module.sh)) {
         $stub->($tool, "#!/bin/sh\nexit 0\n");
     }
     $stub->('bin/id', '#!/bin/sh' . "\n" . 'echo "${MB51_UID:-1000}"');
@@ -110,6 +110,26 @@ PERL
     local $ENV{MB51_BUSY} = 0;
     local $ENV{MB51_RC} = 0;
     my $run = 'bash "$MB51_DIR/configure" --quick';
+    {
+        local $ENV{MB51_BUSY} = 1; # prevent provisioning even if the guard regresses
+        for my $file (qw(install/mediabot.sql install/configure.pl tools/check_schema_drift.pl
+                         install/cpan_install.sh install/install_perl_module.sh)) {
+            my $path = "$dir/$file";
+            rename $path, "$path.saved" or die $!;
+            mkdir $path or die $! if $file eq 'install/mediabot.sql';
+            my $check = qx{$run --check </dev/null 2>&1};
+            isnt($?, 0, "reject incomplete archive: $file");
+            like($check, qr/\Q$file\E/, 'identify the file to restore');
+            rmdir $path or die $! if -d $path;
+            rename "$path.saved", $path or die $!;
+        }
+        chmod 0600, "$dir/install/cpan_install.sh" or die $!;
+        my $out = qx{printf '%s\\n' '' '' '' y | $run 2>&1};
+        like($out, qr/cpan_install\.sh/, 'real quick setup checks executable permissions');
+        ok(!-e "$dir/events" && !-e "$dir/mediabot.conf" && !-e "$dir/configure.log",
+            'broken installer stops before sudo, log and configuration');
+        chmod 0755, "$dir/install/cpan_install.sh" or die $!;
+    }
     my $preview = qx{$run --check </dev/null 2>&1};
     is($?, 0, 'quick preview accepts a new installation') or diag $preview;
     like($preview, qr/Continue .*--quick/, 'preview keeps quick mode');
@@ -198,6 +218,7 @@ PERL
             is($?, 42 << 8, 'preserve unexpected verifier status');
             like($error, qr/verification failed.*42/, 'report verifier failure');
             $stub->($verifier, "#!/bin/sh\nexit 1\n");
+            unlink "$dir/$helper" or die $!;
             my $missing = qx{$resume </dev/null 2>&1};
             isnt($?, 0, 'missing install helper stops recovery');
             like($missing, qr/Missing or non-executable .*install_perl_module\.sh/, 'identify the missing helper');

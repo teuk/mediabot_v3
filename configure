@@ -391,6 +391,18 @@ quick_fingerprint() {
     { printf '%s\n' "$quick_server" "$quick_channel"; cat -- "$CONFIG_FILE"; } | sha256sum
 }
 
+check_quick_files() {
+    local file
+    for file in "$INSTALL_DIR/mediabot.sql" "$INSTALL_DIR/configure.pl" "$DRIFT_TOOL" \
+                "$INSTALL_DIR/cpan_install.sh" "$INSTALL_DIR/install_perl_module.sh"; do
+        [[ -f "$file" && -r "$file" && -s "$file" ]] ||
+            fail "Missing, empty or unreadable file: $file. Restore it from the installation archive."
+        if [[ "$file" == *.sh && ! -x "$file" ]]; then
+            fail "Not executable: $file. Check installer permissions."
+        fi
+    done
+}
+
 quick_checkpoint_path() {
     printf '%s/run/%s.quick-resume' "$(dirname "$CONFIG_FILE")" "${CONFIG_FILE##*/}"
 }
@@ -606,7 +618,7 @@ fi
 
 if [[ "$QUICK" -eq 1 ]]; then
     [[ ! -e "$CONFIG_FILE" && ! -L "$CONFIG_FILE" ]] || fail "Quick setup needs a new file. Use ./configure for existing installations."
-    [[ -s "$INSTALL_DIR/mediabot.sql" && -r "$INSTALL_DIR/configure.pl" ]] || fail "Missing quick setup files. Check the installation archive."
+    check_quick_files
 fi
 
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
