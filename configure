@@ -21,16 +21,20 @@ SKIP_DB=0
 SKIP_CPAN=0
 DRIFT_ONLY=0
 ASSUME_YES=0
+CHECK_ONLY=0
+LOG_READY=0
 
 usage() {
     cat <<EOF
 Mediabot v3 configuration wizard
 
 Usage:
-  ./configure [options]
+  ./configure              Guided installation or update
+  ./configure --check      Check prerequisites without changing files
 
 Options:
   -c, --config <file>   Configuration file (default: $APP_DIR/mediabot.conf)
+      --check           Check tools and config path without writing or prompting
       --sync-only       Synchronize/complete the config and stop
       --skip-db         Skip database creation/drift checks
       --skip-cpan       Skip Perl module installation
@@ -64,23 +68,46 @@ log() {
 }
 
 fail() {
-    log "ERROR: $*"
+    if [[ "$LOG_READY" -eq 1 ]]; then
+        log "ERROR: $*"
+    else
+        printf 'ERROR: %s\n' "$*" >&2
+    fi
     exit 1
 }
 
+declare -a missing=() packages=()
+
+missing_tool() {
+    missing+=("$1")
+    if [[ " ${packages[*]} " != *" $2 "* ]]; then
+        packages+=("$2")
+    fi
+}
+
 need_cmd() {
-    command -v "$1" >/dev/null 2>&1 || fail "Required command not found: $1"
+    command -v "$1" >/dev/null 2>&1 || missing_tool "$1" "$2"
+}
+
+needs_connector() {
+    ! command -v mariadb_config >/dev/null 2>&1 &&
+        ! command -v mysql_config >/dev/null 2>&1 &&
+        ! perl -MDBD::MariaDB -e 'exit 0;' >/dev/null 2>&1
+}
+
+fresh_step() {
+    if [[ "$INSTALL_MODE" == fresh && "$SYNC_ONLY" -eq 0 ]]; then
+        step=$((step + 1))
+        log "[$step/$steps] $1"
+    fi
 }
 
 install_perl_dependencies() {
     # MB393: DBD::MariaDB is a compiled CPAN module used by the runtime DSN.
     # If it is not already installed, require the Connector/C build metadata
     # before any root-side CPAN work starts.
-    if ! perl -MDBD::MariaDB -e 'exit 0;' >/dev/null 2>&1; then
-        if ! command -v mariadb_config >/dev/null 2>&1 \
-            && ! command -v mysql_config >/dev/null 2>&1; then
-            fail "DBD::MariaDB must be built by CPAN; install the MariaDB client development files (Debian: libmariadb-dev), not a packaged Perl DBD driver"
-        fi
+    if needs_connector; then
+        fail "DBD::MariaDB must be built by CPAN. Install MariaDB client development files (Debian: libmariadb-dev)"
     fi
 
     log "Installing required Perl modules with CPAN (this may take a while)"
@@ -310,6 +337,7 @@ while [[ $# -gt 0 ]]; do
             CONFIG_FILE="$2"
             shift 2
             ;;
+        --check) CHECK_ONLY=1; shift ;;
         --sync-only) SYNC_ONLY=1; shift ;;
         --skip-db) SKIP_DB=1; shift ;;
         --skip-cpan) SKIP_CPAN=1; shift ;;
@@ -331,6 +359,11 @@ if [[ "$DRIFT_ONLY" -eq 1 && "$SKIP_DB" -eq 1 ]]; then
     exit 2
 fi
 
+if [[ "$CHECK_ONLY" -eq 1 && ( -n "$LEGACY_SERVER_CONF" || "$LEGACY_LIST" -eq 1 ) ]]; then
+    printf '%s\n' 'ERROR: --check cannot be combined with -s or -l' >&2
+    exit 2
+fi
+
 if [[ -n "$LEGACY_SERVER_CONF" ]]; then
     LEGACY_SERVER_CONF="$(absolute_path "$LEGACY_SERVER_CONF")"
     [[ -f "$LEGACY_SERVER_CONF" ]] || fail "$LEGACY_SERVER_CONF does not exist"
@@ -342,31 +375,46 @@ fi
 
 [[ "$(id -u)" -ne 0 ]] || fail "Run this wizard as the dedicated non-root Mediabot user, not root"
 [[ -f "$SAMPLE_CONF" ]] || fail "Missing $SAMPLE_CONF"
-[[ -x "$CONFIG_HELPER" ]] || fail "Missing executable $CONFIG_HELPER"
+# All calls use the Perl interpreter, including on extracted archives.
+[[ -f "$CONFIG_HELPER" && -r "$CONFIG_HELPER" ]] || fail "Missing or unreadable $CONFIG_HELPER"
 
-need_cmd perl
-need_cmd mktemp
-# Drift mode runs before sync-only. Check each phase before any writes.
+need_cmd perl perl
+need_cmd mktemp coreutils
+# Collect all missing tools for the selected phases in one pass.
 if [[ "$SYNC_ONLY" -eq 0 && "$DRIFT_ONLY" -eq 0 && "$SKIP_CPAN" -eq 0 ]]; then
-    need_cmd cpan
-    need_cmd make
-    need_cmd gcc
-    need_cmd sudo
+    need_cmd cpan perl
+    need_cmd make build-essential
+    need_cmd gcc build-essential
+    need_cmd tar tar
     if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-        fail "Required download command not found: install curl or wget before running configure"
+        missing_tool "curl or wget" curl
+    fi
+    if needs_connector; then
+        missing_tool "mariadb_config or mysql_config (DBD::MariaDB must be built by CPAN)" libmariadb-dev
     fi
 fi
 if [[ "$SKIP_DB" -eq 0 && ( "$SYNC_ONLY" -eq 0 || "$DRIFT_ONLY" -eq 1 ) ]]; then
-    need_cmd mysql
-    need_cmd sudo
-    need_cmd find
+    need_cmd mysql mariadb-client
+    need_cmd find findutils
+    need_cmd sha256sum coreutils
+fi
+if [[ "$DRIFT_ONLY" -eq 1 || ( "$SYNC_ONLY" -eq 0 && ( "$SKIP_DB" -eq 0 || "$SKIP_CPAN" -eq 0 ) ) ]]; then
+    need_cmd sudo sudo
+fi
+if (( ${#missing[@]} )); then
+    {
+        printf 'Required command not found: %s\n' "${missing[@]}"
+        printf 'Debian 13 (as root):\n  apt-get update && apt-get install %s\n' "${packages[*]}"
+        printf 'Then retry as the Mediabot user with the same options.\n'
+    } >&2
+    exit 1
 fi
 
 cd "$APP_DIR"
 
 if [[ -z "$CONFIG_FILE" ]]; then
     default_conf="$APP_DIR/mediabot.conf"
-    if [[ "$ASSUME_YES" -eq 1 ]]; then
+    if [[ "$ASSUME_YES" -eq 1 || "$CHECK_ONLY" -eq 1 ]]; then
         CONFIG_FILE="$default_conf"
     else
         read -r -p "[$(date +'%d/%m/%Y %H:%M:%S')] Configuration file [$default_conf]: " CONFIG_FILE
@@ -387,8 +435,27 @@ if [[ "$CONFIG_FILE" == */ || ( ! -f "$CONFIG_FILE" && ( -e "$CONFIG_FILE" || -L
     exit 1
 fi
 
+if [[ "$CHECK_ONLY" -eq 1 ]]; then
+    mode=fresh
+    if [[ "$DRIFT_ONLY" -eq 1 ]]; then mode=drift-only
+    elif [[ "$SYNC_ONLY" -eq 1 ]]; then mode=sync-only
+    elif [[ -f "$CONFIG_FILE" ]]; then mode=existing
+    fi
+    printf 'Prerequisites OK (%s)\nConfig: %s\n' "$mode" "$CONFIG_FILE"
+    printf 'Tools and path only. No database connection or sudo access tested.\n'
+    printf 'Continue from the project directory: ./configure -c %q' "$CONFIG_FILE"
+    if [[ "$DRIFT_ONLY" -eq 1 ]]; then printf ' --drift-only'; fi
+    if [[ "$SYNC_ONLY" -eq 1 ]]; then printf ' --sync-only'; fi
+    if [[ "$SKIP_DB" -eq 1 ]]; then printf ' --skip-db'; fi
+    if [[ "$SKIP_CPAN" -eq 1 ]]; then printf ' --skip-cpan'; fi
+    if [[ "$ASSUME_YES" -eq 1 ]]; then printf ' --yes'; fi
+    printf '\n'
+    exit 0
+fi
+
 : >"$LOG_FILE" || fail "Cannot write $LOG_FILE"
 chmod 600 "$LOG_FILE"
+LOG_READY=1
 CONFIG_DIR="$(dirname "$CONFIG_FILE")"
 RUN_DIR="$CONFIG_DIR/run"
 mkdir -p "$RUN_DIR" "$CONFIG_DIR/config-backups"
@@ -405,6 +472,15 @@ if [[ -f "$CONFIG_FILE" ]]; then
 else
     INSTALL_MODE="fresh"
     log "Fresh installation detected: $CONFIG_FILE"
+    step=0
+    steps=$((6 - SKIP_CPAN - 2 * SKIP_DB))
+    fresh_step "Create configuration"
+    if [[ "$SYNC_ONLY" -eq 0 ]]; then
+        printf 'Press Enter to accept a default. Have your IRC server, nickname and console channel ready.\n'
+        if [[ "$SKIP_DB" -eq 0 ]]; then
+            printf 'You will also need database administrator access. The database and IRC prompts remain interactive.\n'
+        fi
+    fi
 fi
 
 # Register each path only after mktemp has successfully created it.
@@ -489,17 +565,21 @@ fi
 
 if [[ "$INSTALL_MODE" == "fresh" ]]; then
     if [[ "$SKIP_DB" -eq 0 ]]; then
-        log "Fresh install: creating/configuring the database"
+        fresh_step "Set up the database and application user"
         sudo "$INSTALL_DIR/db_install.sh" -c "$CONFIG_FILE"
     fi
 
     if [[ "$SKIP_CPAN" -eq 0 ]]; then
+        fresh_step "Install and verify Perl modules"
         install_perl_dependencies
     fi
 
-    log "Configuring IRC network, server and console channel"
+    fresh_step "Configure IRC network, server and console channel"
     perl "$INSTALL_DIR/configure.pl" --conf="$CONFIG_FILE"
-    run_drift_workflow
+    if [[ "$SKIP_DB" -eq 0 ]]; then
+        fresh_step "Check database schema and reference data"
+        run_drift_workflow
+    fi
 else
     if [[ "$SKIP_CPAN" -eq 0 ]] && ask_yes_no "Run the Perl dependency installer/update?" "n"; then
         install_perl_dependencies
@@ -512,6 +592,7 @@ else
     fi
 fi
 
+fresh_step "Verify configuration"
 log "Final strict configuration audit"
 perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
 
@@ -519,4 +600,10 @@ log "Configuration completed"
 log "Config file : $CONFIG_FILE"
 log "Backups     : $CONFIG_DIR/config-backups"
 log "Runtime dir : $RUN_DIR"
-log "Next check  : perl tools/check_schema_drift.pl --conf='$CONFIG_FILE' --strict --types --indexes"
+if [[ "$SKIP_DB" -eq 0 ]]; then
+    log "Next check  : perl tools/check_schema_drift.pl --conf='$CONFIG_FILE' --strict --types --indexes"
+fi
+
+if [[ "$INSTALL_MODE" == fresh ]]; then
+    printf 'Before starting, review %s and run: perl -I. -c mediabot.pl\n' "$CONFIG_FILE"
+fi
