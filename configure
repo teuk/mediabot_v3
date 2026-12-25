@@ -380,6 +380,13 @@ if [[ "$DRIFT_ONLY" -eq 1 && ! -f "$CONFIG_FILE" ]]; then
     exit 1
 fi
 
+# Only an unused filename can be a fresh destination. A dangling symlink
+# fails -e but would otherwise be replaced by the helper's atomic rename.
+if [[ "$CONFIG_FILE" == */ || ( ! -f "$CONFIG_FILE" && ( -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ) ) ]]; then
+    printf 'ERROR: Invalid configuration file path: %s\n' "$CONFIG_FILE" >&2
+    exit 1
+fi
+
 : >"$LOG_FILE" || fail "Cannot write $LOG_FILE"
 chmod 600 "$LOG_FILE"
 CONFIG_DIR="$(dirname "$CONFIG_FILE")"

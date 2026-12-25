@@ -27,6 +27,11 @@ The configuration flow:
 - normalizes duplicate active keys and sections;
 - never applies generated drift SQL automatically.
 
+For a fresh installation, choose an unused filename. The wizard rejects
+directories, paths ending in `/`, dangling symbolic links and other existing
+non-regular files before clearing `configure.log` or creating directories.
+An existing regular file still selects the merge workflow.
+
 New configurations disable Partyline eval by default.
 
 ```ini

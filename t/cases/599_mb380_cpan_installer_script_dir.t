@@ -213,6 +213,21 @@ PERL
     open my $previous, '<', "$wizard/configure.log" or die $!;
     is(do { local $/; <$previous> }, "previous run\n", 'invalid request preserves the previous log');
     close $previous;
+    # Invalid destinations must not be treated as new configuration files.
+    make_path("$target/directory");
+    symlink 'absent.conf', "$target/dangling" or die $!;
+    for my $name ('directory', 'dangling', 'missing/') {
+        my $output = qx{$run --sync-only -c "$target/$name" 2>&1};
+        is($?, 1 << 8, "reject invalid configuration destination ($name)");
+        like($output, qr/Invalid configuration file path/, "explain invalid path ($name)");
+        unlike($output, qr/Fresh installation detected/, "no fresh install ($name)");
+    }
+    ok(-l "$target/dangling" && !-e "$target/absent.conf", 'preserve dangling link');
+    ok(!-e "$target/run" && !-e "$target/config-backups" && !-e "$target/missing",
+        'invalid destinations create no directories');
+    open my $saved, '<', "$wizard/configure.log" or die $!;
+    is(do { local $/; <$saved> }, "previous run\n", 'invalid destinations preserve previous log');
+    close $saved;
     my $audit = qx{$run --skip-cpan --skip-db 2>&1};
     is($?, 0, 'existing config can skip both installers') or diag $audit;
     like($audit, qr/Final strict configuration audit/, 'skipping installers retains strict audit');
