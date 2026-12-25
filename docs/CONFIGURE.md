@@ -33,6 +33,11 @@ New configurations disable Partyline eval by default.
 PARTYLINE_EVAL_ENABLED=0
 ```
 
+After writing the configuration, the wizard reads `main.PARTYLINE_EVAL_ENABLED`.
+If the key is missing or the lookup fails, the wizard stops before the audit
+and returns the lookup exit code. The configuration and any backup already
+written remain in place.
+
 For existing configurations, the wizard and strict audit recognize `0`,
 `no`, `false`, `off` and an empty value as disabled, ignoring case and
 surrounding whitespace. The wizard preserves these values even with `--yes`.

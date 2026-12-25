@@ -77,6 +77,28 @@ my $tmp = tempdir(CLEANUP => 1);
         like($output, qr/Configuration synchronization completed/, "sync-only completes audit ($mode)");
         ok(-s "$wizard/mediabot.conf", "configuration present ($mode)");
     }
+    # Keep real merge/audit behavior and fail only the post-merge lookup.
+    my $helper = "$wizard/install/configure_config.pl";
+    rename $helper, "$helper.real" or die $!;
+    open my $wrapper, '>', $helper or die $!;
+    print {$wrapper} <<'PERL';
+if (defined $ENV{MB2036_RC} && $ARGV[-1] eq 'main.PARTYLINE_EVAL_ENABLED') {
+    print "partial-value" if $ENV{MB2036_RC} == 42;
+    exit $ENV{MB2036_RC};
+}
+exec $^X, "$0.real", @ARGV or die $!;
+PERL
+    close $wrapper;
+    chmod 0755, $helper;
+    for my $rc (1, 42) {
+        local $ENV{MB2036_RC} = $rc;
+        my $output = qx{$run --sync-only 2>&1};
+        is($?, $rc << 8, "failed eval lookup preserves exit $rc");
+        like($output, qr/Cannot read main\.PARTYLINE_EVAL_ENABLED/, 'identify the failed lookup');
+        unlike($output, qr/partial-value|Configuration synchronization completed|Auditing configuration coverage/,
+            'discard partial output and stop before audit or success');
+    }
+    rename "$helper.real", $helper or die $!;
     # Existing disabled values should agree with strict audit, even at EOF.
     for my $value ('0', 'off', 'No', 'FALSE', 'off  ', '', 'on', 'unknown') {
         my $file = "$wizard/alias-$value.conf";
