@@ -22,6 +22,7 @@ SKIP_CPAN=0
 DRIFT_ONLY=0
 ASSUME_YES=0
 CHECK_ONLY=0
+QUICK=0
 LOG_READY=0
 
 usage() {
@@ -30,9 +31,11 @@ Mediabot v3 configuration wizard
 
 Usage:
   ./configure              Guided installation or update
+  ./configure --quick      New local MariaDB + IRC setup with a review step
   ./configure --check      Check prerequisites without changing files
 
 Options:
+      --quick           Three IRC questions and explicit confirmation (fresh only)
   -c, --config <file>   Configuration file (default: $APP_DIR/mediabot.conf)
       --check           Check tools and config path without writing or prompting
       --sync-only       Synchronize/complete the config and stop
@@ -330,6 +333,64 @@ run_drift_workflow() {
     fi
 }
 
+# Only the fixed, create-only provisioning statements need elevated access.
+quick_admin() {
+    sudo mysql --no-defaults --protocol=socket --user=root --batch --skip-column-names "$@"
+}
+
+quick_database() (
+    local client
+    client=$(mktemp /tmp/mediabot_quick.XXXXXXXX) || exit 1
+    trap 'rm -f -- "$client"' EXIT
+    printf '[client]\nuser=mediabot\npassword=%s\n' "$quick_password" >"$client" || exit 1
+    # Plain CREATE also refuses a concurrent creation after the preview.
+    # Suppress statement echoes on errors because the input contains a secret.
+    quick_admin 2>/dev/null <<SQL || exit $?
+CREATE DATABASE mediabot CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'mediabot'@'localhost' IDENTIFIED BY '$quick_password';
+GRANT ALL PRIVILEGES ON mediabot.* TO 'mediabot'@'localhost';
+SQL
+    # Load the schema as the new application account.
+    mysql --defaults-file="$client" --protocol=socket --default-character-set=utf8mb4 \
+        mediabot < "$INSTALL_DIR/mediabot.sql"
+)
+
+quick_prompt() {
+    local label=$1 default=$2 pattern=$3 answer
+    while true; do
+        printf '%s [%s]: ' "$label" "$default" >&2
+        IFS= read -r answer || return 2
+        answer=${answer:-$default}
+        if [[ "$answer" =~ $pattern ]]; then
+            printf '%s' "$answer"
+            return 0
+        fi
+        printf 'Invalid %s. Try again.\n' "$label" >&2
+    done
+}
+
+quick_review() {
+    local answer
+    printf 'Quick setup for a new local database and an IRC server without authentication.\n'
+    printf 'For custom settings or passwords, use ./configure instead.\n'
+    quick_server=$(quick_prompt 'IRC server hostname' 'irc.undernet.org' '^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$')
+    quick_nick=$(quick_prompt 'Bot nickname' 'mediabot' '^[A-Za-z][A-Za-z0-9_-]{0,29}$')
+    quick_channel=$(quick_prompt 'Console channel' "#$quick_nick" '^#[A-Za-z0-9_-]{1,63}$')
+    case "${quick_server,,}" in
+        *.undernet.org) quick_network=Undernet; quick_type=1 ;;
+        *.libera.chat) quick_network=Libera; quick_type=2 ;;
+        *) quick_network=$quick_server; quick_type=0 ;;
+    esac
+    printf '\nConfiguration: %s\nMariaDB: local socket, new database and user mediabot (generated password)\n' "$CONFIG_FILE"
+    printf 'IRC: %s (%s), nick %s, console %s, prefix !\n' "$quick_network" "$quick_server" "$quick_nick" "$quick_channel"
+    printf 'Requires sudo and local MariaDB root socket access. Install Perl dependencies via CPAN. The bot will stay stopped.\n'
+    printf 'Create this configuration and install? [y/N]: ' >&2
+    if ! IFS= read -r answer || [[ ! "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
+        printf 'Cancelled. No changes made.\n' >&2
+        exit 2
+    fi
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -c|--config)
@@ -337,6 +398,7 @@ while [[ $# -gt 0 ]]; do
             CONFIG_FILE="$2"
             shift 2
             ;;
+        --quick) QUICK=1; shift ;;
         --check) CHECK_ONLY=1; shift ;;
         --sync-only) SYNC_ONLY=1; shift ;;
         --skip-db) SKIP_DB=1; shift ;;
@@ -353,6 +415,11 @@ while [[ $# -gt 0 ]]; do
         *) fail "Unknown option: $1" ;;
     esac
 done
+
+if [[ "$QUICK" -eq 1 && ( "$SYNC_ONLY" -eq 1 || "$DRIFT_ONLY" -eq 1 || "$SKIP_DB" -eq 1 || "$SKIP_CPAN" -eq 1 || -n "$LEGACY_SERVER_CONF" || "$LEGACY_LIST" -eq 1 ) ]]; then
+    printf '%s\n' 'ERROR: --quick requires a full fresh install. Use -c, --check or --yes only.' >&2
+    exit 2
+fi
 
 if [[ "$DRIFT_ONLY" -eq 1 && "$SKIP_DB" -eq 1 ]]; then
     printf '%s\n' 'ERROR: --drift-only cannot be combined with --skip-db' >&2
@@ -414,7 +481,7 @@ cd "$APP_DIR"
 
 if [[ -z "$CONFIG_FILE" ]]; then
     default_conf="$APP_DIR/mediabot.conf"
-    if [[ "$ASSUME_YES" -eq 1 || "$CHECK_ONLY" -eq 1 ]]; then
+    if [[ "$ASSUME_YES" -eq 1 || "$CHECK_ONLY" -eq 1 || "$QUICK" -eq 1 ]]; then
         CONFIG_FILE="$default_conf"
     else
         read -r -p "[$(date +'%d/%m/%Y %H:%M:%S')] Configuration file [$default_conf]: " CONFIG_FILE
@@ -435,6 +502,11 @@ if [[ "$CONFIG_FILE" == */ || ( ! -f "$CONFIG_FILE" && ( -e "$CONFIG_FILE" || -L
     exit 1
 fi
 
+if [[ "$QUICK" -eq 1 ]]; then
+    [[ ! -e "$CONFIG_FILE" && ! -L "$CONFIG_FILE" ]] || fail "Quick setup needs a new file. Use ./configure for existing installations."
+    [[ -s "$INSTALL_DIR/mediabot.sql" && -r "$INSTALL_DIR/configure.pl" ]] || fail "Missing quick setup files. Check the installation archive."
+fi
+
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
     mode=fresh
     if [[ "$DRIFT_ONLY" -eq 1 ]]; then mode=drift-only
@@ -444,6 +516,7 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
     printf 'Prerequisites OK (%s)\nConfig: %s\n' "$mode" "$CONFIG_FILE"
     printf 'Tools and path only. No database connection or sudo access tested.\n'
     printf 'Continue from the project directory: ./configure -c %q' "$CONFIG_FILE"
+    if [[ "$QUICK" -eq 1 ]]; then printf ' --quick'; fi
     if [[ "$DRIFT_ONLY" -eq 1 ]]; then printf ' --drift-only'; fi
     if [[ "$SYNC_ONLY" -eq 1 ]]; then printf ' --sync-only'; fi
     if [[ "$SKIP_DB" -eq 1 ]]; then printf ' --skip-db'; fi
@@ -451,6 +524,17 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
     if [[ "$ASSUME_YES" -eq 1 ]]; then printf ' --yes'; fi
     printf '\n'
     exit 0
+fi
+
+if [[ "$QUICK" -eq 1 ]]; then
+    quick_review
+    occupied=$(quick_admin --execute="
+        SELECT EXISTS(SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='mediabot')
+            OR EXISTS(SELECT 1 FROM mysql.user WHERE User='mediabot')") ||
+        fail "Cannot check local MariaDB. Verify sudo and root socket access."
+    [[ "$occupied" == 0 ]] || fail "Quick setup needs an unused mediabot database and account."
+    quick_password=$(perl -e 'read(STDIN, my $b, 16) == 16 or die; print unpack("H*", $b)' </dev/urandom)
+    [[ "$quick_password" =~ ^[0-9a-f]{32}$ ]] || fail "Cannot generate database credentials."
 fi
 
 : >"$LOG_FILE" || fail "Cannot write $LOG_FILE"
@@ -475,7 +559,7 @@ else
     step=0
     steps=$((6 - SKIP_CPAN - 2 * SKIP_DB))
     fresh_step "Create configuration"
-    if [[ "$SYNC_ONLY" -eq 0 ]]; then
+    if [[ "$SYNC_ONLY" -eq 0 && "$QUICK" -eq 0 ]]; then
         printf 'Press Enter to accept a default. Have your IRC server, nickname and console channel ready.\n'
         if [[ "$SKIP_DB" -eq 0 ]]; then
             printf 'You will also need database administrator access. The database and IRC prompts remain interactive.\n'
@@ -502,7 +586,7 @@ EOF
 
 if [[ "$INSTALL_MODE" == "fresh" ]]; then
     command_char='!'
-    if [[ "$ASSUME_YES" -eq 0 ]]; then
+    if [[ "$ASSUME_YES" -eq 0 && "$QUICK" -eq 0 ]]; then
         while true; do
             read -r -p "[$(date +'%d/%m/%Y %H:%M:%S')] IRC command prefix [!]: " command_char
             command_char="${command_char:-!}"
@@ -514,6 +598,18 @@ if [[ "$INSTALL_MODE" == "fresh" ]]; then
 main.MAIN_PROG_CMD_CHAR=$command_char
 main.PARTYLINE_EVAL_ENABLED=0
 EOF
+    if [[ "$QUICK" -eq 1 ]]; then
+        cat >>"$OVERLAY_FILE" <<EOF
+mysql.MAIN_PROG_DDBNAME=mediabot
+mysql.MAIN_PROG_DBUSER=mediabot
+mysql.MAIN_PROG_DBHOST=localhost
+mysql.MAIN_PROG_DBPORT=3306
+mysql.MAIN_PROG_DBPASS=$quick_password
+connection.CONN_NICK=$quick_nick
+connection.CONN_SERVER_NETWORK=$quick_network
+connection.CONN_NETWORK_TYPE=$quick_type
+EOF
+    fi
     perl "$CONFIG_HELPER" \
         --sample "$SAMPLE_CONF" \
         --config "$CONFIG_FILE" \
@@ -566,7 +662,16 @@ fi
 if [[ "$INSTALL_MODE" == "fresh" ]]; then
     if [[ "$SKIP_DB" -eq 0 ]]; then
         fresh_step "Set up the database and application user"
-        sudo "$INSTALL_DIR/db_install.sh" -c "$CONFIG_FILE"
+        if [[ "$QUICK" -eq 1 ]]; then
+            quick_database || {
+                rc=$?
+                log "Quick setup stopped (exit $rc). Configuration created at $CONFIG_FILE. Check the local database and account before retrying." || :
+                exit "$rc"
+            }
+            unset quick_password
+        else
+            sudo "$INSTALL_DIR/db_install.sh" -c "$CONFIG_FILE"
+        fi
     fi
 
     if [[ "$SKIP_CPAN" -eq 0 ]]; then
@@ -575,7 +680,11 @@ if [[ "$INSTALL_MODE" == "fresh" ]]; then
     fi
 
     fresh_step "Configure IRC network, server and console channel"
-    perl "$INSTALL_DIR/configure.pl" --conf="$CONFIG_FILE"
+    if [[ "$QUICK" -eq 1 ]]; then
+        perl "$INSTALL_DIR/configure.pl" --conf="$CONFIG_FILE" --quick-server="$quick_server" --quick-channel="$quick_channel"
+    else
+        perl "$INSTALL_DIR/configure.pl" --conf="$CONFIG_FILE"
+    fi
     if [[ "$SKIP_DB" -eq 0 ]]; then
         fresh_step "Check database schema and reference data"
         run_drift_workflow
