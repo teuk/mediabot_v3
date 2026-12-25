@@ -403,6 +403,8 @@ jobs:
               shift 4
               admin "$@"
             elif [[ "$#" == 1 && "$1" == "$PWD/install/cpan_install.sh" ]]; then
+              # Preserve the in-flight checkpoint for a post-commit interruption test.
+              cp -p run/mediabot.conf.quick-resume "$HOME/saved-checkpoint"
               "$1" --verify-only
             else
               return 64
@@ -421,6 +423,18 @@ jobs:
           grep -Fxq 'CONN_NICK=QuickBot' mediabot.conf
           grep -Fxq 'PARTYLINE_EVAL_ENABLED=0' mediabot.conf
           grep -Fq 'Configuration completed' configure.log
+          # Simulate interruption after the IRC transaction, before final cleanup.
+          test ! -e run/mediabot.conf.quick-resume
+          cp -p "$HOME/saved-checkpoint" run/mediabot.conf.quick-resume
+          before=$(sha256sum < mediabot.conf)
+          if ! ./configure --resume </dev/null >"$HOME/resume.out" 2>&1; then
+            echo '::error::Quick resume after IRC commit failed.'
+            exit 1
+          fi
+          test "$before" = "$(sha256sum < mediabot.conf)"
+          test ! -e run/mediabot.conf.quick-resume
+          grep -Fq 'IRC settings already saved' "$HOME/resume.out"
+          echo 'Resumed quick setup with existing IRC records and unchanged credentials.'
           test "$(admin mediabot -e "SELECT COUNT(*) FROM NETWORK n JOIN SERVERS s USING(id_network)
             WHERE n.network_name='irc.example.test' AND s.server_hostname='irc.example.test'")" = 1
           test "$(admin mediabot -e "SELECT COUNT(*) FROM CHANNEL
@@ -438,7 +452,7 @@ jobs:
             my ($password) = map { /^MAIN_PROG_DBPASS=(\S+)/ } <$conf>;
             die "Missing database password" unless length $password;
             while (<>) { die "Password found in output" if index($_, $password) >= 0 }
-          ' "$HOME/setup.out" "$HOME/conflict.out" configure.log install/configure.log
+          ' "$HOME/setup.out" "$HOME/resume.out" "$HOME/saved-checkpoint" "$HOME/conflict.out" configure.log install/configure.log
           echo 'Quick setup verified with real MariaDB and stored IRC settings.'
           QUICK
 
