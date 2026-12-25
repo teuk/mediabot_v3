@@ -171,6 +171,17 @@ only as a CI-local dependency builder before calling the supported
 `install/cpan_install.sh --verify-only` verifier; this does not change the
 operator-facing CPAN installation policy.
 
+The quick setup test uses a separate copy of the candidate and a temporary
+MariaDB data directory with TCP disabled. It runs the wizard as `mbquick`,
+checks the private configuration and queries the saved IRC network, server
+and console channel. It also checks that a second installation cannot reuse
+the database, then reconnects with the generated credentials for a strict
+drift check. The test scans captured output for the generated password.
+
+This test uses the local socket administrator and verifies the Perl modules
+built earlier in CI. It does not exercise production sudo permissions,
+repeat the CPAN download or connect to IRC.
+
 The same job then starts MariaDB from the Debian 13 package and exercises the
 real fresh-database installer:
 

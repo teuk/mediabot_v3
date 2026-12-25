@@ -114,6 +114,16 @@ return sub {
         'workflow still runs the MB684 contract in the expanded fresh-install contract set',
     );
 
+    my ($quick) = $workflow =~ /- name: Exercise quick setup with local MariaDB\n(.*?)(?=\n      - name:)/s;
+    $assert->ok(defined $quick, 'Debian 13 runs quick setup separately from the classic installer');
+    $quick //= '';
+    $assert->like($quick, qr/MEDIABOT_CANDIDATE_ROOT.*sudo -u mbquick/s, 'use the candidate as a non-root user');
+    $assert->like($quick, qr/mariadb-install-db.*--skip-networking.*trap .* EXIT/s, 'disposable socket-only database with cleanup');
+    $assert->like($quick, qr/\.\/configure --quick --check.*\.\/configure --quick\b.*--strict --types --indexes/s, 'exercise preview, install and strict drift');
+    $assert->like($quick, qr/FROM NETWORK.*JOIN SERVERS.*FROM CHANNEL/s, 'query persisted IRC settings');
+    $assert->like($quick, qr/--quick -c occupied\.conf.*! -e occupied\.conf/s, 'verify database conflict before config creation');
+    $assert->unlike($quick, qr/--skip-grant-tables|--skip-db|--skip-cpan|set -x/, 'keep database authentication and setup checks enabled');
+
     $assert->like(
         $readme,
         qr/actions\/workflows\/debian13\.yml.*?Debian 13 fresh-install gate.*?debian13\.yml\/badge\.svg/s,

@@ -362,6 +362,86 @@ jobs:
           # Static/container validation deliberately never enables or starts a unit.
           test ! -e "$SYSTEMD_ROOT/etc/systemd/system/multi-user.target.wants/mediabot@ci.service"
 
+      - name: Exercise quick setup with local MariaDB
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          adduser --disabled-password --gecos '' mbquick
+          cp -a "$MEDIABOT_CANDIDATE_ROOT" /home/mbquick/candidate
+          chown -R mbquick:mbquick /home/mbquick/candidate
+          test ! -e /run/mysqld/mysqld.sock
+          install -d -m 0700 -o mbquick -g mbquick /run/mysqld
+          sudo -u mbquick env HOME=/home/mbquick PERL5LIB="$GITHUB_WORKSPACE/local/lib/perl5" bash <<'QUICK'
+          set -euo pipefail
+          umask 077
+          cd "$HOME/candidate"
+          data=$(mktemp -d "$HOME/db.XXXXXXXX")
+          mariadb-install-db --no-defaults --datadir="$data" --auth-root-authentication-method=socket \
+            --auth-root-socket-user=mbquick --skip-test-db
+          mariadbd --no-defaults --datadir="$data" --skip-networking \
+            --socket=/run/mysqld/mysqld.sock --pid-file="$data/server.pid" &
+          pid=$!
+          cleanup_quick() {
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" || true
+            rm -rf -- "$data"
+          }
+          trap cleanup_quick EXIT
+          admin() { mysql --no-defaults --protocol=socket --user=mbquick --batch --skip-column-names "$@"; }
+          for _ in {1..60}; do
+            kill -0 "$pid"
+            if admin -e 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          test "$(admin -e 'SELECT @@skip_networking')" = 1
+
+          # No system privileges inside the test. Use the private socket owner
+          # for SQL and verify the modules built in the earlier CPAN step.
+          sudo() {
+            if [[ "$1" == mysql && "$2" == --no-defaults && "$3" == --protocol=socket && "$4" == --user=root ]]; then
+              shift 4
+              admin "$@"
+            elif [[ "$#" == 1 && "$1" == "$PWD/install/cpan_install.sh" ]]; then
+              "$1" --verify-only
+            else
+              return 64
+            fi
+          }
+          export -f admin sudo
+          ./configure --quick --check </dev/null
+          test ! -e mediabot.conf
+          test ! -e configure.log
+          if ! printf '%s\n' irc.example.test QuickBot '#quick-test' y | ./configure --quick >"$HOME/setup.out" 2>&1; then
+            echo '::error::Quick setup failed. Completed or started stages follow.'
+            grep -oE '\[[0-9]+/[0-9]+\]' "$HOME/setup.out" || true
+            exit 1
+          fi
+          test "$(stat -c '%U:%a' mediabot.conf)" = mbquick:600
+          grep -Fxq 'CONN_NICK=QuickBot' mediabot.conf
+          grep -Fxq 'PARTYLINE_EVAL_ENABLED=0' mediabot.conf
+          grep -Fq 'Configuration completed' configure.log
+          test "$(admin mediabot -e "SELECT COUNT(*) FROM NETWORK n JOIN SERVERS s USING(id_network)
+            WHERE n.network_name='irc.example.test' AND s.server_hostname='irc.example.test'")" = 1
+          test "$(admin mediabot -e "SELECT COUNT(*) FROM CHANNEL
+            WHERE name='#quick-test' AND description='console' AND auto_join=1")" = 1
+          if printf '\n\n\ny\n' | ./configure --quick -c occupied.conf >"$HOME/conflict.out" 2>&1; then
+            echo 'Unexpectedly accepted a second quick setup' >&2
+            exit 1
+          fi
+          grep -Fq 'unused mediabot database and account' "$HOME/conflict.out"
+          test ! -e occupied.conf
+          # Reconnect with the generated account after the refused second install.
+          perl tools/check_schema_drift.pl --conf=mediabot.conf --strict --types --indexes
+          perl -e '
+            open my $conf, "<", "mediabot.conf" or die $!;
+            my ($password) = map { /^MAIN_PROG_DBPASS=(\S+)/ } <$conf>;
+            die "Missing database password" unless length $password;
+            while (<>) { die "Password found in output" if index($_, $password) >= 0 }
+          ' "$HOME/setup.out" "$HOME/conflict.out" configure.log install/configure.log
+          echo 'Quick setup verified with real MariaDB and stored IRC settings.'
+          QUICK
+
       - name: Exercise fresh MariaDB database installation and strict drift validation
         shell: bash
         run: |
