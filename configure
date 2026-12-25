@@ -105,7 +105,7 @@ ask_yes_no() {
             read -r -p "[$(date +'%d/%m/%Y %H:%M:%S')] $prompt [Y/n]: " answer
             answer="${answer:-y}"
         else
-            read -r -p "[$(date +'%d/%m/%Y %H:%M:%S')] $prompt [y/N]: " answer
+            read -r -p "[$(date +'%d/%m/%Y %H:%M:%S')] $prompt [y/N]: " answer || return 2
             answer="${answer:-n}"
         fi
         case "$answer" in
@@ -213,7 +213,8 @@ run_drift_workflow() {
         local db_name choice selected count=${#migrations[@]}
         db_name="$(get_conf mysql.MAIN_PROG_DDBNAME)"
         while true; do
-            read -r -p "Select migration number (Enter to stop): " choice
+            # EOF ends selection just like a blank line. Always recheck drift.
+            read -r -p "Select migration number (Enter to stop): " choice || break
             [[ -n "$choice" ]] || break
             [[ "$choice" =~ ^0*([0-9]+)$ ]] || { printf 'Invalid number.\n'; continue; }
             # Strip padding and bound the digit count before Bash arithmetic
@@ -232,6 +233,8 @@ run_drift_workflow() {
                     return 2
                 fi
                 sudo "$INSTALL_DIR/db_migrate.sh" "$db_name" "install/migrations/$selected" root
+            elif [[ $? -eq 2 ]]; then
+                break  # Input closed before a complete confirmation.
             fi
         done
         log "Re-running drift check after guided migration step"

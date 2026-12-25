@@ -79,7 +79,9 @@ return sub {
     }
     open my $checker, '>', "$tmp/tools/check_schema_drift.pl" or die $!;
     print {$checker} <<'PERL';
-exit 1 if grep { $_ eq '--strict' } @ARGV;
+if (grep { $_ eq '--strict' } @ARGV) {
+    exit(-e "$ENV{MB2029_ROOT}/applied" ? $ENV{MB2033_RC} : 1);
+}
 warn "generator diagnostic\n";
 print "report output\n" unless $ENV{MB2029_CASE} eq 'empty';
 exit($ENV{MB2029_CASE} eq 'failure' ? 42 : 0);
@@ -161,6 +163,33 @@ PERL
         my $direct = qx{bash "\$MB2029_ROOT/install/db_migrate.sh" fixture_db install/migrations/20260101_example.sql 2>&1};
         $assert->is($?, 1 << 8, "helper rejects $case migration");
         $assert->unlike($direct, qr/mysql-called|Migration applied successfully/, "no mysql or success for $case file");
+    }
+
+    local $ENV{MB2032_CASE} = 'valid';
+    open my $first, '>', "$tmp/install/migrations/20260101_example.sql" or die $!;
+    print {$first} "SELECT 1;\n";
+    close $first;
+    # Simulate one completed migration, then close input instead of sending
+    # a blank menu choice. The strict check must still decide the outcome.
+    open my $sudo, '>', "$tmp/bin/sudo" or die $!;
+    print {$sudo} <<'SH';
+#!/bin/sh
+echo applied >> "$MB2029_ROOT/applied"
+SH
+    close $sudo;
+    for my $case (qw(clean unresolved error unconfirmed partial)) {
+        local $ENV{MB2033_RC} = $case eq 'error' ? 42 : $case eq 'clean' ? 0 : 1;
+        local $ENV{MB2033_INPUT} = $case eq 'unconfirmed' ? "y\n1\n" : "y\n1\ny\n";
+        $ENV{MB2033_INPUT} = "y\n1\ny" if $case eq 'partial';
+        my $output = qx{printf '%s' "\$MB2033_INPUT" | bash "\$MB2029_ROOT/configure" -c "\$MB2029_ROOT/mediabot.conf" --drift-only 2>&1};
+        $assert->is($?, $ENV{MB2033_RC} << 8, "EOF preserves the strict recheck status ($case)");
+        $assert->like($output, qr/Re-running drift check/, "EOF reaches the strict recheck ($case)");
+        if ($case eq 'unconfirmed' || $case eq 'partial') {
+            $assert->ok(!-e "$tmp/applied", 'EOF at confirmation never approves a migration');
+        } else {
+            $assert->is(_slurp_719("$tmp/applied"), "applied\n", "one confirmed call before EOF ($case)");
+        }
+        unlink "$tmp/applied" or die $! if -e "$tmp/applied";
     }
 
     # A producer may emit valid rows before reporting a read or sort error.
