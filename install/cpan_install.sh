@@ -6,7 +6,8 @@ set -u
 # modules while keeping the installer logs private.
 umask 022
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+SCRIPT_DIR="$(dirname -- "${BASH_SOURCE[0]}")" || exit 2
+SCRIPT_DIR="$(cd -- "$SCRIPT_DIR" && pwd -P)" || exit 2
 INSTALL_HELPER="$SCRIPT_DIR/install_perl_module.sh"
 SCRIPT_LOGFILE="$SCRIPT_DIR/cpan_install.log"
 CPAN_LOGFILE="$SCRIPT_DIR/cpan_install_details.log"
@@ -31,7 +32,7 @@ esac
 
 cd "$SCRIPT_DIR" || {
     echo "Unable to enter installer directory: $SCRIPT_DIR" >&2
-    exit 1
+    exit 2
 }
 
 PERL_MODULES=(

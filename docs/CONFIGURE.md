@@ -87,7 +87,12 @@ A nonblocking lock prevents simultaneous resumes. A missing checkpoint,
 changed configuration or conflicting IRC records stops recovery.
 
 Resume verifies the Perl modules and invokes the installer only if needed.
-It checks the schema with the saved credentials before writing IRC records.
+If the verifier cannot run or returns an unexpected status, resume stops
+before calling sudo. Restore the reported installer file and its permissions
+from the same release, then repeat the original resume command. The CPAN
+installation helper is required only when the verifier reports missing modules.
+
+Resume checks the schema with the saved credentials before writing IRC records.
 It accepts an already committed matching setup without repeating the inserts.
 The checkpoint is removed after the final strict checks succeed.
 

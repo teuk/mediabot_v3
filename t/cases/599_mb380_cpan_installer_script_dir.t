@@ -185,6 +185,32 @@ PERL
         ok($read->('configure.log') eq $log, 'keep interruption log');
         ok($read->('resume.conf') eq $original, 'leave resumable configuration untouched');
         is($read->('events'), $before, 'no installer activity before explicit resume');
+        {
+            my $verifier = 'install/cpan_install.sh';
+            my $helper = 'install/install_perl_module.sh';
+            my $normal = $read->($verifier);
+            chmod 0600, "$dir/$verifier" or die $!;
+            my $broken = qx{$resume </dev/null 2>&1};
+            isnt($?, 0, 'unusable verifier stops resume');
+            like($broken, qr/Missing or non-executable .*cpan_install\.sh/, 'identify the broken verifier');
+            $stub->($verifier, "#!/bin/sh\nexit 42\n");
+            my $error = qx{$resume </dev/null 2>&1};
+            is($?, 42 << 8, 'preserve unexpected verifier status');
+            like($error, qr/verification failed.*42/, 'report verifier failure');
+            $stub->($verifier, "#!/bin/sh\nexit 1\n");
+            my $missing = qx{$resume </dev/null 2>&1};
+            isnt($?, 0, 'missing install helper stops recovery');
+            like($missing, qr/Missing or non-executable .*install_perl_module\.sh/, 'identify the missing helper');
+            is($read->('events'), $before, 'no sudo or SQL for broken installer files');
+            ok(-f "$dir/$marker", 'keep checkpoint for repair');
+            $stub->($helper, "#!/bin/sh\nexit 0\n");
+            my $retry = qx{$resume </dev/null 2>&1};
+            is($?, 47 << 8, 'missing modules still trigger CPAN and propagate interruption');
+            is($read->('events'), $before . "sudo\n", 'one CPAN attempt only');
+            $before = $read->('events');
+            $stub->($verifier, $normal);
+            unlink "$dir/$helper" or die $!;
+        }
         my ($secret) = $original =~ /^MAIN_PROG_DBPASS=(\w+)$/m;
         unlike($read->($marker), qr/\Q$secret\E/, 'no credentials in checkpoint');
         is((stat "$dir/$marker")[2] & 0777, 0600, 'private checkpoint');
