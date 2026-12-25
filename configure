@@ -410,17 +410,26 @@ quick_checkpoint_path() {
     printf '%s/run/%s.quick-resume' "$(dirname "$CONFIG_FILE")" "${CONFIG_FILE##*/}"
 }
 
-save_quick_checkpoint() {
-    local fingerprint tmp
-    fingerprint=$(quick_fingerprint)
-    tmp=$(mktemp "$RUN_DIR/.quick.XXXXXXXX")
-    if ! printf '%s\n' "$quick_server" "$quick_channel" "$fingerprint" >"$tmp" ||
-        ! mv -T -- "$tmp" "$checkpoint"; then
-        rm -f -- "$tmp"
-        fail "Cannot save quick setup checkpoint."
-    fi
+# Stage recovery data before CREATE. Only a complete import may enable --resume.
+provision_quick_database() (
+    local fingerprint tmp rc
+    fingerprint=$(quick_fingerprint) ||
+        fail "Cannot prepare checkpoint fingerprint. Database setup has not started."
+    tmp=$(mktemp "$RUN_DIR/.quick.XXXXXXXX") ||
+        fail "Cannot prepare checkpoint in $RUN_DIR. Database setup has not started."
+    trap 'rm -f -- "$tmp"' EXIT
+    printf '%s\n' "$quick_server" "$quick_channel" "$fingerprint" >"$tmp" ||
+        fail "Cannot prepare checkpoint in $RUN_DIR. Database setup has not started."
+    quick_database || {
+        rc=$?
+        log "Quick setup stopped (exit $rc). Configuration created at $CONFIG_FILE. Check the local database and account before retrying." || :
+        exit "$rc"
+    }
+    mv -T -- "$tmp" "$checkpoint" ||
+        fail "Database import completed but cannot publish checkpoint $checkpoint. Keep $CONFIG_FILE and inspect the database before retrying."
+    trap - EXIT
     printf 'If interrupted, resume with: ./configure --resume -c %q\n' "$CONFIG_FILE"
-}
+)
 
 resume_quick() {
     local -a saved=()
@@ -779,13 +788,8 @@ if [[ "$INSTALL_MODE" == "fresh" ]]; then
         fresh_step "Set up the database and application user"
         if [[ "$QUICK" -eq 1 ]]; then
             lock_quick_config
-            quick_database || {
-                rc=$?
-                log "Quick setup stopped (exit $rc). Configuration created at $CONFIG_FILE. Check the local database and account before retrying." || :
-                exit "$rc"
-            }
+            provision_quick_database
             unset quick_password
-            save_quick_checkpoint
         else
             sudo "$INSTALL_DIR/db_install.sh" -c "$CONFIG_FILE"
         fi

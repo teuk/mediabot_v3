@@ -110,6 +110,13 @@ Resume checks the schema with the saved credentials before writing IRC records.
 It accepts an already committed matching setup without repeating the inserts.
 The checkpoint is removed after the final strict checks succeed.
 
+Quick setup prepares a private temporary file before creating the database.
+If preparation fails, the configuration already exists but database setup
+has not started. The wizard renames the file to the checkpoint only after
+a successful import. If the rename fails, keep the configuration and
+inspect the imported database. Do not rerun provisioning or rename a
+temporary file manually.
+
 If database creation or schema import itself failed, no checkpoint exists.
 Inspect the database and log before any retry. Resume never recreates a
 database, changes a password or replays schema SQL. Classic installations

@@ -76,6 +76,7 @@ case "$*" in
 esac
 sql=$(cat)
 case "$sql" in
+    "SELECT 1;") exit "${MB59_IMPORT_RC:-0}" ;;
     *DROP*|*ALTER*) echo unexpected >> "$MB51_DIR/events"; exit 9 ;;
     *CREATE*) echo create >> "$MB51_DIR/events"; exit "${MB51_RC:-0}" ;;
 esac
@@ -176,14 +177,48 @@ PERL
     ok(!-e "$dir/other.conf", 'account conflict leaves no new configuration');
     is($read->('events'), $events . "sudo\n", 'no changes to existing database or account');
     $ENV{MB51_BUSY} = 0;
+    for my $tool (qw(mktemp mv)) {
+        my ($real) = grep { -x $_ } map { "$_/$tool" } split /:/, $ENV{PATH};
+        local $ENV{MB59_REAL} = $real;
+        $stub->("bin/$tool", <<'SH');
+#!/bin/sh
+case "$*" in *"/run/.quick."*) exit 61 ;; esac
+exec "$MB59_REAL" "$@"
+SH
+        my $before = $read->('events');
+        my $out = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB51_DIR/$tool.conf" 2>&1};
+        isnt($?, 0, "checkpoint $tool failure stops setup");
+        my $delta = substr($read->('events'), length $before);
+        if ($tool eq 'mktemp') {
+            is($delta, "sudo\n", 'only read-only preflight before failed checkpoint staging');
+            like($out, qr/Cannot prepare.*database setup has not started/i, 'explain pre-import failure');
+        } else {
+            is($delta, "sudo\nsudo\ncreate\n", 'stop after import if checkpoint publication fails');
+            like($out, qr/Database import completed.*cannot publish.*checkpoint/i, 'explain post-import failure');
+        }
+        ok(!-e "$dir/run/$tool.conf.quick-resume", 'no invalid checkpoint');
+        ok(!glob("$dir/run/.quick.*"), 'no staging file left after failure');
+        unlink "$dir/bin/$tool" or die $!;
+    }
     $ENV{MB51_RC} = 44;
     my $failed = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB51_DIR/failed.conf" 2>&1};
     isnt($?, 0, 'failed provisioning stops quick setup');
     unlike($failed, qr/Configuration completed/, 'no false success after provisioning failure');
     like($read->('events'), qr/create\n\z/, 'no CPAN or IRC activity after failed provisioning');
+    ok(!glob("$dir/run/.quick.*"), 'clean staged checkpoint after database failure');
     # Stop in the CPAN phase after provisioning. Verify resume never
     # regenerates credentials, provisions again or repeats an IRC import.
     $ENV{MB51_RC} = 0;
+    {
+        local $ENV{MB59_IMPORT_RC} = 52;
+        my $before = $read->('events');
+        my $out = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB51_DIR/import.conf" 2>&1};
+        is($?, 52 << 8, 'propagate schema import failure');
+        is(substr($read->('events'), length $before), "sudo\nsudo\ncreate\n", 'no CPAN after failed import');
+        unlike($out, qr/If interrupted, resume/, 'never offer recovery after failed import');
+        ok(!-e "$dir/run/import.conf.quick-resume" && !glob("$dir/run/.quick.*"),
+            'failed import leaves no checkpoint or staging file');
+    }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
     my $partial = qx{printf '%s\\n' irc.libera.chat RetryBot '#retry' y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
