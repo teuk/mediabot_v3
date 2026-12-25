@@ -239,7 +239,10 @@ before sudo, following the same naming rule as `install/db_migrate.sh`.
 
 The guided selector reads row numbers in decimal. For example, `010` selects
 row 10. Zero and numbers beyond the last displayed row are rejected before
-confirmation.
+confirmation. After a successful import, the selector skips that row for
+the rest of the session, even if entered with different leading zeros.
+Declining a row leaves it available. A new session starts with no rows
+marked as applied, so review the latest drift report before selecting.
 
 The optional guided selector can only run an official migration after an
 explicit selection and confirmation. The wizard uses `sha256sum` to compare
