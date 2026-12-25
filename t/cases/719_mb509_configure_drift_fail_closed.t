@@ -196,7 +196,7 @@ SH
     # 99, so a stale selection must fail before reaching it.
     File::Copy::copy('install/db_migrate.sh', "$tmp/install/db_migrate.sh") or die $!;
     open my $mysql, '>', "$tmp/bin/mysql" or die $!;
-    print {$mysql} "#!/bin/sh\necho mysql-called\n";
+    print {$mysql} "#!/bin/sh\necho mysql-called\nexit \"\${MB2044_RC:-0}\"\n";
     close $mysql;
     open my $mutator, '>', "$tmp/install/configure_config.pl" or die $!;
     print {$mutator} <<'PERL';
@@ -244,6 +244,12 @@ PERL
     open my $first, '>', "$tmp/install/migrations/20260101_example.sql" or die $!;
     print {$first} "SELECT 1;\n";
     close $first;
+    {
+        local $ENV{MB2044_RC} = 43;
+        my $failed = qx{bash "\$MB2029_ROOT/install/db_migrate.sh" fixture_db install/migrations/20260101_example.sql 2>&1};
+        $assert->is($?, 43 << 8, 'propagate client failure for a valid path');
+        $assert->unlike($failed, qr/Migration applied successfully/, 'no success after client failure');
+    }
     # Wait for the selected row before replacing the SQL with same-size
     # content. Do not send confirmation until the write has completed.
     {
@@ -299,12 +305,18 @@ SH
     for my $char ("\n", "\r", "\t") {
         my $name = "$tmp/install/migrations/extra$char" . "row.sql";
         open my $file, '>', $name or die $!;
+        print {$file} "SELECT 1;\n";
         close $file;
         my $output = qx{bash "\$MB2029_ROOT/configure" --drift-only --yes 2>&1};
         my $code = ord $char;
         $assert->is($?, 2 << 8, "reject filename containing control byte $code");
         $assert->unlike($output, qr/Official migration files|row\.sql/, "hide menu for control byte $code");
         $assert->like($output, qr/control character/, "explain invalid filename ($code)");
+        local $ENV{MB2044_PATH} = $name;
+        my $direct = qx{bash "\$MB2029_ROOT/install/db_migrate.sh" fixture_db "\$MB2044_PATH" 2>&1};
+        $assert->is($?, 1 << 8, "helper rejects control byte $code");
+        $assert->unlike($direct, qr/mysql-called|Migration applied successfully|row\.sql/, "no import or raw filename ($code)");
+        $assert->like($direct, qr/control character/, "helper explains invalid path ($code)");
         unlink $name or die $!;
     }
 
