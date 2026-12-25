@@ -34,7 +34,11 @@ PARTYLINE_EVAL_ENABLED=0
 ```
 
 If an existing config has it enabled, the wizard warns and proposes disabling
-it. A strict final audit refuses to call such a configuration safe.
+it. Press Enter to accept the default or use `--yes` for unattended setup.
+If input closes before the response is complete, the wizard exits with
+status `2` and leaves the eval setting unchanged. The earlier configuration
+merge and backup still take place. A strict final audit refuses to call a
+configuration safe while eval remains enabled.
 
 ## Fresh installation
 
