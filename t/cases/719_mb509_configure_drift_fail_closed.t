@@ -307,6 +307,7 @@ SH
     print {$recorder} <<'SH';
 #!/bin/sh
 echo "$3" >> "$MB2029_ROOT/applied"
+if [ "$3" = "$MB2046_FAIL" ]; then exit 43; fi
 SH
     close $recorder;
     my $one = "install/migrations/20260101_example.sql\n";
@@ -324,6 +325,23 @@ SH
         $assert->is(_slurp_719("$tmp/applied"), $expected, "apply only intended rows ($label)");
         my $skips = () = $output =~ /already applied in this session/g;
         $assert->is($skips, $label eq 'declined' ? 0 : 1, "report only successful repeats ($label)");
+        unlink "$tmp/applied" or die $!;
+    }
+
+    # A failed second import must leave the operator a usable record even
+    # when the helper itself prints nothing. Never run the queued third row.
+    {
+        local $ENV{MB2046_FAIL} = 'install/migrations/20260102_example.sql';
+        local $ENV{MB2033_RC} = 0;
+        my $output = qx{printf '%s\\n' y 1 y 2 y 3 y '' | bash "\$MB2029_ROOT/configure" -c "\$MB2029_ROOT/mediabot.conf" --drift-only 2>&1};
+        $assert->is($?, 43 << 8, 'preserve the second import failure');
+        $assert->is(_slurp_719("$tmp/applied"), $one . $two, 'stop before the third import');
+        my $log = _slurp_719("$tmp/configure.log");
+        $assert->like($log, qr/Migration helper completed: 20260101_example\.sql/, 'record the completed import');
+        $assert->like($log, qr/Migration failed: 20260102_example\.sql \(exit 43\)/, 'record failed row and status');
+        $assert->unlike($log, qr/Migration helper completed: 20260102/, 'no completion for failed import');
+        $assert->like($output, qr/Check database state before retrying/, 'warn about partial changes');
+        $assert->unlike($output, qr/Re-running drift check/, 'no clean recheck masking a failed import');
         unlink "$tmp/applied" or die $!;
     }
 
