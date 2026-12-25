@@ -89,6 +89,12 @@ case "$MIGRATION" in
         ;;
 esac
 
+# Keep direct SOURCE paths consistent with the guided migration menu.
+if [[ "$MIGRATION_PATH" =~ [[:cntrl:]] ]]; then
+    echo "ERROR: migration path contains a control character" >&2
+    exit 1
+fi
+
 if [ -L "$MIGRATION_PATH" ]; then
     echo "ERROR: migration file must not be a symbolic link" >&2
     exit 1
@@ -105,7 +111,7 @@ if [ ! -s "$MIGRATION_PATH" ]; then
 fi
 
 case "$MIGRATION_PATH" in
-    *$'\n'*|*";"*|*"'"*|*'"'*)
+    *";"*|*"'"*|*'"'*)
         echo "ERROR: unsafe migration path: $MIGRATION_PATH" >&2
         exit 1
         ;;

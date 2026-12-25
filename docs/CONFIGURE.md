@@ -249,7 +249,10 @@ links. If either check fails or the contents differ, the wizard exits with
 status `2` before sudo. Refresh the list and review the file again.
 The import helper (`install/db_migrate.sh`) also rejects a symbolic link
 as the SQL file before calling MySQL, including when invoked directly with
-a relative or absolute path. Neither check locks the file during import.
+a relative or absolute path. It rejects control characters anywhere in the
+SQL path without printing that path. Neither check locks the file during
+import. If the MySQL client exits with a nonzero status, the helper returns
+that status without announcing success.
 
 Pressing Enter at the migration menu or reaching end of input closes the
 selector. The confirmation prompt requires a complete line. If input closes
