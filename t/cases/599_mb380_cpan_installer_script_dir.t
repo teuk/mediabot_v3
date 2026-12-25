@@ -77,6 +77,28 @@ my $tmp = tempdir(CLEANUP => 1);
         like($output, qr/Configuration synchronization completed/, "sync-only completes audit ($mode)");
         ok(-s "$wizard/mediabot.conf", "configuration present ($mode)");
     }
+    # A default-yes prompt still needs a complete line in interactive mode.
+    for my $case (qw(eof partial_yes partial_no enter yes automatic)) {
+        my $file = "$wizard/$case.conf";
+        open my $conf, '>', $file or die $!;
+        print {$conf} "[main]\nPARTYLINE_EVAL_ENABLED=1\n";
+        close $conf;
+        my %answers = (partial_yes => 'y', partial_no => 'n', enter => "\n", yes => "yes\n");
+        local $ENV{MB2034_INPUT} = $answers{$case} // '';
+        my $flags = $case eq 'automatic' ? '--yes' : '';
+        my $output = qx{printf '%s' "\$MB2034_INPUT" | bash "\$MB_WIZARD/configure" -c "$file" --sync-only $flags 2>&1};
+        my $rc = $?;
+        my $value = qx{perl "\$MB_WIZARD/install/configure_config.pl" --config "$file" --get main.PARTYLINE_EVAL_ENABLED};
+        chomp $value;
+        if ($case =~ /^(?:eof|partial_)/) {
+            is($rc, 2 << 8, "interrupted confirmation stops sync ($case)");
+            is($value, '1', "no unconfirmed setting change ($case)");
+            unlike($output, qr/Configuration synchronization completed/, "no false completion ($case)");
+        } else {
+            is($rc, 0, "complete confirmation succeeds ($case)");
+            is($value, '0', "confirmed safe default applied ($case)");
+        }
+    }
     # An existing config previously let the drift-only branch exit successfully
     # without invoking a checker when database operations were disabled.
     my $target = "$wizard/isolated";
