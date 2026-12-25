@@ -90,6 +90,11 @@ fingerprint of these choices and the configuration. It contains no password.
 A nonblocking lock prevents simultaneous resumes. A missing checkpoint,
 changed configuration or conflicting IRC records stops recovery.
 
+Before resuming, the wizard checks the configuration template, configuration
+helper, IRC setup script and schema checker. A missing or empty file stops
+recovery and leaves the checkpoint in place. Restore the named file from
+the same release and retry. The imported SQL file is no longer needed.
+
 Resume verifies the Perl modules and invokes the installer only if needed.
 If the verifier cannot run or returns an unexpected status, resume stops
 before calling sudo. Restore the reported installer file and its permissions

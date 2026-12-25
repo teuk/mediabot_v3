@@ -248,6 +248,11 @@ PERL
                 is($?, 42 << 8, 'verified modules reach schema check without build tools or sudo') or diag $ready;
                 $stub->($verifier, "#!/bin/sh\nexit 1\n");
             }
+            $stub->($helper, '');
+            my $empty = qx{$resume </dev/null 2>&1};
+            like($empty, qr/install_perl_module\.sh/, 'identify empty CPAN helper');
+            is($read->('events'), $before, 'empty helper never reaches sudo');
+            $stub->($helper, "#!/bin/sh\nexit 0\n");
             my $retry = qx{$resume </dev/null 2>&1};
             is($?, 47 << 8, 'missing modules still trigger CPAN and propagate interruption');
             is($read->('events'), $before . "sudo\n", 'one CPAN attempt only');
@@ -286,6 +291,19 @@ PERL
             isnt($?, 0, 'stop on conflicting IRC settings');
             is($read->('events'), $before, 'no overwrites on IRC mismatch');
             ok(-e "$dir/$marker", 'retain checkpoint for review');
+        }
+        my $checkpoint = $read->($marker);
+        for my $file (qw(mediabot.sample.conf install/configure.pl tools/check_schema_drift.pl install/configure_config.pl
+                         install/cpan_install.sh)) {
+            my $body = $read->($file);
+            $stub->($file, '');
+            my $out = qx{$resume </dev/null 2>&1};
+            isnt($?, 0, "reject empty $file during resume");
+            like($out, qr/\Q$file\E/, 'name the damaged file');
+            unlike($out, qr/Configuration completed/, 'no false completion');
+            ok(-f "$dir/$marker" && $read->($marker) eq $checkpoint, 'preserve recovery state');
+            is($read->('events'), $before, 'no sudo or IRC changes');
+            $stub->($file, $body);
         }
         my $result = qx{$resume </dev/null 2>&1};
         is($?, 0, 'resume when dependencies are available') or diag $result;

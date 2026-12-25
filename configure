@@ -392,14 +392,17 @@ quick_fingerprint() {
 }
 
 check_quick_files() {
+    check_installer_files "$SAMPLE_CONF" "$CONFIG_HELPER" "$INSTALL_DIR/configure.pl" "$DRIFT_TOOL" "$@"
+}
+
+check_installer_files() {
     local file
-    for file in "$INSTALL_DIR/mediabot.sql" "$INSTALL_DIR/configure.pl" "$DRIFT_TOOL" \
-                "$INSTALL_DIR/cpan_install.sh" "$INSTALL_DIR/install_perl_module.sh"; do
+    for file in "$@"; do
+        if [[ "$file" == *.sh && ! -x "$file" ]]; then
+            fail "Missing or non-executable $file. Check installer permissions."
+        fi
         [[ -f "$file" && -r "$file" && -s "$file" ]] ||
             fail "Missing, empty or unreadable file: $file. Restore it from the installation archive."
-        if [[ "$file" == *.sh && ! -x "$file" ]]; then
-            fail "Not executable: $file. Check installer permissions."
-        fi
     done
 }
 
@@ -431,15 +434,13 @@ resume_quick() {
     quick_channel=${saved[1]}
     current=$(quick_fingerprint)
     [[ "$current" == "${saved[2]}" ]] || fail "Configuration or checkpoint changed. Review before retrying."
+    check_quick_files "$verifier"
     perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
     log "Resuming quick setup after database import."
-    [[ -f "$verifier" && -x "$verifier" && -r "$verifier" ]] ||
-        fail "Missing or non-executable $verifier. Restore the installer and retry --resume."
     "$verifier" --verify-only || rc=$?
     # Only status 1 reports unavailable modules. Never escalate execution errors.
     if [[ "$rc" -eq 1 ]]; then
-        [[ -f "$helper" && -x "$helper" ]] ||
-            fail "Missing or non-executable $helper. Restore the installer and retry --resume."
+        check_installer_files "$helper"
         need_cmd mktemp coreutils
         check_cpan_tools
         need_cmd sudo sudo
@@ -618,7 +619,7 @@ fi
 
 if [[ "$QUICK" -eq 1 ]]; then
     [[ ! -e "$CONFIG_FILE" && ! -L "$CONFIG_FILE" ]] || fail "Quick setup needs a new file. Use ./configure for existing installations."
-    check_quick_files
+    check_quick_files "$INSTALL_DIR/mediabot.sql" "$INSTALL_DIR/cpan_install.sh" "$INSTALL_DIR/install_perl_module.sh"
 fi
 
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
