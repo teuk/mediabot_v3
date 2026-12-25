@@ -216,7 +216,9 @@ that the selected SQL file still exists and is nonempty. If this check fails,
 it exits with status `2` before invoking sudo. The migration helper also
 rejects missing or empty files before calling MySQL.
 
-The drift checker is then run again with
+Pressing Enter at the migration menu or reaching end of input closes the
+selector. The confirmation prompt requires a complete line. If input closes
+before the newline, the pending migration remains unapplied. The drift checker then runs again with
 `--strict --types --indexes`. If drift remains unresolved, `configure` exits
 non-zero instead of reporting a successful configuration. Use `--sync-only` or
 `--skip-db` when the intent is configuration maintenance without DB validation.
