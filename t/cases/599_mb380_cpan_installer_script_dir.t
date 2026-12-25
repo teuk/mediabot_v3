@@ -176,6 +176,15 @@ PERL
     if (-f "$dir/$marker") {
         my $before = $read->('events');
         my $original = $read->('resume.conf');
+        my $log = $read->('configure.log');
+        for my $mode ('--check', '--quick', '--sync-only --yes', '') {
+            my $out = qx{bash "\$MB51_DIR/configure" $mode -c "\$MB51_DIR/resume.conf" </dev/null 2>&1};
+            isnt($?, 0, "unfinished setup stops wizard ($mode)");
+            like($out, qr{[.]/configure --resume -c \Q$dir/resume.conf\E}, "exact recovery command ($mode)");
+        }
+        ok($read->('configure.log') eq $log, 'keep interruption log');
+        ok($read->('resume.conf') eq $original, 'leave resumable configuration untouched');
+        is($read->('events'), $before, 'no installer activity before explicit resume');
         my ($secret) = $original =~ /^MAIN_PROG_DBPASS=(\w+)$/m;
         unlike($read->($marker), qr/\Q$secret\E/, 'no credentials in checkpoint');
         is((stat "$dir/$marker")[2] & 0777, 0600, 'private checkpoint');

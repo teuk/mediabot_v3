@@ -368,6 +368,10 @@ quick_fingerprint() {
     { printf '%s\n' "$quick_server" "$quick_channel"; cat -- "$CONFIG_FILE"; } | sha256sum
 }
 
+quick_checkpoint_path() {
+    printf '%s/run/%s.quick-resume' "$(dirname "$CONFIG_FILE")" "${CONFIG_FILE##*/}"
+}
+
 save_quick_checkpoint() {
     local fingerprint tmp
     fingerprint=$(quick_fingerprint)
@@ -510,12 +514,11 @@ if [[ "$RESUME" -eq 1 || "$QUICK" -eq 1 ]]; then
     if [[ -z "$CONFIG_FILE" ]]; then CONFIG_FILE="$APP_DIR/mediabot.conf"; fi
     cd "$APP_DIR"
     CONFIG_FILE="$(absolute_path "$CONFIG_FILE")"
-    checkpoint="$(dirname "$CONFIG_FILE")/run/${CONFIG_FILE##*/}.quick-resume"
     if [[ "$RESUME" -eq 1 ]]; then
+        checkpoint="$(quick_checkpoint_path)"
         resume_quick
         exit 0
     fi
-    [[ ! -e "$checkpoint" && ! -L "$checkpoint" ]] || fail "Unfinished quick installation. Use ./configure --resume with the same configuration."
 fi
 
 need_cmd perl perl
@@ -573,6 +576,12 @@ fi
 if [[ "$CONFIG_FILE" == */ || ( ! -f "$CONFIG_FILE" && ( -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ) ) ]]; then
     printf 'ERROR: Invalid configuration file path: %s\n' "$CONFIG_FILE" >&2
     exit 1
+fi
+
+checkpoint="$(quick_checkpoint_path)"
+if [[ "$DRIFT_ONLY" -eq 0 && ( -e "$checkpoint" || -L "$checkpoint" ) ]]; then
+    printf -v retry './configure --resume -c %q' "$CONFIG_FILE"
+    fail "Unfinished quick installation. Use $retry"
 fi
 
 if [[ "$QUICK" -eq 1 ]]; then
