@@ -76,6 +76,11 @@ configuration and the private checkpoint in its `run/` directory.
 ```
 
 For a custom path use `./configure --resume -c /path/to/mediabot.conf`.
+If you rerun the wizard, `--quick`, `--check` or `--sync-only` with a pending
+checkpoint, the command stops and prints the resume command for that file.
+The existing configuration and log are preserved. Only `--resume` continues
+the interrupted installation. The separate `--drift-only` workflow remains available.
+
 The checkpoint holds the approved IRC server, console channel and a
 fingerprint of these choices and the configuration. It contains no password.
 A nonblocking lock prevents simultaneous resumes. A missing checkpoint,
