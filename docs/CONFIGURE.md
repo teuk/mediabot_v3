@@ -232,6 +232,11 @@ The wizard reads each filename as a single record. If a name contains a
 control character such as a newline or tab, it exits with status 2 before
 displaying any choices. The review report remains available.
 
+Before prompting for a row, the guided selector reads `mysql.MAIN_PROG_DDBNAME`.
+A failed lookup preserves the helper’s exit status. An empty name or a name
+containing anything outside `[A-Za-z0-9_]` stops selection with status 2
+before sudo, following the same naming rule as `install/db_migrate.sh`.
+
 The guided selector reads row numbers in decimal. For example, `010` selects
 row 10. Zero and numbers beyond the last displayed row are rejected before
 confirmation.
