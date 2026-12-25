@@ -287,7 +287,16 @@ run_drift_workflow() {
             fi
         done
         log "Re-running drift check after guided migration step"
-        perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes
+        rc=0
+        perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes || rc=$?
+        local outcome
+        case "$rc" in
+            0) outcome="in sync" ;;
+            1) outcome="unresolved drift" ;;
+            *) outcome="checker failed" ;;
+        esac
+        log "Final drift check: $outcome (exit $rc)" || :
+        return "$rc"
     else
         log "Database drift remains unresolved. Review $report and install/migrations/ before continuing."
         return 1
