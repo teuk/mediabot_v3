@@ -387,7 +387,8 @@ fi
 chmod 600 "$CONFIG_FILE"
 
 EVAL_VALUE="$(get_conf main.PARTYLINE_EVAL_ENABLED 2>/dev/null || printf '0')"
-if [[ "$EVAL_VALUE" != "0" ]]; then
+# Keep disabled spellings in sync with audit_config in configure_config.pl.
+if [[ ! "${EVAL_VALUE,,}" =~ ^[[:space:]]*(0|no|false|off)?[[:space:]]*$ ]]; then
     log "WARNING: PARTYLINE_EVAL_ENABLED=$EVAL_VALUE is dangerous and is never enabled by this wizard."
     if ask_yes_no "Disable Partyline eval now?" "y"; then
         printf 'main.PARTYLINE_EVAL_ENABLED=0\n' >"$OVERLAY_FILE"
