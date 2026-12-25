@@ -107,7 +107,7 @@ install_perl_dependencies() {
     # If it is not already installed, require the Connector/C build metadata
     # before any root-side CPAN work starts.
     if needs_connector; then
-        fail "DBD::MariaDB requires MariaDB client development files (Debian: libmariadb-dev)"
+        fail "DBD::MariaDB must be built by CPAN. Install MariaDB client development files (Debian: libmariadb-dev)"
     fi
 
     log "Installing required Perl modules with CPAN (this may take a while)"
@@ -390,7 +390,7 @@ if [[ "$SYNC_ONLY" -eq 0 && "$DRIFT_ONLY" -eq 0 && "$SKIP_CPAN" -eq 0 ]]; then
         missing_tool "curl or wget" curl
     fi
     if needs_connector; then
-        missing_tool "mariadb_config or mysql_config (for DBD::MariaDB)" libmariadb-dev
+        missing_tool "mariadb_config or mysql_config (DBD::MariaDB must be built by CPAN)" libmariadb-dev
     fi
 fi
 if [[ "$SKIP_DB" -eq 0 && ( "$SYNC_ONLY" -eq 0 || "$DRIFT_ONLY" -eq 1 ) ]]; then
