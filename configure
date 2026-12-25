@@ -100,6 +100,29 @@ needs_connector() {
         ! perl -MDBD::MariaDB -e 'exit 0;' >/dev/null 2>&1
 }
 
+check_cpan_tools() {
+    need_cmd cpan perl
+    need_cmd make build-essential
+    need_cmd gcc build-essential
+    need_cmd tar tar
+    if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+        missing_tool "curl or wget" curl
+    fi
+    if needs_connector; then
+        missing_tool "mariadb_config or mysql_config (DBD::MariaDB must be built by CPAN)" libmariadb-dev
+    fi
+}
+
+report_missing_tools() {
+    (( ${#missing[@]} )) || return 0
+    {
+        printf 'Required command not found: %s\n' "${missing[@]}"
+        printf 'Debian 13 (as root):\n  apt-get update && apt-get install %s\n' "${packages[*]}"
+        printf 'Then retry as the Mediabot user with the same options.\n'
+    } >&2
+    exit 1
+}
+
 fresh_step() {
     if [[ "$INSTALL_MODE" == fresh && "$SYNC_ONLY" -eq 0 ]]; then
         step=$((step + 1))
@@ -405,6 +428,10 @@ resume_quick() {
     if [[ "$rc" -eq 1 ]]; then
         [[ -f "$helper" && -x "$helper" ]] ||
             fail "Missing or non-executable $helper. Restore the installer and retry --resume."
+        need_cmd mktemp coreutils
+        check_cpan_tools
+        need_cmd sudo sudo
+        report_missing_tools
         install_perl_dependencies
     elif [[ "$rc" -ne 0 ]]; then
         printf 'ERROR: Perl module verification failed (exit %s). Check %s and retry --resume.\n' "$rc" "$verifier" >&2
@@ -534,16 +561,7 @@ need_cmd perl perl
 need_cmd mktemp coreutils
 # Collect all missing tools for the selected phases in one pass.
 if [[ "$SYNC_ONLY" -eq 0 && "$DRIFT_ONLY" -eq 0 && "$SKIP_CPAN" -eq 0 ]]; then
-    need_cmd cpan perl
-    need_cmd make build-essential
-    need_cmd gcc build-essential
-    need_cmd tar tar
-    if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-        missing_tool "curl or wget" curl
-    fi
-    if needs_connector; then
-        missing_tool "mariadb_config or mysql_config (DBD::MariaDB must be built by CPAN)" libmariadb-dev
-    fi
+    check_cpan_tools
 fi
 if [[ "$SKIP_DB" -eq 0 && ( "$SYNC_ONLY" -eq 0 || "$DRIFT_ONLY" -eq 1 ) ]]; then
     need_cmd mysql mariadb-client
@@ -553,14 +571,7 @@ fi
 if [[ "$DRIFT_ONLY" -eq 1 || ( "$SYNC_ONLY" -eq 0 && ( "$SKIP_DB" -eq 0 || "$SKIP_CPAN" -eq 0 ) ) ]]; then
     need_cmd sudo sudo
 fi
-if (( ${#missing[@]} )); then
-    {
-        printf 'Required command not found: %s\n' "${missing[@]}"
-        printf 'Debian 13 (as root):\n  apt-get update && apt-get install %s\n' "${packages[*]}"
-        printf 'Then retry as the Mediabot user with the same options.\n'
-    } >&2
-    exit 1
-fi
+report_missing_tools
 
 cd "$APP_DIR"
 

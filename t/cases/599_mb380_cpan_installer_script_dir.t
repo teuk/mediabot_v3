@@ -204,6 +204,29 @@ PERL
             is($read->('events'), $before, 'no sudo or SQL for broken installer files');
             ok(-f "$dir/$marker", 'keep checkpoint for repair');
             $stub->($helper, "#!/bin/sh\nexit 0\n");
+            {
+                my $bin = "$dir/resume-bin";
+                make_path($bin);
+                for my $tool (qw(bash id dirname flock stat cat sha256sum perl date tee sudo mariadb_config)) {
+                    my ($path) = grep { -x $_ } map { "$_/$tool" } split /:/, $ENV{PATH};
+                    symlink $path, "$bin/$tool" or die "link $tool: $!";
+                }
+                local $ENV{PATH} = $bin;
+                my $tools = qx{$resume </dev/null 2>&1};
+                is($?, 1 << 8, 'stop before CPAN when build tools are missing');
+                like($tools, qr/apt-get install coreutils perl build-essential tar curl\n/,
+                    'one package list for missing build tools, no database client');
+                is($read->('events'), $before, 'no sudo before build prerequisites pass');
+                ok(-f "$dir/$marker", 'keep checkpoint while tools are missing');
+                unlink "$bin/sudo" or die $!;
+                my $no_sudo = qx{$resume </dev/null 2>&1};
+                like($no_sudo, qr/Required command not found: sudo/, 'include missing sudo in advice');
+                $stub->($verifier, $normal);
+                local $ENV{MB53_DRIFT} = 42;
+                my $ready = qx{$resume </dev/null 2>&1};
+                is($?, 42 << 8, 'verified modules reach schema check without build tools or sudo') or diag $ready;
+                $stub->($verifier, "#!/bin/sh\nexit 1\n");
+            }
             my $retry = qx{$resume </dev/null 2>&1};
             is($?, 47 << 8, 'missing modules still trigger CPAN and propagate interruption');
             is($read->('events'), $before . "sudo\n", 'one CPAN attempt only');
