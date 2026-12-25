@@ -39,6 +39,128 @@ for my $cmd (qw(cpan make gcc)) {
 like($configure_src, qr/command -v curl.*command -v wget/s, 'configure accepts curl or wget as download tool');
 
 my $tmp = tempdir(CLEANUP => 1);
+# Exercise the real quick wizard and its two helpers with local stand-ins.
+{
+    my $dir = "$tmp/quick";
+    make_path("$dir/bin", "$dir/install", "$dir/tools");
+    for my $file (qw(configure mediabot.sample.conf install/configure_config.pl
+                     install/configure.pl)) {
+        copy("$root/$file", "$dir/$file") or die $!;
+        chmod 0755, "$dir/$file";
+    }
+    my $stub = sub {
+        my ($path, $body) = @_;
+        open my $fh, '>', "$dir/$path" or die $!;
+        print {$fh} $body;
+        close $fh or die $!;
+        chmod 0755, "$dir/$path";
+    };
+    $stub->('install/mediabot.sql', "SELECT 1;\n");
+    $stub->('tools/check_schema_drift.pl', 'exit 0;');
+    for my $tool (qw(bin/cpan bin/make bin/gcc bin/mariadb_config bin/curl install/cpan_install.sh)) {
+        $stub->($tool, "#!/bin/sh\nexit 0\n");
+    }
+    $stub->('bin/id', '#!/bin/sh' . "\n" . 'echo "${MB51_UID:-1000}"');
+    $stub->('bin/sudo', <<'SH');
+#!/bin/sh
+echo sudo >> "$MB51_DIR/events"
+MB51_UID=0 exec "$@"
+SH
+    $stub->('bin/mysql', <<'SH');
+#!/bin/sh
+case "$*" in
+    *information_schema*) echo "$MB51_BUSY"; exit 0 ;;
+    *--execute*) exit 0 ;;
+esac
+sql=$(cat)
+case "$sql" in
+    *DROP*|*ALTER*) echo unexpected >> "$MB51_DIR/events"; exit 9 ;;
+    *CREATE*) echo create >> "$MB51_DIR/events"; exit "${MB51_RC:-0}" ;;
+esac
+SH
+    $stub->('bin/DBI.pm', <<'PERL');
+package DBI;
+sub available_drivers { 'MariaDB' }
+sub connect { bless {}, 'DBI' }
+sub do { 1 }
+sub begin_work { 1 }
+sub selectrow_array { 0 }
+sub prepare { bless { Database => $_[0], query => $_[1] }, 'DBI' }
+sub fetchrow_hashref { return }
+sub execute {
+    my ($self, @values) = @_;
+    if ($self->{query} =~ /^INSERT INTO (\w+)/) {
+        open my $fh, '>>', "$ENV{MB51_DIR}/events" or die $!;
+        print {$fh} "$1 @values\n";
+        close $fh;
+    }
+    return 1;
+}
+sub last_insert_id { 1 }
+sub commit { 1 }
+sub disconnect { 1 }
+1;
+PERL
+    local $ENV{MB51_DIR} = $dir;
+    local $ENV{MB51_UID} = 1000;
+    local $ENV{PATH} = "$dir/bin:$ENV{PATH}";
+    local $ENV{PERL5LIB} = "$dir/bin";
+    local $ENV{MB51_BUSY} = 0;
+    local $ENV{MB51_RC} = 0;
+    my $run = 'bash "$MB51_DIR/configure" --quick';
+    my $preview = qx{$run --check </dev/null 2>&1};
+    is($?, 0, 'quick preview accepts a new installation') or diag $preview;
+    like($preview, qr/Continue .*--quick/, 'preview keeps quick mode');
+    for my $reply ("\n", "n\n", "", "y") {
+        local $ENV{MB51_INPUT} = "\n\n\n$reply";
+        my $out = qx{printf '%s' "\$MB51_INPUT" | $run --yes 2>&1};
+        is($?, 2 << 8, 'only a complete explicit yes can install');
+        like($out, qr/irc\.undernet\.org.*#mediabot/, 'show defaults before confirmation');
+        ok(!-e "$dir/events" && !-e "$dir/mediabot.conf" && !-e "$dir/configure.log",
+            'no writes or privileged calls before confirmation');
+    }
+    my $conflict = qx{$run --skip-db </dev/null 2>&1};
+    is($?, 2 << 8, 'quick setup rejects incompatible phases');
+    my $bad = qx{printf '%s\\n' 'invalid server' | $run 2>&1};
+    like($bad, qr/Invalid IRC server hostname/, 'invalid hostname requires another answer');
+    ok(!-e "$dir/events", 'no sudo on invalid input');
+    my $output = qx{printf '%s\\n' irc.libera.chat MyBot '' y | $run 2>&1};
+    is($?, 0, 'quick install completes with no more answers') or diag $output;
+    like($output, qr/Libera.*MyBot.*#MyBot/, 'review inferred network and channel');
+    my $read = sub {
+        open my $fh, '<', "$dir/$_[0]" or die $!;
+        local $/;
+        return <$fh>;
+    };
+    my $events = $read->('events');
+    like($events, qr/NETWORK Libera.*SERVERS 1 irc\.libera\.chat.*CHANNEL #MyBot/s, 'apply reviewed IRC values');
+    like($events, qr/sudo\nsudo\ncreate\nsudo\n/, 'preflight and provision before dependency install');
+    unlike($events, qr/unexpected/, 'no DROP or ALTER');
+    my $config = $read->('mediabot.conf');
+    like($config, qr/^CONN_NICK=MyBot$/m, 'persist selected nickname');
+    like($config, qr/^CONN_NETWORK_TYPE=2$/m, 'select Libera profile');
+    my ($password) = $config =~ /^MAIN_PROG_DBPASS=(\w+)$/m;
+    ok($password && length($password) >= 12, 'private configuration has a generated password');
+    if ($password) {
+        unlike($output . $read->('configure.log') . $read->('install/configure.log'),
+            qr/\Q$password\E/, 'generated password absent from output and logs');
+    }
+    my $again = qx{$run </dev/null 2>&1};
+    isnt($?, 0, 'reject existing configuration');
+    is($read->('events'), $events, 'no repeat setup');
+    local $ENV{MB51_BUSY} = 1;
+    my $busy = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB51_DIR/other.conf" 2>&1};
+    isnt($?, 0, 'existing database or account blocks quick setup');
+    ok(!-e "$dir/other.conf", 'account conflict leaves no new configuration');
+    is($read->('events'), $events . "sudo\n", 'no changes to existing database or account');
+    $ENV{MB51_BUSY} = 0;
+    $ENV{MB51_RC} = 44;
+    my $failed = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB51_DIR/failed.conf" 2>&1};
+    isnt($?, 0, 'failed provisioning stops quick setup');
+    unlike($failed, qr/Configuration completed/, 'no false success after provisioning failure');
+    like($read->('events'), qr/create\n\z/, 'no CPAN or IRC activity after failed provisioning');
+}
+
 # Exercise the real config helper without any build, database or sudo tools.
 {
     my $wizard = "$tmp/wizard";

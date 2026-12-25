@@ -32,6 +32,39 @@ When the check passes, copy the suggested command. It keeps your options
 and quotes the chosen path for Bash. To preview just a configuration merge
 or creation, use `./configure --check --sync-only`.
 
+## Quick installation with local MariaDB
+
+For a new instance, run the following command as the dedicated Mediabot user
+from the project directory after preparing Debian and starting MariaDB.
+
+```bash
+./configure --quick
+```
+
+1. Enter the IRC hostname (default `irc.undernet.org`).
+2. Choose a nickname (default `mediabot`).
+3. Choose the console channel. A nickname of `MyBot` suggests `#MyBot`.
+4. Review the settings and enter `y` or `yes` to install. Enter alone cancels.
+   Even `--yes` leaves this confirmation in place.
+
+The command prefix is `!`. Undernet and Libera hostnames select their
+network profiles. Other hosts use the generic profile. Quick setup assumes
+no IRC password or channel key. Use the standard wizard for authentication,
+a remote database, other names or an existing installation.
+
+Quick setup needs permission to run `sudo mysql` and the CPAN installer,
+plus MariaDB root access via the local socket.
+It creates a database and local account named `mediabot`, generates a
+password in the private configuration and installs Perl modules via CPAN.
+It refuses an existing configuration, database or account. It does not
+start the bot. Use `./configure --quick --check` to preview prerequisites
+without connecting. It cannot predict account or database conflicts.
+
+Cancellation before confirmation leaves files untouched. After confirmation,
+a later failure can leave a configuration or partially completed installation.
+Inspect `configure.log` and the database state before retrying.
+Keep any existing credentials. The quick path never resets an existing account.
+
 ## Safety model
 
 The configuration flow:
@@ -331,6 +364,7 @@ touching the database or IRC records:
 
 ```text
 -c, --config FILE   choose the config path
+--quick             guided fresh install with local MariaDB
 --check             preview tools and configuration path without writes
 --sync-only         merge/audit config and stop
 --skip-db           skip database creation and drift checks

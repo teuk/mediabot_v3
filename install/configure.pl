@@ -14,7 +14,10 @@ use POSIX qw(strftime);
 
 my $CONFIG_FILE;
 my $HELP;
+my ($quick_server, $quick_channel);
 GetOptions(
+    'quick-server=s'  => \$quick_server,
+    'quick-channel=s' => \$quick_channel,
     'conf=s' => \$CONFIG_FILE,
     'help'   => \$HELP,
 ) or die usage();
@@ -43,6 +46,23 @@ my $dbh = dbConnect(
 );
 
 log_messageln("Connected to the Mediabot database. Existing values are offered as defaults.");
+
+if (defined $quick_server || defined $quick_channel) {
+    die "Invalid quick setup server or channel\n"
+        unless defined $quick_server && $quick_server =~ /\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z/
+            && defined $quick_channel && $quick_channel =~ /\A#[A-Za-z0-9_-]{1,63}\z/;
+    my $network = cfg('connection.CONN_SERVER_NETWORK', 1);
+    $dbh->begin_work;
+    die "Quick setup needs an empty IRC configuration\n"
+        if $dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM NETWORK) OR EXISTS(SELECT 1 FROM CHANNEL)');
+    my $id = ensure_network($network);
+    addIrcServer($id, $quick_server);
+    addConsoleChannel($quick_channel, '');
+    $dbh->commit;
+    log_messageln("IRC settings saved. The bot has not been started.");
+    $dbh->disconnect;
+    exit 0;
+}
 
 my %set;
 my $network_name = prompt_value(
@@ -297,8 +317,9 @@ sub addConsoleChannelCheck {
 }
 
 sub addConsoleChannel {
-    my $channel = prompt_value('Default console channel', '#mediabot', qr/\A#[^\s,\x00\r\n]{1,100}\z/);
-    my $key = prompt_value_allow_empty('Console channel key (Enter for none; type - to clear)', '', qr/\A[^\x00\r\n\s]*\z/);
+    my ($channel, $key) = @_;
+    $channel //= prompt_value('Default console channel', '#mediabot', qr/\A#[^\s,\x00\r\n]{1,100}\z/);
+    $key //= prompt_value_allow_empty('Console channel key (Enter for none; type - to clear)', '', qr/\A[^\x00\r\n\s]*\z/);
     my $modes = '+stn';
     $modes .= "k $key" if length $key;
 
