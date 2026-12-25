@@ -247,7 +247,9 @@ the selected SQL file immediately before the prompt and after confirmation.
 Both checks require a readable, nonempty regular file and reject symbolic
 links. If either check fails or the contents differ, the wizard exits with
 status `2` before sudo. Refresh the list and review the file again.
-This check does not lock the file during the subsequent import.
+The import helper (`install/db_migrate.sh`) also rejects a symbolic link
+as the SQL file before calling MySQL, including when invoked directly with
+a relative or absolute path. Neither check locks the file during import.
 
 Pressing Enter at the migration menu or reaching end of input closes the
 selector. The confirmation prompt requires a complete line. If input closes
