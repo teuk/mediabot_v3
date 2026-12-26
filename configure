@@ -719,7 +719,16 @@ quick_server_prompt() {
     local label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
     local pattern="^$label([.]$label)*$"
     while true; do
-        host=$(quick_prompt 'IRC server hostname' 'irc.undernet.org' '^[A-Za-z0-9.-]{1,254}$') || return 2
+        printf 'IRC server hostname [irc.undernet.org]: ' >&2
+        IFS= read -r host || return 2
+        # Only an empty answer selects the default. Never discard URL settings.
+        host=${host:-irc.undernet.org}
+        host=${host#"${host%%[![:space:]]*}"}
+        host=${host%"${host##*[![:space:]]}"}
+        if [[ $host == *[:/]* ]]; then
+            printf 'Invalid IRC server hostname. Enter a hostname only (e.g. irc.libera.chat). Quick setup cannot set a port, TLS or a URL path here.\n' >&2
+            continue
+        fi
         # Accept an absolute DNS name and match its usual network profile.
         host=${host%.}
         if [[ ${#host} -le 253 && $host =~ $pattern ]]; then
