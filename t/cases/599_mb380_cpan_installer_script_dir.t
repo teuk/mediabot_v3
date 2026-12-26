@@ -56,7 +56,18 @@ my $tmp = tempdir(CLEANUP => 1);
         close $fh or die $!;
         chmod 0755, "$dir/$path";
     };
-    $stub->('mediabot.pl', 'die "quick setup must not run the bot";');
+    make_path("$dir/Mediabot/IRC");
+    $stub->('mediabot.pl', <<'BOT');
+BEGIN { die "quick setup must not run the bot" }
+use Mediabot::Conf;
+use Mediabot::IRC::Recovery ();
+use External::Missing;
+# use Mediabot::Comment;
+__DATA__
+use Mediabot::Data;
+BOT
+    $stub->('Mediabot/Conf.pm', 'die "do not load Conf";');
+    $stub->('Mediabot/IRC/Recovery.pm', 'die "do not load Recovery";');
     $stub->('install/mediabot.sql', "SELECT 1;\n");
     $stub->('tools/check_schema_drift.pl', 'exit ($ENV{MB53_DRIFT} || 0);');
     for my $tool (qw(bin/cpan bin/make bin/gcc bin/mariadb_config bin/curl install/cpan_install.sh install/install_perl_module.sh)) {
@@ -166,6 +177,17 @@ PERL
             }
             rmdir $path or die $! if -d $path;
             rename "$path.saved", $path or die $!;
+        }
+        {
+            my @paths = map { "$dir/Mediabot/$_.pm" } qw(Conf IRC/Recovery);
+            rename $_, "$_.saved" or die $! for @paths;
+            for my $mode ('--check', '') {
+                my $out = qx{$run $mode </dev/null 2>&1};
+                is($?, 1 << 8, 'incomplete module tree blocks quick setup');
+                like($out, qr{Mediabot/Conf\.pm.*Mediabot/IRC/Recovery\.pm}s, 'list all missing direct imports');
+                unlike($out, qr/Prerequisites OK|IRC server hostname|External|Comment|Data/, 'no prompts or unrelated dependencies');
+            }
+            rename "$_.saved", $_ or die $! for @paths;
         }
         chmod 0600, "$dir/install/cpan_install.sh" or die $!;
         my $out = qx{printf '%s\\n' '' '' '' y | $run 2>&1};
@@ -650,7 +672,7 @@ SH
             ok(-e "$dir/$marker", 'retain checkpoint for review');
         }
         my $checkpoint = $read->($marker);
-        for my $file (qw(mediabot.pl mediabot.sample.conf install/configure.pl tools/check_schema_drift.pl install/configure_config.pl
+        for my $file (qw(mediabot.pl Mediabot/IRC/Recovery.pm mediabot.sample.conf install/configure.pl tools/check_schema_drift.pl install/configure_config.pl
                          install/cpan_install.sh)) {
             my $body = $read->($file);
             $stub->($file, '');
