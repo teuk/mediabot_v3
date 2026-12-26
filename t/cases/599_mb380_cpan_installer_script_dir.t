@@ -165,6 +165,25 @@ PERL
         is($?, 0, 'allow creatable nested destination') or diag $fresh;
         ok(!-e "$dir/new", 'preview does not create missing directories');
     }
+    {
+        symlink "$dir/install", "$dir/installer-alias" or die $!;
+        for my $dest (qw(configure.log install/configure.log installer-alias/cpan_install.log
+                         install/cpan_install_details.log nested/mediabot.pid nested/mediabot.log)) {
+            local $ENV{MB68_DEST} = "$dir/$dest";
+            my $check = qx{$run --check -c "\$MB68_DEST" </dev/null 2>&1};
+            isnt($?, 0, "reject output collision $dest");
+            like($check, qr/Configuration path conflicts/, 'explain filename conflict');
+        }
+        my $db = qx{bash "$dir/configure" --check -c "$dir/db_install.log" </dev/null 2>&1};
+        like($db, qr/Configuration path conflicts/, 'classic database installer reserves its own log');
+        my $skip = qx{bash "$dir/configure" --check --skip-db -c "$dir/db_install.log" </dev/null 2>&1};
+        is($?, 0, 'skip-db leaves unused database log available') or diag $skip;
+        my $real = qx{$run -c "$dir/./configure.log" </dev/null 2>&1};
+        unlike($real, qr/IRC server hostname/, 'catch log alias before prompts');
+        my $allowed = qx{$run --check -c "$dir/target/configure.log" </dev/null 2>&1};
+        is($?, 0, 'allow unrelated file with the same basename');
+        ok(!-e "$dir/configure.log" && !-e "$dir/events", 'no side effects on conflicts');
+    }
     my $preview = qx{$run --check </dev/null 2>&1};
     is($?, 0, 'quick preview accepts a new installation') or diag $preview;
     like($preview, qr/Continue .*--quick/, 'preview keeps quick mode');
@@ -807,6 +826,14 @@ PERL
     open my $kept, '<', "$wizard/configure.log" or die $!;
     is(do { local $/; <$kept> }, "previous run\n", 'preflight errors leave existing log intact');
     close $kept;
+    link "$wizard/configure.log", "$target/log-alias.conf" or die $!;
+    my $alias = qx{$run --sync-only -c "$target/log-alias.conf" </dev/null 2>&1};
+    isnt($?, 0, 'refuse hard link to active log');
+    like($alias, qr/Configuration path conflicts/, 'diagnose hard link');
+    open my $preserved, '<', "$wizard/configure.log" or die $!;
+    is(do { local $/; <$preserved> }, "previous run\n", 'alias does not truncate prior log');
+    close $preserved;
+    unlink "$target/log-alias.conf" or die $!;
     my $audit = qx{$run --skip-cpan --skip-db 2>&1};
     is($?, 0, 'existing config can skip both installers') or diag $audit;
     like($audit, qr/Final strict configuration audit/, 'skipping installers retains strict audit');
