@@ -56,7 +56,9 @@ The final confirmation must end with a newline.
    Enter `room` or `#room` to select `#room`. The name after `#` accepts 1–63
    ASCII letters, digits, underscores or hyphens.
 4. Review the settings and enter `y` or `yes` to install. Enter alone cancels.
-   Even `--yes` leaves this confirmation in place.
+   Even `--yes` leaves this confirmation in place. Enter `n` or `no` to cancel.
+   In a terminal, an unrecognized answer repeats only the confirmation.
+   With redirected input, an unrecognized answer cancels immediately.
    Enter `e` to edit before installation. Press Enter at each field to keep
    its displayed value. Changing the nickname during editing keeps the
    previous channel unless you enter a new one. Review the updated settings
