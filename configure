@@ -425,8 +425,11 @@ provision_quick_database() (
         log "Quick setup stopped (exit $rc). Configuration created at $CONFIG_FILE. Check the local database and account before retrying." || :
         exit "$rc"
     }
-    mv -T -- "$tmp" "$checkpoint" ||
-        fail "Database import completed but cannot publish checkpoint $checkpoint. Keep $CONFIG_FILE and inspect the database before retrying."
+    # Another entry may have appeared during import. Some mv versions
+    # return success when -n skips a move, so check the source as well.
+    if ! mv -nT -- "$tmp" "$checkpoint" || [[ -e "$tmp" ]]; then
+        fail "Database import completed but cannot publish checkpoint $checkpoint. Keep $CONFIG_FILE and inspect the checkpoint path and database before retrying."
+    fi
     trap - EXIT
     printf 'If interrupted, resume with: ./configure --resume -c %q\n' "$CONFIG_FILE"
 )
