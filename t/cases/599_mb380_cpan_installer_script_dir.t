@@ -56,6 +56,7 @@ my $tmp = tempdir(CLEANUP => 1);
         close $fh or die $!;
         chmod 0755, "$dir/$path";
     };
+    $stub->('mediabot.pl', 'die "quick setup must not run the bot";');
     $stub->('install/mediabot.sql', "SELECT 1;\n");
     $stub->('tools/check_schema_drift.pl', 'exit ($ENV{MB53_DRIFT} || 0);');
     for my $tool (qw(bin/cpan bin/make bin/gcc bin/mariadb_config bin/curl install/cpan_install.sh install/install_perl_module.sh)) {
@@ -149,7 +150,7 @@ PERL
     my $run = 'bash "$MB51_DIR/configure" --quick';
     {
         local $ENV{MB51_BUSY} = 1; # prevent provisioning even if the guard regresses
-        for my $file (qw(install/mediabot.sql install/configure.pl tools/check_schema_drift.pl
+        for my $file (qw(mediabot.pl install/mediabot.sql install/configure.pl tools/check_schema_drift.pl
                          install/cpan_install.sh install/install_perl_module.sh)) {
             my $path = "$dir/$file";
             rename $path, "$path.saved" or die $!;
@@ -157,6 +158,12 @@ PERL
             my $check = qx{$run --check </dev/null 2>&1};
             isnt($?, 0, "reject incomplete archive: $file");
             like($check, qr/\Q$file\E/, 'identify the file to restore');
+            if ($file eq 'mediabot.pl') {
+                my $real = qx{$run </dev/null 2>&1};
+                is($?, 1 << 8, 'missing bot stops quick setup before questions');
+                like($real, qr/mediabot\.pl/, 'identify missing bot in real setup');
+                unlike($real, qr/IRC server hostname/, 'no prompts for an incomplete installation');
+            }
             rmdir $path or die $! if -d $path;
             rename "$path.saved", $path or die $!;
         }
@@ -643,7 +650,7 @@ SH
             ok(-e "$dir/$marker", 'retain checkpoint for review');
         }
         my $checkpoint = $read->($marker);
-        for my $file (qw(mediabot.sample.conf install/configure.pl tools/check_schema_drift.pl install/configure_config.pl
+        for my $file (qw(mediabot.pl mediabot.sample.conf install/configure.pl tools/check_schema_drift.pl install/configure_config.pl
                          install/cpan_install.sh)) {
             my $body = $read->($file);
             $stub->($file, '');

@@ -81,7 +81,7 @@ IRC. Both commands use the project directory and selected configuration,
 even when launched from another directory.
 
 Use `./configure --quick --check` to preview prerequisites
-without connecting. Both commands check the SQL schema, IRC setup script,
+without connecting. Both commands check `mediabot.pl`, the SQL schema, IRC setup script,
 schema checker and CPAN scripts before prompting or invoking sudo. If a
 file is missing, empty or unreadable, restore it from the same release.
 Both CPAN shell scripts also need execute permission. The preview cannot
@@ -139,7 +139,7 @@ A nonblocking lock prevents simultaneous resumes. A missing checkpoint,
 changed configuration or conflicting IRC records stops recovery.
 
 Before suggesting a resume command or moving a private checkpoint, the
-wizard checks the configuration template, configuration helper, IRC setup
+wizard checks `mediabot.pl`, the configuration template and helper, IRC setup
 script, schema checker and CPAN verifier. The preview checks the files
 without running the verifier. A missing or empty file stops
 recovery and leaves the checkpoint in place. Restore the named file from
