@@ -490,7 +490,29 @@ check_quick_destination() {
 
 check_quick_files() {
     check_setup_log "$INSTALL_DIR/configure.log"
+    local missing
     check_installer_files "$APP_DIR/mediabot.pl" "$SAMPLE_CONF" "$CONFIG_HELPER" "$INSTALL_DIR/configure.pl" "$DRIFT_TOOL" "$@"
+    # Read direct imports as text. Compiling the bot would run BEGIN blocks
+    # and require CPAN dependencies before the installer can provide them.
+    missing=$(perl -e '
+        use strict;
+        use warnings;
+        my $root = shift;
+        open my $src, "<", "$root/mediabot.pl" or die "$!";
+        my %seen;
+        while (<$src>) {
+            last if /^__(?:END|DATA)__\b/;
+            next unless /^\s*use\s+(Mediabot(?:::[A-Za-z_][A-Za-z0-9_]*)+)(?=[\s;(])/;
+            my $file = $1;
+            next if $seen{$file}++;
+            $file =~ s{::}{/}g;
+            my $path = "$root/$file.pm";
+            print "  $file.pm\n" unless -f $path && -r _ && -s _;
+        }
+        close $src or die "$!";
+    ' "$APP_DIR") || fail "Cannot inspect local imports in mediabot.pl."
+    [[ -z "$missing" ]] || fail "Missing, empty or unreadable local modules. Restore from the same release:
+$missing"
 }
 
 check_installer_files() {
