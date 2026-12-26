@@ -490,7 +490,7 @@ check_quick_destination() {
 
 check_quick_files() {
     check_setup_log "$INSTALL_DIR/configure.log"
-    check_installer_files "$SAMPLE_CONF" "$CONFIG_HELPER" "$INSTALL_DIR/configure.pl" "$DRIFT_TOOL" "$@"
+    check_installer_files "$APP_DIR/mediabot.pl" "$SAMPLE_CONF" "$CONFIG_HELPER" "$INSTALL_DIR/configure.pl" "$DRIFT_TOOL" "$@"
 }
 
 check_installer_files() {
