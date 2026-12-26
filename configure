@@ -391,7 +391,7 @@ quick_admin() {
     sudo mysql --no-defaults --protocol=socket --user=root --batch --skip-column-names "$@"
 }
 
-# Check the release footer without executing SQL. In provisioning mode,
+# Check IRC table declarations and the release footer without executing SQL. In provisioning mode,
 # copy exactly the bytes inspected so a later replacement cannot change the import.
 check_quick_schema() {
     perl -e '
@@ -399,9 +399,18 @@ check_quick_schema() {
         use warnings;
         my $file = shift;
         open my $sql, "<", $file or die "$file: $!";
-        my ($last, $footer);
+        my ($last, $footer, $comment);
+        my %needed = map { $_ => 1 } qw(NETWORK SERVERS CHANNEL);
         while (<$sql>) {
             print or die "Cannot stage $file: $!";
+            # Match the packaged one-line headers, ignoring commented examples.
+            if ($comment || m{^\s*/\*}) {
+                $comment = !m{\*/};
+                next;
+            }
+            if (/^\s*(?i:CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?)(`?)(\w+)\1\s*\(/) {
+                delete $needed{$2};
+            }
             next if /^\s*$/;
             if (/^\s*--/) {
                 $footer = 1 if /^\s*--\s+END OF SCHEMA\s*$/;
@@ -414,6 +423,8 @@ check_quick_schema() {
         close STDOUT or die "Cannot stage $file: $!";
         die "Incomplete $file. Restore the full schema with its final COMMIT and END OF SCHEMA marker.\n"
             unless $last && $footer;
+        die "Incomplete $file. Missing IRC table declarations: "
+            . join(", ", sort keys %needed) . ". Restore the full schema.\n" if %needed;
     ' "$INSTALL_DIR/mediabot.sql"
 }
 
