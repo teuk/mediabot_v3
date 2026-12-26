@@ -67,9 +67,37 @@ Existing installation:
 EOF
 }
 
+# Verify the open descriptor before changing permissions, truncating or writing.
+# Append only to the inode selected at the beginning of this run.
+wizard_log_io() {
+    perl -MFcntl=:DEFAULT -e '
+        use strict;
+        use warnings;
+        my ($path, $mode, $expected) = @ARGV;
+        my @prior = lstat $path;
+        my $flags = O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK;
+        $flags |= O_CREAT | O_EXCL if !@prior && $mode ne "append";
+        sysopen(my $fh, $path, $flags, 0600) or die "Cannot open $path: $!\n";
+        my @s = stat $fh;
+        die "Unsafe setup log: $path\n" unless @s && -f _ && $s[4] == $> && $s[3] == 1;
+        my $id = "$s[0]:$s[1]";
+        die "Setup log changed: $path\n" if @prior && $id ne "$prior[0]:$prior[1]";
+        if ($mode eq "append") {
+            die "Setup log replaced: $path\n" if $id ne $expected;
+            while (<STDIN>) { print {$fh} $_ or die "Cannot write $path: $!\n" }
+        } else {
+            chmod 0600, $fh or die "Cannot protect $path: $!\n";
+            if ($mode eq "reset") { truncate $fh, 0 or die "Cannot clear $path: $!\n" }
+            print $id;
+        }
+        close $fh or die "Cannot close $path: $!\n";
+    ' -- "$LOG_FILE" "$1" "$2"
+}
+
 log() {
     local line="[$(date +'%d/%m/%Y %H:%M:%S')] $*"
-    printf '%s\n' "$line" | tee -a "$LOG_FILE"
+    printf '%s\n' "$line" | wizard_log_io append "$LOG_ID" || return 1
+    printf '%s\n' "$line"
 }
 
 fail() {
@@ -639,6 +667,7 @@ resume_quick() {
         printf 'Recovered interrupted cleanup for %s.\n' "$CONFIG_FILE"
     fi
     perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
+    LOG_ID=$(wizard_log_io resume "") || fail "Cannot reopen $LOG_FILE"
     log "Resuming quick setup after database import."
     "$verifier" --verify-only || rc=$?
     # Only status 1 reports unavailable modules. Never escalate execution errors.
@@ -866,8 +895,7 @@ fi
 
 # Recheck after any interactive review and MariaDB preflight.
 check_setup_log "$LOG_FILE"
-: >"$LOG_FILE" || fail "Cannot write $LOG_FILE"
-chmod 600 "$LOG_FILE"
+LOG_ID=$(wizard_log_io reset "") || fail "Cannot initialize $LOG_FILE"
 LOG_READY=1
 CONFIG_DIR="$(dirname "$CONFIG_FILE")"
 RUN_DIR="$CONFIG_DIR/run"

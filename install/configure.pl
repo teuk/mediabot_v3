@@ -6,6 +6,7 @@ use strict;
 use warnings;
 use Getopt::Long qw(GetOptions);
 use DBI;
+use Fcntl qw(O_WRONLY O_APPEND O_CREAT O_NOFOLLOW O_NONBLOCK);
 use File::Basename qw(dirname);
 use File::Spec;
 use File::Temp qw(tempfile);
@@ -34,7 +35,11 @@ my $APP_DIR = File::Spec->rel2abs(File::Spec->catdir($Bin, '..'));
 my $CONFIG_HELPER = File::Spec->catfile($Bin, 'configure_config.pl');
 my $LOG_FILE = File::Spec->catfile($Bin, 'configure.log');
 
-open my $LOG, '>>', $LOG_FILE or die "Cannot open $LOG_FILE: $!\n";
+sysopen(my $LOG, $LOG_FILE, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600)
+    or die "Cannot open $LOG_FILE: $!\n";
+my @log_stat = stat $LOG;
+die "Unsafe setup log: $LOG_FILE\n"
+    unless @log_stat && -f _ && $log_stat[4] == $> && $log_stat[3] == 1;
 select((select($LOG), $| = 1)[0]);
 
 my $cfg = parse_ini($CONFIG_FILE);

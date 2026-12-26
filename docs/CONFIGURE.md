@@ -73,7 +73,11 @@ The wizard checks `configure.log` without writing to it. Quick setup and
 recovery also check `install/configure.log` before prompting or moving a
 checkpoint. Existing logs must be writable regular files owned by the
 installing user, with no symbolic links or extra hard links. For a missing
-log, the parent directory must allow file creation.
+log, the parent directory must allow file creation. The wizard verifies the
+opened file before clearing it and checks its device and inode on each
+append. The IRC helper independently checks its open log before writing.
+If a log changes during setup, inspect the files and retry after resolving
+the conflict. Avoid rotating the wizard log while setup is running.
 
 Quick setup can create missing parent directories under a writable,
 searchable directory.

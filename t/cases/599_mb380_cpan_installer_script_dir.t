@@ -254,6 +254,42 @@ PERL
         unlike($output . $read->('configure.log') . $read->('install/configure.log'),
             qr/\Q$password\E/, 'generated password absent from output and logs');
     }
+    {
+        $stub->('swap-log', <<'SH');
+mkdir() {
+    command mkdir "$@" || return
+    command mv "$MB51_DIR/configure.log" "$MB51_DIR/saved.log" || return
+    case "$MB70_KIND" in
+        symlink) command ln -s "$MB51_DIR/keep.txt" "$MB51_DIR/configure.log" ;;
+        hardlink) command ln "$MB51_DIR/keep.txt" "$MB51_DIR/configure.log" ;;
+        replacement) command cp "$MB51_DIR/keep.txt" "$MB51_DIR/configure.log" ;;
+    esac
+}
+SH
+        local $ENV{BASH_ENV} = "$dir/swap-log";
+        for my $kind (qw(symlink hardlink replacement)) {
+            local $ENV{MB70_KIND} = $kind;
+            my $out = qx{bash "$dir/configure" --sync-only --yes -c "$dir/alias.conf" 2>&1};
+            isnt($?, 0, "stop after late log swap ($kind)");
+            is($read->('configure.log'), "untouched\n", 'late swap never redirects writes');
+            ok(!-e "$dir/alias.conf", 'stop before generating configuration');
+            unlink "$dir/configure.log" or die $!;
+            rename "$dir/saved.log", "$dir/configure.log" or die $!;
+        }
+    }
+    {
+        my $log = "$dir/install/configure.log";
+        rename $log, "$log.saved" or die $!;
+        for my $kind (qw(symlink hardlink)) {
+            if ($kind eq 'symlink') { symlink "$dir/keep.txt", $log or die $! }
+            else { link "$dir/keep.txt", $log or die $! }
+            my $out = qx{perl "$dir/install/configure.pl" --conf="$dir/mediabot.conf" --quick-server=irc.libera.chat --quick-channel='#MyBot' 2>&1};
+            isnt($?, 0, "IRC helper rejects $kind without relying on preview");
+            is($read->('keep.txt'), "untouched\n", 'IRC helper leaves target intact');
+            unlink $log or die $!;
+        }
+        rename "$log.saved", $log or die $!;
+    }
     my $again = qx{$run </dev/null 2>&1};
     isnt($?, 0, 'reject existing configuration');
     is($read->('events'), $events, 'no repeat setup');
