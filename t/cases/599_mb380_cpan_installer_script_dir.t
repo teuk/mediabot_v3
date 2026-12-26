@@ -76,7 +76,12 @@ case "$*" in
 esac
 sql=$(cat)
 case "$sql" in
-    "SELECT 1;") exit "${MB59_IMPORT_RC:-0}" ;;
+    "SELECT 1;")
+        case "${MB60_COLLISION:-}" in
+            file) printf 'keep me\n' > "$MB51_DIR/run/file.conf.quick-resume" ;;
+            link) ln -s absent "$MB51_DIR/run/link.conf.quick-resume" ;;
+        esac
+        exit "${MB59_IMPORT_RC:-0}" ;;
     *DROP*|*ALTER*) echo unexpected >> "$MB51_DIR/events"; exit 9 ;;
     *CREATE*) echo create >> "$MB51_DIR/events"; exit "${MB51_RC:-0}" ;;
 esac
@@ -218,6 +223,20 @@ SH
         unlike($out, qr/If interrupted, resume/, 'never offer recovery after failed import');
         ok(!-e "$dir/run/import.conf.quick-resume" && !glob("$dir/run/.quick.*"),
             'failed import leaves no checkpoint or staging file');
+    }
+    for my $kind (qw(file link)) {
+        local $ENV{MB60_COLLISION} = $kind;
+        my $marker = "$dir/run/$kind.conf.quick-resume";
+        my $before = $read->('events');
+        my $out = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB51_DIR/$kind.conf" 2>&1};
+        isnt($?, 0, "stop on late checkpoint collision ($kind)");
+        like($out, qr/Database import completed.*checkpoint/i, 'warn about existing database');
+        unlike($out, qr/If interrupted, resume|Configuration completed/, 'no misleading success or resume advice');
+        is(substr($read->('events'), length $before), "sudo\nsudo\ncreate\n", 'no CPAN or IRC after conflict');
+        ok($kind eq 'link' ? (-l $marker && readlink($marker) eq 'absent')
+                           : (-f $marker && $read->("run/$kind.conf.quick-resume") eq "keep me\n"),
+            'preserve the entry created during import');
+        ok(!glob("$dir/run/.quick.*"), 'clean staging file on conflict');
     }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';

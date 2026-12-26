@@ -113,8 +113,10 @@ The checkpoint is removed after the final strict checks succeed.
 Quick setup prepares a private temporary file before creating the database.
 If preparation fails, the configuration already exists but database setup
 has not started. The wizard renames the file to the checkpoint only after
-a successful import. If the rename fails, keep the configuration and
-inspect the imported database. Do not rerun provisioning or rename a
+a successful import. If another file or symbolic link appears at the
+checkpoint path during import, the wizard preserves it and stops before
+CPAN and IRC setup. If the rename fails or is skipped, keep the configuration
+and inspect both the checkpoint path and the imported database. Do not rerun provisioning or rename a
 temporary file manually.
 
 If database creation or schema import itself failed, no checkpoint exists.
