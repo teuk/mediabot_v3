@@ -69,6 +69,12 @@ reserve `mediabot.pid` and `mediabot.log` for the bot. Keep the configuration
 separate from the wizard and installer logs. The wizard checks existing
 file aliases and the destination directory before opening its log.
 
+The wizard checks `configure.log` without writing to it. Quick setup and
+recovery also check `install/configure.log` before prompting or moving a
+checkpoint. Existing logs must be writable regular files owned by the
+installing user, with no symbolic links or extra hard links. For a missing
+log, the parent directory must allow file creation.
+
 Quick setup can create missing parent directories under a writable,
 searchable directory.
 It reserves `run` and `config-backups` beside the configuration and sets
