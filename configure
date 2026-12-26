@@ -708,7 +708,7 @@ quick_read() {
 }
 
 quick_prompt() {
-    local label=$1 default=$2 pattern=$3 answer
+    local LC_ALL=C label=$1 default=$2 pattern=$3 hint=$4 answer
     while true; do
         printf '%s [%s]: ' "$label" "$default" >&2
         quick_read answer || return 2
@@ -717,7 +717,7 @@ quick_prompt() {
             printf '%s' "$answer"
             return 0
         fi
-        printf 'Invalid %s. Try again.\n' "$label" >&2
+        printf 'Invalid %s. %s Try again.\n' "$label" "$hint" >&2
     done
 }
 
@@ -751,8 +751,11 @@ quick_review() {
     printf 'Quick setup for a new local database and an IRC server without authentication.\n'
     printf 'For custom settings or passwords, use ./configure instead.\n'
     quick_server=$(quick_server_prompt)
-    quick_nick=$(quick_prompt 'Bot nickname' 'mediabot' '^[A-Za-z][A-Za-z0-9_-]{0,29}$')
-    quick_channel=$(quick_prompt 'Console channel' "#$quick_nick" '^#[A-Za-z0-9_-]{1,63}$')
+    quick_nick=$(quick_prompt 'Bot nickname' 'mediabot' '^[A-Za-z][A-Za-z0-9_-]{0,29}$' \
+        'Start with a letter. Use 1-30 ASCII letters, digits, underscores or hyphens.')
+    quick_channel=$(quick_prompt 'Console channel' "#$quick_nick" '^#?[A-Za-z0-9_-]{1,63}$' \
+        'Use 1-63 ASCII letters, digits, underscores or hyphens, optionally preceded by #.')
+    quick_channel="#${quick_channel#\#}"
     case "${quick_server,,}" in
         *.undernet.org) quick_network=Undernet; quick_type=1 ;;
         *.libera.chat) quick_network=Libera; quick_type=2 ;;
