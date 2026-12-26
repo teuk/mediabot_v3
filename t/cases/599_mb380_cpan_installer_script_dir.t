@@ -401,6 +401,45 @@ SH
             chmod 0600, "$dir/$marker" or die $!;
             $before = $read->('events');
         }
+        {
+            # Inject a replacement at the final filesystem operation, after stat.
+            local $ENV{MB62_PATH} = "$dir/$marker";
+            local $ENV{MB62_MV};
+            for my $tool (qw(rm mv)) {
+                my ($real) = grep { -x $_ } map { "$_/$tool" } split /:/, $ENV{PATH};
+                $ENV{MB62_MV} = $real if $tool eq 'mv';
+                $stub->("bin/$tool", "#!/bin/sh\nreal='$real'\n" . <<'SH');
+if [ "$2" = "$MB62_PATH" ] || { [ "$3" = "$MB62_PATH" ] && [ "$1" = "-T" ]; }; then
+    printf 'late entry\n' > "$MB62_PATH.new"
+    "$MB62_MV" -T -- "$MB62_PATH.new" "$MB62_PATH"
+    "$real" "$@" || exit $?
+    if [ "$MB62_SECOND" = yes ]; then printf 'new owner\n' > "$MB62_PATH"; fi
+    exit 0
+fi
+exec "$real" "$@"
+SH
+            }
+            for my $second (qw(no yes)) {
+                local $ENV{MB62_SECOND} = $second;
+                my $out = qx{$resume </dev/null 2>&1};
+                isnt($?, 0, 'detect replacement at cleanup');
+                unlike($out, qr/Configuration completed/, 'no success on cleanup conflict');
+                my $expected = $second eq 'yes' ? "new owner\n" : "late entry\n";
+                ok(-f "$dir/$marker" && $read->($marker) eq $expected, 'preserve current entry');
+                if ($second eq 'no') {
+                    ok(!glob("$dir/run/.cleanup.*"), 'remove private directory after restoration');
+                } else {
+                    my @held = glob("$dir/run/.cleanup.*/checkpoint");
+                    ok(@held == 1 && index($out, $held[0]) >= 0, 'report private copy when name is occupied');
+                    ok(@held == 1 && $read->(substr($held[0], length($dir) + 1)) eq "late entry\n",
+                        'preserve displaced entry');
+                }
+                $stub->($marker, $checkpoint);
+                chmod 0600, "$dir/$marker" or die $!;
+            }
+            unlink "$dir/bin/rm", "$dir/bin/mv";
+            $before = $read->('events');
+        }
         my $result = qx{$resume </dev/null 2>&1};
         is($?, 0, 'resume when dependencies are available') or diag $result;
         is($read->('resume.conf') eq $original ? 1 : 0, 1, 'configuration and password unchanged');

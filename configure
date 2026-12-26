@@ -446,10 +446,37 @@ check_active_checkpoint() {
         fail "Checkpoint changed or disappeared: $checkpoint. Inspect the database and configuration before retrying."
 }
 
-finish_quick_setup() {
+finish_quick_setup() (
+    local dir held digest
     check_active_checkpoint
-    rm -- "$checkpoint"
-}
+    # Hold the original inode open. Rename changes ctime, so compare the
+    # captured file by inode and content after moving it off the shared path.
+    exec 8<"$checkpoint" || fail "Cannot open $checkpoint for cleanup."
+    digest=$(sha256sum <&8) || fail "Cannot read $checkpoint for cleanup."
+    check_active_checkpoint
+    dir=$(mktemp -d -- "${checkpoint%/*}/.cleanup.XXXXXXXX") ||
+        fail "Cannot create a private cleanup directory for $checkpoint."
+    held="$dir/checkpoint"
+    if ! mv -T -- "$checkpoint" "$held"; then
+        rmdir -- "$dir" || :
+        fail "Cannot move $checkpoint for cleanup. Inspect $dir and $checkpoint."
+    fi
+    if [[ ! -L "$held" && -f "$held" && "$held" -ef /dev/fd/8 &&
+          "$(sha256sum <"$held")" == "$digest" ]]; then
+        rm -- "$held" || fail "Cannot remove the private checkpoint $held."
+        rmdir -- "$dir"
+        [[ ! -e "$checkpoint" && ! -L "$checkpoint" ]] ||
+            fail "New checkpoint at $checkpoint. Inspect it before retrying."
+        exit 0
+    fi
+
+    # Restore a displaced entry only if nobody has reclaimed its name.
+    if mv -nT -- "$held" "$checkpoint" && [[ ! -e "$held" && ! -L "$held" ]]; then
+        rmdir -- "$dir"
+        fail "Checkpoint changed during cleanup. Restored $checkpoint. Inspect it before retrying."
+    fi
+    fail "Checkpoint conflict. Inspect $checkpoint and the preserved entry at $held before retrying."
+)
 
 resume_quick() {
     local -a saved=()

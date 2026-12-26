@@ -114,6 +114,12 @@ If the file changed or disappeared, the wizard stops. Keep any replacement
 file and inspect the database before retrying. IRC settings may already
 have been committed.
 
+Cleanup moves the entry into a private directory under `run/` and checks
+its identity and contents before deletion. A displaced replacement is
+restored without overwriting a newer entry. If the original name is taken,
+the error lists both paths. Keep both files for review. After an interruption
+during cleanup, also check `run/.cleanup.*/checkpoint` before retrying.
+
 Quick setup prepares a private temporary file before creating the database.
 If preparation fails, the configuration already exists but database setup
 has not started. The wizard renames the file to the checkpoint only after
