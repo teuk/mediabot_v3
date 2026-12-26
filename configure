@@ -391,6 +391,31 @@ quick_fingerprint() {
     { printf '%s\n' "$quick_server" "$quick_channel"; cat -- "$CONFIG_FILE"; } | sha256sum
 }
 
+check_quick_destination() {
+    local parent ancestor dir
+    parent=$(dirname -- "$CONFIG_FILE")
+    case "${CONFIG_FILE##*/}" in
+        .|..|run|config-backups)
+            fail "Configuration filename conflicts with a directory: $CONFIG_FILE. Choose a file such as mediabot.conf." ;;
+    esac
+
+    # mkdir -p can create missing parents. Check the first existing component
+    # without creating anything during --check or before confirmation.
+    ancestor="$parent"
+    while [[ ! -e "$ancestor" && ! -L "$ancestor" && "$ancestor" != / ]]; do
+        ancestor=$(dirname -- "$ancestor")
+    done
+    [[ -d "$ancestor" && -w "$ancestor" && -x "$ancestor" ]] ||
+        fail "Cannot use $ancestor as a writable directory for $CONFIG_FILE."
+
+    # The wizard sets mode 0750 on both directories after confirmation.
+    for dir in "$parent/run" "$parent/config-backups"; do
+        [[ -e "$dir" || -L "$dir" ]] || continue
+        [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] ||
+            fail "Expected a directory owned by the Mediabot user at $dir. Check its type and ownership."
+    done
+}
+
 check_quick_files() {
     check_installer_files "$SAMPLE_CONF" "$CONFIG_HELPER" "$INSTALL_DIR/configure.pl" "$DRIFT_TOOL" "$@"
 }
@@ -757,6 +782,7 @@ fi
 
 if [[ "$QUICK" -eq 1 ]]; then
     [[ ! -e "$CONFIG_FILE" && ! -L "$CONFIG_FILE" ]] || fail "Quick setup needs a new file. Use ./configure for existing installations."
+    check_quick_destination
     check_quick_files "$INSTALL_DIR/mediabot.sql" "$INSTALL_DIR/cpan_install.sh" "$INSTALL_DIR/install_perl_module.sh"
 fi
 

@@ -144,6 +144,27 @@ PERL
             'broken installer stops before sudo, log and configuration');
         chmod 0755, "$dir/install/cpan_install.sh" or die $!;
     }
+    {
+        local $ENV{MB51_BUSY} = 1;
+        $stub->('blocked', "keep\n");
+        make_path("$dir/bad-run", "$dir/bad-backup", "$dir/linked", "$dir/target");
+        symlink '../target', "$dir/linked/run" or die $!;
+        $stub->('bad-run/run', "keep\n");
+        symlink 'missing', "$dir/bad-backup/config-backups" or die $!;
+        for my $dest (qw(blocked/sub/bot.conf bad-run/bot.conf bad-backup/bot.conf linked/bot.conf new/run new/config-backups)) {
+            local $ENV{MB67_DEST} = "$dir/$dest";
+            my $check = qx{$run --check -c "\$MB67_DEST" </dev/null 2>&1};
+            isnt($?, 0, "reject blocked quick destination $dest");
+            unlike($check, qr/Prerequisites OK/, 'no false preview success');
+            my $out = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB67_DEST" 2>&1};
+            like($out, qr/ERROR: .*directory/i, 'explain the directory conflict');
+            unlike($out, qr/IRC server hostname/, 'stop before the first question');
+        }
+        ok(!-e "$dir/events" && !-e "$dir/configure.log", 'no sudo or log on directory conflicts');
+        my $fresh = qx{$run --check -c "$dir/new/nested/bot.conf" </dev/null 2>&1};
+        is($?, 0, 'allow creatable nested destination') or diag $fresh;
+        ok(!-e "$dir/new", 'preview does not create missing directories');
+    }
     my $preview = qx{$run --check </dev/null 2>&1};
     is($?, 0, 'quick preview accepts a new installation') or diag $preview;
     like($preview, qr/Continue .*--quick/, 'preview keeps quick mode');
