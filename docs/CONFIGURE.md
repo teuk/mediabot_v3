@@ -81,7 +81,10 @@ configuration and the private checkpoint in its `run/` directory.
 
 For a custom path use `./configure --resume -c /path/to/mediabot.conf`.
 If you rerun the wizard, `--quick`, `--check` or `--sync-only` with a pending
-checkpoint, the command stops and prints the resume command for that file.
+checkpoint, the command checks the saved configuration and recovery data
+before suggesting a resume command. If the configuration changed, a private
+copy is damaged or several copies match, inspect the reported files first.
+These checks do not move files, contact MariaDB or run the CPAN installer.
 The existing configuration and log are preserved. Only `--resume` continues
 the interrupted installation. The separate `--drift-only` workflow remains available.
 

@@ -343,6 +343,9 @@ SH
         }
         $stub->('resume.conf', $original . "# changed\n");
         chmod 0600, "$dir/resume.conf";
+        my $preview_changed = qx{bash "$dir/configure" --check -c "$dir/resume.conf" 2>&1};
+        like($preview_changed, qr/Configuration or checkpoint changed/, 'preview detects configuration drift');
+        unlike($preview_changed, qr/--resume|Prerequisites OK/, 'no unusable recovery advice');
         my $changed = qx{$resume </dev/null 2>&1};
         isnt($?, 0, 'reject changed configuration');
         is($read->('events'), $before, 'no actions on mismatch');
@@ -505,6 +508,20 @@ SH
                 copy($note, "$copy/resume.conf.quick-resume") or die $!;
                 copy($held[0], "$copy/checkpoint") or die $!;
                 chmod 0600, "$copy/resume.conf.quick-resume", "$copy/checkpoint";
+                my $preview = 'bash "$MB51_DIR/configure" --check -c "$MB51_DIR/resume.conf"';
+                my $log_before = $read->('configure.log');
+                my $events_before = $read->('events');
+                chmod 0644, "$copy/checkpoint" or die $!;
+                for my $command ($preview, $resume) {
+                    my $unsafe = qx{$command </dev/null 2>&1};
+                    isnt($?, 0, 'do not choose a copy beside an unsafe candidate');
+                    like($unsafe, qr/Unsafe cleanup files/, 'explain permissions conflict');
+                    unlike($unsafe, qr/--resume|Prerequisites OK/, 'no unsafe recovery suggestion');
+                }
+                chmod 0600, "$copy/checkpoint" or die $!;
+                my $multiple = qx{$preview </dev/null 2>&1};
+                like($multiple, qr/Multiple interrupted cleanups/, 'preview reports ambiguous cleanup');
+                unlike($multiple, qr/--resume|Prerequisites OK/, 'do not suggest ambiguous recovery');
                 my $ambiguous = qx{$resume </dev/null 2>&1};
                 isnt($?, 0, 'reject ambiguous recovery');
                 like($ambiguous, qr/Multiple interrupted cleanups/, 'explain ambiguity');
@@ -514,6 +531,11 @@ SH
                 open my $edit, '>>', $held[0] or die $!;
                 print {$edit} "changed\n";
                 close $edit;
+                my $broken = qx{$preview </dev/null 2>&1};
+                like($broken, qr/Invalid cleanup checkpoint/, 'preview reports corrupted private copy');
+                unlike($broken, qr/--resume|Prerequisites OK/, 'no advice to resume corrupt data');
+                is($read->('events'), $events_before, 'no installer activity for invalid previews');
+                ok($read->('configure.log') eq $log_before, 'invalid previews preserve log');
                 my $changed = qx{$resume </dev/null 2>&1};
                 isnt($?, 0, 'reject changed private checkpoint');
                 ok(-f $held[0] && !-e "$dir/$marker", 'changed file stays private');
