@@ -118,8 +118,14 @@ Cleanup moves the entry into a private directory under `run/` and checks
 its identity and contents before deletion. If removal fails or the cleanup
 process receives HUP, INT or TERM, it tries to restore the entry while it
 still exists. It never overwrites a newer entry. If the name is taken,
-inspect both reported paths. After a forced kill or power loss, check
-`run/.cleanup.*/checkpoint` manually before retrying.
+inspect both reported paths. After a forced kill during cleanup, retry
+`./configure --resume` with the original configuration. If the normal
+checkpoint is absent, the wizard looks for one private copy matching
+the configuration filename and recorded digest. It validates the saved
+choices and configuration before restoring the file. Multiple matches
+require manual review. Older cleanup directories lack this metadata.
+If the file was already deleted or storage was damaged, inspect
+`run/.cleanup.*/checkpoint` and the database before retrying.
 
 Quick setup prepares a private temporary file before creating the database.
 If preparation fails, the configuration already exists but database setup

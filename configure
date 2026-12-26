@@ -437,7 +437,7 @@ provision_quick_database() (
 checkpoint_identity() {
     # Include inode and change time to catch replacements and in-place edits.
     [[ -f "$checkpoint" && ! -L "$checkpoint" && -O "$checkpoint" ]] &&
-        stat -c '%d:%i:%s:%z' -- "$checkpoint"
+        stat -c '%d:%i:%s %z' -- "$checkpoint"
 }
 
 check_active_checkpoint() {
@@ -448,6 +448,8 @@ check_active_checkpoint() {
 
 recover_quick_cleanup() {
     local dir=$1 held=$2
+    # A handled conflict must not be mistaken for an interrupted cleanup.
+    rm -f -- "$dir/${checkpoint##*/}" || :
     # The move may have completed even if the command was interrupted.
     if [[ ! -e "$held" && ! -L "$held" ]]; then
         rmdir -- "$dir" 2>/dev/null || :
@@ -476,12 +478,16 @@ finish_quick_setup() (
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    # Bind this private entry to its configuration without copying credentials.
+    printf '%s\n' "$digest" >"$dir/${checkpoint##*/}" ||
+        fail "Cannot record cleanup state in $dir."
     if ! mv -T -- "$checkpoint" "$held"; then
         fail "Cannot move $checkpoint for cleanup. Inspect $dir and $checkpoint."
     fi
     if [[ ! -L "$held" && -f "$held" && "$held" -ef /dev/fd/8 &&
           "$(sha256sum <"$held")" == "$digest" ]]; then
         rm -- "$held" || fail "Cannot remove the private checkpoint $held."
+        rm -- "$dir/${checkpoint##*/}"
         trap - EXIT HUP INT TERM
         rmdir -- "$dir"
         [[ ! -e "$checkpoint" && ! -L "$checkpoint" ]] ||
@@ -492,10 +498,33 @@ finish_quick_setup() (
     fail "Checkpoint changed during cleanup. Inspect the database before retrying."
 )
 
+find_interrupted_cleanup() {
+    local dir note held digest found=""
+    for dir in "${checkpoint%/*}"/.cleanup.????????; do
+        [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] || continue
+        note="$dir/${checkpoint##*/}"
+        held="$dir/checkpoint"
+        [[ -f "$note" && ! -L "$note" && -O "$note" &&
+           -f "$held" && ! -L "$held" && -O "$held" ]] || continue
+        [[ "$(stat -c %a -- "$dir")" == 700 && "$(stat -c %a -- "$note")" == 600 &&
+           "$(stat -c %a -- "$held")" == 600 ]] || continue
+        [[ "$RESUME" -eq 1 ]] || { checkpoint="$held"; return 0; }
+        digest=$(sha256sum <"$held") || continue
+        [[ "$digest" == "$(<"$note")" ]] || continue
+        [[ -z "$found" ]] || fail "Multiple interrupted cleanups for $CONFIG_FILE. Inspect $found and $held."
+        found="$held"
+    done
+    if [[ -n "$found" ]]; then checkpoint="$found"; fi
+}
+
 resume_quick() {
     local -a saved=()
     local current rc=0 verifier="$INSTALL_DIR/cpan_install.sh" helper="$INSTALL_DIR/install_perl_module.sh"
+    local public="$checkpoint" dir
     lock_quick_config
+    if [[ ! -e "$public" && ! -L "$public" ]]; then
+        find_interrupted_cleanup
+    fi
     [[ -f "$checkpoint" && ! -L "$checkpoint" && -O "$checkpoint" &&
         "$(stat -c %a "$checkpoint")" == 600 ]] || fail "No private checkpoint for this configuration."
     active_checkpoint=$(checkpoint_identity) || fail "Cannot identify $checkpoint."
@@ -505,6 +534,24 @@ resume_quick() {
     quick_channel=${saved[1]}
     current=$(quick_fingerprint)
     [[ "$current" == "${saved[2]}" ]] || fail "Configuration or checkpoint changed. Review before retrying."
+    if [[ "$checkpoint" != "$public" ]]; then
+        check_active_checkpoint
+        dir=${checkpoint%/*}
+        if ! mv -nT -- "$checkpoint" "$public" || [[ -e "$checkpoint" || -L "$checkpoint" ]]; then
+            fail "Cannot restore $checkpoint. Inspect it and $public."
+        fi
+        checkpoint="$public"
+        local restored
+        restored=$(checkpoint_identity) || fail "Cannot identify $checkpoint."
+        # Rename updates ctime. Verify the device, inode, size and digest.
+        [[ "${restored%% *}" == "${active_checkpoint%% *}" &&
+           "$(sha256sum <"$checkpoint")" == "$(<"$dir/${public##*/}")" ]] ||
+            fail "Checkpoint changed while restoring."
+        active_checkpoint="$restored"
+        rm -- "$dir/${public##*/}"
+        rmdir -- "$dir"
+        printf 'Recovered interrupted cleanup for %s.\n' "$CONFIG_FILE"
+    fi
     check_quick_files "$verifier"
     perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
     log "Resuming quick setup after database import."
@@ -684,6 +731,9 @@ if [[ "$CONFIG_FILE" == */ || ( ! -f "$CONFIG_FILE" && ( -e "$CONFIG_FILE" || -L
 fi
 
 checkpoint="$(quick_checkpoint_path)"
+if [[ "$DRIFT_ONLY" -eq 0 && ! -e "$checkpoint" && ! -L "$checkpoint" ]]; then
+    find_interrupted_cleanup
+fi
 if [[ "$DRIFT_ONLY" -eq 0 && ( -e "$checkpoint" || -L "$checkpoint" ) ]]; then
     printf -v retry './configure --resume -c %q' "$CONFIG_FILE"
     fail "Unfinished quick installation. Use $retry"
