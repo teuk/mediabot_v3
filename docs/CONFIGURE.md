@@ -57,6 +57,10 @@ The final confirmation must end with a newline.
    ASCII letters, digits, underscores or hyphens.
 4. Review the settings and enter `y` or `yes` to install. Enter alone cancels.
    Even `--yes` leaves this confirmation in place.
+   Enter `e` to edit before installation. Press Enter at each field to keep
+   its displayed value. Changing the nickname during editing keeps the
+   previous channel unless you enter a new one. Review the updated settings
+   and confirm again before any installation steps run.
 
 The command prefix is `!`. Undernet and Libera hostnames select their
 network profiles. Other hosts use the generic profile. Quick setup assumes
