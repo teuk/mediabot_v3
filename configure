@@ -504,27 +504,30 @@ find_interrupted_cleanup() {
         [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] || continue
         note="$dir/${checkpoint##*/}"
         held="$dir/checkpoint"
+        # Directories without this configuration's note belong to another
+        # installation or an older cleanup. A completed unlink leaves no copy.
+        [[ -e "$note" || -L "$note" ]] || continue
+        [[ -e "$held" || -L "$held" ]] || continue
         [[ -f "$note" && ! -L "$note" && -O "$note" &&
-           -f "$held" && ! -L "$held" && -O "$held" ]] || continue
-        [[ "$(stat -c %a -- "$dir")" == 700 && "$(stat -c %a -- "$note")" == 600 &&
-           "$(stat -c %a -- "$held")" == 600 ]] || continue
-        [[ "$RESUME" -eq 1 ]] || { checkpoint="$held"; return 0; }
-        digest=$(sha256sum <"$held") || continue
-        [[ "$digest" == "$(<"$note")" ]] || continue
+           -f "$held" && ! -L "$held" && -O "$held" &&
+           "$(stat -c %a -- "$dir")" == 700 && "$(stat -c %a -- "$note")" == 600 &&
+           "$(stat -c %a -- "$held")" == 600 ]] ||
+            fail "Unsafe cleanup files. Inspect $dir and its permissions."
+        digest=$(sha256sum <"$held") || fail "Cannot read cleanup checkpoint $held."
+        [[ "$digest" == "$(<"$note")" ]] ||
+            fail "Invalid cleanup checkpoint. Inspect $held and $note."
         [[ -z "$found" ]] || fail "Multiple interrupted cleanups for $CONFIG_FILE. Inspect $found and $held."
         found="$held"
     done
     if [[ -n "$found" ]]; then checkpoint="$found"; fi
 }
 
-resume_quick() {
+# Shared read-only checks. Only resume may lock or restore the checkpoint.
+read_quick_checkpoint() {
     local -a saved=()
-    local current rc=0 verifier="$INSTALL_DIR/cpan_install.sh" helper="$INSTALL_DIR/install_perl_module.sh"
-    local public="$checkpoint" dir
-    lock_quick_config
-    if [[ ! -e "$public" && ! -L "$public" ]]; then
-        find_interrupted_cleanup
-    fi
+    local current
+    [[ -f "$CONFIG_FILE" && ! -L "$CONFIG_FILE" && -O "$CONFIG_FILE" ]] ||
+        fail "Expected an owned configuration file."
     [[ -f "$checkpoint" && ! -L "$checkpoint" && -O "$checkpoint" &&
         "$(stat -c %a "$checkpoint")" == 600 ]] || fail "No private checkpoint for this configuration."
     active_checkpoint=$(checkpoint_identity) || fail "Cannot identify $checkpoint."
@@ -534,8 +537,18 @@ resume_quick() {
     quick_channel=${saved[1]}
     current=$(quick_fingerprint)
     [[ "$current" == "${saved[2]}" ]] || fail "Configuration or checkpoint changed. Review before retrying."
+    check_active_checkpoint
+}
+
+resume_quick() {
+    local rc=0 verifier="$INSTALL_DIR/cpan_install.sh" helper="$INSTALL_DIR/install_perl_module.sh"
+    local public="$checkpoint" dir
+    lock_quick_config
+    if [[ ! -e "$public" && ! -L "$public" ]]; then
+        find_interrupted_cleanup
+    fi
+    read_quick_checkpoint
     if [[ "$checkpoint" != "$public" ]]; then
-        check_active_checkpoint
         dir=${checkpoint%/*}
         if ! mv -nT -- "$checkpoint" "$public" || [[ -e "$checkpoint" || -L "$checkpoint" ]]; then
             fail "Cannot restore $checkpoint. Inspect it and $public."
@@ -735,6 +748,7 @@ if [[ "$DRIFT_ONLY" -eq 0 && ! -e "$checkpoint" && ! -L "$checkpoint" ]]; then
     find_interrupted_cleanup
 fi
 if [[ "$DRIFT_ONLY" -eq 0 && ( -e "$checkpoint" || -L "$checkpoint" ) ]]; then
+    read_quick_checkpoint
     printf -v retry './configure --resume -c %q' "$CONFIG_FILE"
     fail "Unfinished quick installation. Use $retry"
 fi
