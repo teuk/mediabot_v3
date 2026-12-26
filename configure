@@ -537,6 +537,9 @@ read_quick_checkpoint() {
     quick_channel=${saved[1]}
     current=$(quick_fingerprint)
     [[ "$current" == "${saved[2]}" ]] || fail "Configuration or checkpoint changed. Review before retrying."
+    # Check only files required on every resume, before suggesting or
+    # restoring the checkpoint. CPAN installation remains conditional.
+    check_quick_files "$INSTALL_DIR/cpan_install.sh"
     check_active_checkpoint
 }
 
@@ -565,7 +568,6 @@ resume_quick() {
         rmdir -- "$dir"
         printf 'Recovered interrupted cleanup for %s.\n' "$CONFIG_FILE"
     fi
-    check_quick_files "$verifier"
     perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
     log "Resuming quick setup after database import."
     "$verifier" --verify-only || rc=$?
