@@ -284,6 +284,17 @@ PERL
     }
     my $custom = qx{printf '%s\\r\\n' irc.libera.chat MyBot '#room' n | $run 2>&1};
     like($custom, qr/Libera .*nick MyBot, console #room.*Cancelled/s, 'CRLF preserves a custom channel');
+    my $bare = qx{printf '%s\\n' '' MyBot room n | $run 2>&1};
+    is($?, 2 << 8, 'cancel after entering a bare channel');
+    like($bare, qr/nick MyBot, console #room,.*Cancelled/s, 'review shows the normalized channel');
+    my $long_room = 'a' x 63;
+    my $retry = qx{printf '%s\\n' '' 1Bot MyBot '#' '##room' 'two rooms' '${long_room}a' '$long_room' n | $run 2>&1};
+    like($retry, qr/Invalid Bot nickname.*Start with a letter/s, 'explain nickname syntax');
+    is(() = $retry =~ /Invalid Console channel\. Use 1-63/g, 4, 'explain malformed channel names');
+    like($retry, qr/console #$long_room, prefix/, 'allow a 63-character bare name');
+    my $eof = qx{printf '%s\\n' '' MyBot room | $run --yes 2>&1};
+    is($?, 2 << 8, 'bare channel still requires explicit confirmation');
+    like($eof, qr/Cancelled/, 'missing confirmation cancels before sudo');
     ok(!-e "$dir/events", 'no sudo on invalid input');
     my $output = qx{printf '%s\\r\\n' irc.libera.chat MyBot '' y | $run 2>&1};
     is($?, 0, 'quick install completes with no more answers') or diag $output;
@@ -468,7 +479,7 @@ SH
     }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
-    my $partial = qx{printf '%s\\n' irc.libera.chat RetryBot '#retry' y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
+    my $partial = qx{printf '%s\\n' irc.libera.chat RetryBot retry y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
     is($?, 47 << 8, 'interrupt quick install after database setup');
     like($partial, qr/--resume/, 'show the recovery command');
     my $marker = 'run/resume.conf.quick-resume';

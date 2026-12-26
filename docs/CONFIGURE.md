@@ -50,8 +50,11 @@ The final confirmation must end with a newline.
    This field cannot select a port or TLS mode.
    The wizard checks the spelling rules for each label before asking for a
    nickname. It does not check DNS or connect to IRC.
-2. Choose a nickname (default `mediabot`).
+2. Choose a nickname (default `mediabot`). Start with a letter and use up to
+   30 ASCII letters, digits, underscores or hyphens.
 3. Choose the console channel. A nickname of `MyBot` suggests `#MyBot`.
+   Enter `room` or `#room` to select `#room`. The name after `#` accepts 1–63
+   ASCII letters, digits, underscores or hyphens.
 4. Review the settings and enter `y` or `yes` to install. Enter alone cancels.
    Even `--yes` leaves this confirmation in place.
 
