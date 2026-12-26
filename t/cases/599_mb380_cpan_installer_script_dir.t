@@ -266,6 +266,15 @@ PERL
         my $review = qx{printf '%s\\n' '$host' '' '' n | $run 2>&1};
         like($review, qr/IRC: .*nick mediabot/, 'accept single label and maximum hostname length');
     }
+    my $paste = qx{printf ' \\tirc.libera.chat. \\r\\nMyBot\\n\\nn\\n' | $run 2>&1};
+    like($paste, qr/Libera \(irc\.libera\.chat\), nick MyBot/, 'trim pasted hostname before profile selection');
+    for my $input ('ircs://hidden@irc.libera.chat:6697', 'irc.libera.chat:6667', 'irc.example/#room') {
+        my $out = qx{printf '%s\\n' '$input' localhost MyBot '' n | $run 2>&1};
+        like($out, qr/hostname only.*localhost \(localhost\), nick MyBot/s, 'explain unsupported address and prompt again');
+        unlike($out, qr/\Q$input\E/, 'do not echo pasted address');
+    }
+    my $spaces = qx{printf '%s\\n' '   ' 'irc. libera.chat' | $run 2>&1};
+    is(() = $spaces =~ /Invalid IRC server hostname/g, 2, 'reject blank padding and internal whitespace');
     ok(!-e "$dir/events", 'no sudo on invalid input');
     my $output = qx{printf '%s\\n' irc.libera.chat MyBot '' y | $run 2>&1};
     is($?, 0, 'quick install completes with no more answers') or diag $output;
