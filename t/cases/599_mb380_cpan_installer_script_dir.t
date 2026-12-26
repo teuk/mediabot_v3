@@ -80,7 +80,8 @@ use Mediabot::IRC::Timer;
 MODULE
     $stub->('Mediabot/IRC/JoinSchedule.pm', 'use Mediabot::IRC::Timer qw(countdown);');
     $stub->('Mediabot/IRC/Timer.pm', 'use Mediabot::IRC::Recovery;');
-    $stub->('install/mediabot.sql', "SELECT 1;\n");
+    my $schema_sql = "SELECT 1;\nCOMMIT;\n-- END OF SCHEMA\n";
+    $stub->('install/mediabot.sql', $schema_sql);
     $stub->('tools/check_schema_drift.pl', 'exit ($ENV{MB53_DRIFT} || 0);');
     for my $tool (qw(bin/cpan bin/make bin/gcc bin/mariadb_config bin/curl install/cpan_install.sh install/install_perl_module.sh)) {
         $stub->($tool, "#!/bin/sh\nexit 0\n");
@@ -95,19 +96,26 @@ SH
     $stub->('bin/mysql', <<'SH');
 #!/bin/sh
 case "$*" in
-    *information_schema*) echo "$MB51_BUSY"; exit 0 ;;
+    *information_schema*)
+        if [ "${MB86_CUT:-}" = yes ]; then echo "SELECT 1;" > "$MB51_DIR/install/mediabot.sql"; fi
+        echo "$MB51_BUSY"; exit 0 ;;
     *--execute*) exit 0 ;;
 esac
 sql=$(cat)
 case "$sql" in
-    "SELECT 1;")
+    "SELECT 1;
+COMMIT;
+-- END OF SCHEMA")
         case "${MB60_COLLISION:-}" in
             file) printf 'keep me\n' > "$MB51_DIR/run/file.conf.quick-resume" ;;
             link) ln -s absent "$MB51_DIR/run/link.conf.quick-resume" ;;
         esac
         exit "${MB59_IMPORT_RC:-0}" ;;
     *DROP*|*ALTER*) echo unexpected >> "$MB51_DIR/events"; exit 9 ;;
-    *CREATE*) echo create >> "$MB51_DIR/events"; exit "${MB51_RC:-0}" ;;
+    *CREATE*)
+        if [ "${MB86_CUT:-}" = replace ]; then echo "SELECT 2;" > "$MB51_DIR/install/mediabot.sql"; fi
+        echo create >> "$MB51_DIR/events"; exit "${MB51_RC:-0}" ;;
+    *) exit 88 ;;
 esac
 SH
     $stub->('bin/DBI.pm', <<'PERL');
@@ -250,6 +258,14 @@ PERL
             is($?, 0, 'ignore markers in documentation and data') or diag $out;
             rename "$dir/$file.saved", "$dir/$file" or die $!;
         }
+        for my $cut ("SELECT 1;\n", "COMMIT;\n", "SELECT 1;\n-- END OF SCHEMA\n") {
+            $stub->('install/mediabot.sql', $cut);
+            my $out = qx{$run --check </dev/null 2>&1};
+            isnt($?, 0, 'reject incomplete SQL footer');
+            like($out, qr/Incomplete .*mediabot\.sql/, 'identify truncated schema');
+            unlike($out, qr/Prerequisites OK/, 'no false ready message');
+        }
+        $stub->('install/mediabot.sql', $schema_sql);
         chmod 0600, "$dir/install/cpan_install.sh" or die $!;
         my $out = qx{printf '%s\\n' '' '' '' y | $run 2>&1};
         like($out, qr/cpan_install\.sh/, 'real quick setup checks executable permissions');
@@ -471,6 +487,16 @@ SH
     ok(!-e "$dir/other.conf", 'account conflict leaves no new configuration');
     is($read->('events'), $events . "sudo\n", 'no changes to existing database or account');
     $ENV{MB51_BUSY} = 0;
+    {
+        local $ENV{MB86_CUT} = 'yes';
+        my $before = $read->('events');
+        my $out = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB51_DIR/cut.conf" 2>&1};
+        isnt($?, 0, 'schema truncated after preview blocks creation');
+        like($out, qr/Database setup has not started/, 'explain late schema failure');
+        is(substr($read->('events'), length $before), "sudo\n", 'only account check before late failure');
+        ok(!glob("$dir/run/.schema.*") && !glob("$dir/run/.quick.*"), 'clean staging files on failure');
+        $stub->('install/mediabot.sql', $schema_sql);
+    }
     for my $tool (qw(mktemp mv)) {
         my ($real) = grep { -x $_ } map { "$_/$tool" } split /:/, $ENV{PATH};
         local $ENV{MB59_REAL} = $real;
@@ -504,10 +530,14 @@ SH
     # regenerates credentials, provisions again or repeats an IRC import.
     $ENV{MB51_RC} = 0;
     {
+        local $ENV{MB86_CUT} = 'replace';
         local $ENV{MB59_IMPORT_RC} = 52;
         my $before = $read->('events');
         my $out = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB51_DIR/import.conf" 2>&1};
-        is($?, 52 << 8, 'propagate schema import failure');
+        is($?, 52 << 8, 'import validated SQL despite replacement and propagate its failure');
+        is($read->('install/mediabot.sql'), "SELECT 2;\n", 'source changed during CREATE');
+        ok(!glob("$dir/run/.schema.*"), 'no staging file left after import');
+        $stub->('install/mediabot.sql', $schema_sql);
         is(substr($read->('events'), length $before), "sudo\nsudo\ncreate\n", 'no CPAN after failed import');
         unlike($out, qr/If interrupted, resume/, 'never offer recovery after failed import');
         ok(!-e "$dir/run/import.conf.quick-resume" && !glob("$dir/run/.quick.*"),

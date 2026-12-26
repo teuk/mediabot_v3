@@ -84,6 +84,11 @@ Use `./configure --quick --check` to preview prerequisites
 without connecting. Both commands check `mediabot.pl`, the SQL schema, IRC setup script,
 schema checker and CPAN scripts before prompting or invoking sudo. If a
 file is missing, empty or unreadable, restore it from the same release.
+Before prompting, quick setup checks that the packaged SQL ends with
+`COMMIT;` followed by the `-- END OF SCHEMA` marker. It repeats this check
+while staging a private copy for import before database creation. This
+detects a missing footer, not all SQL errors. Resume skips the SQL file.
+
 Quick setup and recovery follow single-line `use Mediabot::…` declarations
 from `mediabot.pl` through local modules. The scan also starts at
 `Mediabot/IRC/OutputRules.pm` because startup loads it unconditionally
