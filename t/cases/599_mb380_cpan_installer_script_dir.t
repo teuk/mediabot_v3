@@ -184,6 +184,39 @@ PERL
         is($?, 0, 'allow unrelated file with the same basename');
         ok(!-e "$dir/configure.log" && !-e "$dir/events", 'no side effects on conflicts');
     }
+    {
+        $stub->('keep.txt', "untouched\n");
+        for my $log (qw(configure.log install/configure.log)) {
+            my $path = "$dir/$log";
+            $stub->($log, "previous log\n");
+            chmod 0400, $path or die $!;
+            if (!-w $path) {
+                my $readonly = qx{$run --check </dev/null 2>&1};
+                isnt($?, 0, "reject read-only $log");
+                like($readonly, qr/\Q$path\E/, 'name read-only log');
+            }
+            chmod 0600, $path or die $!;
+            my $valid = qx{$run --check </dev/null 2>&1};
+            is($?, 0, "accept writable $log") or diag $valid;
+            open my $kept, '<', $path or die $!;
+            is(scalar <$kept>, "previous log\n", 'preview preserves existing log');
+            close $kept;
+            unlink $path or die $!;
+            for my $kind (qw(directory symlink hardlink)) {
+                mkdir $path or die $! if $kind eq 'directory';
+                symlink "$dir/keep.txt", $path or die $! if $kind eq 'symlink';
+                link "$dir/keep.txt", $path or die $! if $kind eq 'hardlink';
+                my $check = qx{$run --check </dev/null 2>&1};
+                isnt($?, 0, "reject $kind at $log");
+                like($check, qr/\Q$path\E/, 'identify blocked log');
+                my $out = qx{$run </dev/null 2>&1};
+                unlike($out, qr/IRC server hostname/, 'stop before prompting');
+                if (-d $path) { rmdir $path or die $! }
+                else { unlink $path or die $! }
+            }
+        }
+        ok(!-e "$dir/events" && !-e "$dir/mediabot.conf", 'no sudo or configuration on log conflicts');
+    }
     my $preview = qx{$run --check </dev/null 2>&1};
     is($?, 0, 'quick preview accepts a new installation') or diag $preview;
     like($preview, qr/Continue .*--quick/, 'preview keeps quick mode');
@@ -583,6 +616,16 @@ SH
                 isnt($?, 0, 'reject changed private checkpoint');
                 ok(-f $held[0] && !-e "$dir/$marker", 'changed file stays private');
                 truncate $held[0], length($checkpoint) or die $!;
+                my $irc_log = "$dir/install/configure.log";
+                rename $irc_log, "$irc_log.saved" or die $!;
+                mkdir $irc_log or die $!;
+                for my $command ($preview, $resume) {
+                    my $blocked = qx{$command </dev/null 2>&1};
+                    like($blocked, qr/\Q$irc_log\E/, 'identify unusable IRC log before recovery');
+                    ok(-f $held[0] && !-e "$dir/$marker", 'blocked log keeps private checkpoint in place');
+                }
+                rmdir $irc_log or die $!;
+                rename "$irc_log.saved", $irc_log or die $!;
                 my $irc = "$dir/install/configure.pl";
                 rename $irc, "$irc.saved" or die $!;
                 for my $command ($preview, $resume) {

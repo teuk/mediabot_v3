@@ -391,6 +391,21 @@ quick_fingerprint() {
     { printf '%s\n' "$quick_server" "$quick_channel"; cat -- "$CONFIG_FILE"; } | sha256sum
 }
 
+check_setup_log() {
+    local path=$1 parent=${1%/*}
+    if [[ ! -e "$path" && ! -L "$path" ]]; then
+        [[ -d "$parent" && -w "$parent" && -x "$parent" ]] ||
+            fail "Cannot create setup log $path. Check directory permissions."
+        return 0
+    fi
+    # The wizard truncates its log and the IRC helper appends to its own.
+    # Neither operation should write through a link to another file.
+    if [[ ! -f "$path" || -L "$path" || ! -O "$path" || ! -w "$path" ]] ||
+        ! perl -e 'my @s = lstat $ARGV[0]; exit(@s && $s[3] == 1 ? 0 : 1)' -- "$path"; then
+        fail "Cannot use setup log $path. Check file ownership, write permission and links."
+    fi
+}
+
 check_configuration_outputs() {
     local output parent name=${CONFIG_FILE##*/}
     local -a outputs=("$LOG_FILE")
@@ -417,6 +432,7 @@ check_configuration_outputs() {
             fail "Configuration path conflicts with $output. Choose a different configuration file."
         fi
     done
+    check_setup_log "$LOG_FILE"
 }
 
 check_quick_destination() {
@@ -445,6 +461,7 @@ check_quick_destination() {
 }
 
 check_quick_files() {
+    check_setup_log "$INSTALL_DIR/configure.log"
     check_installer_files "$SAMPLE_CONF" "$CONFIG_HELPER" "$INSTALL_DIR/configure.pl" "$DRIFT_TOOL" "$@"
 }
 
@@ -638,6 +655,7 @@ resume_quick() {
     fi
     # Verify the original credentials and schema before touching IRC records.
     perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes
+    check_setup_log "$INSTALL_DIR/configure.log"
     check_active_checkpoint
     perl "$INSTALL_DIR/configure.pl" --conf="$CONFIG_FILE" --resume-quick \
         --quick-server="$quick_server" --quick-channel="$quick_channel"
@@ -846,6 +864,8 @@ if [[ "$QUICK" -eq 1 ]]; then
     [[ "$quick_password" =~ ^[0-9a-f]{32}$ ]] || fail "Cannot generate database credentials."
 fi
 
+# Recheck after any interactive review and MariaDB preflight.
+check_setup_log "$LOG_FILE"
 : >"$LOG_FILE" || fail "Cannot write $LOG_FILE"
 chmod 600 "$LOG_FILE"
 LOG_READY=1
@@ -988,6 +1008,7 @@ if [[ "$INSTALL_MODE" == "fresh" ]]; then
 
     fresh_step "Configure IRC network, server and console channel"
     if [[ "$QUICK" -eq 1 ]]; then
+        check_setup_log "$INSTALL_DIR/configure.log"
         check_active_checkpoint
         perl "$INSTALL_DIR/configure.pl" --conf="$CONFIG_FILE" --quick-server="$quick_server" --quick-channel="$quick_channel"
     else
