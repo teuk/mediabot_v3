@@ -91,7 +91,9 @@ with `require` after creating the event loop. Each file is checked once, even
 when imports form a cycle. Restore any missing, empty or unreadable files
 from the same release and retry. A file containing only blank lines, comments
 or Perl documentation before `__DATA__` or `__END__` also fails this check.
-A restored module may reveal more imports.
+A complete standard Git conflict block in the scanned code stops setup.
+The diagnostic names the file and opening line. Resolve the conflict and
+retry. A repaired module may reveal more imports.
 This text scan does not load modules, validate Perl syntax or discover
 dynamic dependencies.
 

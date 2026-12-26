@@ -512,6 +512,7 @@ check_quick_files() {
             }
             open my $src, "<", $path or die "$file: $!";
             my ($pod, $has_code) = (0, 0);
+            my ($start, $separator);
             while (<$src>) {
                 if (/^=cut\b/) { $pod = 0; next }
                 $pod = 1 if /^=[a-zA-Z]/;
@@ -519,6 +520,15 @@ check_quick_files() {
                 last if /^__(?:END|DATA)__\b/;
                 next if /^\s*(?:#|$)/;
                 $has_code = 1;
+                # Require a full conflict block, not a standalone divider.
+                if (/^<{7}(?:\s|$)/) {
+                    ($start, $separator) = ($., 0);
+                } elsif ($start && /^={7}\s*$/) {
+                    $separator = 1;
+                } elsif ($separator && /^>{7}(?:\s|$)/) {
+                    print "  $file:$start (unresolved Git conflict)\n";
+                    last;
+                }
                 next unless /^\s*use\s+(Mediabot(?:::[A-Za-z_][A-Za-z0-9_]*)+)(?=[\s;(])/;
                 my $module = $1;
                 $module =~ s{::}{/}g;
@@ -528,7 +538,7 @@ check_quick_files() {
             print "  $file (no code found)\n" unless $has_code;
         }
     ' "$APP_DIR") || fail "Cannot inspect local imports in mediabot.pl."
-    [[ -z "$missing" ]] || fail "Missing, empty or unreadable local modules. Restore from the same release:
+    [[ -z "$missing" ]] || fail "Invalid local Perl files. Resolve conflicts or restore from the same release:
 $missing"
 }
 
