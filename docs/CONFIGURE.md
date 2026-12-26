@@ -108,7 +108,11 @@ the Mediabot user. If the modules already load, these checks are skipped.
 
 Resume checks the schema with the saved credentials before writing IRC records.
 It accepts an already committed matching setup without repeating the inserts.
-The checkpoint is removed after the final strict checks succeed.
+Quick setup and resume check for changes to the checkpoint before writing
+IRC settings and again before removing it after the final strict checks.
+If the file changed or disappeared, the wizard stops. Keep any replacement
+file and inspect the database before retrying. IRC settings may already
+have been committed.
 
 Quick setup prepares a private temporary file before creating the database.
 If preparation fails, the configuration already exists but database setup
