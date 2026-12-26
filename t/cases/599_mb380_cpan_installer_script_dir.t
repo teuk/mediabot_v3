@@ -275,8 +275,17 @@ PERL
     }
     my $spaces = qx{printf '%s\\n' '   ' 'irc. libera.chat' | $run 2>&1};
     is(() = $spaces =~ /Invalid IRC server hostname/g, 2, 'reject blank padding and internal whitespace');
+    for my $reply ("\r\n", "n\r\n", "yes\r", "y\r\r\n") {
+        local $ENV{MB51_INPUT} = "\r\n\r\n\r\n$reply";
+        my $out = qx{printf '%s' "\$MB51_INPUT" | $run --yes 2>&1};
+        is($?, 2 << 8, 'CRLF defaults still require explicit complete confirmation');
+        like($out, qr/irc\.undernet\.org.*nick mediabot, console #mediabot.*Cancelled/s,
+            'empty Windows answers preserve defaults and reach cancellation');
+    }
+    my $custom = qx{printf '%s\\r\\n' irc.libera.chat MyBot '#room' n | $run 2>&1};
+    like($custom, qr/Libera .*nick MyBot, console #room.*Cancelled/s, 'CRLF preserves a custom channel');
     ok(!-e "$dir/events", 'no sudo on invalid input');
-    my $output = qx{printf '%s\\n' irc.libera.chat MyBot '' y | $run 2>&1};
+    my $output = qx{printf '%s\\r\\n' irc.libera.chat MyBot '' y | $run 2>&1};
     is($?, 0, 'quick install completes with no more answers') or diag $output;
     like($output, qr/Libera.*MyBot.*#MyBot/, 'review inferred network and channel');
     my $read = sub {

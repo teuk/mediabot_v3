@@ -700,11 +700,18 @@ resume_quick() {
     finish_quick_setup "Configuration completed after resume"
 }
 
+# Accept LF and CRLF, but never accept an unterminated confirmation.
+quick_read() {
+    local line
+    IFS= read -r line || return 2
+    printf -v "$1" '%s' "${line%$'\r'}"
+}
+
 quick_prompt() {
     local label=$1 default=$2 pattern=$3 answer
     while true; do
         printf '%s [%s]: ' "$label" "$default" >&2
-        IFS= read -r answer || return 2
+        quick_read answer || return 2
         answer=${answer:-$default}
         if [[ "$answer" =~ $pattern ]]; then
             printf '%s' "$answer"
@@ -720,7 +727,7 @@ quick_server_prompt() {
     local pattern="^$label([.]$label)*$"
     while true; do
         printf 'IRC server hostname [irc.undernet.org]: ' >&2
-        IFS= read -r host || return 2
+        quick_read host || return 2
         # Only an empty answer selects the default. Never discard URL settings.
         host=${host:-irc.undernet.org}
         host=${host#"${host%%[![:space:]]*}"}
@@ -755,7 +762,7 @@ quick_review() {
     printf 'IRC: %s (%s), nick %s, console %s, prefix !\n' "$quick_network" "$quick_server" "$quick_nick" "$quick_channel"
     printf 'Requires sudo and local MariaDB root socket access. Install Perl dependencies via CPAN. The bot will stay stopped.\n'
     printf 'Create this configuration and install? [y/N]: ' >&2
-    if ! IFS= read -r answer || [[ ! "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
+    if ! quick_read answer || [[ ! "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
         printf 'Cancelled. No changes made.\n' >&2
         exit 2
     fi
