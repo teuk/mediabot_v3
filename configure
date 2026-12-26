@@ -726,10 +726,10 @@ quick_server_prompt() {
     local label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
     local pattern="^$label([.]$label)*$"
     while true; do
-        printf 'IRC server hostname [irc.undernet.org]: ' >&2
+        printf 'IRC server hostname [%s]: ' "$1" >&2
         quick_read host || return 2
         # Only an empty answer selects the default. Never discard URL settings.
-        host=${host:-irc.undernet.org}
+        host=${host:-$1}
         host=${host#"${host%%[![:space:]]*}"}
         host=${host%"${host##*[![:space:]]}"}
         if [[ $host == *[:/]* ]]; then
@@ -750,25 +750,34 @@ quick_review() {
     local answer
     printf 'Quick setup for a new local database and an IRC server without authentication.\n'
     printf 'For custom settings or passwords, use ./configure instead.\n'
-    quick_server=$(quick_server_prompt)
-    quick_nick=$(quick_prompt 'Bot nickname' 'mediabot' '^[A-Za-z][A-Za-z0-9_-]{0,29}$' \
-        'Start with a letter. Use 1-30 ASCII letters, digits, underscores or hyphens.')
-    quick_channel=$(quick_prompt 'Console channel' "#$quick_nick" '^#?[A-Za-z0-9_-]{1,63}$' \
-        'Use 1-63 ASCII letters, digits, underscores or hyphens, optionally preceded by #.')
-    quick_channel="#${quick_channel#\#}"
-    case "${quick_server,,}" in
-        *.undernet.org) quick_network=Undernet; quick_type=1 ;;
-        *.libera.chat) quick_network=Libera; quick_type=2 ;;
-        *) quick_network=$quick_server; quick_type=0 ;;
-    esac
-    printf '\nConfiguration: %s\nMariaDB: local socket, new database and user mediabot (generated password)\n' "$CONFIG_FILE"
-    printf 'IRC: %s (%s), nick %s, console %s, prefix !\n' "$quick_network" "$quick_server" "$quick_nick" "$quick_channel"
-    printf 'Requires sudo and local MariaDB root socket access. Install Perl dependencies via CPAN. The bot will stay stopped.\n'
-    printf 'Create this configuration and install? [y/N]: ' >&2
-    if ! quick_read answer || [[ ! "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
-        printf 'Cancelled. No changes made.\n' >&2
-        exit 2
-    fi
+    quick_server=irc.undernet.org
+    quick_nick=mediabot
+    quick_channel=
+    while true; do
+        quick_server=$(quick_server_prompt "$quick_server")
+        quick_nick=$(quick_prompt 'Bot nickname' "$quick_nick" '^[A-Za-z][A-Za-z0-9_-]{0,29}$' \
+            'Start with a letter. Use 1-30 ASCII letters, digits, underscores or hyphens.')
+        quick_channel=$(quick_prompt 'Console channel' "${quick_channel:-#$quick_nick}" '^#?[A-Za-z0-9_-]{1,63}$' \
+            'Use 1-63 ASCII letters, digits, underscores or hyphens, optionally preceded by #.')
+        quick_channel="#${quick_channel#\#}"
+        case "${quick_server,,}" in
+            *.undernet.org) quick_network=Undernet; quick_type=1 ;;
+            *.libera.chat) quick_network=Libera; quick_type=2 ;;
+            *) quick_network=$quick_server; quick_type=0 ;;
+        esac
+        printf '\nConfiguration: %s\nMariaDB: local socket, new database and user mediabot (generated password)\n' "$CONFIG_FILE"
+        printf 'IRC: %s (%s), nick %s, console %s, prefix !\n' "$quick_network" "$quick_server" "$quick_nick" "$quick_channel"
+        printf 'Requires sudo and local MariaDB root socket access. Install Perl dependencies via CPAN. The bot will stay stopped.\n'
+        printf 'Create this configuration and install? [y/N/e to edit]: ' >&2
+        quick_read answer || break
+        case "$answer" in
+            [Yy]|[Yy][Ee][Ss]) return 0 ;;
+            [Ee]) continue ;;
+            *) break ;;
+        esac
+    done
+    printf 'Cancelled. No changes made.\n' >&2
+    exit 2
 }
 
 while [[ $# -gt 0 ]]; do

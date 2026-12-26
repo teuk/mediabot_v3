@@ -295,6 +295,13 @@ PERL
     my $eof = qx{printf '%s\\n' '' MyBot room | $run --yes 2>&1};
     is($?, 2 << 8, 'bare channel still requires explicit confirmation');
     like($eof, qr/Cancelled/, 'missing confirmation cancels before sudo');
+    my $edit = qx{printf '%s\\r\\n' '' First '' e irc.libera.chat Second '' E '' '' room '' | $run --yes 2>&1};
+    is($?, 2 << 8, 'empty confirmation cancels after repeated edits');
+    like($edit, qr/Undernet .*nick First, console #First.*Libera .*nick Second, console #First.*Libera .*nick Second, console #room.*Cancelled/s,
+        'edits recompute network and retain every unchanged field');
+    my $cut = qx{printf '%s\\n' '' First room e '' | $run --yes 2>&1};
+    is($?, 2 << 8, 'interrupted edit cannot approve setup');
+    ok(!-e "$dir/mediabot.conf" && !-e "$dir/configure.log", 'edits before approval leave files untouched');
     ok(!-e "$dir/events", 'no sudo on invalid input');
     my $output = qx{printf '%s\\r\\n' irc.libera.chat MyBot '' y | $run 2>&1};
     is($?, 0, 'quick install completes with no more answers') or diag $output;
@@ -479,7 +486,7 @@ SH
     }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
-    my $partial = qx{printf '%s\\n' irc.libera.chat RetryBot retry y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
+    my $partial = qx{printf '%s\\n' '' WrongBot old e irc.libera.chat RetryBot retry y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
     is($?, 47 << 8, 'interrupt quick install after database setup');
     like($partial, qr/--resume/, 'show the recovery command');
     my $marker = 'run/resume.conf.quick-resume';
