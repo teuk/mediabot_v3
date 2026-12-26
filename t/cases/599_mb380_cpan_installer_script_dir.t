@@ -496,10 +496,23 @@ SH
         ok(!-e "$dir/run/after.conf.quick-resume", 'do not recreate a completed checkpoint');
         unlink "$dir/bin/rm" or die $!;
     }
+    {
+        local $ENV{MB79_PATH} = "$dir/O'Brien test.conf";
+        my $out = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB79_PATH" 2>&1};
+        is($?, 0, 'quick setup with spaces and apostrophe') or diag $out;
+        my @commands = $out =~ /^  (\(cd -- .*\))$/mg;
+        is(scalar @commands, 2, 'separate checks from manual startup');
+        local $ENV{MB79_COMMANDS} = join "\n", @commands;
+        my $args = qx{bash -c 'function perl { printf "%s\\n" "\$PWD" "\$@"; }; cd / && eval "\$MB79_COMMANDS"'};
+        is($args, join("\n", $dir, qw(-I. -c mediabot.pl), $dir, 'tools/check_schema_drift.pl',
+            "--conf=$ENV{MB79_PATH}", qw(--strict --types --indexes), $dir, 'mediabot.pl',
+            "--conf=$ENV{MB79_PATH}", ''), 'Bash passes exact paths to simulated Perl from outside project');
+    }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
     my $partial = qx{printf '%s\\n' '' WrongBot old e irc.libera.chat RetryBot retry y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
     is($?, 47 << 8, 'interrupt quick install after database setup');
+    unlike($partial, qr/start manually/, 'no launch advice while interrupted');
     like($partial, qr/--resume/, 'show the recovery command');
     my $marker = 'run/resume.conf.quick-resume';
     ok(-f "$dir/$marker", 'save private checkpoint after provisioning');
@@ -834,6 +847,7 @@ SH
         }
         my $result = qx{$resume </dev/null 2>&1};
         is($?, 0, 'resume when dependencies are available') or diag $result;
+        like($result, qr/Configuration completed after resume.*start manually.*mediabot\.pl --conf=\Q$dir\/resume.conf\E/s, 'resume prints startup with selected configuration');
         like($result, qr/Recovered interrupted cleanup/, 'explain recovery after forced stop');
         is($read->('resume.conf') eq $original ? 1 : 0, 1, 'configuration and password unchanged');
         my $delta = substr($read->('events'), length $before);

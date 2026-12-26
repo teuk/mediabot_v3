@@ -74,7 +74,13 @@ plus MariaDB root access via the local socket.
 It creates a database and local account named `mediabot`, generates a
 password in the private configuration and installs Perl modules via CPAN.
 It refuses an existing configuration, database or account. It does not
-start the bot. Use `./configure --quick --check` to preview prerequisites
+start the bot. After successful quick setup or recovery, review the private
+configuration and run the first printed Bash command to check Perl syntax
+and the database schema. The separate foreground start command connects to
+IRC. Both commands use the project directory and selected configuration,
+even when launched from another directory.
+
+Use `./configure --quick --check` to preview prerequisites
 without connecting. Both commands check the SQL schema, IRC setup script,
 schema checker and CPAN scripts before prompting or invoking sudo. If a
 file is missing, empty or unreadable, restore it from the same release.

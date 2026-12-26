@@ -561,6 +561,17 @@ recover_quick_cleanup() {
     fi
 }
 
+schema_check_command() {
+    printf 'perl tools/check_schema_drift.pl --conf=%q --strict --types --indexes' "$CONFIG_FILE"
+}
+
+quick_next_steps() {
+    printf 'The wizard did not start the bot. Review %q before starting. Run these checks in Bash:\n' "$CONFIG_FILE"
+    printf '  (cd -- %q && perl -I. -c mediabot.pl && %s)\n' "$APP_DIR" "$(schema_check_command)"
+    printf 'Only after the checks pass, start manually in the foreground:\n'
+    printf '  (cd -- %q && perl mediabot.pl --conf=%q)\n' "$APP_DIR" "$CONFIG_FILE"
+}
+
 finish_quick_setup() (
     local dir held digest
     check_active_checkpoint
@@ -856,6 +867,7 @@ if [[ "$RESUME" -eq 1 || "$QUICK" -eq 1 ]]; then
         check_configuration_outputs
         checkpoint="$(quick_checkpoint_path)"
         resume_quick
+        quick_next_steps
         exit 0
     fi
 fi
@@ -1122,11 +1134,13 @@ log "Config file : $CONFIG_FILE"
 log "Backups     : $CONFIG_DIR/config-backups"
 log "Runtime dir : $RUN_DIR"
 if [[ "$SKIP_DB" -eq 0 ]]; then
-    log "Next check  : perl tools/check_schema_drift.pl --conf='$CONFIG_FILE' --strict --types --indexes"
+    log "Next check  : $(schema_check_command)"
 fi
 
 if [[ "$QUICK" -eq 1 ]]; then finish_quick_setup "Configuration completed"; fi
 
-if [[ "$INSTALL_MODE" == fresh ]]; then
+if [[ "$QUICK" -eq 1 ]]; then
+    quick_next_steps
+elif [[ "$INSTALL_MODE" == fresh ]]; then
     printf 'Before starting, review %s and run: perl -I. -c mediabot.pl\n' "$CONFIG_FILE"
 fi
