@@ -141,6 +141,12 @@ If the file changed or disappeared, the wizard stops. Keep any replacement
 file and inspect the database before retrying. IRC settings may already
 have been committed.
 
+Before deleting the checkpoint, the wizard writes the final check result
+to the log. If this fails, repair the log and retry the original resume
+command once the wizard confirms restoration. If only the completion
+message fails after deletion, the wizard reports that the checkpoint is
+gone. Inspect the installation and avoid repeating database setup.
+
 Cleanup moves the entry into a private directory under `run/` and checks
 its identity and contents before deletion. If removal fails or the cleanup
 process receives HUP, INT or TERM, it tries to restore the entry while it
