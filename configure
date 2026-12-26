@@ -434,12 +434,30 @@ provision_quick_database() (
     printf 'If interrupted, resume with: ./configure --resume -c %q\n' "$CONFIG_FILE"
 )
 
+checkpoint_identity() {
+    # Include inode and change time to catch replacements and in-place edits.
+    [[ -f "$checkpoint" && ! -L "$checkpoint" && -O "$checkpoint" ]] &&
+        stat -c '%d:%i:%s:%z' -- "$checkpoint"
+}
+
+check_active_checkpoint() {
+    local current
+    current=$(checkpoint_identity) && [[ "$current" == "$active_checkpoint" ]] ||
+        fail "Checkpoint changed or disappeared: $checkpoint. Inspect the database and configuration before retrying."
+}
+
+finish_quick_setup() {
+    check_active_checkpoint
+    rm -- "$checkpoint"
+}
+
 resume_quick() {
     local -a saved=()
     local current rc=0 verifier="$INSTALL_DIR/cpan_install.sh" helper="$INSTALL_DIR/install_perl_module.sh"
     lock_quick_config
     [[ -f "$checkpoint" && ! -L "$checkpoint" && -O "$checkpoint" &&
         "$(stat -c %a "$checkpoint")" == 600 ]] || fail "No private checkpoint for this configuration."
+    active_checkpoint=$(checkpoint_identity) || fail "Cannot identify $checkpoint."
     mapfile -t saved <"$checkpoint"
     [[ ${#saved[@]} == 3 ]] || fail "Incomplete quick setup checkpoint."
     quick_server=${saved[0]}
@@ -464,11 +482,12 @@ resume_quick() {
     fi
     # Verify the original credentials and schema before touching IRC records.
     perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes
+    check_active_checkpoint
     perl "$INSTALL_DIR/configure.pl" --conf="$CONFIG_FILE" --resume-quick \
         --quick-server="$quick_server" --quick-channel="$quick_channel"
     perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes
     perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
-    rm -- "$checkpoint"
+    finish_quick_setup
     log "Configuration completed after resume"
 }
 
@@ -793,6 +812,7 @@ if [[ "$INSTALL_MODE" == "fresh" ]]; then
             lock_quick_config
             provision_quick_database
             unset quick_password
+            active_checkpoint=$(checkpoint_identity) || fail "Database imported but cannot identify $checkpoint."
         else
             sudo "$INSTALL_DIR/db_install.sh" -c "$CONFIG_FILE"
         fi
@@ -805,6 +825,7 @@ if [[ "$INSTALL_MODE" == "fresh" ]]; then
 
     fresh_step "Configure IRC network, server and console channel"
     if [[ "$QUICK" -eq 1 ]]; then
+        check_active_checkpoint
         perl "$INSTALL_DIR/configure.pl" --conf="$CONFIG_FILE" --quick-server="$quick_server" --quick-channel="$quick_channel"
     else
         perl "$INSTALL_DIR/configure.pl" --conf="$CONFIG_FILE"
@@ -829,7 +850,7 @@ fresh_step "Verify configuration"
 log "Final strict configuration audit"
 perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
 
-if [[ "$QUICK" -eq 1 ]]; then rm -- "$checkpoint"; fi
+if [[ "$QUICK" -eq 1 ]]; then finish_quick_setup; fi
 log "Configuration completed"
 log "Config file : $CONFIG_FILE"
 log "Backups     : $CONFIG_DIR/config-backups"

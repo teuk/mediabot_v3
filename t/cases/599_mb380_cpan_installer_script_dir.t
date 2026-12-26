@@ -105,7 +105,15 @@ sub execute {
     return 1;
 }
 sub last_insert_id { 1 }
-sub commit { 1 }
+sub commit {
+    if (my $path = $ENV{MB61_SWAP}) {
+        open my $fh, '>', "$path.new" or die $!;
+        print {$fh} "replacement\n";
+        close $fh or die $!;
+        rename "$path.new", $path or die $!;
+    }
+    return 1;
+}
 sub disconnect { 1 }
 1;
 PERL
@@ -238,6 +246,14 @@ SH
             'preserve the entry created during import');
         ok(!glob("$dir/run/.quick.*"), 'clean staging file on conflict');
     }
+    {
+        local $ENV{MB61_SWAP} = "$dir/run/late.conf.quick-resume";
+        my $out = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB51_DIR/late.conf" 2>&1};
+        isnt($?, 0, 'quick setup detects replacement after IRC commit');
+        unlike($out, qr/Configuration completed/, 'no false quick success');
+        ok(-f $ENV{MB61_SWAP} && $read->('run/late.conf.quick-resume') eq "replacement\n",
+            'preserve late replacement after quick setup');
+    }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
     my $partial = qx{printf '%s\\n' irc.libera.chat RetryBot '#retry' y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
@@ -358,6 +374,32 @@ SH
             ok(-f "$dir/$marker" && $read->($marker) eq $checkpoint, 'preserve recovery state');
             is($read->('events'), $before, 'no sudo or IRC changes');
             $stub->($file, $body);
+        }
+        {
+            my $verifier = 'install/cpan_install.sh';
+            my $normal = $read->($verifier);
+            $stub->($verifier, <<'SH');
+#!/bin/sh
+echo changed >> "$MB51_DIR/run/resume.conf.quick-resume"
+SH
+            my $out = qx{$resume </dev/null 2>&1};
+            isnt($?, 0, 'checkpoint edit during verification stops resume');
+            like($out, qr/Checkpoint changed/, 'explain checkpoint conflict');
+            is($read->('events'), $before, 'no IRC writes after checkpoint edit');
+            ok(-f "$dir/$marker" && $read->($marker) eq $checkpoint . "changed\n", 'keep edited checkpoint');
+            $stub->($verifier, $normal);
+            $stub->($marker, $checkpoint);
+            chmod 0600, "$dir/$marker" or die $!;
+        }
+        {
+            local $ENV{MB61_SWAP} = "$dir/$marker";
+            my $out = qx{$resume </dev/null 2>&1};
+            isnt($?, 0, 'resume detects replacement after IRC commit');
+            unlike($out, qr/Configuration completed/, 'no false resume success');
+            ok(-f "$dir/$marker" && $read->($marker) eq "replacement\n", 'preserve replacement after resume');
+            $stub->($marker, $checkpoint);
+            chmod 0600, "$dir/$marker" or die $!;
+            $before = $read->('events');
         }
         my $result = qx{$resume </dev/null 2>&1};
         is($?, 0, 'resume when dependencies are available') or diag $result;
