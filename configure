@@ -391,6 +391,34 @@ quick_fingerprint() {
     { printf '%s\n' "$quick_server" "$quick_channel"; cat -- "$CONFIG_FILE"; } | sha256sum
 }
 
+check_configuration_outputs() {
+    local output parent name=${CONFIG_FILE##*/}
+    local -a outputs=("$LOG_FILE")
+    parent=$(dirname -- "$CONFIG_FILE")
+    if [[ "$SYNC_ONLY" -eq 0 && "$DRIFT_ONLY" -eq 0 ]]; then
+        outputs+=("$INSTALL_DIR/configure.log")
+        if [[ "$SKIP_CPAN" -eq 0 ]]; then
+            outputs+=("$INSTALL_DIR/cpan_install.log" "$INSTALL_DIR/cpan_install_details.log")
+        fi
+        if [[ "$QUICK" -eq 0 && "$RESUME" -eq 0 && "$SKIP_DB" -eq 0 && ! -e "$CONFIG_FILE" ]]; then
+            outputs+=("$APP_DIR/db_install.log")
+        fi
+    fi
+    if [[ ! -e "$CONFIG_FILE" ]]; then
+        case "$name" in
+            mediabot.pid|mediabot.log)
+                fail "Configuration path conflicts with a runtime file: $CONFIG_FILE. Choose a different filename." ;;
+        esac
+    fi
+    # Compare existing inodes and resolve parent aliases for future files.
+    for output in "${outputs[@]}"; do
+        if [[ "$CONFIG_FILE" -ef "$output" ||
+              ( "$name" == "${output##*/}" && "$parent" -ef "${output%/*}" ) ]]; then
+            fail "Configuration path conflicts with $output. Choose a different configuration file."
+        fi
+    done
+}
+
 check_quick_destination() {
     local parent ancestor dir
     parent=$(dirname -- "$CONFIG_FILE")
@@ -723,6 +751,7 @@ if [[ "$RESUME" -eq 1 || "$QUICK" -eq 1 ]]; then
     cd "$APP_DIR"
     CONFIG_FILE="$(absolute_path "$CONFIG_FILE")"
     if [[ "$RESUME" -eq 1 ]]; then
+        check_configuration_outputs
         checkpoint="$(quick_checkpoint_path)"
         resume_quick
         exit 0
@@ -770,6 +799,7 @@ if [[ "$CONFIG_FILE" == */ || ( ! -f "$CONFIG_FILE" && ( -e "$CONFIG_FILE" || -L
     exit 1
 fi
 
+check_configuration_outputs
 checkpoint="$(quick_checkpoint_path)"
 if [[ "$DRIFT_ONLY" -eq 0 && ! -e "$checkpoint" && ! -L "$checkpoint" ]]; then
     find_interrupted_cleanup

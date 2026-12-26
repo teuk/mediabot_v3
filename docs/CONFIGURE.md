@@ -64,8 +64,13 @@ file is missing, empty or unreadable, restore it from the same release.
 Both CPAN shell scripts also need execute permission. The preview cannot
 predict account or database conflicts.
 
-For a custom path, choose a filename such as `bot.conf`. Quick setup can
-create missing parent directories under a writable, searchable directory.
+For a custom path, choose a filename such as `bot.conf`. New configurations
+reserve `mediabot.pid` and `mediabot.log` for the bot. Keep the configuration
+separate from the wizard and installer logs. The wizard checks existing
+file aliases and the destination directory before opening its log.
+
+Quick setup can create missing parent directories under a writable,
+searchable directory.
 It reserves `run` and `config-backups` beside the configuration and sets
 their permissions to 0750. If either already exists, it must be a directory
 owned by the installing user. Symbolic links at those two paths are refused.
