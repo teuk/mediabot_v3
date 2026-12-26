@@ -84,11 +84,12 @@ Use `./configure --quick --check` to preview prerequisites
 without connecting. Both commands check `mediabot.pl`, the SQL schema, IRC setup script,
 schema checker and CPAN scripts before prompting or invoking sudo. If a
 file is missing, empty or unreadable, restore it from the same release.
-Quick setup and recovery also check that the local `Mediabot::` modules
-imported directly by `use` in `mediabot.pl` are readable, nonempty files.
-The wizard lists missing or damaged files together. Restore them from the
-same release. This check reads source text without loading modules. It does
-not verify transitive dependencies or Perl syntax.
+Quick setup and recovery follow single-line `use Mediabot::…` declarations
+from `mediabot.pl` through local modules. Each file is checked once, even
+when imports form a cycle. Restore any missing, empty or unreadable files
+from the same release and retry. A restored module may reveal more imports.
+This text scan does not load modules, validate Perl syntax or discover
+dynamic dependencies.
 
 Both CPAN shell scripts also need execute permission. The preview cannot
 predict account or database conflicts.
