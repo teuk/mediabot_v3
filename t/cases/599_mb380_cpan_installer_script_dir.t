@@ -302,6 +302,18 @@ PERL
     my $cut = qx{printf '%s\\n' '' First room e '' | $run --yes 2>&1};
     is($?, 2 << 8, 'interrupted edit cannot approve setup');
     ok(!-e "$dir/mediabot.conf" && !-e "$dir/configure.log", 'edits before approval leave files untouched');
+    my $pipe = qx{printf '%s\\n' '' First room yse yes | $run --yes 2>&1};
+    is($?, 2 << 8, 'invalid piped confirmation cannot consume a later yes');
+    unlike($pipe, qr/Invalid choice/, 'redirected input never retries confirmation');
+    SKIP: {
+        skip 'requires util-linux script for terminal input', 4 unless -x '/usr/bin/script' && $^O eq 'linux';
+        local $ENV{SHELL} = '/bin/sh';
+        my $tty = qx{printf '%s\\n' '' First room yse e '' Second '' no | /usr/bin/script -qec '$run --yes' /dev/null 2>&1};
+        is($?, 2 << 8, 'explicit no cancels after terminal retry and edit');
+        like($tty, qr/Invalid choice.*nick Second, console #room.*Cancelled/s, 'retry can edit prior choices');
+        is(() = $tty =~ /Create this configuration/g, 3, 'ask again after typo and after edit');
+        is(() = $tty =~ /Bot nickname/g, 2, 'only edit repeats the nickname prompt');
+    }
     ok(!-e "$dir/events", 'no sudo on invalid input');
     my $output = qx{printf '%s\\r\\n' irc.libera.chat MyBot '' y | $run 2>&1};
     is($?, 0, 'quick install completes with no more answers') or diag $output;

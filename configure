@@ -768,13 +768,18 @@ quick_review() {
         printf '\nConfiguration: %s\nMariaDB: local socket, new database and user mediabot (generated password)\n' "$CONFIG_FILE"
         printf 'IRC: %s (%s), nick %s, console %s, prefix !\n' "$quick_network" "$quick_server" "$quick_nick" "$quick_channel"
         printf 'Requires sudo and local MariaDB root socket access. Install Perl dependencies via CPAN. The bot will stay stopped.\n'
-        printf 'Create this configuration and install? [y/N/e to edit]: ' >&2
-        quick_read answer || break
-        case "$answer" in
-            [Yy]|[Yy][Ee][Ss]) return 0 ;;
-            [Ee]) continue ;;
-            *) break ;;
-        esac
+        while true; do
+            printf 'Create this configuration and install? [y/N/e to edit]: ' >&2
+            quick_read answer || break 2
+            case "$answer" in
+                [Yy]|[Yy][Ee][Ss]) return 0 ;;
+                [Ee]) break ;;
+                ''|[Nn]|[Nn][Oo]) break 2 ;;
+            esac
+            # Never consume a later scripted line as approval after a typo.
+            [[ -t 0 ]] || break 2
+            printf 'Invalid choice. Enter y to install, e to edit or N to cancel.\n' >&2
+        done
     done
     printf 'Cancelled. No changes made.\n' >&2
     exit 2
