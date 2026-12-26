@@ -80,7 +80,15 @@ use Mediabot::IRC::Timer;
 MODULE
     $stub->('Mediabot/IRC/JoinSchedule.pm', 'use Mediabot::IRC::Timer qw(countdown);');
     $stub->('Mediabot/IRC/Timer.pm', 'use Mediabot::IRC::Recovery;');
-    my $schema_sql = "SELECT 1;\nCOMMIT;\n-- END OF SCHEMA\n";
+    my $schema_sql = <<'SQL';
+CREATE TABLE NETWORK (id INT);
+CREATE TABLE `SERVERS` (id INT);
+CREATE TABLE CHANNEL (id INT);
+COMMIT;
+-- END OF SCHEMA
+SQL
+    local $ENV{MB87_SCHEMA} = $schema_sql;
+    chomp $ENV{MB87_SCHEMA};
     $stub->('install/mediabot.sql', $schema_sql);
     $stub->('tools/check_schema_drift.pl', 'exit ($ENV{MB53_DRIFT} || 0);');
     for my $tool (qw(bin/cpan bin/make bin/gcc bin/mariadb_config bin/curl install/cpan_install.sh install/install_perl_module.sh)) {
@@ -103,16 +111,14 @@ case "$*" in
 esac
 sql=$(cat)
 case "$sql" in
-    "SELECT 1;
-COMMIT;
--- END OF SCHEMA")
+    "$MB87_SCHEMA")
         case "${MB60_COLLISION:-}" in
             file) printf 'keep me\n' > "$MB51_DIR/run/file.conf.quick-resume" ;;
             link) ln -s absent "$MB51_DIR/run/link.conf.quick-resume" ;;
         esac
         exit "${MB59_IMPORT_RC:-0}" ;;
     *DROP*|*ALTER*) echo unexpected >> "$MB51_DIR/events"; exit 9 ;;
-    *CREATE*)
+    *"CREATE DATABASE"*)
         if [ "${MB86_CUT:-}" = replace ]; then echo "SELECT 2;" > "$MB51_DIR/install/mediabot.sql"; fi
         echo create >> "$MB51_DIR/events"; exit "${MB51_RC:-0}" ;;
     *) exit 88 ;;
@@ -265,6 +271,18 @@ PERL
             like($out, qr/Incomplete .*mediabot\.sql/, 'identify truncated schema');
             unlike($out, qr/Prerequisites OK/, 'no false ready message');
         }
+        for my $table (qw(NETWORK SERVERS CHANNEL)) {
+            my $broken = $schema_sql;
+            $broken =~ s/^CREATE TABLE `?\Q$table\E`? .*$/-- $&/m;
+            $broken = "/*\nCREATE TABLE $table (id INT);\n*/\nCREATE TABLE ${table}_LOG (id INT);\n" . $broken;
+            $stub->('install/mediabot.sql', $broken);
+            my $out = qx{$run --check </dev/null 2>&1};
+            isnt($?, 0, "missing $table blocks preview despite intact footer");
+            like($out, qr/Missing IRC table declarations: \Q$table\E\./, 'identify exact missing table');
+        }
+        my $missing = qx{$run </dev/null 2>&1};
+        like($missing, qr/Missing IRC table declarations: CHANNEL/, 'real setup checks the same schema');
+        unlike($missing, qr/IRC server hostname/, 'stop before prompts');
         $stub->('install/mediabot.sql', $schema_sql);
         chmod 0600, "$dir/install/cpan_install.sh" or die $!;
         my $out = qx{printf '%s\\n' '' '' '' y | $run 2>&1};
