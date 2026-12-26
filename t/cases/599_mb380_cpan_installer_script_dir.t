@@ -475,8 +475,55 @@ SH
             unlink "$dir/bin/rm" or die $!;
             $before = $read->('events');
         }
+        {
+            # Kill only the isolated Bash cleanup subshell before its private unlink.
+            $stub->('stop-cleanup', <<'SH');
+rm() {
+    case "$2" in
+        */.cleanup.*/checkpoint) kill -KILL "$BASHPID" ;;
+        *) command rm "$@" ;;
+    esac
+}
+SH
+            my @prior = glob("$dir/run/.cleanup.*/checkpoint");
+            my %prior = map { $_ => 1 } @prior;
+            local $ENV{BASH_ENV} = "$dir/stop-cleanup";
+            my $out = qx{$resume </dev/null 2>&1};
+            isnt($?, 0, 'abrupt cleanup stop fails');
+            ok(!-e "$dir/$marker", 'public checkpoint already moved');
+            my @held = grep { !$prior{$_} } glob("$dir/run/.cleanup.*/checkpoint");
+            is(scalar @held, 1, 'one new private checkpoint');
+            delete $ENV{BASH_ENV};
+            if (@held == 1) {
+                my $check = qx{bash "$dir/configure" --check -c "$dir/resume.conf" 2>&1};
+                like($check, qr/--resume/, 'guide ordinary checks to recovery');
+                my $other = qx{bash "$dir/configure" --resume -c "$dir/mediabot.conf" 2>&1};
+                isnt($?, 0, 'another configuration cannot claim the checkpoint');
+                my $copy = "$dir/run/.cleanup.12345678";
+                mkdir $copy, 0700 or die $!;
+                (my $note = $held[0]) =~ s{/checkpoint$}{/resume.conf.quick-resume};
+                copy($note, "$copy/resume.conf.quick-resume") or die $!;
+                copy($held[0], "$copy/checkpoint") or die $!;
+                chmod 0600, "$copy/resume.conf.quick-resume", "$copy/checkpoint";
+                my $ambiguous = qx{$resume </dev/null 2>&1};
+                isnt($?, 0, 'reject ambiguous recovery');
+                like($ambiguous, qr/Multiple interrupted cleanups/, 'explain ambiguity');
+                ok(-f $held[0] && -f "$copy/checkpoint" && !-e "$dir/$marker", 'neither copy moved');
+                unlink "$copy/resume.conf.quick-resume", "$copy/checkpoint";
+                rmdir $copy or die $!;
+                open my $edit, '>>', $held[0] or die $!;
+                print {$edit} "changed\n";
+                close $edit;
+                my $changed = qx{$resume </dev/null 2>&1};
+                isnt($?, 0, 'reject changed private checkpoint');
+                ok(-f $held[0] && !-e "$dir/$marker", 'changed file stays private');
+                truncate $held[0], length($checkpoint) or die $!;
+            }
+            $before = $read->('events');
+        }
         my $result = qx{$resume </dev/null 2>&1};
         is($?, 0, 'resume when dependencies are available') or diag $result;
+        like($result, qr/Recovered interrupted cleanup/, 'explain recovery after forced stop');
         is($read->('resume.conf') eq $original ? 1 : 0, 1, 'configuration and password unchanged');
         my $delta = substr($read->('events'), length $before);
         unlike($delta, qr/sudo|create/, 'no database creation or CPAN reinstall');
