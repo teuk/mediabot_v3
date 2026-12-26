@@ -714,11 +714,27 @@ quick_prompt() {
     done
 }
 
+quick_server_prompt() {
+    local LC_ALL=C host
+    local label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+    local pattern="^$label([.]$label)*$"
+    while true; do
+        host=$(quick_prompt 'IRC server hostname' 'irc.undernet.org' '^[A-Za-z0-9.-]{1,254}$') || return 2
+        # Accept an absolute DNS name and match its usual network profile.
+        host=${host%.}
+        if [[ ${#host} -le 253 && $host =~ $pattern ]]; then
+            printf '%s' "$host"
+            return 0
+        fi
+        printf 'Invalid IRC server hostname. Use 1-63 characters per label, with no leading or trailing hyphen. Try again.\n' >&2
+    done
+}
+
 quick_review() {
     local answer
     printf 'Quick setup for a new local database and an IRC server without authentication.\n'
     printf 'For custom settings or passwords, use ./configure instead.\n'
-    quick_server=$(quick_prompt 'IRC server hostname' 'irc.undernet.org' '^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$')
+    quick_server=$(quick_server_prompt)
     quick_nick=$(quick_prompt 'Bot nickname' 'mediabot' '^[A-Za-z][A-Za-z0-9_-]{0,29}$')
     quick_channel=$(quick_prompt 'Console channel' "#$quick_nick" '^#[A-Za-z0-9_-]{1,63}$')
     case "${quick_server,,}" in
