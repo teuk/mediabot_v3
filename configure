@@ -498,7 +498,9 @@ check_quick_files() {
         use strict;
         use warnings;
         my $root = shift;
-        my @pending = ("mediabot.pl");
+        # mediabot.pl requires OutputRules unconditionally after setLoop.
+        # Other require calls can be feature-specific or guarded by eval.
+        my @pending = ("mediabot.pl", "Mediabot/IRC/OutputRules.pm");
         my %seen;
         while (@pending) {
             my $file = shift @pending;

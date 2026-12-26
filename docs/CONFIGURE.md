@@ -85,7 +85,9 @@ without connecting. Both commands check `mediabot.pl`, the SQL schema, IRC setup
 schema checker and CPAN scripts before prompting or invoking sudo. If a
 file is missing, empty or unreadable, restore it from the same release.
 Quick setup and recovery follow single-line `use Mediabot::…` declarations
-from `mediabot.pl` through local modules. Each file is checked once, even
+from `mediabot.pl` through local modules. The scan also starts at
+`Mediabot/IRC/OutputRules.pm` because startup loads it unconditionally
+with `require` after creating the event loop. Each file is checked once, even
 when imports form a cycle. Restore any missing, empty or unreadable files
 from the same release and retry. A restored module may reveal more imports.
 This text scan does not load modules, validate Perl syntax or discover

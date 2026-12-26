@@ -56,16 +56,20 @@ my $tmp = tempdir(CLEANUP => 1);
         close $fh or die $!;
         chmod 0755, "$dir/$path";
     };
-    make_path("$dir/Mediabot/IRC");
+    make_path("$dir/Mediabot/IRC", "$dir/Mediabot/Channel");
     $stub->('mediabot.pl', <<'BOT');
 BEGIN { die "quick setup must not run the bot" }
 use Mediabot::Conf;
 use Mediabot::IRC::Recovery ();
 use External::Missing;
+require Mediabot::IRC::OutputRules;
+eval { require Mediabot::Update; };
 # use Mediabot::Comment;
 __DATA__
 use Mediabot::Data;
 BOT
+    $stub->('Mediabot/IRC/OutputRules.pm', 'use Mediabot::Channel::FloodRules ();');
+    $stub->('Mediabot/Channel/FloodRules.pm', 'die "do not load FloodRules";');
     $stub->('Mediabot/Conf.pm', 'die "do not load Conf";');
     $stub->('Mediabot/IRC/Recovery.pm', <<'MODULE');
 =head1 EXAMPLE
@@ -207,6 +211,17 @@ PERL
                 unlike($out, qr/Example|Prerequisites OK|IRC server hostname/, 'ignore POD and stop before prompts');
             }
             rename "$timer.saved", $timer or die $!;
+        }
+        for my $file (qw(Mediabot/IRC/OutputRules.pm Mediabot/Channel/FloodRules.pm)) {
+            my $path = "$dir/$file";
+            rename $path, "$path.saved" or die $!;
+            for my $mode ('--check', '') {
+                my $out = qx{$run $mode </dev/null 2>&1};
+                is($?, 1 << 8, 'missing startup dependency stops quick setup');
+                like($out, qr/\Q$file\E/, 'name missing startup file');
+                unlike($out, qr/Update\.pm|Prerequisites OK|IRC server hostname/, 'skip optional require and stop before prompts');
+            }
+            rename "$path.saved", $path or die $!;
         }
         chmod 0600, "$dir/install/cpan_install.sh" or die $!;
         my $out = qx{printf '%s\\n' '' '' '' y | $run 2>&1};
@@ -691,7 +706,9 @@ SH
             ok(-e "$dir/$marker", 'retain checkpoint for review');
         }
         my $checkpoint = $read->($marker);
-        for my $file (qw(mediabot.pl Mediabot/IRC/Recovery.pm Mediabot/IRC/Timer.pm mediabot.sample.conf install/configure.pl tools/check_schema_drift.pl install/configure_config.pl
+        for my $file (qw(mediabot.pl Mediabot/IRC/Recovery.pm Mediabot/IRC/Timer.pm
+                         Mediabot/IRC/OutputRules.pm Mediabot/Channel/FloodRules.pm
+                         mediabot.sample.conf install/configure.pl tools/check_schema_drift.pl install/configure_config.pl
                          install/cpan_install.sh)) {
             my $body = $read->($file);
             $stub->($file, '');
