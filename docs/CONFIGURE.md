@@ -86,10 +86,12 @@ schema checker and CPAN scripts before prompting or invoking sudo. If a
 file is missing, empty or unreadable, restore it from the same release.
 Before prompting, quick setup looks for the packaged single-line
 `CREATE TABLE` headers for `NETWORK`, `SERVERS` and `CHANNEL` used by the
-IRC wizard. It also checks for the final `COMMIT;` and `-- END OF SCHEMA`
-marker. Both checks run again when staging the private copy for import
-before database creation. They do not validate SQL syntax or column
-definitions. Resume skips the SQL file.
+IRC wizard. It checks the column names used by quick setup and recovery
+within each table, using the release format of one column per line.
+It also checks for the final `COMMIT;` and `-- END OF SCHEMA` marker.
+These checks run again when staging the private copy before database
+creation. They do not validate SQL syntax, types or constraints.
+Resume skips the SQL file.
 
 Quick setup and recovery follow single-line `use Mediabot::…` declarations
 from `mediabot.pl` through local modules. The scan also starts at
