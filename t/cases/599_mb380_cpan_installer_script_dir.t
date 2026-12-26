@@ -223,6 +223,17 @@ PERL
             }
             rename "$path.saved", $path or die $!;
         }
+        {
+            my $file = 'Mediabot/Conf.pm';
+            rename "$dir/$file", "$dir/$file.saved" or die $!;
+            for my $body (" \t\r\n", "# header only\n", "=head1 Intro\n\n1;\n\n=cut\n__DATA__\n1;\n") {
+                $stub->($file, $body);
+                my $check = qx{$run --check </dev/null 2>&1};
+                is($?, 1 << 8, 'nonempty module without code blocks preview');
+                like($check, qr/\Q$file\E \(no code found\)/, 'identify code-free module');
+            }
+            rename "$dir/$file.saved", "$dir/$file" or die $!;
+        }
         chmod 0600, "$dir/install/cpan_install.sh" or die $!;
         my $out = qx{printf '%s\\n' '' '' '' y | $run 2>&1};
         like($out, qr/cpan_install\.sh/, 'real quick setup checks executable permissions');
@@ -721,6 +732,17 @@ SH
             unlike($out, qr/Configuration completed/, 'no false completion');
             ok(-f "$dir/$marker" && $read->($marker) eq $checkpoint, 'preserve recovery state');
             is($read->('events'), $before, 'no sudo or IRC changes');
+            $stub->($file, $body);
+        }
+        {
+            my $file = 'Mediabot/IRC/Timer.pm';
+            my $body = $read->($file);
+            $stub->($file, "# truncated\n__END__\n1;\n");
+            my $out = qx{$resume </dev/null 2>&1};
+            is($?, 1 << 8, 'code-free indirect dependency blocks resume');
+            like($out, qr/\Q$file\E \(no code found\)/, 'resume identifies truncated module');
+            ok($read->($marker) eq $checkpoint, 'preserve checkpoint for repair');
+            is($read->('events'), $before, 'no installer activity before repair');
             $stub->($file, $body);
         }
         {

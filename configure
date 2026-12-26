@@ -511,18 +511,21 @@ check_quick_files() {
                 next;
             }
             open my $src, "<", $path or die "$file: $!";
-            my $pod = 0;
+            my ($pod, $has_code) = (0, 0);
             while (<$src>) {
                 if (/^=cut\b/) { $pod = 0; next }
                 $pod = 1 if /^=[a-zA-Z]/;
                 next if $pod;
                 last if /^__(?:END|DATA)__\b/;
+                next if /^\s*(?:#|$)/;
+                $has_code = 1;
                 next unless /^\s*use\s+(Mediabot(?:::[A-Za-z_][A-Za-z0-9_]*)+)(?=[\s;(])/;
                 my $module = $1;
                 $module =~ s{::}{/}g;
                 push @pending, "$module.pm";
             }
             close $src or die "$file: $!";
+            print "  $file (no code found)\n" unless $has_code;
         }
     ' "$APP_DIR") || fail "Cannot inspect local imports in mediabot.pl."
     [[ -z "$missing" ]] || fail "Missing, empty or unreadable local modules. Restore from the same release:
