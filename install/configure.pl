@@ -42,6 +42,7 @@ die "Unsafe setup log: $LOG_FILE\n"
     unless @log_stat && -f _ && $log_stat[4] == $> && $log_stat[3] == 1;
 select((select($LOG), $| = 1)[0]);
 
+my $quick_tx = 'none';
 my $cfg = parse_ini($CONFIG_FILE);
 my $dbh = dbConnect(
     cfg('mysql.MAIN_PROG_DDBNAME', 1),
@@ -59,6 +60,7 @@ if ($resume_quick || defined $quick_server || defined $quick_channel) {
             && defined $quick_channel && $quick_channel =~ /\A#[A-Za-z0-9_-]{1,63}\z/;
     my $network = cfg('connection.CONN_SERVER_NETWORK', 1);
     $dbh->begin_work;
+    $quick_tx = 'active';
     if ($dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM NETWORK) OR EXISTS(SELECT 1 FROM CHANNEL) OR EXISTS(SELECT 1 FROM SERVERS)')) {
         die "Quick setup needs an empty IRC configuration\n" unless $resume_quick;
         # A previous run may have committed just before losing its terminal.
@@ -74,7 +76,8 @@ if ($resume_quick || defined $quick_server || defined $quick_channel) {
         }, undef, $network, $quick_server, $quick_channel);
         die "Existing IRC records differ from the saved plan. Review before resuming.\n" unless $matches;
         $dbh->commit;
-        log_messageln("IRC settings already saved. No duplicate entries added.");
+        $quick_tx = 'committed';
+        finish_log("IRC settings already saved. No duplicate entries added.");
         $dbh->disconnect;
         exit 0;
     }
@@ -82,7 +85,8 @@ if ($resume_quick || defined $quick_server || defined $quick_channel) {
     addIrcServer($id, $quick_server);
     addConsoleChannel($quick_channel, '');
     $dbh->commit;
-    log_messageln("IRC settings saved. The bot has not been started.");
+    $quick_tx = 'committed';
+    finish_log("IRC settings saved. The bot has not been started.");
     $dbh->disconnect;
     exit 0;
 }
@@ -148,9 +152,8 @@ elsif ($network_type == 2) {
 addConsoleChannelCheck();
 write_overlay_and_merge(\%set);
 
-log_messageln("IRC/network configuration updated atomically in $CONFIG_FILE");
+finish_log("IRC/network configuration updated atomically in $CONFIG_FILE");
 $dbh->disconnect if $dbh;
-close $LOG;
 exit 0;
 
 sub usage {
@@ -158,20 +161,33 @@ sub usage {
 }
 
 sub now_stamp { return strftime('[%d/%m/%Y %H:%M:%S]', localtime); }
-sub log_messageln {
-    my ($msg) = @_;
-    return unless defined $msg && length $msg;
-    my $line = now_stamp() . " $msg\n";
-    print $line;
-    print {$LOG} $line;
+sub log_failure {
+    my ($action, $reason) = @_;
+    my $detail = '';
+    if ($quick_tx eq 'active') {
+        $detail = eval { $dbh->rollback }
+            ? ' IRC transaction rolled back.'
+            : ' Rollback failed. Check the database before retrying.';
+    } elsif ($quick_tx eq 'committed') {
+        $detail = ' IRC transaction already committed. Keep the checkpoint and retry with --resume after repairing the log.';
+    }
+    die "Cannot $action $LOG_FILE: $reason.$detail\n";
 }
-sub log_message {
-    my ($msg) = @_;
+
+sub write_log_message {
+    my ($msg, $newline, $final) = @_;
     return unless defined $msg && length $msg;
-    my $line = now_stamp() . " $msg";
+    my $line = now_stamp() . " $msg" . ($newline ? "\n" : '');
+    print {$LOG} $line or log_failure('write', "$!");
+    if ($final) {
+        close $LOG or log_failure('close', "$!");
+    }
     print $line;
-    print {$LOG} $line;
 }
+
+sub log_message   { write_log_message($_[0], 0, 0) }
+sub log_messageln { write_log_message($_[0], 1, 0) }
+sub finish_log    { write_log_message($_[0], 1, 1) }
 
 sub parse_ini {
     my ($file) = @_;
