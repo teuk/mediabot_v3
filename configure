@@ -582,6 +582,9 @@ finish_quick_setup() (
     if ! mv -T -- "$checkpoint" "$held"; then
         fail "Cannot move $checkpoint for cleanup. Inspect $dir and $checkpoint."
     fi
+    # A failed write here still runs the recovery trap. Keep the actual
+    # success message until cleanup has completed.
+    log "Final checks passed. Removing quick setup checkpoint." || exit 1
     if [[ ! -L "$held" && -f "$held" && "$held" -ef /dev/fd/8 &&
           "$(sha256sum <"$held")" == "$digest" ]]; then
         rm -- "$held" || fail "Cannot remove the private checkpoint $held."
@@ -590,6 +593,10 @@ finish_quick_setup() (
         rmdir -- "$dir"
         [[ ! -e "$checkpoint" && ! -L "$checkpoint" ]] ||
             fail "New checkpoint at $checkpoint. Inspect it before retrying."
+        if ! log "$1"; then
+            printf '%s\n' 'Final checks passed and checkpoint removed, but the completion log failed. Inspect the installation before retrying. Do not repeat database setup.' >&2
+            exit 1
+        fi
         exit 0
     fi
 
@@ -690,8 +697,7 @@ resume_quick() {
         --quick-server="$quick_server" --quick-channel="$quick_channel"
     perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes
     perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
-    finish_quick_setup
-    log "Configuration completed after resume"
+    finish_quick_setup "Configuration completed after resume"
 }
 
 quick_prompt() {
@@ -1062,14 +1068,15 @@ fresh_step "Verify configuration"
 log "Final strict configuration audit"
 perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
 
-if [[ "$QUICK" -eq 1 ]]; then finish_quick_setup; fi
-log "Configuration completed"
+if [[ "$QUICK" -eq 0 ]]; then log "Configuration completed"; fi
 log "Config file : $CONFIG_FILE"
 log "Backups     : $CONFIG_DIR/config-backups"
 log "Runtime dir : $RUN_DIR"
 if [[ "$SKIP_DB" -eq 0 ]]; then
     log "Next check  : perl tools/check_schema_drift.pl --conf='$CONFIG_FILE' --strict --types --indexes"
 fi
+
+if [[ "$QUICK" -eq 1 ]]; then finish_quick_setup "Configuration completed"; fi
 
 if [[ "$INSTALL_MODE" == fresh ]]; then
     printf 'Before starting, review %s and run: perl -I. -c mediabot.pl\n' "$CONFIG_FILE"

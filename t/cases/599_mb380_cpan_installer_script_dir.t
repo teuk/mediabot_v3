@@ -363,6 +363,57 @@ SH
         ok(-f $ENV{MB61_SWAP} && $read->('run/late.conf.quick-resume') eq "replacement\n",
             'preserve late replacement after quick setup');
     }
+    {
+        my ($real) = grep { -x $_ } map { "$_/mv" } split /:/, $ENV{PATH};
+        local $ENV{MB71_MV} = $real;
+        $stub->('bin/mv', <<'SH');
+#!/bin/sh
+"$MB71_MV" "$@" || exit $?
+case "$4" in
+    */.cleanup.*/checkpoint)
+        printf 'replacement\n' > "$MB51_DIR/new.log"
+        "$MB71_MV" "$MB51_DIR/new.log" "$MB51_DIR/configure.log" ;;
+esac
+SH
+        my $file = "$dir/log-loss.conf";
+        my $marker = "$dir/run/log-loss.conf.quick-resume";
+        my $start = length $read->('events');
+        for my $mode (qw(quick resume)) {
+            my $out = $mode eq 'quick'
+                ? qx{printf '%s\\n' '' '' '' y | $run -c "$file" 2>&1}
+                : qx{bash "$dir/configure" --resume -c "$file" </dev/null 2>&1};
+            isnt($?, 0, "late log replacement stops $mode");
+            unlike($out, qr/Configuration completed/, 'no false success');
+            is($read->('configure.log'), "replacement\n", 'replacement log untouched');
+            ok(-f $marker, "checkpoint available after $mode log failure");
+            like($out, qr/Restored .*log-loss\.conf\.quick-resume/, 'report restored path');
+        }
+        unlink "$dir/bin/mv" or die $!;
+        my $retry = qx{bash "$dir/configure" --resume -c "$file" </dev/null 2>&1};
+        is($?, 0, 'resume after repairing log') or diag $retry;
+        ok(!-e $marker, 'successful retry clears checkpoint');
+        my @creates = substr($read->('events'), $start) =~ /^create$/mg;
+        is(scalar @creates, 1, 'no repeat provisioning');
+    }
+    {
+        my ($real) = grep { -x $_ } map { "$_/rm" } split /:/, $ENV{PATH};
+        local $ENV{MB71_RM} = $real;
+        $stub->('bin/rm', <<'SH');
+#!/bin/sh
+"$MB71_RM" "$@" || exit $?
+case "$2" in
+    */.cleanup.*/checkpoint)
+        printf 'replacement\n' > "$MB51_DIR/new.log"
+        mv "$MB51_DIR/new.log" "$MB51_DIR/configure.log" ;;
+esac
+SH
+        my $out = qx{printf '%s\\n' '' '' '' y | $run -c "$dir/after.conf" 2>&1};
+        isnt($?, 0, 'report failure of final log write');
+        like($out, qr/checkpoint removed.*Do not repeat database setup/, 'distinguish completed cleanup');
+        unlike($out, qr/Configuration completed|Restored /, 'no false success or restoration');
+        ok(!-e "$dir/run/after.conf.quick-resume", 'do not recreate a completed checkpoint');
+        unlink "$dir/bin/rm" or die $!;
+    }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
     my $partial = qx{printf '%s\\n' irc.libera.chat RetryBot '#retry' y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
