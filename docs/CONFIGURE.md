@@ -141,6 +141,12 @@ If the file changed or disappeared, the wizard stops. Keep any replacement
 file and inspect the database before retrying. IRC settings may already
 have been committed.
 
+If the IRC log fails during a quick setup transaction, the helper attempts
+a rollback. If the transaction already committed, the error says so.
+Repair `install/configure.log` and retry with `--resume` using the original
+configuration. Resume checks existing IRC records before adding anything.
+If rollback failed, inspect the database first.
+
 Before deleting the checkpoint, the wizard writes the final check result
 to the log. If this fails, repair the log and retry the original resume
 command once the wizard confirms restoration. If only the completion

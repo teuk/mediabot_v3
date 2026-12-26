@@ -91,7 +91,26 @@ package DBI;
 sub available_drivers { 'MariaDB' }
 sub connect { bless {}, 'DBI' }
 sub do { 1 }
-sub begin_work { 1 }
+sub break_irc_log {
+    require POSIX;
+    for my $path (glob '/proc/self/fd/*') {
+        next unless (readlink($path) // '') eq "$ENV{MB51_DIR}/install/configure.log";
+        my ($fd) = $path =~ m{/(\d+)$};
+        open my $full, '>', '/dev/full' or die $!;
+        POSIX::dup2(fileno($full), $fd) == $fd or die $!;
+        return;
+    }
+    die "IRC log descriptor missing";
+}
+sub begin_work {
+    break_irc_log() if ($ENV{MB72_LOG} // '') =~ /^(before|rollback)$/;
+    return 1;
+}
+sub rollback {
+    die "fixture rollback refused" if $ENV{MB72_LOG} eq 'rollback';
+    warn "fixture rollback\n";
+    return 1;
+}
 sub selectrow_array { $ENV{MB53_CONFLICT} && $_[1] =~ /^SELECT EXISTS/ ? 1 : 0 }
 sub prepare { bless { Database => $_[0], query => $_[1] }, 'DBI' }
 sub fetchrow_hashref { return }
@@ -106,6 +125,10 @@ sub execute {
 }
 sub last_insert_id { 1 }
 sub commit {
+    if ($ENV{MB72_LOG}) {
+        warn "fixture commit\n";
+        break_irc_log() if $ENV{MB72_LOG} eq 'after';
+    }
     if (my $path = $ENV{MB61_SWAP}) {
         open my $fh, '>', "$path.new" or die $!;
         print {$fh} "replacement\n";
@@ -489,6 +512,28 @@ SH
             $before = $read->('events');
             $stub->($verifier, $normal);
             unlink "$dir/$helper" or die $!;
+        }
+        SKIP: {
+            my $checkpoint = $read->($marker);
+            skip 'Linux descriptor fault injection unavailable', 17 unless -d '/proc/self/fd' && -w '/dev/full';
+            for my $phase (qw(before rollback after)) {
+                local $ENV{MB72_LOG} = $phase;
+                my $out = qx{$resume </dev/null 2>&1};
+                isnt($?, 0, "IRC log failure $phase commit stops resume");
+                like($out, qr/Cannot write .*install\/configure\.log/, 'identify failed IRC log');
+                unlike($out, qr/IRC settings saved|Configuration completed/, 'no false success');
+                ok(-f "$dir/$marker" && $read->($marker) eq $checkpoint, 'preserve recovery checkpoint');
+                if ($phase eq 'before') {
+                    like($out, qr/fixture rollback/, 'roll back on failed log');
+                    unlike($out, qr/fixture commit/, 'no commit on failed log');
+                } elsif ($phase eq 'rollback') {
+                    like($out, qr/Rollback failed.*Check the database/, 'require review if rollback fails');
+                    unlike($out, qr/fixture commit|transaction rolled back/, 'no incorrect transaction outcome');
+                } else {
+                    like($out, qr/fixture commit.*already committed/s, 'report committed transaction');
+                }
+            }
+            $before = $read->('events');
         }
         my ($secret) = $original =~ /^MAIN_PROG_DBPASS=(\w+)$/m;
         unlike($read->($marker), qr/\Q$secret\E/, 'no credentials in checkpoint');
