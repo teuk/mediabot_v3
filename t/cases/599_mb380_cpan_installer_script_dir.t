@@ -234,6 +234,22 @@ PERL
             }
             rename "$dir/$file.saved", "$dir/$file" or die $!;
         }
+        {
+            my $file = 'Mediabot/Conf.pm';
+            rename "$dir/$file", "$dir/$file.saved" or die $!;
+            my $block = "<<<<<<< HEAD\r\n1;\r\n=======\r\n2;\r\n>>>>>>> topic\r\n";
+            $stub->($file, "package Mediabot::Conf;\n$block");
+            for my $mode ('--check', '') {
+                my $out = qx{$run $mode </dev/null 2>&1};
+                is($?, 1 << 8, 'unresolved conflict stops quick setup');
+                like($out, qr/\Q$file\E:2 \(unresolved Git conflict\)/, 'show opening line');
+                unlike($out, qr/Prerequisites OK|IRC server hostname|topic/, 'no prompts or conflict contents');
+            }
+            $stub->($file, "=head1 Sample\n$block\n=cut\n1;\n__DATA__\n$block");
+            my $out = qx{$run --check </dev/null 2>&1};
+            is($?, 0, 'ignore markers in documentation and data') or diag $out;
+            rename "$dir/$file.saved", "$dir/$file" or die $!;
+        }
         chmod 0600, "$dir/install/cpan_install.sh" or die $!;
         my $out = qx{printf '%s\\n' '' '' '' y | $run 2>&1};
         like($out, qr/cpan_install\.sh/, 'real quick setup checks executable permissions');
@@ -743,6 +759,12 @@ SH
             like($out, qr/\Q$file\E \(no code found\)/, 'resume identifies truncated module');
             ok($read->($marker) eq $checkpoint, 'preserve checkpoint for repair');
             is($read->('events'), $before, 'no installer activity before repair');
+            $stub->($file, "# one\n# two\n<<<<<<< HEAD\n1;\n||||||| base\n0;\n=======\n2;\n>>>>>>> topic\n");
+            my $conflict = qx{$resume </dev/null 2>&1};
+            is($?, 1 << 8, 'diff3 conflict blocks resume');
+            like($conflict, qr/\Q$file\E:3 \(unresolved Git conflict\)/, 'line numbers restart in indirect modules');
+            ok($read->($marker) eq $checkpoint, 'conflict preserves checkpoint');
+            is($read->('events'), $before, 'no installer activity on conflict');
             $stub->($file, $body);
         }
         {
