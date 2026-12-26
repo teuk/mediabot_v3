@@ -440,6 +440,41 @@ SH
             unlink "$dir/bin/rm", "$dir/bin/mv";
             $before = $read->('events');
         }
+        {
+            my ($real) = grep { -x $_ } map { "$_/rm" } split /:/, $ENV{PATH};
+            local $ENV{MB63_RM} = $real;
+            local $ENV{MB63_PATH} = "$dir/$marker";
+            $stub->('bin/rm', <<'SH');
+#!/bin/sh
+case "$2" in
+    */.cleanup.*/checkpoint)
+        if [ "$MB63_BUSY" = yes ]; then printf 'new owner\n' > "$MB63_PATH"; fi
+        exit 62 ;;
+esac
+exec "$MB63_RM" "$@"
+SH
+            for my $busy (qw(no yes)) {
+                local $ENV{MB63_BUSY} = $busy;
+                my @prior = glob("$dir/run/.cleanup.*/checkpoint");
+                my $out = qx{$resume </dev/null 2>&1};
+                isnt($?, 0, 'interrupted cleanup fails');
+                unlike($out, qr/Configuration completed/, 'no false success after removal failure');
+                my @after = glob("$dir/run/.cleanup.*/checkpoint");
+                if ($busy eq 'no') {
+                    ok(-f "$dir/$marker" && $read->($marker) eq $checkpoint, 'restore original recovery data');
+                    is(scalar @after, scalar @prior, 'no stranded private checkpoint');
+                    like($out, qr/Restored.*resume\.conf\.quick-resume/, 'explain restoration');
+                } else {
+                    ok(-f "$dir/$marker" && $read->($marker) eq "new owner\n", 'never replace a new owner');
+                    is(scalar @after, 1 + @prior, 'keep private checkpoint on collision');
+                    like($out, qr/Checkpoint conflict.*resume\.conf\.quick-resume.*cleanup\./, 'report both paths');
+                }
+                $stub->($marker, $checkpoint);
+                chmod 0600, "$dir/$marker" or die $!;
+            }
+            unlink "$dir/bin/rm" or die $!;
+            $before = $read->('events');
+        }
         my $result = qx{$resume </dev/null 2>&1};
         is($?, 0, 'resume when dependencies are available') or diag $result;
         is($read->('resume.conf') eq $original ? 1 : 0, 1, 'configuration and password unchanged');
