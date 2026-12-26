@@ -41,6 +41,9 @@ from the project directory after preparing Debian and starting MariaDB.
 ./configure --quick
 ```
 
+All four prompts accept Unix (LF) and Windows (CRLF) line endings.
+The final confirmation must end with a newline.
+
 1. Enter the IRC hostname (default `irc.undernet.org`). Pasting a hostname
    with surrounding whitespace or a final dot is fine. Only an empty answer
    selects the default. URLs and host:port pairs prompt you to try again.
