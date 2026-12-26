@@ -255,6 +255,17 @@ PERL
     is($?, 2 << 8, 'quick setup rejects incompatible phases');
     my $bad = qx{printf '%s\\n' 'invalid server' | $run 2>&1};
     like($bad, qr/Invalid IRC server hostname/, 'invalid hostname requires another answer');
+    my $long = 'a' x 63;
+    my $limit = "$long.$long.$long." . ('b' x 61);
+    for my $host ('irc..libera.chat', 'irc.-bad.net', 'irc-.example', "${long}a.org", "${limit}a") {
+        my $retry = qx{printf '%s\\n' '$host' irc.libera.chat. MyBot '' n | $run 2>&1};
+        like($retry, qr/Invalid IRC server hostname.*Libera \(irc\.libera\.chat\), nick MyBot/s,
+            'retry malformed host before nickname and normalize final dot');
+    }
+    for my $host ('localhost', "$limit.") {
+        my $review = qx{printf '%s\\n' '$host' '' '' n | $run 2>&1};
+        like($review, qr/IRC: .*nick mediabot/, 'accept single label and maximum hostname length');
+    }
     ok(!-e "$dir/events", 'no sudo on invalid input');
     my $output = qx{printf '%s\\n' irc.libera.chat MyBot '' y | $run 2>&1};
     is($?, 0, 'quick install completes with no more answers') or diag $output;

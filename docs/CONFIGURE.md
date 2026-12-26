@@ -41,7 +41,9 @@ from the project directory after preparing Debian and starting MariaDB.
 ./configure --quick
 ```
 
-1. Enter the IRC hostname (default `irc.undernet.org`).
+1. Enter the IRC hostname (default `irc.undernet.org`). A final dot is removed.
+   The wizard checks the spelling rules for each label before asking for a
+   nickname. It does not check DNS or connect to IRC.
 2. Choose a nickname (default `mediabot`).
 3. Choose the console channel. A nickname of `MyBot` suggests `#MyBot`.
 4. Review the settings and enter `y` or `yes` to install. Enter alone cancels.
