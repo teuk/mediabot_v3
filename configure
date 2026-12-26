@@ -446,6 +446,21 @@ check_active_checkpoint() {
         fail "Checkpoint changed or disappeared: $checkpoint. Inspect the database and configuration before retrying."
 }
 
+recover_quick_cleanup() {
+    local dir=$1 held=$2
+    # The move may have completed even if the command was interrupted.
+    if [[ ! -e "$held" && ! -L "$held" ]]; then
+        rmdir -- "$dir" 2>/dev/null || :
+        return 0
+    fi
+    if mv -nT -- "$held" "$checkpoint" && [[ ! -e "$held" && ! -L "$held" ]]; then
+        rmdir -- "$dir" || :
+        printf 'Restored %s. Inspect it before retrying.\n' "$checkpoint" >&2
+    else
+        printf 'Checkpoint conflict. Inspect %s and the preserved entry at %s before retrying.\n' "$checkpoint" "$held" >&2
+    fi
+}
+
 finish_quick_setup() (
     local dir held digest
     check_active_checkpoint
@@ -457,25 +472,24 @@ finish_quick_setup() (
     dir=$(mktemp -d -- "${checkpoint%/*}/.cleanup.XXXXXXXX") ||
         fail "Cannot create a private cleanup directory for $checkpoint."
     held="$dir/checkpoint"
+    trap 'recover_quick_cleanup "$dir" "$held"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     if ! mv -T -- "$checkpoint" "$held"; then
-        rmdir -- "$dir" || :
         fail "Cannot move $checkpoint for cleanup. Inspect $dir and $checkpoint."
     fi
     if [[ ! -L "$held" && -f "$held" && "$held" -ef /dev/fd/8 &&
           "$(sha256sum <"$held")" == "$digest" ]]; then
         rm -- "$held" || fail "Cannot remove the private checkpoint $held."
+        trap - EXIT HUP INT TERM
         rmdir -- "$dir"
         [[ ! -e "$checkpoint" && ! -L "$checkpoint" ]] ||
             fail "New checkpoint at $checkpoint. Inspect it before retrying."
         exit 0
     fi
 
-    # Restore a displaced entry only if nobody has reclaimed its name.
-    if mv -nT -- "$held" "$checkpoint" && [[ ! -e "$held" && ! -L "$held" ]]; then
-        rmdir -- "$dir"
-        fail "Checkpoint changed during cleanup. Restored $checkpoint. Inspect it before retrying."
-    fi
-    fail "Checkpoint conflict. Inspect $checkpoint and the preserved entry at $held before retrying."
+    fail "Checkpoint changed during cleanup. Inspect the database before retrying."
 )
 
 resume_quick() {

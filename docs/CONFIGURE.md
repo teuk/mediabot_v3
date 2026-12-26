@@ -115,10 +115,11 @@ file and inspect the database before retrying. IRC settings may already
 have been committed.
 
 Cleanup moves the entry into a private directory under `run/` and checks
-its identity and contents before deletion. A displaced replacement is
-restored without overwriting a newer entry. If the original name is taken,
-the error lists both paths. Keep both files for review. After an interruption
-during cleanup, also check `run/.cleanup.*/checkpoint` before retrying.
+its identity and contents before deletion. If removal fails or the cleanup
+process receives HUP, INT or TERM, it tries to restore the entry while it
+still exists. It never overwrites a newer entry. If the name is taken,
+inspect both reported paths. After a forced kill or power loss, check
+`run/.cleanup.*/checkpoint` manually before retrying.
 
 Quick setup prepares a private temporary file before creating the database.
 If preparation fails, the configuration already exists but database setup
