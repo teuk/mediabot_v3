@@ -370,6 +370,9 @@ SH
                          install/cpan_install.sh)) {
             my $body = $read->($file);
             $stub->($file, '');
+            my $check = qx{bash "$dir/configure" --check -c "$dir/resume.conf" </dev/null 2>&1};
+            like($check, qr/\Q$file\E/, "preview identifies empty $file");
+            unlike($check, qr/--resume|Prerequisites OK/, 'no unusable recovery command');
             my $out = qx{$resume </dev/null 2>&1};
             isnt($?, 0, "reject empty $file during resume");
             like($out, qr/\Q$file\E/, 'name the damaged file');
@@ -540,6 +543,18 @@ SH
                 isnt($?, 0, 'reject changed private checkpoint');
                 ok(-f $held[0] && !-e "$dir/$marker", 'changed file stays private');
                 truncate $held[0], length($checkpoint) or die $!;
+                my $irc = "$dir/install/configure.pl";
+                rename $irc, "$irc.saved" or die $!;
+                for my $command ($preview, $resume) {
+                    my $missing = qx{$command </dev/null 2>&1};
+                    isnt($?, 0, 'missing IRC script blocks recovery');
+                    like($missing, qr/install\/configure\.pl/, 'name missing IRC script before restoration');
+                    unlike($missing, qr/--resume|Recovered interrupted cleanup/, 'no premature recovery');
+                    ok(-f $held[0] && !-e "$dir/$marker", 'leave private checkpoint in place');
+                }
+                rename "$irc.saved", $irc or die $!;
+                is($read->('events'), $events_before, 'no installer activity before repair');
+                ok($read->('configure.log') eq $log_before, 'preserve log before repair');
             }
             $before = $read->('events');
         }
