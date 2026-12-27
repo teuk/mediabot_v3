@@ -623,6 +623,13 @@ sub execute {
     }
     if ($ENV{MB2113}) {
         if ($sth->{table} eq 'NETWORK') {
+            if (($ENV{MB2117_SWAP} // '') eq 'edit') {
+                open my $change, '+<', 'atomic.conf' or die $!;
+                print {$change} '!' or die $!;
+                close $change or die $!;
+            } elsif ($ENV{MB2117_SWAP}) {
+                rename 'replacement.conf', 'atomic.conf' or die $!;
+            }
             die "expected a bound network name" unless $value eq $ENV{MB2113};
             $sth->{row} = $sth->{sql} =~ /network_name = \?/
                 ? {id_network => 2, network_name => $value}
@@ -806,6 +813,60 @@ DRIVER
                 like($out, qr/Configuration written for network Undernet/, 'keep confirmed network');
                 unlike($out, qr/uninitialized|insert server|delete request/, 'discard incomplete server action');
             }
+        }
+        {
+            local $ENV{MB2113} = 'OtherNet';
+            my $path = "$legacy/atomic.conf";
+            my $initial = $sample . "\n; " . ('x' x 8192) . "\n";
+            $stub->('legacy/atomic.conf', $initial);
+            chmod 0640, $path or die $!;
+            my $read_conf = sub {
+                open my $fh, '<:raw', $path or die $!;
+                local $/;
+                return scalar <$fh>;
+            };
+            my @before = stat $path;
+            my $edit = q{printf 'n\\nOtherNet\\nq\\n' | bash ../configure -s atomic.conf 2>&1};
+            unlink "$legacy/conf_servers.log" or die $!;
+            my $failed = qx{cd "\$MB51_DIR/legacy" && bash -c 'ulimit -f 2 || exit 1; exec bash ../configure -s atomic.conf' 2>&1 <<EOF
+n
+OtherNet
+q
+EOF};
+            is($?, 11 << 8, 'file size limit stops atomic save') or diag $failed;
+            like($failed, qr/Could not save .* atomically/, 'explain failed write');
+            unlike($failed, qr/Set CONN_SERVER_NETWORK|Configuration written/, 'no false save confirmation');
+            is($read_conf->(), $initial, 'failed write leaves every original byte intact');
+            is((stat $path)[1], $before[1], 'original inode retained on failure');
+            is((stat $path)[2] & 0777, 0640, 'original mode retained on failure');
+            my $out = qx{cd "\$MB51_DIR/legacy" && $edit};
+            is($?, 0, 'save after removing the file size limit') or diag $out;
+            my $expected = $initial;
+            $expected =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=OtherNet/m;
+            is($read_conf->(), $expected, 'change only the network line');
+            isnt((stat $path)[1], $before[1], 'publish a new inode');
+            is((stat $path)[2] & 0777, 0640, 'preserve permissions on replacement');
+            for my $kind (qw(symlink hardlink)) {
+                my $alias = "$legacy/alias.conf";
+                if ($kind eq 'symlink') { symlink $path, $alias or die $! }
+                else { link $path, $alias or die $! }
+                my $linked = qx{cd "\$MB51_DIR/legacy" && bash ../configure -s alias.conf </dev/null 2>&1};
+                is($?, 11 << 8, "reject $kind before editing");
+                unlike($linked, qr/Connect to database/, 'stop before database access');
+                unlink $alias or die $!;
+            }
+            local $ENV{MB2117_SWAP} = 'edit';
+            my $same_size = qx{cd "\$MB51_DIR/legacy" && $edit};
+            is($?, 11 << 8, 'detect in-place change of equal length');
+            is($read_conf->(), '!' . substr($expected, 1), 'retain concurrent in-place edit');
+            $stub->('legacy/replacement.conf', "concurrent edit\n");
+            $ENV{MB2117_SWAP} = 1;
+            my $swap = qx{cd "\$MB51_DIR/legacy" && $edit};
+            is($?, 11 << 8, 'reject a replacement during network selection');
+            is($read_conf->(), "concurrent edit\n", 'leave concurrent replacement intact');
+            opendir my $dh, $legacy or die $!;
+            is_deeply([grep { /^\.conf_servers\./ } readdir $dh], [], 'no leftover staging files');
+            closedir $dh;
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
     }
