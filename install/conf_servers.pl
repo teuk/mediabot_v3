@@ -12,6 +12,7 @@ use strict;
 use warnings;
 use diagnostics;
 use Date::Format;
+use Encode qw(decode FB_CROAK);
 use File::Basename;
 use File::Temp ();
 use IO::Handle ();
@@ -78,9 +79,10 @@ my @config_lines;
 my $line;
 while (defined($line = <$config_in>)) {
 	push @config_lines, $line unless $CONFIG_LIST;
-	chomp($line);
+	my $terminated = chomp($line);
 	if ( $line =~ /^CONN_SERVER_NETWORK=(.*)$/ ) {
 		$CONN_SERVER_NETWORK = $1;
+		$CONN_SERVER_NETWORK =~ s/\r\z// if $terminated;
 		$CONN_SERVER_NETWORK_CLAUSE_FOUND = 1;
 	}
 	if ( $line =~ /^MAIN_PROG_DDBNAME=(.*)$/ ) {
@@ -150,13 +152,14 @@ if ( $CONFIG_LIST ) {
 my $id_network;
 if (defined($CONN_SERVER_NETWORK) && ($CONN_SERVER_NETWORK ne "")) {
 	my $CONN_SERVER_NETWORK_OLD = $CONN_SERVER_NETWORK;
-	log_messageln("Current defined network : $CONN_SERVER_NETWORK");
+	my $display = valid_network_name($CONN_SERVER_NETWORK) ? $CONN_SERVER_NETWORK : '[invalid name]';
+	log_messageln("Current defined network : $display");
 	my $answer = read_network_answer("Do you want to keep that network (y/n) [y] : ");
 	if ($answer eq "n") {
 		($id_network,$CONN_SERVER_NETWORK) = addIrcNetwork();
 	}
 	else {
-		log_messageln("Keeping $CONN_SERVER_NETWORK, checking database");
+		log_messageln("Keeping $display, checking database");
 		($id_network,$CONN_SERVER_NETWORK) = getNetworkInfos($CONN_SERVER_NETWORK);
 		if (defined($id_network)) {
 			log_messageln("Network $CONN_SERVER_NETWORK already exists in database (id_network : $id_network)");
@@ -244,12 +247,33 @@ sub dbConnect {
 	return $dbh;
 }
 
+sub valid_network_name {
+	my ($name) = @_;
+	return 0 unless defined $name;
+	# STDIN and the config provide bytes. DBI may already return characters.
+	# Decode only the local copy to count VARCHAR characters, preserving the original.
+	unless (utf8::is_utf8($name)) {
+		$name = eval { decode('UTF-8', $name, FB_CROAK) };
+		return 0 unless defined $name;
+	}
+	return length($name) && length($name) <= 255
+	    && $name !~ /\A\s|\s\z|[\p{Cc}\p{Zl}\p{Zp}]/u;
+}
+
 sub getNetworkInfos {
 	my ($sNetworkParam) = @_;
+	unless (valid_network_name($sNetworkParam)) {
+		log_messageln("Invalid IRC network name. Use 1-255 UTF-8 characters without leading or trailing whitespace, control characters or line breaks.");
+		exit 2;
+	}
 	my $sQuery = "SELECT id_network, network_name FROM NETWORK WHERE network_name = ?";
 	my $sth = $dbh->prepare($sQuery);
 	if ($sth && $sth->execute($sNetworkParam)) {
 		my $ref = $sth->fetchrow_hashref();
+		if ($ref && !valid_network_name($ref->{'network_name'})) {
+			log_messageln("Invalid IRC network name returned by MariaDB. Check NETWORK before retrying.");
+			exit 10;
+		}
 		return ($ref->{'id_network'}, $ref->{'network_name'}) if $ref;
 		return (undef, undef) unless $sth->err;
 	}

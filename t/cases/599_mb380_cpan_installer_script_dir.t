@@ -605,6 +605,7 @@ sub prepare {
 }
 sub execute {
     my ($sth, $value) = @_;
+    warn "network lookup\n" if $ENV{MB2120} && $sth->{table} eq 'NETWORK';
     if ($ENV{MB2119}) {
         if ($sth->{sql} =~ /^INSERT INTO (NETWORK|SERVERS)/) {
             warn "fixture insert $1\n";
@@ -647,7 +648,7 @@ sub execute {
             }
             die "expected a bound network name" unless $value eq $ENV{MB2113};
             $sth->{row} = $sth->{sql} =~ /network_name = \?/
-                ? {id_network => 2, network_name => $value}
+                ? {id_network => 2, network_name => ($ENV{MB2120_ROW} // $value)}
                 : {id_network => 1, network_name => 'NetX1'};
         } else {
             die "wrong network ID" unless $value == 2;
@@ -936,6 +937,41 @@ EOF};
             my $out = qx{$edit};
             is($?, 0, 'accept maximum unsigned BIGINT') or diag $out;
             like($out, qr/Added network OtherNet .*18446744073709551615/, 'preserve exact ID digits');
+        }
+        {
+            local $ENV{MB2120} = 1;
+            my $edit = 'cd "$MB51_DIR/legacy" && printf "%s" "$MB2120_INPUT" | bash ../configure -s names.conf 2>&1';
+            my $accent = "\xc3\xa9";
+            for my $case (['keep', 'Bad '], ['row', "Bad\nOther=1"],
+                          map { ['new', $_] } ('   ', ' Net', "Net\tLab", "Net\rLab", "\xff", $accent x 256)) {
+                my ($mode, $name) = @$case;
+                my $conf = $sample;
+                $conf =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=$name/m if $mode eq 'keep';
+                $stub->('legacy/names.conf', $conf);
+                local $ENV{MB2120_INPUT} = $mode eq 'new' ? "n\n$name\nq\n" : "y\nq\n";
+                local $ENV{MB2113} = 'Undernet' if $mode eq 'row';
+                local $ENV{MB2120_ROW} = $name if $mode eq 'row';
+                my $out = qx{$edit};
+                is($?, ($mode eq 'row' ? 10 : 2) << 8, "reject invalid network ($mode)") or diag $out;
+                like($out, qr/Invalid IRC network name/, 'explain invalid selection');
+                unlike($out, qr/network lookup|INSERT attempted/, 'reject before lookup') unless $mode eq 'row';
+                open my $file, '<', "$legacy/names.conf" or die $!;
+                is(do { local $/; <$file> }, $conf, 'leave config unchanged');
+                close $file;
+            }
+            for my $name ('Undernet', "R${accent}seau Test", $accent x 255) {
+                local $ENV{MB2113} = $name;
+                my $conf = $sample;
+                my $keep = $name eq 'Undernet';
+                $conf =~ s/^(CONN_SERVER_NETWORK=.*)$/$1\r/m if $keep;
+                local $ENV{MB2120_INPUT} = $keep ? "y\nq\n" : "n\n$name\nq\n";
+                $stub->('legacy/names.conf', $conf);
+                my $out = qx{$edit};
+                is($?, 0, 'accept CRLF config or valid UTF-8 selection') or diag $out;
+                open my $file, '<', "$legacy/names.conf" or die $!;
+                like(do { local $/; <$file> }, qr/^CONN_SERVER_NETWORK=\Q$name\E$/m, 'preserve UTF-8 bytes');
+                close $file;
+            }
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
     }
