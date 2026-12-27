@@ -593,7 +593,10 @@ sub connect {
     return undef;
 }
 sub prepare {
-    die "INSERT attempted" if $_[1] =~ /^INSERT INTO NETWORK/;
+    if ($_[1] =~ /^INSERT INTO NETWORK/ && !$ENV{MB2119}) {
+        warn "INSERT attempted\n";
+        return undef;
+    }
     if (($ENV{MB2112} // '') eq 'prepare') {
         $_[0]{err} = 2013;
         return undef;
@@ -602,6 +605,17 @@ sub prepare {
 }
 sub execute {
     my ($sth, $value) = @_;
+    if ($ENV{MB2119}) {
+        if ($sth->{sql} =~ /^INSERT INTO (NETWORK|SERVERS)/) {
+            warn "fixture insert $1\n";
+            return '0E0' if $ENV{MB2119} eq 'none';
+            return 2 if $ENV{MB2119} eq 'many';
+            return 1;
+        }
+        $sth->{row} = {id_network => 2, network_name => 'Undernet'}
+            if $sth->{table} eq 'NETWORK' && $ENV{MB2119_SERVER};
+        return 1;
+    }
     if ($ENV{MB2115} && $sth->{sql} =~ /^(SELECT id_server FROM|INSERT INTO) SERVERS/) {
         die "wrong server parameters" unless @_ == 3 && $value == 2;
         if ($sth->{sql} =~ /^INSERT/) {
@@ -643,7 +657,7 @@ sub execute {
 }
 sub fetchrow_hashref {
     my ($sth) = @_;
-    return delete $sth->{row} if $ENV{MB2113};
+    return delete $sth->{row} if $ENV{MB2113} || $ENV{MB2119};
     if ($ENV{MB2112}) {
         $sth->{err} = 2013 if $ENV{MB2112} eq 'fetch';
         return;
@@ -663,7 +677,13 @@ sub fetchrow_hashref {
     $sth->{err} = 2013 if $mode eq $sth->{table} || ($mode eq 'partial' && $sth->{table} eq 'SERVERS');
     return;
 }
-sub last_insert_id { 8 }
+sub last_insert_id {
+    return 8 unless $ENV{MB2119};
+    warn "fixture ID requested\n";
+    die "private driver detail" if $ENV{MB2119} eq 'throw';
+    return undef if $ENV{MB2119} eq 'missing';
+    return $ENV{MB2119_ID};
+}
 sub err { $_[0]{err} }
 sub finish { 1 }
 1;
@@ -888,6 +908,34 @@ EOF};
             opendir my $dh, $legacy or die $!;
             is_deeply([grep { /^\.conf_servers\./ } readdir $dh], [], 'no leftover staging files');
             closedir $dh;
+        }
+        {
+            my $edit = 'cd "$MB51_DIR/legacy" && printf "%s" "$MB2119_INPUT" | bash ../configure -s ids.conf 2>&1';
+            for my $case (['keep', 'missing'], ['new', 'missing'], ['server', 'missing'],
+                          ['new', 'none'], ['server', 'many'], ['server', 'throw'],
+                          ['keep', 'id', '0'], ['new', 'id', '12x'], ['server', 'id', '18446744073709551616']) {
+                my ($action, $mode, $id) = @$case;
+                local $ENV{MB2119} = $mode;
+                local $ENV{MB2119_ID} = $id // 8;
+                local $ENV{MB2119_SERVER} = $action eq 'server';
+                local $ENV{MB2119_INPUT} = $action eq 'server' ? "y\na\nirc.example.org\nq\n"
+                    : $action eq 'new' ? "n\nOtherNet\nq\n" : "y\nq\n";
+                $stub->('legacy/ids.conf', $sample);
+                my $out = qx{$edit};
+                is($?, 10 << 8, "unconfirmed insert stops $action ($mode)") or diag $out;
+                my $table = $action eq 'server' ? 'SERVERS' : 'NETWORK';
+                is_deeply([$out =~ /fixture insert (\w+)/g], [$table], 'one insert without retry');
+                like($out, qr/Cannot confirm $table insertion.*before retrying/, 'warn about possible saved row');
+                unlike($out, qr/Added network|added in SERVERS|Configuration written|private driver detail|uninitialized/, 'no false success or raw error');
+                unlike($out, qr/fixture ID requested/, 'no stale ID lookup') if $mode eq 'none' || $mode eq 'many';
+                unlike($out, qr/Set CONN_SERVER_NETWORK|Choose what to do/, 'stop before network save and menu') unless $action eq 'server';
+            }
+            local $ENV{MB2119} = 'id';
+            local $ENV{MB2119_ID} = '18446744073709551615';
+            local $ENV{MB2119_INPUT} = "n\nOtherNet\nq\n";
+            my $out = qx{$edit};
+            is($?, 0, 'accept maximum unsigned BIGINT') or diag $out;
+            like($out, qr/Added network OtherNet .*18446744073709551615/, 'preserve exact ID digits');
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
     }
