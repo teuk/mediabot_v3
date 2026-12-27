@@ -40,6 +40,12 @@ with `-l`. A failed connection exits with status `9` before any query.
 Check MariaDB availability and the credentials in the selected file.
 
 Both legacy modes append to `conf_servers.log` in the working directory.
+Use a separate regular file owned by the current user, with no symbolic or
+hard links. The helper checks the opened log against the configuration
+before writing or connecting to MariaDB, including for `-l`. New logs use
+mode `0600` subject to the umask. Existing permissions are unchanged.
+If the log is unsafe, inspect it before moving or removing anything.
+
 The helper flushes each entry before continuing. A log failure exits with
 status `1` (a close failure preserves an earlier nonzero status). Check
 free space and permissions. If changes may already be saved, inspect the
