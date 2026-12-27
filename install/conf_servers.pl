@@ -138,10 +138,8 @@ my $id_network;
 if (defined($CONN_SERVER_NETWORK) && ($CONN_SERVER_NETWORK ne "")) {
 	my $CONN_SERVER_NETWORK_OLD = $CONN_SERVER_NETWORK;
 	log_messageln("Current defined network : $CONN_SERVER_NETWORK");
-	log_message("Do you want to keep that network (y/n) [y] : ");
-	$line=<STDIN>;
-	chomp($line);
-	if (defined($line) && ($line eq "n")) {
+	my $answer = read_network_answer("Do you want to keep that network (y/n) [y] : ");
+	if ($answer eq "n") {
 		($id_network,$CONN_SERVER_NETWORK) = addIrcNetwork();
 	}
 	else {
@@ -259,15 +257,22 @@ sub getNetworkInfos {
 	exit 10;
 }
 
-sub addIrcNetwork {
-	log_message("Enter network name : ");
-	$line=<STDIN>;
-	chomp($line);
-	while ($line eq "") {
-		log_message("Enter network name : ");
-		$line=<STDIN>;
-		chomp($line);
+sub read_network_answer {
+	my ($prompt) = @_;
+	log_message($prompt);
+	my $answer = <STDIN>;
+	unless (defined($answer) && chomp($answer)) {
+		log_messageln("Input closed before network selection. No changes made.");
+		exit 2;
 	}
+	return $answer;
+}
+
+sub addIrcNetwork {
+	my $line;
+	do {
+		$line = read_network_answer("Enter network name : ");
+	} until (length $line);
 	my ($id_network,$sNetworkName) = getNetworkInfos($line);
 	if (defined($id_network)) {
 		log_messageln("Network $sNetworkName already exists in database (id_network : $id_network)");
@@ -355,32 +360,17 @@ sub getIrcserversNetwork {
 sub menuServers {
 	my ($id_network) = @_;
 	my $sResponse;
-	log_message("Choose what to do (a)dd, (r)emove or (q)uit [a] : ");
-	$line=<STDIN>;
-	chomp($line);
-	if ($line eq "") { 
-		$sResponse = "a";
-	}
-	else {
-		$sResponse = $line;
-	}
-	while (($sResponse ne "a") && ($sResponse ne "r") && ($sResponse ne "q")){
+	do {
 		log_message("Choose what to do (a)dd, (r)emove or (q)uit [a] : ");
-		$line=<STDIN>;
-		chomp($line);
-		if ($line eq "") { 
-			$sResponse = "a";
-		}
-		else {
-			$sResponse = $line;
-		}
-	}
+		$sResponse = <STDIN>;
+		return "q" unless defined($sResponse) && chomp($sResponse);
+		$sResponse = "a" if $sResponse eq "";
+	} until ($sResponse eq "a" || $sResponse eq "r" || $sResponse eq "q");
 	if ( $sResponse eq "a" ) {
 		while (1) {
 			log_message("Enter server hostname (or hostname:port) : ");
 			my $hostname = <STDIN>;
-			return "q" unless defined $hostname;
-			chomp $hostname;
+			return "q" unless defined($hostname) && chomp($hostname);
 			next unless length $hostname;
 			my $id_server = getIrcServerId($id_network, $hostname);
 			if (defined $id_server) {
@@ -396,8 +386,7 @@ sub menuServers {
 		while (1) {
 			log_message("Enter server id or (q)uit : ");
 			my $id_server = <STDIN>;
-			return "q" unless defined $id_server;
-			chomp $id_server;
+			return "q" unless defined($id_server) && chomp($id_server);
 			last if $id_server eq "q";
 			unless ($id_server =~ /\A[1-9][0-9]*\z/) {
 				log_messageln("Enter a positive numeric server ID.");

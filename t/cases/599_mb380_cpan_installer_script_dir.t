@@ -782,6 +782,31 @@ DRIVER
             like($out, qr/IRC server lookup failed/, 'explain lookup failure');
             unlike($out, qr/insert server|added in SERVERS/, 'no insertion on read error');
         }
+        {
+            local $ENV{MB2113} = 'Undernet';
+            $stub->('legacy/eof.conf', $sample);
+            my $edit = 'cd "$MB51_DIR/legacy" && printf "%s" "$MB2116_INPUT" | timeout 5 bash ../configure -s eof.conf 2>&1';
+            for my $input ('', 'y', "n\n", "n\n\n", "n\nPartial") {
+                local $ENV{MB2116_INPUT} = $input;
+                my $out = qx{$edit};
+                is($?, 2 << 8, 'closed input cancels incomplete network selection');
+                like($out, qr/Input closed before network selection/, 'explain cancellation');
+                unlike($out, qr/uninitialized|Keeping |INSERT attempted|Going on with|Set CONN_SERVER_NETWORK/,
+                    'no implicit acceptance or network change');
+            }
+            open my $saved, '<', "$legacy/eof.conf" or die $!;
+            is(do { local $/; <$saved> }, $sample, 'preserve configuration on interrupted selection');
+            close $saved;
+            local $ENV{MB2114} = 'remove';
+            local $ENV{MB2115} = 'add';
+            for my $input ("\n", "y\nx\n", "y\na\npartial", "y\nr\n7") {
+                local $ENV{MB2116_INPUT} = $input;
+                my $out = qx{$edit};
+                is($?, 0, 'closed input exits menu after network selection');
+                like($out, qr/Configuration written for network Undernet/, 'keep confirmed network');
+                unlike($out, qr/uninitialized|insert server|delete request/, 'discard incomplete server action');
+            }
+        }
         unlink "$dir/install/conf_servers.pl" or die $!;
     }
     my $preview = qx{$run --check </dev/null 2>&1};
