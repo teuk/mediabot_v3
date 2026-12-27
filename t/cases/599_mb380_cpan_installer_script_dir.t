@@ -539,6 +539,14 @@ PERL
             like($out, qr/Conflicting configuration paths|Cannot combine -s/, 'explain the conflict');
             unlike($out, qr/legacy invoked|Prerequisites OK/, 'no dispatch or silent selection');
         }
+        for my $args ('-s mediabot.sample.conf --skip-db',
+                      '--sync-only -s mediabot.sample.conf',
+                      '-s mediabot.sample.conf -l --drift-only') {
+            my $out = qx{cd "\$MB51_DIR" && bash ./configure $args </dev/null 2>&1};
+            is($?, 2 << 8, "reject incompatible legacy workflow: $args");
+            like($out, qr/-s requires database access.*Use -c/, 'explain how to select the intended workflow');
+            unlike($out, qr/legacy invoked/, 'stop before the legacy database connection');
+        }
         my $same = qx{$run --check --config first.conf -c first.conf 2>&1};
         is($?, 0, 'allow repeated identical paths across aliases') or diag $same;
         my $repeat = qx{cd "\$MB51_DIR" && bash ./configure -s ./--check -s ./--check -l 2>&1};
