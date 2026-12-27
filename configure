@@ -406,6 +406,12 @@ check_quick_schema() {
             SERVERS => [qw(id_network server_hostname)],
             CHANNEL => [qw(name description key chanmode auto_join)],
         );
+        # Generic networks use the hostname. Channel names include the #.
+        my %minimum = (
+            "NETWORK.network_name" => 253, "SERVERS.server_hostname" => 253,
+            "CHANNEL.name" => 64, "CHANNEL.description" => length("console"),
+            "CHANNEL.chanmode" => length("+stn"),
+        );
         my ($table, %columns);
         my %needed = map { $_ => 1 } keys %required;
         while (<$sql>) {
@@ -423,8 +429,8 @@ check_quick_schema() {
             } elsif (defined $table && exists $required{$table}) {
                 # Packaged DDL has one column per line. A KEY index does
                 # not declare the quoted CHANNEL.key column.
-                if (/^\s*`(\w+)`\s+[A-Za-z]/ || /^\s*(?!KEY\b)(\w+)\s+[A-Za-z]/i) {
-                    $columns{$table}{lc $1} = 1;
+                if (/^\s*(?!KEY\b)(`?)(\w+)\1\s+([a-z].*)/i) {
+                    $columns{$table}{lc $2} = $3;
                 }
             }
             next if /^\s*$/;
@@ -441,14 +447,26 @@ check_quick_schema() {
             unless $last && $footer;
         die "Incomplete $file. Missing IRC table declarations: "
             . join(", ", sort keys %needed) . ". Restore the full schema.\n" if %needed;
-        my @missing;
+        my (@missing, @short);
         for my $name (sort keys %required) {
             for my $column (@{$required{$name}}) {
-                push @missing, "$name.$column" unless $columns{$name}{$column};
+                my $field = "$name.$column";
+                my $decl = $columns{$name}{$column};
+                unless (defined $decl) {
+                    push @missing, $field;
+                    next;
+                }
+                next unless exists $minimum{$field};
+                next if $decl =~ /^(?:TINY|MEDIUM|LONG)?TEXT\b/i;
+                my $min = $minimum{$field};
+                next if $decl =~ /^(?:VAR)?CHAR\s*\(\s*(\d+)\s*\)/i && $1 >= $min;
+                push @short, "$field (need at least $min characters)";
             }
         }
         die "Incomplete $file. Missing IRC columns: "
             . join(", ", @missing) . ". Restore the full schema.\n" if @missing;
+        die "Incompatible $file. IRC text columns: "
+            . join(", ", @short) . ". Restore the full schema.\n" if @short;
     ' "$INSTALL_DIR/mediabot.sql"
 }
 
