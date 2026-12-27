@@ -158,8 +158,12 @@ Keep any existing credentials. The quick path never resets an existing account.
 ## Resume an interrupted quick installation
 
 When the database import finishes, the wizard prints a recovery command.
-Run it as the same user from the project directory. Keep the original
-configuration and the private checkpoint in its `run/` directory.
+Paste the complete command into Bash as the same user from any directory.
+It runs in the project directory with the original configuration path and
+leaves your shell in its current directory. Keep the original configuration
+and the private checkpoint in the `run/` directory beside the configuration file.
+
+From the project directory with the default configuration, you can also run
 
 ```bash
 ./configure --resume
