@@ -112,6 +112,12 @@ Interactive network selection treats `_` and `%` as literal characters.
 MariaDB compares names using the column's collation. For example, entering
 `Net_1` no longer selects `NetX1`.
 
+If another writer creates a network between lookup and insertion, a duplicate
+key error triggers one more lookup by full name. The helper uses the stored
+name and ID without retrying the insert. A match on the 191-character index
+prefix alone is insufficient. Without a confirmed row the edit stops with
+status `10` and leaves the configuration unchanged.
+
 In interactive mode, a failed network lookup also exits with status `10`
 before adding a network or updating the configuration. This applies both
 when keeping the configured network and when entering another name.
