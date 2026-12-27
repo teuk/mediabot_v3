@@ -592,7 +592,12 @@ sub connect {
     return bless {}, 'DBI' if $ENV{MB2109} eq 'ok';
     return undef;
 }
+my $server_reads = 0;
 sub prepare {
+    if (defined $ENV{MB2121} && $_[1] =~ /FROM SERVERS/ && ++$server_reads == 2) {
+        return undef if $ENV{MB2121} eq 'prepare';
+        return bless { table => 'SERVERS', sql => $_[1], final => 1 }, 'DBI';
+    }
     if ($_[1] =~ /^INSERT INTO NETWORK/ && !$ENV{MB2119}) {
         warn "INSERT attempted\n";
         return undef;
@@ -605,6 +610,7 @@ sub prepare {
 }
 sub execute {
     my ($sth, $value) = @_;
+    return undef if $sth->{final} && $ENV{MB2121} eq 'execute';
     warn "network lookup\n" if $ENV{MB2120} && $sth->{table} eq 'NETWORK';
     if ($ENV{MB2119}) {
         if ($sth->{sql} =~ /^INSERT INTO (NETWORK|SERVERS)/) {
@@ -658,6 +664,14 @@ sub execute {
 }
 sub fetchrow_hashref {
     my ($sth) = @_;
+    if ($sth->{final}) {
+        my $n = ++$sth->{seen};
+        my $partial = $ENV{MB2121} eq 'partial';
+        return {id_server => $n, server_hostname => "irc$n.example.org"}
+            if $n <= ($partial ? 1 : $ENV{MB2121});
+        $sth->{err} = 2013 if $partial;
+        return;
+    }
     return delete $sth->{row} if $ENV{MB2113} || $ENV{MB2119};
     if ($ENV{MB2112}) {
         $sth->{err} = 2013 if $ENV{MB2112} eq 'fetch';
@@ -971,6 +985,32 @@ EOF};
                 open my $file, '<', "$legacy/names.conf" or die $!;
                 like(do { local $/; <$file> }, qr/^CONN_SERVER_NETWORK=\Q$name\E$/m, 'preserve UTF-8 bytes');
                 close $file;
+            }
+        }
+        {
+            local $ENV{MB2113} = 'Undernet';
+            for my $mode (qw(0 1 2 partial prepare execute)) {
+                local $ENV{MB2121} = $mode;
+                $stub->('legacy/summary.conf', $sample);
+                unlink "$legacy/conf_servers.log" or die $!;
+                my $out = qx{cd "\$MB51_DIR/legacy" && printf 'y\\nq\\n' | bash ../configure -s summary.conf 2>&1};
+                my $failed = $mode !~ /^\d+$/;
+                is($?, $failed ? 10 << 8 : 0, "final server read ($mode)") or diag $out;
+                open my $log, '<', "$legacy/conf_servers.log" or die $!;
+                for my $text ($out, do { local $/; scalar <$log> }) {
+                    unlike($text, qr/with servers :/, 'no premature server claim');
+                    if ($failed) {
+                        like($text, qr/Incomplete IRC list.*SERVERS/, 'explain final read failure');
+                        unlike($text, qr/Configuration written|IRC setup incomplete/, 'no conclusion on partial read');
+                    } elsif ($mode eq '0') {
+                        like($text, qr/IRC setup incomplete.*configure -s.*\(a\)dd/, 'explain how to add a server');
+                    } else {
+                        my $label = $mode == 1 ? 'server' : 'servers';
+                        like($text, qr/Configuration written for network Undernet.*$mode IRC $label\b/, 'count final rows');
+                        unlike($text, qr/IRC setup incomplete/, 'no warning for a populated network');
+                    }
+                }
+                close $log;
             }
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
