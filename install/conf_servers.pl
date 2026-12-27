@@ -370,6 +370,32 @@ sub getIrcserversNetwork {
 	}
 }
 
+sub server_input_error {
+	my ($input) = @_;
+	return "Server entry exceeds 255 characters." if length($input) > 255;
+	# The runtime splits on the first colon and defaults to port 6667.
+	return "Enter the server hostname without a URL scheme or path." if $input =~ m{/};
+	my ($host, $port) = split /:/, $input, 2;
+	return "Enter a hostname or IPv4 address, optionally followed by :port."
+		if !defined($host) || !length($host) || (defined($port) && $port =~ /:/);
+	return "Port must be a decimal number from 1 to 65535."
+		if defined($port) && ($port !~ /\A[0-9]{1,5}\z/ || $port < 1 || $port > 65535);
+
+	$host =~ s/\.\z//;
+	return "Host must contain 1 to 253 characters." unless length($host) && length($host) <= 253;
+	my @labels = split /\./, $host, -1;
+	for my $label (@labels) {
+		# Preserve literal underscore and percent in legacy server names.
+		return "Invalid host label. Use 1-63 characters without leading or trailing hyphens."
+			unless $label =~ /\A(?!-)[A-Za-z0-9_%\-]{1,63}(?<!-)\z/;
+	}
+	if ($host =~ /\A[0-9.]+\z/ && @labels > 1) {
+		return "Invalid IPv4 address. Use four decimal octets from 0 to 255."
+			if @labels != 4 || grep { length($_) > 3 || $_ > 255 } @labels;
+	}
+	return;
+}
+
 sub menuServers {
 	my ($id_network) = @_;
 	my $sResponse;
@@ -384,7 +410,11 @@ sub menuServers {
 			log_message("Enter server hostname (or hostname:port) : ");
 			my $hostname = <STDIN>;
 			return "q" unless defined($hostname) && chomp($hostname);
-			next unless length $hostname;
+			my $error = server_input_error($hostname);
+			if ($error) {
+				log_messageln($error);
+				next;
+			}
 			my $id_server = getIrcServerId($id_network, $hostname);
 			if (defined $id_server) {
 				log_messageln("Server already exists (id_server : $id_server)");
