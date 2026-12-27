@@ -88,6 +88,10 @@ Before prompting, quick setup looks for the packaged single-line
 `CREATE TABLE` headers for `NETWORK`, `SERVERS` and `CHANNEL` used by the
 IRC wizard. It checks the column names used by quick setup and recovery
 within each table, using the release format of one column per line.
+The wizard expects `AUTO_INCREMENT` on `NETWORK.id_network`,
+`SERVERS.id_server` and `CHANNEL.id_channel`. It uses the generated network
+ID when inserting the server row into `SERVERS`.
+
 For `CHAR` and `VARCHAR`, the network and server names must each hold
 253 characters, the channel name 64 including `#`, the description 7
 (`console`) and the modes 4 (`+stn`). The check also accepts the `TEXT`

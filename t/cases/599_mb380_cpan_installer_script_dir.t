@@ -82,14 +82,16 @@ MODULE
     $stub->('Mediabot/IRC/Timer.pm', 'use Mediabot::IRC::Recovery;');
     my $schema_sql = <<'SQL';
 CREATE TABLE NETWORK (
-    id_network INT,
+    id_network INT AUTO_INCREMENT,
     network_name VARCHAR(255)
 );
 CREATE TABLE `SERVERS` (
+    id_server INT auto_increment,
     id_network INT,
     `server_hostname` VARCHAR(255)
 );
 CREATE TABLE CHANNEL (
+    id_channel INT AUTO_INCREMENT,
     name VARCHAR(255),
     description VARCHAR(255),
     `key` VARCHAR(255),
@@ -296,8 +298,8 @@ PERL
         my $missing = qx{$run </dev/null 2>&1};
         like($missing, qr/Missing IRC table declarations: CHANNEL/, 'real setup checks the same schema');
         unlike($missing, qr/IRC server hostname/, 'stop before prompts');
-        for my $field (qw(NETWORK.id_network NETWORK.network_name SERVERS.id_network SERVERS.server_hostname
-                          CHANNEL.name CHANNEL.description CHANNEL.key CHANNEL.chanmode CHANNEL.auto_join)) {
+        for my $field (qw(NETWORK.id_network NETWORK.network_name SERVERS.id_server SERVERS.id_network SERVERS.server_hostname
+                          CHANNEL.id_channel CHANNEL.name CHANNEL.description CHANNEL.key CHANNEL.chanmode CHANNEL.auto_join)) {
             my ($table, $column) = split /\./, $field;
             my $broken = $schema_sql;
             $broken =~ s/(CREATE TABLE `?\Q$table\E`? \(\n.*?)(^    `?\Q$column\E`? )/$1-- $2/ms;
@@ -309,6 +311,18 @@ PERL
         isnt($?, 0, 'missing column blocks installation');
         like($bad_column, qr/Missing IRC columns: CHANNEL\.auto_join/, 'name missing field during installation');
         unlike($bad_column, qr/IRC server hostname/, 'stop before prompting for IRC settings');
+        for my $field (qw(NETWORK.id_network SERVERS.id_server CHANNEL.id_channel)) {
+            my ($column) = $field =~ /\.(\w+)$/;
+            my $broken = $schema_sql;
+            $broken =~ s/($column INT) AUTO_INCREMENT/$1 COMMENT 'AUTO_INCREMENT' \/\* AUTO_INCREMENT *\//i;
+            $stub->('install/mediabot.sql', $broken);
+            my $out = qx{$run --check </dev/null 2>&1};
+            isnt($?, 0, "reject missing AUTO_INCREMENT on $field");
+            like($out, qr/Missing AUTO_INCREMENT: \Q$field\E\./, 'ignore comments and other tables');
+        }
+        my $bad_id = qx{$run </dev/null 2>&1};
+        like($bad_id, qr/Missing AUTO_INCREMENT: CHANNEL\.id_channel/, 'real setup checks generated IDs');
+        unlike($bad_id, qr/IRC server hostname/, 'stop before prompts for missing ID generation');
         my $boundary = $schema_sql;
         for my $spec ([network_name => 253], [server_hostname => 253], [name => 64],
                       [description => 7], [chanmode => 4]) {
