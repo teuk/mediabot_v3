@@ -13,6 +13,8 @@ use warnings;
 use diagnostics;
 use Date::Format;
 use File::Basename;
+use File::Temp ();
+use IO::Handle ();
 use Getopt::Long;
 use DBI;
 
@@ -62,12 +64,20 @@ init_log("conf_servers.log");
 
 # Get database connection settings
 log_messageln("Get database connection settings");
-unless (open CONF,"$CONFIG_FILE") {
+open my $config_in, '<:raw', $CONFIG_FILE or do {
 	log_messageln("Could not open $CONFIG_FILE");
 	exit 2;
+};
+my @original = stat($config_in);
+if (!$CONFIG_LIST && (!@original || !-f $config_in || !-w $config_in || -l $CONFIG_FILE ||
+                      $original[3] != 1 || $original[4] != $>)) {
+	log_messageln("Cannot safely replace $CONFIG_FILE. Use a writable regular file without links owned by the current user.");
+	exit 11;
 }
+my @config_lines;
 my $line;
-while(defined($line=<CONF>)) {
+while (defined($line = <$config_in>)) {
+	push @config_lines, $line unless $CONFIG_LIST;
 	chomp($line);
 	if ( $line =~ /^CONN_SERVER_NETWORK=(.*)$/ ) {
 		$CONN_SERVER_NETWORK = $1;
@@ -89,7 +99,10 @@ while(defined($line=<CONF>)) {
 		$MAIN_PROG_DBPORT = $1;
 	}
 }
-close CONF;
+if ($config_in->error || ($CONFIG_LIST && !close $config_in)) {
+	log_messageln("Could not finish reading $CONFIG_FILE: $!");
+	exit 2;
+}
 
 unless (defined($MAIN_PROG_DDBNAME)) {
 	log_messageln("MAIN_PROG_DDBNAME was not found in $CONFIG_FILE");
@@ -427,14 +440,9 @@ sub writeNetworkToConf {
 		exit 11;
 	}
 
-	open my $in, '<:encoding(UTF-8)', $CONFIG_FILE or do {
-		log_messageln("Could not read $CONFIG_FILE: $!");
-		exit 11;
-	};
-
-	my @lines = <$in>;
-	close $in;
-
+	# Keep unrelated configuration bytes exactly as read.
+	my @lines = @config_lines;
+	utf8::encode($sNetworkName) if utf8::is_utf8($sNetworkName);
 	my $updated = 0;
 
 	for my $line (@lines) {
@@ -450,16 +458,44 @@ sub writeNetworkToConf {
 		push @lines, "CONN_SERVER_NETWORK=$sNetworkName\n";
 	}
 
-	open my $out, '>:encoding(UTF-8)', $CONFIG_FILE or do {
-		log_messageln("Could not write $CONFIG_FILE: $!");
-		exit 11;
+	my $saved = eval {
+		# Convert file-size limits into a checked write error.
+		local $SIG{XFSZ} = 'IGNORE';
+		my $out = File::Temp->new(TEMPLATE => '.conf_servers.XXXXXXXX',
+			DIR => dirname($CONFIG_FILE), UNLINK => 1);
+		my $tmp = $out->filename;
+		print {$out} @lines or die "write: $!\n";
+		$out->flush && $out->sync or die "flush: $!\n";
+		my @staged = stat($out);
+		die "cannot inspect temporary file\n" unless @staged;
+		if ($staged[5] != $original[5]) {
+			chown -1, $original[5], $out or die "preserve group: $!\n";
+		}
+		chmod($original[2] & 0777, $out) or die "preserve permissions: $!\n";
+		close $out or die "close: $!\n";
+		# Compare the open original too: a same-size edit may share its timestamp.
+		seek($config_in, 0, 0) or die "recheck: $!\n";
+		for my $expected (@config_lines) {
+			my $actual = <$config_in>;
+			die "configuration changed during setup\n" unless defined($actual) && $actual eq $expected;
+		}
+		die "configuration changed during setup\n" if defined(readline $config_in) || $config_in->error;
+		close $config_in or die "close original: $!\n";
+		my @ready = lstat($tmp);
+		die "temporary file changed during setup\n" unless @ready && $ready[3] == 1 &&
+			$ready[0] == $staged[0] && $ready[1] == $staged[1] && $ready[7] == $staged[7];
+		my @current = lstat($CONFIG_FILE);
+		die "configuration changed during setup\n" unless @current &&
+			!grep { $current[$_] != $original[$_] } (0, 1, 2, 3, 4, 5, 7, 9, 10);
+		rename $tmp, $CONFIG_FILE or die "rename: $!\n";
+		1;
 	};
-
-	print {$out} @lines;
-	close $out or do {
-		log_messageln("Could not close $CONFIG_FILE after writing: $!");
+	unless ($saved) {
+		my $error = $@;
+		chomp $error;
+		log_messageln("Could not save $CONFIG_FILE atomically: $error");
 		exit 11;
-	};
+	}
 
 	log_messageln("Set CONN_SERVER_NETWORK to $sNetworkName in config file");
 }

@@ -52,6 +52,14 @@ network selection exits with status `2` and leaves the configuration and
 database unchanged. Once the network is saved, closing input exits the
 server menu. An unfinished hostname or server ID is discarded.
 
+Interactive `-s` saves the network through a private temporary file in the
+configuration directory. Use a writable regular file you own, without
+symbolic or hard links, in a writable directory. Listing with `-l` does
+not require write access. The helper preserves the group and permission
+bits, checks the write and close, then renames the completed file over
+the original. If the save fails (status `11`), inspect the file and database
+before retrying. A network already inserted in MariaDB is not rolled back.
+
 Interactive network selection treats `_` and `%` as literal characters.
 MariaDB compares names using the column's collation. For example, entering
 `Net_1` no longer selects `NetX1`.
