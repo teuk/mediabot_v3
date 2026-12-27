@@ -91,9 +91,14 @@ within each table, using the release format of one column per line.
 For `CHAR` and `VARCHAR`, the network and server names must each hold
 253 characters, the channel name 64 including `#`, the description 7
 (`console`) and the modes 4 (`+stn`). The check also accepts the `TEXT`
-family for these fields. It checks for the final `COMMIT;` and `-- END OF SCHEMA` marker.
+family for these fields. Quick setup omits `CHANNEL.key` when creating the
+console channel. The column must accept `NULL` and default to it implicitly
+or explicitly because recovery checks for `IS NULL`. An empty string would
+prevent recovery from recognizing the saved channel.
+
+The wizard checks for the final `COMMIT;` and `-- END OF SCHEMA` marker.
 These checks run again when staging the private copy before database
-creation. They do not validate SQL syntax, indexes or constraints.
+creation. They do not validate SQL syntax, indexes or other constraints.
 Resume skips the SQL file.
 
 Quick setup and recovery follow single-line `use Mediabot::…` declarations

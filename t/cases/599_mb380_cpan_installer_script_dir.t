@@ -330,6 +330,23 @@ PERL
         my $wrong = qx{$run </dev/null 2>&1};
         like($wrong, qr/CHANNEL\.chanmode .*need at least 4/, 'reject numeric modes before installation');
         unlike($wrong, qr/IRC server hostname/, 'stop before prompts');
+        for my $attr ('DEFAULT NULL', 'null default (null)', "COMMENT 'NOT NULL DEFAULT 0'",
+                      "COMMENT 'label' NOT NULL", 'NOT NULL', "DEFAULT ''", "DEFAULT 'NULL'", "DEFAULT 'private-value'") {
+            my $sql = $schema_sql;
+            $sql =~ s/(`key` VARCHAR\(255\))/$1 $attr/;
+            $stub->('install/mediabot.sql', $sql);
+            my $out = qx{$run --check </dev/null 2>&1};
+            if ($attr =~ /^(?:NOT|DEFAULT '|COMMENT 'label')/) {
+                isnt($?, 0, 'reject channel key incompatible with recovery');
+                like($out, qr/CHANNEL\.key must allow NULL and default to NULL/, 'explain required key semantics');
+                unlike($out, qr/Prerequisites OK|private-value/, 'no success or key disclosure');
+            } else {
+                is($?, 0, 'accept nullable key with SQL NULL default') or diag $out;
+            }
+        }
+        my $bad_key = qx{$run </dev/null 2>&1};
+        like($bad_key, qr/CHANNEL\.key must allow NULL/, 'real quick setup checks channel key');
+        unlike($bad_key, qr/IRC server hostname/, 'stop before prompts for incompatible key');
         $stub->('install/mediabot.sql', $schema_sql);
         chmod 0600, "$dir/install/cpan_install.sh" or die $!;
         my $out = qx{printf '%s\\n' '' '' '' y | $run 2>&1};

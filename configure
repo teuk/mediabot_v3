@@ -467,6 +467,14 @@ check_quick_schema() {
             . join(", ", @missing) . ". Restore the full schema.\n" if @missing;
         die "Incompatible $file. IRC text columns: "
             . join(", ", @short) . ". Restore the full schema.\n" if @short;
+        # Quick setup omits the key. Recovery matches the saved row with IS NULL.
+        my $key = $columns{CHANNEL}{key};
+        # Ignore quoted comments without hiding attributes that follow them.
+        $key =~ s/\s+COMMENT\s+([\x27"])(?:\\.|(?!\1).)*\1/ /ig;
+        $key =~ s/\s+(?:--\s|#).*//;
+        die "Incompatible $file. CHANNEL.key must allow NULL and default to NULL. Restore the full schema.\n"
+            if $key =~ /\bNOT\s+NULL\b/i
+            || ($key =~ /\bDEFAULT\b/i && $key !~ /\bDEFAULT\s+(?:NULL|\(\s*NULL\s*\))\s*,?\s*$/i);
     ' "$INSTALL_DIR/mediabot.sql"
 }
 
