@@ -159,6 +159,8 @@ sub break_irc_log {
     die "IRC log descriptor missing";
 }
 sub begin_work {
+    die "sensitive driver detail\n" if ($ENV{MB98_BEGIN} // '') eq 'exception';
+    return 0 if ($ENV{MB98_BEGIN} // '') eq 'false';
     break_irc_log() if ($ENV{MB72_LOG} // '') =~ /^(before|rollback)$/;
     return 1;
 }
@@ -199,6 +201,7 @@ sub execute {
 }
 sub last_insert_id { 1 }
 sub commit {
+    warn "unexpected commit\n" if $ENV{MB98_BEGIN};
     die "lost connection with sensitive detail\n" if ($ENV{MB97_COMMIT} // '') eq 'lost';
     return 0 if ($ENV{MB97_COMMIT} // '') eq 'false';
     warn "unexpected commit\n" if $ENV{MB94_CHANGE} || $ENV{MB96_SQL};
@@ -872,6 +875,30 @@ SH
         like($out, qr/IRC settings already saved/, 'matching rows confirmed');
         is($read->('events'), $before, 'neither retry duplicates the inserts');
         ok(!-e "$dir/run/commit.conf.quick-resume", 'clear checkpoint after successful recovery');
+    }
+    {
+        my $retry = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/begin.conf"';
+        for my $mode (qw(false exception)) {
+            local $ENV{MB98_BEGIN} = $mode;
+            my $offset = length $read->('install/configure.log');
+            my $before = length $read->('events');
+            my $out = $mode eq 'false'
+                ? qx{printf '%s\\n' '' First room y | $run -c "\$MB51_DIR/begin.conf" 2>&1}
+                : qx{$retry </dev/null 2>&1};
+            isnt($?, 0, "failed transaction start stops setup ($mode)");
+            unlike(substr($read->('events'), $before), qr/NETWORK|SERVERS|CHANNEL/, 'no IRC inserts');
+            ok(-f "$dir/run/begin.conf.quick-resume", 'retain checkpoint after failed start');
+            for my $text ($out, substr($read->('install/configure.log'), $offset)) {
+                like($text, qr/Cannot start IRC transaction \(DBI error 1234\).*No IRC settings written.*--resume/,
+                    'explain transaction start failure and recovery');
+                unlike($text, qr/sensitive driver detail|rollback|rolled back|unexpected commit|Pending IRC commit|IRC settings saved|Configuration completed/i,
+                    'no raw error, rollback, commit or success');
+            }
+        }
+        my $out = qx{$retry </dev/null 2>&1};
+        is($?, 0, 'resume when transaction start succeeds') or diag $out;
+        like($out, qr/IRC settings saved/, 'confirm recovered setup');
+        ok(!-e "$dir/run/begin.conf.quick-resume", 'clear checkpoint after recovery');
     }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';

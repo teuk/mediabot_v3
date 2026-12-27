@@ -60,7 +60,10 @@ if ($resume_quick || defined $quick_server || defined $quick_channel) {
             && defined $quick_channel && $quick_channel =~ /\A#[A-Za-z0-9_-]{1,63}\z/;
     my $network = cfg('connection.CONN_SERVER_NETWORK', 1);
     $| = 1; # Keep pending messages ahead of errors when output is redirected.
-    $dbh->begin_work;
+    unless (eval { $dbh->begin_work }) {
+        my $detail = db_error_detail();
+        fail_quick("Cannot start IRC transaction$detail. No IRC settings written. Keep the checkpoint and retry with --resume after fixing the database error.");
+    }
     $quick_tx = 'active';
     my $occupied;
     eval {
