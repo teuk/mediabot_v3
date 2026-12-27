@@ -195,8 +195,7 @@ if (defined($CONN_SERVER_NETWORK) && ($CONN_SERVER_NETWORK ne "")) {
 			log_messageln("Network $CONN_SERVER_NETWORK already exists in database (id_network : $id_network)");
 		}
 		else {
-			$id_network = insert_network($CONN_SERVER_NETWORK_OLD);
-			$CONN_SERVER_NETWORK = $CONN_SERVER_NETWORK_OLD;
+			($id_network, $CONN_SERVER_NETWORK) = insert_network($CONN_SERVER_NETWORK_OLD);
 		}
 	}
 }
@@ -374,28 +373,32 @@ sub addIrcNetwork {
 		log_messageln("Network $sNetworkName already exists in database (id_network : $id_network)");
 	}
 	else {
-		$id_network = insert_network($line);
-		$sNetworkName = $line;
+		($id_network, $sNetworkName) = insert_network($line);
 	}
 	return ($id_network,$sNetworkName);
 }
 
+sub valid_irc_id {
+	my ($id) = @_;
+	# Compare BIGINT UNSIGNED as decimal text to avoid rounding large IDs.
+	return defined($id) && $id =~ /\A[1-9][0-9]{0,19}\z/
+		&& (length($id) < 20 || $id le '18446744073709551615');
+}
+
 sub insert_irc_row {
-	my ($table, $sql, @values) = @_;
+	my ($sql, @values) = @_;
+	my $error;
 	my $id = eval {
 		my $sth = $dbh->prepare($sql) or die;
 		$changes_possible = 1;
 		my $rows = $sth->execute(@values);
+		$error = $sth->err unless defined $rows;
 		# DBI's zero-row result "0E0" is true in boolean context.
 		die unless defined($rows) && $rows eq '1';
 		$dbh->last_insert_id(undef, undef, undef, undef);
 	};
 
-	# Compare BIGINT UNSIGNED as decimal text to avoid rounding large IDs.
-	return $id if defined($id) && $id =~ /\A[1-9][0-9]{0,19}\z/
-		&& (length($id) < 20 || $id le '18446744073709551615');
-
-	return undef;
+	return (valid_irc_id($id) ? $id : undef, $error);
 }
 
 sub unconfirmed_insert {
@@ -407,10 +410,19 @@ sub unconfirmed_insert {
 
 sub insert_network {
 	my ($name) = @_;
-	my $id = insert_irc_row('NETWORK', 'INSERT INTO NETWORK (network_name) VALUES (?)', $name);
+	my ($id, $error) = insert_irc_row('INSERT INTO NETWORK (network_name) VALUES (?)', $name);
+	if (defined $error && $error eq '1062') {
+		# The unique index covers only 191 characters. Ask MariaDB to compare
+		# the entire name under its collation before reusing a concurrent row.
+		my ($existing, $stored) = getNetworkInfos($name);
+		if (valid_irc_id($existing)) {
+			log_messageln("Network $stored already exists in database (id_network : $existing)");
+			return ($existing, $stored);
+		}
+	}
 	unconfirmed_insert("NETWORK") unless defined $id;
 	log_messageln("Added network $name in database (id_network : $id)");
-	return $id;
+	return ($id, $name);
 }
 
 sub addIrcServer {
@@ -427,7 +439,7 @@ sub addIrcServer {
 	my ($existing, $id_server);
 	my $ok = eval {
 		$existing = getIrcServerId($id_network, $server_hostname);
-		$id_server = insert_irc_row('SERVERS',
+		($id_server) = insert_irc_row(
 			'INSERT INTO SERVERS (id_network,server_hostname) VALUES (?,?)', $id_network, $server_hostname)
 			unless defined $existing;
 		1;

@@ -640,6 +640,7 @@ sub selectrow_array {
     return $mode eq 'lost' ? 0 : 1;
 }
 my $server_reads = 0;
+my $network_reads = 0;
 sub prepare {
     if (($ENV{MB2110} // '') eq 'prepare') {
         $_[0]{err} = 2013;
@@ -669,9 +670,22 @@ sub execute {
     warn "network lookup\n" if $ENV{MB2120} && $sth->{table} eq 'NETWORK';
     probe_writer('server list') if $ENV{MB2125} && $sth->{sql} =~ /FROM SERVERS/;
     break_server_log() if ($ENV{MB2123} // '') eq 'saved' && $sth->{sql} =~ /FROM SERVERS/;
+    if ($ENV{MB2128} && $sth->{table} eq 'NETWORK') {
+        warn "fixture network read\n";
+        if (++$network_reads == 2) {
+            $sth->{row} = {id_network => $ENV{MB2128} eq 'bad_id' ? 0 : 42, network_name => 'RaceNet'}
+                unless $ENV{MB2128} eq 'missing' || $ENV{MB2128} eq 'read_error';
+            $sth->{err} = 2013 if $ENV{MB2128} eq 'read_error';
+        }
+        return 1;
+    }
     if ($ENV{MB2119}) {
         if ($sth->{sql} =~ /^INSERT INTO (NETWORK|SERVERS)/) {
             warn "fixture insert $1\n";
+            if ($ENV{MB2128}) {
+                $sth->{err} = $ENV{MB2128} eq 'other' ? 2013 : 1062;
+                return undef;
+            }
             break_server_log() if ($ENV{MB2123} // '') eq 'insert';
             return '0E0' if $ENV{MB2119} eq 'none';
             return 2 if $ENV{MB2119} eq 'many';
@@ -1199,6 +1213,27 @@ EOF};
             $out = qx{$edit};
             is($?, 11 << 8, 'reject a symlink at the lock path') or diag $out;
             unlike($out, qr/Connect to database/, 'unsafe lock stops before database access');
+        }
+        {
+            local $ENV{MB2119} = 'id';
+            for my $mode (qw(new keep missing bad_id read_error other)) {
+                local $ENV{MB2128} = $mode;
+                my $conf = $sample;
+                $conf =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=racenet/m if $mode eq 'keep';
+                $stub->('legacy/race.conf', $conf);
+                local $ENV{MB2128_INPUT} = $mode eq 'keep' ? "y\nq\n" : "n\nracenet\nq\n";
+                my $out = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2128_INPUT" | bash ../configure -s race.conf 2>&1};
+                my $found = $mode eq 'new' || $mode eq 'keep';
+                is($?, $found ? 0 : 10 << 8, "network insert race ($mode)") or diag $out;
+                is(scalar(() = $out =~ /fixture insert NETWORK/g), 1, 'never retry the insert');
+                is(scalar(() = $out =~ /fixture network read/g), $mode eq 'other' ? 1 : 2, 'only recheck a duplicate key');
+                unlike($out, qr/Added network|fixture ID requested/, 'no new ID claimed on failed insertion');
+                like($out, qr/Going on with IRC Network RaceNet \(id_network : 42\)/, 'reuse the confirmed row') if $found;
+                $conf =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=RaceNet/m if $found;
+                open my $in, '<', "$legacy/race.conf" or die $!;
+                is(do { local $/; <$in> }, $conf, 'publish only the stored network name on success');
+                close $in;
+            }
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
     }
