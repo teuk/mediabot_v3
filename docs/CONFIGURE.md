@@ -28,9 +28,12 @@ Use the [Debian preparation instructions](../README.md#quick-installation-on-deb
 for the base system and MariaDB service. Return to the dedicated user after
 installing any missing packages.
 
-When the check passes, copy the suggested command. It keeps your options
-and quotes the chosen path for Bash. To preview just a configuration merge
-or creation, use `./configure --check --sync-only`.
+When the check passes, paste the complete suggested command into Bash
+from any directory. It preserves your options and configuration path,
+runs the wizard in the project directory and leaves your shell where it was.
+If the script is readable but lacks execute permission, start the preview
+with `bash ./configure --check`. To preview just a configuration merge or
+creation, add `--sync-only`.
 
 ## Quick installation with local MariaDB
 
