@@ -15,7 +15,7 @@ use Date::Format;
 use Encode qw(decode FB_CROAK);
 use File::Basename;
 use File::Temp ();
-use Fcntl qw(O_WRONLY O_APPEND O_NOFOLLOW O_NONBLOCK O_CREAT O_EXCL S_ISREG);
+use Fcntl qw(LOCK_EX LOCK_NB O_RDWR O_WRONLY O_APPEND O_NOFOLLOW O_NONBLOCK O_CREAT O_EXCL S_ISREG);
 use IO::Handle ();
 use Getopt::Long;
 use DBI;
@@ -80,6 +80,30 @@ if (!$CONFIG_LIST && (!-f $config_in || !-w $config_in || -l $CONFIG_FILE ||
                       $original[3] != 1 || $original[4] != $>)) {
 	log_messageln("Cannot safely replace $CONFIG_FILE. Use a writable regular file without links owned by the current user.");
 	exit 11;
+}
+# Match Mediabot::Conf's persistent writer lock. Keep the handle alive
+# through the server menu even after rename replaces the config inode.
+my $writer_lock;
+unless ($CONFIG_LIST) {
+	my $path = "$CONFIG_FILE.lock";
+	unless (sysopen($writer_lock, $path, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600)
+	        && flock($writer_lock, LOCK_EX | LOCK_NB)) {
+		log_messageln("Cannot lock configuration $CONFIG_FILE: $!. Check for another writer and retry.");
+		exit 11;
+	}
+	my @held = stat($writer_lock);
+	my @named = lstat($path);
+	unless (@held && @named && S_ISREG($held[2]) && $held[3] == 1 && $held[4] == $>
+	        && $held[0] == $named[0] && $held[1] == $named[1]) {
+		log_messageln("Unsafe configuration lock $path. Check ownership and links.");
+		exit 11;
+	}
+	# A previous writer may have replaced the file between open and flock.
+	my @current = lstat($CONFIG_FILE);
+	unless (@current && $current[0] == $original[0] && $current[1] == $original[1]) {
+		log_messageln("Configuration changed before locking. Reopen $CONFIG_FILE and retry.");
+		exit 11;
+	}
 }
 my @config_lines;
 my $line;
