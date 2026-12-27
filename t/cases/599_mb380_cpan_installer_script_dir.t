@@ -959,6 +959,21 @@ SH
         like($out, qr/Pending IRC commit: IRC server irc\.undernet\.org$/m,
             'resume identifies the server without an ID lookup');
     }
+    {
+        local $ENV{MB53_STOP} = 1;
+        local $ENV{MB2102_CONF} = "$dir/other user's.conf";
+        mkdir "$dir/outside" or die $!;
+        my $partial = qx{printf '%s\\n' '' First room y | $run -c "\$MB2102_CONF" 2>&1};
+        is($?, 47 << 8, 'interrupt setup with a custom path');
+        my ($command) = $partial =~ /^If interrupted, resume with: (.+)$/m;
+        my $check = qx{bash "\$MB51_DIR/configure" --check -c "\$MB2102_CONF" 2>&1};
+        my ($advice) = $check =~ /Unfinished quick installation\. Use (.+)$/m;
+        is($advice, $command, 'preflight repeats the same recovery command');
+        local $ENV{MB2102_RETRY} = $command // 'exit 1';
+        my $out = qx{cd "\$MB51_DIR/outside" && bash -c "\$MB2102_RETRY" </dev/null 2>&1};
+        is($?, 0, 'printed command resumes from outside the project') or diag $out;
+        like($out, qr/Configuration completed after resume/, 'recover the selected configuration');
+    }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
     my $partial = qx{printf '%s\\n' '' WrongBot old e irc.libera.chat RetryBot retry y | $run -c "\$MB51_DIR/resume.conf" 2>&1};

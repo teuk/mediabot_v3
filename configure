@@ -664,6 +664,10 @@ check_installer_files() {
     done
 }
 
+quick_resume_command() {
+    printf '(cd -- %q && bash ./configure --resume -c %q)' "$APP_DIR" "$CONFIG_FILE"
+}
+
 quick_checkpoint_path() {
     printf '%s/run/%s.quick-resume' "$(dirname "$CONFIG_FILE")" "${CONFIG_FILE##*/}"
 }
@@ -700,7 +704,7 @@ provision_quick_database() (
         fail "Database import completed but cannot publish checkpoint $checkpoint. Keep $CONFIG_FILE and inspect the checkpoint path and database before retrying."
     fi
     trap - EXIT
-    printf 'If interrupted, resume with: ./configure --resume -c %q\n' "$CONFIG_FILE"
+    printf 'If interrupted, resume with: %s\n' "$(quick_resume_command)"
 )
 
 checkpoint_identity() {
@@ -1091,8 +1095,7 @@ if [[ "$DRIFT_ONLY" -eq 0 && ! -e "$checkpoint" && ! -L "$checkpoint" ]]; then
 fi
 if [[ "$DRIFT_ONLY" -eq 0 && ( -e "$checkpoint" || -L "$checkpoint" ) ]]; then
     read_quick_checkpoint
-    printf -v retry './configure --resume -c %q' "$CONFIG_FILE"
-    fail "Unfinished quick installation. Use $retry"
+    fail "Unfinished quick installation. Use $(quick_resume_command)"
 fi
 
 if [[ "$QUICK" -eq 1 ]]; then
