@@ -227,6 +227,11 @@ writing any IRC rows. If the final verification returns an invalid result,
 the wizard attempts a rollback. In either case, check the database and
 keep the checkpoint for `--resume`.
 
+The wizard requires a positive integer network ID before adding the IRC
+server. If the ID is missing or invalid, it stops before adding the server
+or channel and attempts a rollback. Check the database and keep the
+checkpoint for `--resume`.
+
 Before committing, the wizard reads back the network, linked server and
 console channel. If they differ from the confirmed settings, it rolls back
 the new IRC rows and keeps the checkpoint. Inspect the database before
