@@ -62,41 +62,18 @@ if ($resume_quick || defined $quick_server || defined $quick_channel) {
     $| = 1; # Keep pending messages ahead of errors when output is redirected.
     $dbh->begin_work;
     $quick_tx = 'active';
-    my $occupied = $dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM NETWORK) OR EXISTS(SELECT 1 FROM CHANNEL) OR EXISTS(SELECT 1 FROM SERVERS)');
-    # Check the imported tables inside the transaction, including on resume.
-    my $rows = $dbh->selectall_arrayref(q{
-        SELECT IF(@@lower_case_table_names, UPPER(TABLE_NAME), TABLE_NAME), ENGINE
-        FROM information_schema.TABLES
-        WHERE BINARY TABLE_SCHEMA = BINARY DATABASE() AND TABLE_NAME IN ('NETWORK', 'SERVERS', 'CHANNEL')
-    });
-    my %engine = map { $_->[0] => lc($_->[1] // '') } @$rows;
-    my @unsafe = grep { ($engine{$_} // '') ne 'innodb' } qw(NETWORK SERVERS CHANNEL);
-    if (@unsafe) {
-        abort_quick("Quick setup requires InnoDB for " . join(', ', @unsafe) . ". No IRC settings written.");
-    }
-    if ($occupied) {
-        abort_quick("Quick setup needs an empty IRC configuration.") unless $resume_quick;
-    } else {
-        my $id = ensure_network($network);
-        addIrcServer($id, $quick_server);
-        addConsoleChannel($quick_channel, '');
-    }
-
-    # Apply the same check to new writes and a previously committed setup.
-    my ($matches) = $dbh->selectrow_array(q{
-        SELECT (SELECT COUNT(*) FROM NETWORK) = 1
-           AND (SELECT COUNT(*) FROM SERVERS) = 1
-           AND (SELECT COUNT(*) FROM CHANNEL) = 1
-           AND EXISTS(SELECT 1 FROM NETWORK JOIN SERVERS USING(id_network)
-                      WHERE BINARY network_name = ? AND BINARY server_hostname = ?)
-           AND EXISTS(SELECT 1 FROM CHANNEL WHERE BINARY name = ?
-                      AND BINARY description = 'console' AND auto_join = 1
-                      AND BINARY chanmode = '+stn' AND `key` IS NULL)
-    }, undef, $network, $quick_server, $quick_channel);
-    unless ($matches) {
-        abort_quick($occupied ? "Existing IRC records differ from the saved plan. Review before resuming."
-                              : "IRC records differ from the saved plan. Check the database before retrying --resume.");
-    }
+    my $occupied;
+    eval {
+        $occupied = prepare_quick_irc($network);
+        1;
+    } or do {
+        die $@ unless $quick_tx eq 'active'; # Log failure already attempted rollback.
+        # Driver exceptions may include SQL values. Report only the error number.
+        my $code = eval { $dbh->err };
+        my $detail = defined($code) && $code =~ /\A[0-9]+\z/ ? " (DBI error $code)" : '';
+        abort_quick("IRC setup failed before commit$detail. Keep the checkpoint for --resume.");
+    };
+    # A commit error can have an unknown outcome. Keep it outside the rollback handler.
     $dbh->commit;
     $quick_tx = 'committed';
     finish_log($occupied ? "IRC settings already saved. No duplicate entries added."
@@ -175,13 +152,57 @@ sub usage {
 }
 
 sub now_stamp { return strftime('[%d/%m/%Y %H:%M:%S]', localtime); }
-sub abort_quick {
-    my ($reason) = @_;
+sub prepare_quick_irc {
+    my ($network) = @_;
+    my $occupied = $dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM NETWORK) OR EXISTS(SELECT 1 FROM CHANNEL) OR EXISTS(SELECT 1 FROM SERVERS)');
+    # Check the imported tables inside the transaction, including on resume.
+    my $rows = $dbh->selectall_arrayref(q{
+        SELECT IF(@@lower_case_table_names, UPPER(TABLE_NAME), TABLE_NAME), ENGINE
+        FROM information_schema.TABLES
+        WHERE BINARY TABLE_SCHEMA = BINARY DATABASE() AND TABLE_NAME IN ('NETWORK', 'SERVERS', 'CHANNEL')
+    });
+    my %engine = map { $_->[0] => lc($_->[1] // '') } @$rows;
+    my @unsafe = grep { ($engine{$_} // '') ne 'innodb' } qw(NETWORK SERVERS CHANNEL);
+    if (@unsafe) {
+        abort_quick("Quick setup requires InnoDB for " . join(', ', @unsafe) . ". No IRC settings written.");
+    }
+    if ($occupied) {
+        abort_quick("Quick setup needs an empty IRC configuration.") unless $resume_quick;
+    } else {
+        my $id = ensure_network($network);
+        addIrcServer($id, $quick_server);
+        addConsoleChannel($quick_channel, '');
+    }
+
+    # Apply the same check to new writes and a previously committed setup.
+    my ($matches) = $dbh->selectrow_array(q{
+        SELECT (SELECT COUNT(*) FROM NETWORK) = 1
+           AND (SELECT COUNT(*) FROM SERVERS) = 1
+           AND (SELECT COUNT(*) FROM CHANNEL) = 1
+           AND EXISTS(SELECT 1 FROM NETWORK JOIN SERVERS USING(id_network)
+                      WHERE BINARY network_name = ? AND BINARY server_hostname = ?)
+           AND EXISTS(SELECT 1 FROM CHANNEL WHERE BINARY name = ?
+                      AND BINARY description = 'console' AND auto_join = 1
+                      AND BINARY chanmode = '+stn' AND `key` IS NULL)
+    }, undef, $network, $quick_server, $quick_channel);
+    unless ($matches) {
+        abort_quick($occupied ? "Existing IRC records differ from the saved plan. Review before resuming."
+                              : "IRC records differ from the saved plan. Check the database before retrying --resume.");
+    }
+    return $occupied;
+}
+
+sub rollback_quick {
     my $ok = eval { $dbh->rollback };
     # Never attempt a second rollback if reporting the outcome fails.
     $quick_tx = $ok ? 'rolled_back' : 'rollback_failed';
-    my $outcome = $ok ? 'IRC transaction rolled back.'
-                      : 'Rollback failed. Check the database before retrying.';
+    return $ok ? 'IRC transaction rolled back.'
+               : 'Rollback failed. Check the database before retrying.';
+}
+
+sub abort_quick {
+    my ($reason) = @_;
+    my $outcome = rollback_quick();
     my $message = "$reason $outcome";
     warn "$message\n";
     write_log_message($message, 1, 1, 1);
@@ -192,9 +213,7 @@ sub log_failure {
     my ($action, $reason) = @_;
     my $detail = '';
     if ($quick_tx eq 'active') {
-        $detail = eval { $dbh->rollback }
-            ? ' IRC transaction rolled back.'
-            : ' Rollback failed. Check the database before retrying.';
+        $detail = ' ' . rollback_quick();
     } elsif ($quick_tx eq 'committed') {
         $detail = ' IRC transaction already committed. Keep the checkpoint and retry with --resume after repairing the log.';
     }

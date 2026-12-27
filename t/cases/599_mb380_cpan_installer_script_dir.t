@@ -162,7 +162,9 @@ sub begin_work {
     break_irc_log() if ($ENV{MB72_LOG} // '') =~ /^(before|rollback)$/;
     return 1;
 }
+sub err { 1234 }
 sub rollback {
+    warn "rollback attempt\n" if $ENV{MB96_SQL};
     die "fixture rollback refused" if ($ENV{MB72_LOG} // '') eq 'rollback' || $ENV{MB95_FAIL};
     warn "fixture rollback\n";
     return 1;
@@ -185,6 +187,7 @@ sub prepare { bless { Database => $_[0], query => $_[1] }, 'DBI' }
 sub fetchrow_hashref { return }
 sub execute {
     my ($self, @values) = @_;
+    die "sensitive SQL values\n" if $ENV{MB96_SQL} && $self->{query} =~ /^INSERT INTO SERVERS/;
     if ($self->{query} =~ /^INSERT INTO (\w+)/) {
         $values[0] = '#wrong' if $ENV{MB94_CHANGE} && $1 eq 'CHANNEL';
         $self->{Database}{$1} = [@values];
@@ -196,7 +199,7 @@ sub execute {
 }
 sub last_insert_id { 1 }
 sub commit {
-    warn "unexpected commit\n" if $ENV{MB94_CHANGE};
+    warn "unexpected commit\n" if $ENV{MB94_CHANGE} || $ENV{MB96_SQL};
     if ($ENV{MB72_LOG}) {
         warn "fixture commit\n";
         break_irc_log() if $ENV{MB72_LOG} eq 'after';
@@ -819,6 +822,27 @@ SH
         is($?, 0, 'resume accepts previously saved matching records') or diag $saved;
         like($saved, qr/IRC settings already saved/, 'explain reuse');
         is($read->('events'), $before, 'no duplicate inserts on matching resume');
+    }
+    {
+        local $ENV{MB96_SQL} = 1;
+        for my $retry (0, 1) {
+            local $ENV{MB95_FAIL} = $retry;
+            my $offset = length $read->('install/configure.log');
+            my $out = $retry
+                ? qx{bash "\$MB51_DIR/configure" --resume -c "\$MB51_DIR/sqlfail.conf" </dev/null 2>&1}
+                : qx{printf '%s\\n' '' First room y | $run -c "\$MB51_DIR/sqlfail.conf" 2>&1};
+            isnt($?, 0, 'server insert error stops setup');
+            is(scalar(() = $out =~ /rollback attempt/g), 1, 'attempt rollback exactly once');
+            ok(-f "$dir/run/sqlfail.conf.quick-resume", 'keep checkpoint after SQL error');
+            my $result = $retry ? qr/Rollback failed\. Check the database/ : qr/IRC transaction rolled back/;
+            for my $text ($out, substr($read->('install/configure.log'), $offset)) {
+                like($text, qr/Pending IRC commit: Network.*failed before commit \(DBI error 1234\).*--resume.*$result/s,
+                    'resolve pending network write with explicit transaction outcome');
+                unlike($text, qr/sensitive SQL values|unexpected commit|IRC settings saved|Configuration completed/,
+                    'no raw SQL values, commit or success');
+                unlike($text, qr/transaction rolled back/, 'no false rollback') if $retry;
+            }
+        }
     }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';

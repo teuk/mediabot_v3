@@ -209,6 +209,12 @@ During quick setup and resume, `Pending IRC commit` marks provisional
 writes in the terminal and IRC setup log. Only `IRC settings saved` confirms
 a new commit. If rollback fails, inspect the database before retrying.
 
+If a database operation fails during the IRC transaction before commit,
+the wizard attempts one rollback and reports the result in the terminal
+and setup log. Keep the checkpoint, correct the error and use `--resume`.
+If the commit itself fails, verify the database before retrying because
+the transaction may already have been committed.
+
 Before committing, the wizard reads back the network, linked server and
 console channel. If they differ from the confirmed settings, it rolls back
 the new IRC rows and keeps the checkpoint. Inspect the database before
