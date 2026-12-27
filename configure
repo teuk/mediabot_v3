@@ -1041,9 +1041,12 @@ if [[ -n "$LEGACY_SERVER_CONF" ]]; then
     fi
     LEGACY_SERVER_CONF="$(absolute_path "$LEGACY_SERVER_CONF")"
     [[ -f "$LEGACY_SERVER_CONF" ]] || fail "$LEGACY_SERVER_CONF does not exist"
+    check_installer_files "$INSTALL_DIR/conf_servers.pl"
+    need_cmd perl perl
+    report_missing_tools
     args=(--conf="$LEGACY_SERVER_CONF")
     [[ "$LEGACY_LIST" -eq 1 ]] && args+=(--list)
-    exec "$INSTALL_DIR/conf_servers.pl" "${args[@]}"
+    exec perl "$INSTALL_DIR/conf_servers.pl" "${args[@]}"
 fi
 [[ "$LEGACY_LIST" -eq 0 ]] || fail "-l requires -s <configuration_file>"
 

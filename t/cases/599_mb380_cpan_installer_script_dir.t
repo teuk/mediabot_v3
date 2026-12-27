@@ -523,7 +523,12 @@ PERL
             'path validation precedes setup and logging');
     }
     {
-        $stub->('install/conf_servers.pl', "#!/bin/sh\necho \"legacy invoked: \$*\"\n");
+        $stub->('install/conf_servers.pl', <<'LEGACY');
+#!/usr/bin/perl
+print "legacy invoked: @ARGV\n";
+exit($ENV{MB2108_RC} // 0);
+LEGACY
+        chmod 0644, "$dir/install/conf_servers.pl" or die $!;
         $stub->('--check', 'fixture');
         for my $args ("-s", "-s '' --check --sync-only", "-s --check", "-s './--check\n'") {
             my $out = qx{cd "\$MB51_DIR" && bash ./configure $args </dev/null 2>&1};
@@ -555,7 +560,19 @@ PERL
         my $list = qx{cd "\$MB51_DIR" && bash ./configure -s ./--check -l 2>&1};
         is($?, 0, 'allow qualified legacy filename starting with a dash');
         like($list, qr{legacy invoked: --conf=\Q$dir/./--check\E --list}, 'preserve legacy list arguments');
-        unlink "$dir/--check", "$dir/install/conf_servers.pl";
+        local $ENV{MB2108_RC} = 42;
+        my $edit = qx{cd "\$MB51_DIR" && bash ./configure -s ./--check 2>&1};
+        is($?, 42 << 8, 'propagate legacy helper exit status');
+        like($edit, qr{legacy invoked: --conf=\Q$dir/./--check\E$}, 'omit list flag in edit mode');
+        $stub->('install/conf_servers.pl', '');
+        for my $state (qw(empty missing)) {
+            unlink "$dir/install/conf_servers.pl" or die $! if $state eq 'missing';
+            my $out = qx{cd "\$MB51_DIR" && bash ./configure -s ./--check -l 2>&1};
+            is($?, 1 << 8, "stop on $state legacy helper");
+            like($out, qr{Missing, empty or unreadable file: .*install/conf_servers\.pl.*Restore},
+                'identify the helper to restore');
+        }
+        unlink "$dir/--check" or die $!;
     }
     my $preview = qx{$run --check </dev/null 2>&1};
     is($?, 0, 'quick preview accepts a new installation') or diag $preview;
