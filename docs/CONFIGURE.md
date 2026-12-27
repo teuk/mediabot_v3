@@ -43,8 +43,10 @@ The `Current network` marker requires an exact, case-sensitive match with
 `CONN_SERVER_NETWORK`. Brackets and other punctuation are literal. A blank
 or unmatched setting leaves every row unmarked.
 
-If a network or server fetch fails, the helper reports an incomplete list
-and exits with status `10`. Check MariaDB and rerun the listing before
+If preparing, executing or fetching a network or server list fails, the
+helper reports an incomplete list and exits with status `10`. The network
+list diagnostic includes the table and any numeric DBI error code, omitting
+the SQL and raw driver message. Check MariaDB and rerun the listing before
 acting on any rows already displayed.
 
 Press Enter to confirm each answer. Closing input before completing the
