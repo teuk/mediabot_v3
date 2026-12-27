@@ -508,7 +508,8 @@ sub writeNetworkToConf {
 
 sub displayAll {
 	my ($CONN_SERVER_NETWORK) = @_;
-	unless (defined($CONN_SERVER_NETWORK) && ($CONN_SERVER_NETWORK ne "")) {
+	my $has_network = defined($CONN_SERVER_NETWORK) && length($CONN_SERVER_NETWORK);
+	unless ($has_network) {
 		log_messageln("No current network set in $CONFIG_FILE ! Run ./configure -s to add one");
 	}
 	else {
@@ -521,18 +522,13 @@ sub displayAll {
 		exit 10;
 	}
 	else {
-		my $bFound = 0;
 		while (my $ref = $sth->fetchrow_hashref()) {
 			my $id_network = $ref->{'id_network'};
 			my $sNetworkName = $ref->{'network_name'};
-			if ( $sNetworkName =~ /$CONN_SERVER_NETWORK/ ) {
-				$bFound = 1;
-			}
 			log_messageln("------------------------------------------------------------");
 			log_message("Network : $sNetworkName ");
-			if ( $bFound ) {
+			if ($has_network && $sNetworkName eq $CONN_SERVER_NETWORK) {
 				log_messageln_wots(" <= Current network");
-				$bFound = 0;
 			}
 			else {
 				log_messageln_wots(" ");
