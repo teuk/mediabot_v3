@@ -47,6 +47,10 @@ If a network or server fetch fails, the helper reports an incomplete list
 and exits with status `10`. Check MariaDB and rerun the listing before
 acting on any rows already displayed.
 
+In interactive mode, a failed network lookup also exits with status `10`
+before adding a network or updating the configuration. This applies both
+when keeping the configured network and when entering another name.
+
 The wizard rejects `-s` with `--skip-db`, `--sync-only` or
 `--drift-only` before connecting. Use `-c` to select the configuration for
 those options.
