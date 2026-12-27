@@ -74,6 +74,14 @@ uses 6667. The host may contain up to 253 characters and the complete
 entry up to 255. URLs and literal IPv6 addresses are unsupported by the
 current host and port parser. Input validation does not test connectivity.
 
+After inserting a network or server, the wizard requires one affected
+row and a valid positive ID. If either is unconfirmed, it exits with
+status `10`. MariaDB may already have saved the row. Check the network
+and server list with `./configure -s /path/to/mediabot.conf -l` before
+retrying. The wizard never retries the insert automatically. An unconfirmed
+network ID stops the configuration save. A server insertion happens after
+the network selection has been saved.
+
 When adding a server, the wizard checks for duplicates on the selected
 network only. MariaDB compares the hostname using column equality, so
 `_` and `%` have no wildcard meaning. A failed lookup stops the addition

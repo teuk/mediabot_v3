@@ -162,17 +162,8 @@ if (defined($CONN_SERVER_NETWORK) && ($CONN_SERVER_NETWORK ne "")) {
 			log_messageln("Network $CONN_SERVER_NETWORK already exists in database (id_network : $id_network)");
 		}
 		else {
-			my $sQuery = "INSERT INTO NETWORK (network_name) VALUES (?)";
-			my $sth = $dbh->prepare($sQuery);
-			unless ($sth->execute($CONN_SERVER_NETWORK_OLD)) {
-				log_messageln("SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-				exit 10;
-			}
-			else {
-				$id_network = $sth->{Database}->last_insert_id(undef, undef, undef, undef);
-				log_messageln("Added network $CONN_SERVER_NETWORK_OLD in database (id_network : $id_network)");
-				$CONN_SERVER_NETWORK = $CONN_SERVER_NETWORK_OLD;
-			}
+			$id_network = insert_network($CONN_SERVER_NETWORK_OLD);
+			$CONN_SERVER_NETWORK = $CONN_SERVER_NETWORK_OLD;
 		}
 	}
 }
@@ -291,34 +282,43 @@ sub addIrcNetwork {
 		log_messageln("Network $sNetworkName already exists in database (id_network : $id_network)");
 	}
 	else {
-		my $sQuery = "INSERT INTO NETWORK (network_name) VALUES (?)";
-		my $sth = $dbh->prepare($sQuery);
-		unless ($sth->execute($line)) {
-			log_messageln("SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-			exit 10;
-		}
-		else {
-			$id_network = $sth->{Database}->last_insert_id(undef, undef, undef, undef);
-			$sNetworkName = $line;
-			log_messageln("Added network $line in database (id_network : $id_network)");
-		}
+		$id_network = insert_network($line);
+		$sNetworkName = $line;
 	}
 	return ($id_network,$sNetworkName);
 }
 
+sub insert_irc_row {
+	my ($table, $sql, @values) = @_;
+	my $id = eval {
+		my $sth = $dbh->prepare($sql) or die;
+		my $rows = $sth->execute(@values);
+		# DBI's zero-row result "0E0" is true in boolean context.
+		die unless defined($rows) && $rows eq '1';
+		$dbh->last_insert_id(undef, undef, undef, undef);
+	};
+
+	# Compare BIGINT UNSIGNED as decimal text to avoid rounding large IDs.
+	return $id if defined($id) && $id =~ /\A[1-9][0-9]{0,19}\z/
+		&& (length($id) < 20 || $id le '18446744073709551615');
+
+	# AutoCommit may already have saved the row. Never repeat the insert here.
+	log_messageln("Cannot confirm $table insertion. The row may already exist. Check the database before retrying.");
+	exit 10;
+}
+
+sub insert_network {
+	my ($name) = @_;
+	my $id = insert_irc_row('NETWORK', 'INSERT INTO NETWORK (network_name) VALUES (?)', $name);
+	log_messageln("Added network $name in database (id_network : $id)");
+	return $id;
+}
+
 sub addIrcServer {
-	my ($id_network,$server_hostname) = @_;
-	my $id_server;
-	my $sQuery = "INSERT INTO SERVERS (id_network,server_hostname) VALUES (?,?)";
-	my $sth = $dbh->prepare($sQuery);
-	unless ($sth->execute($id_network,$server_hostname)) {
-		log_messageln("SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-		exit 10;
-	}
-	else {
-		$id_server = $sth->{Database}->last_insert_id(undef, undef, undef, undef);
-		log_messageln("IRC Server $server_hostname added in SERVERS table with id : $id_server");
-	}
+	my ($id_network, $server_hostname) = @_;
+	my $id_server = insert_irc_row('SERVERS',
+		'INSERT INTO SERVERS (id_network,server_hostname) VALUES (?,?)', $id_network, $server_hostname);
+	log_messageln("IRC Server $server_hostname added in SERVERS table with id : $id_server");
 	return $id_server;
 }
 
