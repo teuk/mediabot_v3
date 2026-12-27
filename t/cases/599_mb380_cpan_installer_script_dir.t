@@ -596,6 +596,12 @@ sub prepare { bless { table => $_[1] =~ /FROM NETWORK/ ? 'NETWORK' : 'SERVERS' }
 sub execute { 1 }
 sub fetchrow_hashref {
     my ($sth) = @_;
+    if ($ENV{MB2111} && $sth->{table} eq 'NETWORK') {
+        my @names = qw(Undernet Undernet-Test Net[1] Net1 Open[);
+        my $i = $sth->{seen}++;
+        return if $i >= @names;
+        return {id_network => $i + 1, network_name => $names[$i]};
+    }
     my $mode = $ENV{MB2110} // '';
     return unless $mode;
     if (!$sth->{seen}++) {
@@ -650,6 +656,20 @@ DRIVER
                 like($text, qr/Incomplete IRC list: failed to read $table .*DBI error 2013/, 'identify incomplete result');
                 unlike($text, qr/No irc server found|No server defined|If your current network/, 'no false empty list or completion advice');
             }
+        }
+        local $ENV{MB2111} = 1;
+        open my $input, '<', "$dir/mediabot.sample.conf" or die $!;
+        my $sample = do { local $/; <$input> };
+        close $input;
+        for my $name ('Undernet', 'Net[1]', 'Open[', '', 'undernet') {
+            my $conf = $sample;
+            $conf =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=$name/m;
+            $stub->('legacy/list.conf', $conf);
+            my $out = qx{cd "\$MB51_DIR/legacy" && bash ../configure -s list.conf -l 2>&1};
+            is($?, 0, "list literal network '$name'") or diag $out;
+            my @marked = $out =~ /Network : (.*?) +<= Current network/g;
+            my $expected = $name eq '' || $name eq 'undernet' ? [] : [$name];
+            is_deeply(\@marked, $expected, "mark only the exact nonempty name '$name'");
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
     }

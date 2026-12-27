@@ -38,6 +38,11 @@ must be readable and nonempty. It does not need execute permission.
 The helper connects to the database even when listing servers
 with `-l`. A failed connection exits with status `9` before any query.
 Check MariaDB availability and the credentials in the selected file.
+
+The `Current network` marker requires an exact, case-sensitive match with
+`CONN_SERVER_NETWORK`. Brackets and other punctuation are literal. A blank
+or unmatched setting leaves every row unmarked.
+
 If a network or server fetch fails, the helper reports an incomplete list
 and exits with status `10`. Check MariaDB and rerun the listing before
 acting on any rows already displayed.
