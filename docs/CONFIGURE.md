@@ -47,6 +47,11 @@ If a network or server fetch fails, the helper reports an incomplete list
 and exits with status `10`. Check MariaDB and rerun the listing before
 acting on any rows already displayed.
 
+Press Enter to confirm each answer. Closing input before completing the
+network selection exits with status `2` and leaves the configuration and
+database unchanged. Once the network is saved, closing input exits the
+server menu. An unfinished hostname or server ID is discarded.
+
 Interactive network selection treats `_` and `%` as literal characters.
 MariaDB compares names using the column's collation. For example, entering
 `Net_1` no longer selects `NetX1`.
