@@ -409,9 +409,12 @@ sub addIrcServer {
     my $sQuery = 'INSERT INTO SERVERS (id_network,server_hostname) VALUES (?,?)';
     my $sth = $dbh->prepare($sQuery);
     $sth->execute($id_network, $server_hostname);
+    if ($quick_tx eq 'active') {
+        log_messageln("Pending IRC commit: IRC server $server_hostname");
+        return;
+    }
     my $id_server = $sth->{Database}->last_insert_id(undef, undef, undef, undef);
-    log_messageln($quick_tx eq 'active' ? "Pending IRC commit: IRC server $server_hostname (id $id_server)"
-                                        : "IRC Server $server_hostname added in SERVERS table with id : $id_server");
+    log_messageln("IRC Server $server_hostname added in SERVERS table with id : $id_server");
     return $id_server;
 }
 
