@@ -212,8 +212,11 @@ a new commit. If rollback fails, inspect the database before retrying.
 If a database operation fails during the IRC transaction before commit,
 the wizard attempts one rollback and reports the result in the terminal
 and setup log. Keep the checkpoint, correct the error and use `--resume`.
-If the commit itself fails, verify the database before retrying because
-the transaction may already have been committed.
+If MariaDB does not confirm the commit, the wizard reports
+`IRC commit outcome unknown` and keeps the checkpoint. The server may
+have saved the rows before losing the connection. Inspect the database
+and retry with `--resume`. Matching rows are reused and an empty IRC
+configuration is populated from the saved plan.
 
 Before committing, the wizard reads back the network, linked server and
 console channel. If they differ from the confirmed settings, it rolls back

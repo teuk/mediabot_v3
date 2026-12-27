@@ -68,13 +68,15 @@ if ($resume_quick || defined $quick_server || defined $quick_channel) {
         1;
     } or do {
         die $@ unless $quick_tx eq 'active'; # Log failure already attempted rollback.
-        # Driver exceptions may include SQL values. Report only the error number.
-        my $code = eval { $dbh->err };
-        my $detail = defined($code) && $code =~ /\A[0-9]+\z/ ? " (DBI error $code)" : '';
+        my $detail = db_error_detail();
         abort_quick("IRC setup failed before commit$detail. Keep the checkpoint for --resume.");
     };
     # A commit error can have an unknown outcome. Keep it outside the rollback handler.
-    $dbh->commit;
+    unless (eval { $dbh->commit }) {
+        $quick_tx = 'unknown';
+        my $detail = db_error_detail();
+        fail_quick("IRC commit outcome unknown$detail. Keep the checkpoint and check the database before retrying with --resume.");
+    }
     $quick_tx = 'committed';
     finish_log($occupied ? "IRC settings already saved. No duplicate entries added."
                          : "IRC settings saved. The bot has not been started.");
@@ -192,6 +194,12 @@ sub prepare_quick_irc {
     return $occupied;
 }
 
+sub db_error_detail {
+    # Driver exceptions may include SQL values. Report only the error number.
+    my $code = eval { $dbh->err };
+    return defined($code) && $code =~ /\A[0-9]+\z/ ? " (DBI error $code)" : '';
+}
+
 sub rollback_quick {
     my $ok = eval { $dbh->rollback };
     # Never attempt a second rollback if reporting the outcome fails.
@@ -203,7 +211,11 @@ sub rollback_quick {
 sub abort_quick {
     my ($reason) = @_;
     my $outcome = rollback_quick();
-    my $message = "$reason $outcome";
+    fail_quick("$reason $outcome");
+}
+
+sub fail_quick {
+    my ($message) = @_;
     warn "$message\n";
     write_log_message($message, 1, 1, 1);
     exit 1;
