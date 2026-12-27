@@ -172,12 +172,22 @@ sub selectall_arrayref {
     return [map { [$_, ($_ eq ($ENV{MB93_ENGINE} // '') ? 'MyISAM' : 'InnoDB')] }
             qw(NETWORK SERVERS CHANNEL)];
 }
-sub selectrow_array { $ENV{MB53_CONFLICT} && $_[1] =~ /^SELECT EXISTS/ ? 1 : 0 }
+sub selectrow_array {
+    my ($db, $sql, undef, $network, $server, $channel) = @_;
+    return $ENV{MB53_CONFLICT} || $ENV{MB94_SAVED} || 0 if $sql =~ /^SELECT EXISTS/;
+    die "unexpected verification query" unless $sql =~ /JOIN SERVERS USING/ && $sql =~ /BINARY name/;
+    return 0 if $ENV{MB53_CONFLICT};
+    return 1 if $ENV{MB94_SAVED};
+    return $db->{NETWORK}[0] eq $network && $db->{SERVERS}[1] eq $server
+        && $db->{CHANNEL}[0] eq $channel;
+}
 sub prepare { bless { Database => $_[0], query => $_[1] }, 'DBI' }
 sub fetchrow_hashref { return }
 sub execute {
     my ($self, @values) = @_;
     if ($self->{query} =~ /^INSERT INTO (\w+)/) {
+        $values[0] = '#wrong' if $ENV{MB94_CHANGE} && $1 eq 'CHANNEL';
+        $self->{Database}{$1} = [@values];
         open my $fh, '>>', "$ENV{MB51_DIR}/events" or die $!;
         print {$fh} "$1 @values\n";
         close $fh;
@@ -186,6 +196,7 @@ sub execute {
 }
 sub last_insert_id { 1 }
 sub commit {
+    warn "unexpected commit\n" if $ENV{MB94_CHANGE};
     if ($ENV{MB72_LOG}) {
         warn "fixture commit\n";
         break_irc_log() if $ENV{MB72_LOG} eq 'after';
@@ -771,6 +782,25 @@ SH
         like($out, qr/fixture rollback.*requires InnoDB for CHANNEL/s, 'rollback before IRC inserts');
         unlike(substr($read->('events'), length $before), qr/NETWORK|SERVERS|CHANNEL/, 'no partial IRC records');
         ok(-f "$dir/run/engine.conf.quick-resume", 'keep recovery point after import');
+    }
+    {
+        local $ENV{MB94_CHANGE} = 1;
+        my $out = qx{printf '%s\\n' '' First room y | $run -c "\$MB51_DIR/readback.conf" 2>&1};
+        isnt($?, 0, 'reject changed channel before commit');
+        like($out, qr/fixture rollback.*IRC records differ/s, 'roll back mismatched new rows');
+        unlike($out, qr/unexpected commit|IRC settings saved|Configuration completed/, 'no commit or success on mismatch');
+        ok(-f "$dir/run/readback.conf.quick-resume", 'retain checkpoint on readback failure');
+        my $retry = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/readback.conf"';
+        my $repeat = qx{$retry </dev/null 2>&1};
+        isnt($?, 0, 'resume verifies newly inserted rows too');
+        like($repeat, qr/fixture rollback.*IRC records differ/s, 'rollback on repeated mismatch');
+        local $ENV{MB94_CHANGE} = 0;
+        local $ENV{MB94_SAVED} = 1;
+        my $before = $read->('events');
+        my $saved = qx{$retry </dev/null 2>&1};
+        is($?, 0, 'resume accepts previously saved matching records') or diag $saved;
+        like($saved, qr/IRC settings already saved/, 'explain reuse');
+        is($read->('events'), $before, 'no duplicate inserts on matching resume');
     }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
