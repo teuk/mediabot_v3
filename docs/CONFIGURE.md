@@ -88,9 +88,12 @@ Before prompting, quick setup looks for the packaged single-line
 `CREATE TABLE` headers for `NETWORK`, `SERVERS` and `CHANNEL` used by the
 IRC wizard. It checks the column names used by quick setup and recovery
 within each table, using the release format of one column per line.
-It also checks for the final `COMMIT;` and `-- END OF SCHEMA` marker.
+For `CHAR` and `VARCHAR`, the network and server names must each hold
+253 characters, the channel name 64 including `#`, the description 7
+(`console`) and the modes 4 (`+stn`). The check also accepts the `TEXT`
+family for these fields. It checks for the final `COMMIT;` and `-- END OF SCHEMA` marker.
 These checks run again when staging the private copy before database
-creation. They do not validate SQL syntax, types or constraints.
+creation. They do not validate SQL syntax, indexes or constraints.
 Resume skips the SQL file.
 
 Quick setup and recovery follow single-line `use Mediabot::…` declarations

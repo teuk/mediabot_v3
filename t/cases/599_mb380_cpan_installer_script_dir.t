@@ -309,6 +309,27 @@ PERL
         isnt($?, 0, 'missing column blocks installation');
         like($bad_column, qr/Missing IRC columns: CHANNEL\.auto_join/, 'name missing field during installation');
         unlike($bad_column, qr/IRC server hostname/, 'stop before prompting for IRC settings');
+        my $boundary = $schema_sql;
+        for my $spec ([network_name => 253], [server_hostname => 253], [name => 64],
+                      [description => 7], [chanmode => 4]) {
+            my ($column, $min) = @$spec;
+            my $short = $min - 1;
+            my $broken = $schema_sql;
+            $broken =~ s/^(    `?$column`? )VARCHAR\(255\)/${1}VARCHAR($short)/m;
+            $stub->('install/mediabot.sql', $broken);
+            my $out = qx{$run --check </dev/null 2>&1};
+            isnt($?, 0, "reject short $column");
+            like($out, qr/\.$column \(need at least $min characters\)/, 'report required capacity');
+            $boundary =~ s/^(    `?$column`? )VARCHAR\(255\)/${1}varchar ($min)/m;
+        }
+        $stub->('install/mediabot.sql', $boundary);
+        my $valid = qx{$run --check </dev/null 2>&1};
+        is($?, 0, 'exact capacities accepted') or diag $valid;
+        $boundary =~ s/chanmode varchar \(4\)/chanmode INT/;
+        $stub->('install/mediabot.sql', $boundary);
+        my $wrong = qx{$run </dev/null 2>&1};
+        like($wrong, qr/CHANNEL\.chanmode .*need at least 4/, 'reject numeric modes before installation');
+        unlike($wrong, qr/IRC server hostname/, 'stop before prompts');
         $stub->('install/mediabot.sql', $schema_sql);
         chmod 0600, "$dir/install/cpan_install.sh" or die $!;
         my $out = qx{printf '%s\\n' '' '' '' y | $run 2>&1};
