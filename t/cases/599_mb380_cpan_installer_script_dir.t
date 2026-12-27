@@ -602,6 +602,13 @@ sub prepare {
 }
 sub execute {
     my ($sth, $value) = @_;
+    if ($ENV{MB2114} && $sth->{sql} =~ /^DELETE/) {
+        die "unscoped delete" unless $sth->{sql} =~ /WHERE id_server=\? AND id_network=\?/
+            && @_ == 3 && $_[2] == 2;
+        warn "delete request $value on network $_[2]\n";
+        return undef if $ENV{MB2114} eq 'error';
+        return $value eq '42' ? '0E0' : 1;
+    }
     if ($ENV{MB2113}) {
         if ($sth->{table} eq 'NETWORK') {
             die "expected a bound network name" unless $value eq $ENV{MB2113};
@@ -724,6 +731,25 @@ DRIVER
             open my $file, '<', "$legacy/literal.conf" or die $!;
             like(do { local $/; <$file> }, qr/^CONN_SERVER_NETWORK=\Q$name\E$/m, 'write the literal name');
             close $file;
+        }
+        {
+            local $ENV{MB2113} = 'Undernet';
+            local $ENV{MB2114} = 'remove';
+            $stub->('legacy/remove.conf', $sample);
+            my $out = qx{cd "\$MB51_DIR/legacy" && printf 'y\\nr\\n42\\n7x\\n7\\nq\\n' | bash ../configure -s remove.conf 2>&1};
+            is($?, 0, 'retry removal on selected network') or diag $out;
+            my @requests = $out =~ /delete request (\S+) on network 2/g;
+            is_deeply(\@requests, [42, 7], 'bind network and skip malformed server ID');
+            like($out, qr/42 not found on this network.*Deleted server id : 7/s, 'retry succeeds for a local server');
+            unlike($out, qr/Deleted server id : 42/, 'no success for a zero-row deletion');
+            my $cancel = qx{cd "\$MB51_DIR/legacy" && printf 'y\\nr\\nq\\nq\\n' | bash ../configure -s remove.conf 2>&1};
+            is($?, 0, 'cancel removal');
+            unlike($cancel, qr/delete request|Deleted server/, 'cancel before SQL deletion');
+            local $ENV{MB2114} = 'error';
+            my $failed = qx{cd "\$MB51_DIR/legacy" && printf 'y\\nr\\n7\\nq\\n' | bash ../configure -s remove.conf 2>&1};
+            is($?, 10 << 8, 'fail on rejected deletion');
+            like($failed, qr/Could not confirm server deletion/, 'report uncertain outcome');
+            unlike($failed, qr/Deleted server id/, 'no false success on SQL error');
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
     }

@@ -55,6 +55,11 @@ In interactive mode, a failed network lookup also exits with status `10`
 before adding a network or updating the configuration. This applies both
 when keeping the configured network and when entering another name.
 
+To remove a server, enter its numeric ID from the selected network.
+The wizard checks both IDs in the deletion query. If the server is absent
+or belongs to another network, it leaves the row untouched and prompts
+again. Enter `q` to cancel. Only one affected row confirms deletion.
+
 The wizard rejects `-s` with `--skip-db`, `--sync-only` or
 `--drift-only` before connecting. Use `-c` to select the configuration for
 those options.

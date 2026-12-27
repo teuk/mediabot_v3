@@ -408,41 +408,30 @@ sub menuServers {
 		return "a";
 	}
 	elsif ( $sResponse eq "r" ) {
-		my $id_server;
-		while (!defined($id_server) && ($line ne "q")) {
+		while (1) {
 			log_message("Enter server id or (q)uit : ");
-			$line=<STDIN>;
-			chomp($line);
-			while ($line eq "") {
-				log_message("Enter server id or (q)uit : ");
-				$line=<STDIN>;
-				chomp($line);
+			my $id_server = <STDIN>;
+			return "q" unless defined $id_server;
+			chomp $id_server;
+			last if $id_server eq "q";
+			unless ($id_server =~ /\A[1-9][0-9]*\z/) {
+				log_messageln("Enter a positive numeric server ID.");
+				next;
 			}
-			my $sQuery = "SELECT id_server FROM SERVERS WHERE id_server=?";
-			my $sth = $dbh->prepare($sQuery);
-			unless ($sth->execute($line)) {
-				log_messageln("SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-				exit 10;
+
+			# Check membership at deletion time, including after a concurrent move.
+			my $sth = $dbh->prepare("DELETE FROM SERVERS WHERE id_server=? AND id_network=?");
+			my $rows = $sth && $sth->execute($id_server, $id_network);
+			if (defined($rows) && $rows eq "1") {
+				log_messageln("Deleted server id : $id_server");
+				last;
 			}
-			else {
-				if (my $ref = $sth->fetchrow_hashref()) {
-					$id_server = $ref->{'id_server'};
-					$sQuery = "DELETE FROM SERVERS where id_server=?";
-					$sth = $dbh->prepare($sQuery);
-					unless ($sth->execute($id_server)) {
-						log_messageln("SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-						exit 10;
-					}
-					else {
-						log_messageln("Deleted server id : $id_server");
-					}
-				}
+			if (defined($rows) && $rows eq "0E0") {
+				log_messageln("Server id $id_server not found on this network. Nothing deleted.");
+				next;
 			}
-			unless (defined($id_server)) {
-				if ($line ne "q") {
-					log_messageln("Server id $line is undefined");
-				}
-			}
+			log_messageln("Could not confirm server deletion. Check the server list before retrying.");
+			exit 10;
 		}
 		return "r";
 	}
