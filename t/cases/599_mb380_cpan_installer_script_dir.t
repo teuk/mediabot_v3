@@ -199,6 +199,8 @@ sub execute {
 }
 sub last_insert_id { 1 }
 sub commit {
+    die "lost connection with sensitive detail\n" if ($ENV{MB97_COMMIT} // '') eq 'lost';
+    return 0 if ($ENV{MB97_COMMIT} // '') eq 'false';
     warn "unexpected commit\n" if $ENV{MB94_CHANGE} || $ENV{MB96_SQL};
     if ($ENV{MB72_LOG}) {
         warn "fixture commit\n";
@@ -843,6 +845,33 @@ SH
                 unlike($text, qr/transaction rolled back/, 'no false rollback') if $retry;
             }
         }
+    }
+    {
+        my $retry = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/commit.conf"';
+        my $before;
+        for my $mode (qw(lost false)) {
+            local $ENV{MB97_COMMIT} = $mode;
+            local $ENV{MB94_SAVED} = $mode eq 'false';
+            my $offset = length $read->('install/configure.log');
+            my $out = $mode eq 'lost'
+                ? qx{printf '%s\\n' '' First room y | $run -c "\$MB51_DIR/commit.conf" 2>&1}
+                : qx{$retry </dev/null 2>&1};
+            isnt($?, 0, "unconfirmed commit stops setup ($mode)");
+            ok(-f "$dir/run/commit.conf.quick-resume", 'retain checkpoint for verification');
+            for my $text ($out, substr($read->('install/configure.log'), $offset)) {
+                like($text, qr/IRC commit outcome unknown .*DBI error 1234.*check the database.*--resume/,
+                    'explain uncertain outcome and recovery');
+                unlike($text, qr/sensitive detail|rollback|rolled back|IRC settings (?:already )?saved|Configuration completed/i,
+                    'no driver details, rollback or false success');
+            }
+            $before = $read->('events') if $mode eq 'lost';
+        }
+        local $ENV{MB94_SAVED} = 1;
+        my $out = qx{$retry </dev/null 2>&1};
+        is($?, 0, 'recover after lost commit acknowledgement') or diag $out;
+        like($out, qr/IRC settings already saved/, 'matching rows confirmed');
+        is($read->('events'), $before, 'neither retry duplicates the inserts');
+        ok(!-e "$dir/run/commit.conf.quick-resume", 'clear checkpoint after successful recovery');
     }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
