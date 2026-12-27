@@ -59,6 +59,7 @@ if ($resume_quick || defined $quick_server || defined $quick_channel) {
         unless defined $quick_server && $quick_server =~ /\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z/
             && defined $quick_channel && $quick_channel =~ /\A#[A-Za-z0-9_-]{1,63}\z/;
     my $network = cfg('connection.CONN_SERVER_NETWORK', 1);
+    $| = 1; # Keep pending messages ahead of errors when output is redirected.
     $dbh->begin_work;
     $quick_tx = 'active';
     my $occupied = $dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM NETWORK) OR EXISTS(SELECT 1 FROM CHANNEL) OR EXISTS(SELECT 1 FROM SERVERS)');
@@ -71,11 +72,10 @@ if ($resume_quick || defined $quick_server || defined $quick_channel) {
     my %engine = map { $_->[0] => lc($_->[1] // '') } @$rows;
     my @unsafe = grep { ($engine{$_} // '') ne 'innodb' } qw(NETWORK SERVERS CHANNEL);
     if (@unsafe) {
-        $dbh->rollback;
-        die "Quick setup requires InnoDB for " . join(', ', @unsafe) . ". No IRC settings written.\n";
+        abort_quick("Quick setup requires InnoDB for " . join(', ', @unsafe) . ". No IRC settings written.");
     }
     if ($occupied) {
-        die "Quick setup needs an empty IRC configuration\n" unless $resume_quick;
+        abort_quick("Quick setup needs an empty IRC configuration.") unless $resume_quick;
     } else {
         my $id = ensure_network($network);
         addIrcServer($id, $quick_server);
@@ -94,9 +94,8 @@ if ($resume_quick || defined $quick_server || defined $quick_channel) {
                       AND BINARY chanmode = '+stn' AND `key` IS NULL)
     }, undef, $network, $quick_server, $quick_channel);
     unless ($matches) {
-        $dbh->rollback;
-        die "Existing IRC records differ from the saved plan. Review before resuming.\n" if $occupied;
-        die "IRC records differ from the saved plan. Changes rolled back. Check the database before retrying --resume.\n";
+        abort_quick($occupied ? "Existing IRC records differ from the saved plan. Review before resuming."
+                              : "IRC records differ from the saved plan. Check the database before retrying --resume.");
     }
     $dbh->commit;
     $quick_tx = 'committed';
@@ -176,6 +175,19 @@ sub usage {
 }
 
 sub now_stamp { return strftime('[%d/%m/%Y %H:%M:%S]', localtime); }
+sub abort_quick {
+    my ($reason) = @_;
+    my $ok = eval { $dbh->rollback };
+    # Never attempt a second rollback if reporting the outcome fails.
+    $quick_tx = $ok ? 'rolled_back' : 'rollback_failed';
+    my $outcome = $ok ? 'IRC transaction rolled back.'
+                      : 'Rollback failed. Check the database before retrying.';
+    my $message = "$reason $outcome";
+    warn "$message\n";
+    write_log_message($message, 1, 1, 1);
+    exit 1;
+}
+
 sub log_failure {
     my ($action, $reason) = @_;
     my $detail = '';
@@ -190,14 +202,14 @@ sub log_failure {
 }
 
 sub write_log_message {
-    my ($msg, $newline, $final) = @_;
+    my ($msg, $newline, $final, $log_only) = @_;
     return unless defined $msg && length $msg;
     my $line = now_stamp() . " $msg" . ($newline ? "\n" : '');
     print {$LOG} $line or log_failure('write', "$!");
     if ($final) {
         close $LOG or log_failure('close', "$!");
     }
-    print $line;
+    print $line unless $log_only;
 }
 
 sub log_message   { write_log_message($_[0], 0, 0) }
@@ -321,7 +333,8 @@ sub ensure_network {
     $sth = $dbh->prepare('INSERT INTO NETWORK (network_name) VALUES (?)');
     $sth->execute($network_name);
     my $id = $sth->{Database}->last_insert_id(undef, undef, undef, undef);
-    log_messageln("Network '$network_name' added (id $id).");
+    log_messageln($quick_tx eq 'active' ? "Pending IRC commit: Network '$network_name' (id $id)"
+                                        : "Network '$network_name' added (id $id).");
     return $id;
 }
 
@@ -350,7 +363,8 @@ sub addIrcServer {
     my $sth = $dbh->prepare($sQuery);
     $sth->execute($id_network, $server_hostname);
     my $id_server = $sth->{Database}->last_insert_id(undef, undef, undef, undef);
-    log_messageln("IRC Server $server_hostname added in SERVERS table with id : $id_server");
+    log_messageln($quick_tx eq 'active' ? "Pending IRC commit: IRC server $server_hostname (id $id_server)"
+                                        : "IRC Server $server_hostname added in SERVERS table with id : $id_server");
     return $id_server;
 }
 
@@ -385,7 +399,8 @@ sub addConsoleChannel {
         my $sth = $dbh->prepare('INSERT INTO CHANNEL (name,description,chanmode,auto_join) VALUES (?,?,?,1)');
         $sth->execute($channel, 'console', $modes);
     }
-    log_messageln("Console channel '$channel' created.");
+    log_messageln($quick_tx eq 'active' ? "Pending IRC commit: Console channel '$channel'"
+                                        : "Console channel '$channel' created.");
 }
 
 sub write_overlay_and_merge {

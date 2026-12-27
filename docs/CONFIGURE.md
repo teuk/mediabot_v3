@@ -205,6 +205,10 @@ If the file changed or disappeared, the wizard stops. Keep any replacement
 file and inspect the database before retrying. IRC settings may already
 have been committed.
 
+During quick setup and resume, `Pending IRC commit` marks provisional
+writes in the terminal and IRC setup log. Only `IRC settings saved` confirms
+a new commit. If rollback fails, inspect the database before retrying.
+
 Before committing, the wizard reads back the network, linked server and
 console channel. If they differ from the confirmed settings, it rolls back
 the new IRC rows and keeps the checkpoint. Inspect the database before

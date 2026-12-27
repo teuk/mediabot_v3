@@ -163,7 +163,7 @@ sub begin_work {
     return 1;
 }
 sub rollback {
-    die "fixture rollback refused" if ($ENV{MB72_LOG} // '') eq 'rollback';
+    die "fixture rollback refused" if ($ENV{MB72_LOG} // '') eq 'rollback' || $ENV{MB95_FAIL};
     warn "fixture rollback\n";
     return 1;
 }
@@ -575,6 +575,10 @@ PERL
         local $/;
         return <$fh>;
     };
+    for my $text ($output, $read->('install/configure.log')) {
+        like($text, qr/Pending IRC commit: Network .*Pending IRC commit: IRC server .*Pending IRC commit: Console channel .*IRC settings saved/s,
+            'provisional messages precede successful commit');
+    }
     my $events = $read->('events');
     like($events, qr/NETWORK Libera.*SERVERS 1 irc\.libera\.chat.*CHANNEL #MyBot/s, 'apply reviewed IRC values');
     like($events, qr/sudo\nsudo\ncreate\nsudo\n/, 'preflight and provision before dependency install');
@@ -784,16 +788,30 @@ SH
         ok(-f "$dir/run/engine.conf.quick-resume", 'keep recovery point after import');
     }
     {
+        my $offset = length $read->('install/configure.log');
         local $ENV{MB94_CHANGE} = 1;
         my $out = qx{printf '%s\\n' '' First room y | $run -c "\$MB51_DIR/readback.conf" 2>&1};
         isnt($?, 0, 'reject changed channel before commit');
         like($out, qr/fixture rollback.*IRC records differ/s, 'roll back mismatched new rows');
         unlike($out, qr/unexpected commit|IRC settings saved|Configuration completed/, 'no commit or success on mismatch');
         ok(-f "$dir/run/readback.conf.quick-resume", 'retain checkpoint on readback failure');
+        for my $text ($out, substr($read->('install/configure.log'), $offset)) {
+            like($text, qr/Pending IRC commit: Console channel .*IRC transaction rolled back/s, 'report rollback after provisional writes');
+            unlike($text, qr/Network .* added|IRC Server .* added|Console channel .* created/, 'no premature creation notices');
+        }
         my $retry = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/readback.conf"';
         my $repeat = qx{$retry </dev/null 2>&1};
         isnt($?, 0, 'resume verifies newly inserted rows too');
         like($repeat, qr/fixture rollback.*IRC records differ/s, 'rollback on repeated mismatch');
+        {
+            local $ENV{MB95_FAIL} = 1;
+            my $failed = qx{$retry </dev/null 2>&1};
+            isnt($?, 0, 'rollback refusal stops recovery');
+            like($failed, qr/Rollback failed.*Check the database/, 'report uncertain outcome');
+            unlike($failed, qr/transaction rolled back|IRC settings saved/, 'no false rollback or commit');
+            like($read->('install/configure.log'), qr/Rollback failed.*Check the database/, 'log rollback refusal');
+            ok(-f "$dir/run/readback.conf.quick-resume", 'retain recovery state on rollback refusal');
+        }
         local $ENV{MB94_CHANGE} = 0;
         local $ENV{MB94_SAVED} = 1;
         my $before = $read->('events');
