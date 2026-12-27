@@ -305,22 +305,16 @@ sub addIrcServer {
 }
 
 sub getIrcServerId {
-	my ($sServerhostname) = @_;
-	my $sQuery = "SELECT id_server FROM SERVERS WHERE server_hostname LIKE ?";
-	my $sth = $dbh->prepare($sQuery);
-	unless ($sth->execute($sServerhostname)) {
-		log_messageln("SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-		exit 10;
+	my ($id_network, $hostname) = @_;
+	my $sth = $dbh->prepare("SELECT id_server FROM SERVERS WHERE id_network=? AND server_hostname=?");
+	if ($sth && $sth->execute($id_network, $hostname)) {
+		my $row = $sth->fetchrow_hashref();
+		return $row->{'id_server'} if $row && defined $row->{'id_server'};
+		return undef unless $row || $sth->err;
 	}
-	else {
-		if (my $ref = $sth->fetchrow_hashref()) {
-			my $id_server = $ref->{'id_server'};
-			return $id_server;
-		}
-		else {
-			return undef;
-		}
-	}
+
+	log_messageln("IRC server lookup failed. No server added. Check MariaDB and retry.");
+	exit 10;
 }
 
 sub check_list_fetch {
@@ -382,29 +376,20 @@ sub menuServers {
 		}
 	}
 	if ( $sResponse eq "a" ) {
-		my $id_server;
-		log_message("Enter server hostname (or hostname:port) : ");
-		$line=<STDIN>;
-		chomp($line);
-		while ($line eq "") {
+		while (1) {
 			log_message("Enter server hostname (or hostname:port) : ");
-			$line=<STDIN>;
-			chomp($line);
-		}
-		$id_server = getIrcServerId($line);
-		while (defined($id_server)) {
-			log_messageln("Server already exists (id_server : $id_server)");
-			log_message("Enter server hostname (or hostname:port) : ");
-			$line=<STDIN>;
-			chomp($line);
-			while ($line eq "") {
-				log_message("Enter server hostname (or hostname:port) : ");
-				$line=<STDIN>;
-				chomp($line);
+			my $hostname = <STDIN>;
+			return "q" unless defined $hostname;
+			chomp $hostname;
+			next unless length $hostname;
+			my $id_server = getIrcServerId($id_network, $hostname);
+			if (defined $id_server) {
+				log_messageln("Server already exists (id_server : $id_server)");
+				next;
 			}
-			$id_server = getIrcServerId($line);
+			addIrcServer($id_network, $hostname);
+			last;
 		}
-		$id_server = addIrcServer($id_network,$line);
 		return "a";
 	}
 	elsif ( $sResponse eq "r" ) {

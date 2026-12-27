@@ -602,6 +602,18 @@ sub prepare {
 }
 sub execute {
     my ($sth, $value) = @_;
+    if ($ENV{MB2115} && $sth->{sql} =~ /^(SELECT id_server FROM|INSERT INTO) SERVERS/) {
+        die "wrong server parameters" unless @_ == 3 && $value == 2;
+        if ($sth->{sql} =~ /^INSERT/) {
+            warn "insert server $_[2] on network $value\n";
+            $sth->{Database} = $sth;
+            return 1;
+        }
+        die "unexpected lookup" unless $sth->{sql} =~ /WHERE id_network=\? AND server_hostname=\?/;
+        $sth->{row} = {id_server => 7} if $_[2] eq 'ircX1.example.org';
+        $sth->{err} = 2013 if $ENV{MB2115} eq 'error';
+        return 1;
+    }
     if ($ENV{MB2114} && $sth->{sql} =~ /^DELETE/) {
         die "unscoped delete" unless $sth->{sql} =~ /WHERE id_server=\? AND id_network=\?/
             && @_ == 3 && $_[2] == 2;
@@ -643,6 +655,7 @@ sub fetchrow_hashref {
     $sth->{err} = 2013 if $mode eq $sth->{table} || ($mode eq 'partial' && $sth->{table} eq 'SERVERS');
     return;
 }
+sub last_insert_id { 8 }
 sub err { $_[0]{err} }
 sub finish { 1 }
 1;
@@ -750,6 +763,24 @@ DRIVER
             is($?, 10 << 8, 'fail on rejected deletion');
             like($failed, qr/Could not confirm server deletion/, 'report uncertain outcome');
             unlike($failed, qr/Deleted server id/, 'no false success on SQL error');
+        }
+        {
+            local $ENV{MB2113} = 'Undernet';
+            local $ENV{MB2115} = 'add';
+            $stub->('legacy/add.conf', $sample);
+            for my $host (qw(irc.example.org irc_1.example.org irc%1.example.org)) {
+                local $ENV{MB2115_INPUT} = "y\na\nircX1.example.org\n$host\nq\n";
+                my $out = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2115_INPUT" | bash ../configure -s add.conf 2>&1};
+                is($?, 0, "add $host after a local duplicate") or diag $out;
+                like($out, qr/Server already exists \(id_server : 7\)/, 'reject local duplicate');
+                my @added = $out =~ /insert server (\S+) on network 2/g;
+                is_deeply(\@added, [$host], 'only insert requested hostname on selected network');
+            }
+            local $ENV{MB2115} = 'error';
+            my $out = qx{cd "\$MB51_DIR/legacy" && printf 'y\\na\\nirc.example.org\\nq\\n' | bash ../configure -s add.conf 2>&1};
+            is($?, 10 << 8, 'stop on failed server lookup');
+            like($out, qr/IRC server lookup failed/, 'explain lookup failure');
+            unlike($out, qr/insert server|added in SERVERS/, 'no insertion on read error');
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
     }
