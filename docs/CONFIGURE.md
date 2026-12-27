@@ -205,6 +205,10 @@ If the file changed or disappeared, the wizard stops. Keep any replacement
 file and inspect the database before retrying. IRC settings may already
 have been committed.
 
+Quick setup and resume require a successful transaction start before
+any IRC writes. If the wizard reports `Cannot start IRC transaction`,
+keep the checkpoint, correct the database error and retry with `--resume`.
+
 During quick setup and resume, `Pending IRC commit` marks provisional
 writes in the terminal and IRC setup log. Only `IRC settings saved` confirms
 a new commit. If rollback fails, inspect the database before retrying.
