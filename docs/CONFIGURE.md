@@ -47,6 +47,10 @@ If a network or server fetch fails, the helper reports an incomplete list
 and exits with status `10`. Check MariaDB and rerun the listing before
 acting on any rows already displayed.
 
+Interactive network selection treats `_` and `%` as literal characters.
+MariaDB compares names using the column's collation. For example, entering
+`Net_1` no longer selects `NetX1`.
+
 In interactive mode, a failed network lookup also exits with status `10`
 before adding a network or updating the configuration. This applies both
 when keeping the configured network and when entering another name.

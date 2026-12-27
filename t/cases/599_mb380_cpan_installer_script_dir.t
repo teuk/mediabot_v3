@@ -598,11 +598,25 @@ sub prepare {
         $_[0]{err} = 2013;
         return undef;
     }
-    return bless { table => $_[1] =~ /FROM NETWORK/ ? 'NETWORK' : 'SERVERS' }, 'DBI';
+    return bless { sql => $_[1], table => $_[1] =~ /FROM NETWORK/ ? 'NETWORK' : 'SERVERS' }, 'DBI';
 }
-sub execute { 1 }
+sub execute {
+    my ($sth, $value) = @_;
+    if ($ENV{MB2113}) {
+        if ($sth->{table} eq 'NETWORK') {
+            die "expected a bound network name" unless $value eq $ENV{MB2113};
+            $sth->{row} = $sth->{sql} =~ /network_name = \?/
+                ? {id_network => 2, network_name => $value}
+                : {id_network => 1, network_name => 'NetX1'};
+        } else {
+            die "wrong network ID" unless $value == 2;
+        }
+    }
+    return 1;
+}
 sub fetchrow_hashref {
     my ($sth) = @_;
+    return delete $sth->{row} if $ENV{MB2113};
     if ($ENV{MB2112}) {
         $sth->{err} = 2013 if $ENV{MB2112} eq 'fetch';
         return;
@@ -696,6 +710,19 @@ DRIVER
             unlike($out, qr/INSERT attempted|Added network|Going on with|private driver message/, 'no insert, continuation or raw error');
             open my $file, '<', "$legacy/edit.conf" or die $!;
             is(do { local $/; <$file> }, $sample, 'preserve the configuration after a failed lookup');
+            close $file;
+        }
+        for my $name ('Net_1', 'Net%1') {
+            local $ENV{MB2113} = $name;
+            my $conf = $sample;
+            $conf =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=Net_1/m;
+            $stub->('legacy/literal.conf', $conf);
+            local $ENV{MB2113_INPUT} = $name eq 'Net_1' ? "y\nq\n" : "n\n$name\nq\n";
+            my $out = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2113_INPUT" | bash ../configure -s literal.conf 2>&1};
+            is($?, 0, "select literal network $name") or diag $out;
+            like($out, qr/Going on with IRC Network \Q$name\E \(id_network : 2\)/, 'use the intended network ID');
+            open my $file, '<', "$legacy/literal.conf" or die $!;
+            like(do { local $/; <$file> }, qr/^CONN_SERVER_NETWORK=\Q$name\E$/m, 'write the literal name');
             close $file;
         }
         unlink "$dir/install/conf_servers.pl" or die $!;

@@ -244,7 +244,7 @@ sub dbConnect {
 
 sub getNetworkInfos {
 	my ($sNetworkParam) = @_;
-	my $sQuery = "SELECT id_network, network_name FROM NETWORK WHERE network_name LIKE ?";
+	my $sQuery = "SELECT id_network, network_name FROM NETWORK WHERE network_name = ?";
 	my $sth = $dbh->prepare($sQuery);
 	if ($sth && $sth->execute($sNetworkParam)) {
 		my $ref = $sth->fetchrow_hashref();
