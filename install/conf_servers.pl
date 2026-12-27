@@ -15,6 +15,7 @@ use Date::Format;
 use Encode qw(decode FB_CROAK);
 use File::Basename;
 use File::Temp ();
+use Fcntl qw(O_WRONLY O_APPEND O_NOFOLLOW O_NONBLOCK O_CREAT O_EXCL S_ISREG);
 use IO::Handle ();
 use Getopt::Long;
 use DBI;
@@ -63,16 +64,19 @@ unless (defined($CONFIG_FILE) && ($CONFIG_FILE ne "")) {
 	exit 1;
 }
 
-init_log();
-
-# Get database connection settings
-log_messageln("Get database connection settings");
+# Identify the actual config before even the first log entry.
 open my $config_in, '<:raw', $CONFIG_FILE or do {
-	log_messageln("Could not open $CONFIG_FILE");
+	print STDERR "Could not open $CONFIG_FILE: $!\n";
 	exit 2;
 };
 my @original = stat($config_in);
-if (!$CONFIG_LIST && (!@original || !-f $config_in || !-w $config_in || -l $CONFIG_FILE ||
+unless (@original) {
+	print STDERR "Could not inspect $CONFIG_FILE: $!\n";
+	exit 2;
+}
+init_log();
+log_messageln("Get database connection settings");
+if (!$CONFIG_LIST && (!-f $config_in || !-w $config_in || -l $CONFIG_FILE ||
                       $original[3] != 1 || $original[4] != $>)) {
 	log_messageln("Cannot safely replace $CONFIG_FILE. Use a writable regular file without links owned by the current user.");
 	exit 11;
@@ -223,11 +227,26 @@ END {
 	}
 }
 
+sub unsafe_log {
+	print STDERR "Unsafe conf_servers.log. Use a separate regular file owned by the current user without links.\n";
+	exit 1;
+}
+
 sub init_log {
-	unless (open $log_fh, '>>', $log_file) {
+	my @prior = lstat($log_file);
+	unsafe_log() if @prior && (!S_ISREG($prior[2]) || $prior[3] != 1 || $prior[4] != $>);
+	my $flags = O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK;
+	$flags |= O_CREAT | O_EXCL unless @prior;
+	unless (sysopen($log_fh, $log_file, $flags, 0600)) {
 		log_error('open');
 		exit 1;
 	}
+
+	# A path check alone cannot establish what sysopen actually opened.
+	my @opened = stat($log_fh);
+	unsafe_log() unless @opened && S_ISREG($opened[2]) && $opened[3] == 1 && $opened[4] == $>;
+	unsafe_log() if $opened[0] == $original[0] && $opened[1] == $original[1];
+	unsafe_log() if @prior && ($opened[0] != $prior[0] || $opened[1] != $prior[1]);
 	STDOUT->autoflush(1);
 	write_log("+--------------------------------------------------------------------------------------------------+\n");
 }

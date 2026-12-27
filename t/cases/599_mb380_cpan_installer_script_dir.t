@@ -1057,10 +1057,14 @@ EOF};
                 local $ENV{MB2123} = $stage;
                 $stub->('legacy/log.conf', $sample);
                 unlink "$legacy/conf_servers.log" or die $!;
+                # Use a real log at the size limit so the first write still fails
+                # after the helper starts rejecting symlinks to /dev/full.
+                my $run = 'bash ../configure -s log.conf';
                 if ($stage eq 'start') {
-                    symlink '/dev/full', "$legacy/conf_servers.log" or die $!;
+                    $stub->('legacy/conf_servers.log', 'x' x 1024);
+                    $run = q{bash -c 'ulimit -f 1 || exit 99; exec bash ../configure -s log.conf'};
                 }
-                my $out = qx{cd "\$MB51_DIR/legacy" && printf 'n\\nOtherNet\\nq\\n' | bash ../configure -s log.conf 2>&1};
+                my $out = qx{cd "\$MB51_DIR/legacy" && printf 'n\\nOtherNet\\nq\\n' | $run 2>&1};
                 is($?, 1 << 8, "fail on log write error ($stage)") or diag $out;
                 like($out, qr/Could not write conf_servers\.log/, 'identify the failed log');
                 unlike($out, qr/Choose what to do|Configuration written/, 'stop before the menu and summary');
@@ -1083,6 +1087,44 @@ EOF};
                 is($?, ($mode eq 'ok' ? 1 : 9) << 8, "log close failure respects $mode connection status") or diag $out;
                 like($out, qr/Could not close conf_servers\.log/, 'report delayed log failure');
             }
+        }
+        {
+            require POSIX;
+            my $log = "$legacy/conf_servers.log";
+            my $cfg = "$legacy/source.conf";
+            local $ENV{MB2123} = 'trace';
+            for my $kind (qw(symlink hardlink same reverse dangling fifo)) {
+                unlink $log or die $!;
+                unlink $cfg if -e $cfg || -l $cfg;
+                $stub->('legacy/source.conf', $sample);
+                if ($kind eq 'symlink') { symlink $cfg, $log or die $! }
+                if ($kind eq 'hardlink') { link $cfg, $log or die $! }
+                if ($kind eq 'same' || $kind eq 'reverse') {
+                    rename $cfg, $log or die $!;
+                    symlink $log, $cfg or die $! if $kind eq 'reverse';
+                }
+                if ($kind eq 'dangling') { symlink 'absent.log', $log or die $! }
+                if ($kind eq 'fifo') { POSIX::mkfifo($log, 0600) or die $! }
+                my $file = $kind eq 'same' ? $log : $cfg;
+                local $ENV{MB2124_CONFIG} = $file;
+                my $out = qx{cd "\$MB51_DIR/legacy" && timeout 3 bash ../configure -s "\$MB2124_CONFIG" -l 2>&1};
+                is($?, 1 << 8, "reject unsafe server log ($kind)") or diag $out;
+                like($out, qr/Unsafe conf_servers\.log/, 'identify unsafe log');
+                unlike($out, qr/fixture connect/, 'reject before database access');
+                open my $in, '<', $file or die $!;
+                is(do { local $/; <$in> }, $sample, "configuration intact ($kind)");
+                close $in;
+                ok(!-e "$legacy/absent.log", 'never create a dangling link target') if $kind eq 'dangling';
+            }
+            unlink $log or die $!;
+            my $list = 'cd "$MB51_DIR/legacy" && umask 000 && bash ../configure -s source.conf -l 2>&1';
+            my $out = qx{$list};
+            is($?, 0, 'create log with permissive umask') or diag $out;
+            is((stat $log)[2] & 0777, 0600, 'new server log is private');
+            my $before = -s $log;
+            $out = qx{$list};
+            is($?, 0, 'reuse regular log') or diag $out;
+            cmp_ok(-s $log, '>', $before, 'append to existing log');
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
     }
