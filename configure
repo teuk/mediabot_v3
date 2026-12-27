@@ -973,7 +973,7 @@ quick_review() {
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -c|--config)
+        -c|--config|-s)
             if [[ -z "${2-}" || "$2" == -* ]]; then
                 printf 'ERROR: %s requires a file path. For a name starting with a dash, use ./-name.\n' "$1" >&2
                 exit 2
@@ -982,7 +982,11 @@ while [[ $# -gt 0 ]]; do
                 printf 'ERROR: %s does not accept control characters in the configuration path.\n' "$1" >&2
                 exit 2
             fi
-            CONFIG_FILE="$2"
+            if [[ "$1" == -s ]]; then
+                LEGACY_SERVER_CONF="$2"
+            else
+                CONFIG_FILE="$2"
+            fi
             shift 2
             ;;
         --resume) RESUME=1; shift ;;
@@ -993,11 +997,6 @@ while [[ $# -gt 0 ]]; do
         --skip-cpan) SKIP_CPAN=1; shift ;;
         --drift-only) DRIFT_ONLY=1; shift ;;
         -y|--yes) ASSUME_YES=1; shift ;;
-        -s)
-            [[ $# -ge 2 ]] || fail "-s requires a configuration file"
-            LEGACY_SERVER_CONF="$2"
-            shift 2
-            ;;
         -l) LEGACY_LIST=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) fail "Unknown option: $1" ;;

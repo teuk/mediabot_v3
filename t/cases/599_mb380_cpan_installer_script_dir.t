@@ -522,6 +522,19 @@ PERL
         ok(!-e "$dir/events" && !-e "$dir/configure.log" && !-e "$dir/mediabot.conf",
             'path validation precedes setup and logging');
     }
+    {
+        $stub->('install/conf_servers.pl', "#!/bin/sh\necho \"legacy invoked: \$*\"\n");
+        $stub->('--check', 'fixture');
+        for my $args ("-s", "-s '' --check --sync-only", "-s --check", "-s './--check\n'") {
+            my $out = qx{cd "\$MB51_DIR" && bash ./configure $args </dev/null 2>&1};
+            is($?, 2 << 8, 'reject invalid legacy configuration argument');
+            unlike($out, qr/legacy invoked|Prerequisites OK/, 'no legacy dispatch or fallback');
+        }
+        my $list = qx{cd "\$MB51_DIR" && bash ./configure -s ./--check -l 2>&1};
+        is($?, 0, 'allow qualified legacy filename starting with a dash');
+        like($list, qr{legacy invoked: --conf=\Q$dir/./--check\E --list}, 'preserve legacy list arguments');
+        unlink "$dir/--check", "$dir/install/conf_servers.pl";
+    }
     my $preview = qx{$run --check </dev/null 2>&1};
     is($?, 0, 'quick preview accepts a new installation') or diag $preview;
     like($preview, qr/Continue .*--quick/, 'preview keeps quick mode');
