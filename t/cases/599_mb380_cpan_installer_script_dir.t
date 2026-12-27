@@ -594,6 +594,10 @@ sub connect {
 }
 my $server_reads = 0;
 sub prepare {
+    if (($ENV{MB2110} // '') eq 'prepare') {
+        $_[0]{err} = 2013;
+        return undef;
+    }
     if (defined $ENV{MB2121} && $_[1] =~ /FROM SERVERS/ && ++$server_reads == 2) {
         return undef if $ENV{MB2121} eq 'prepare';
         return bless { table => 'SERVERS', sql => $_[1], final => 1 }, 'DBI';
@@ -610,6 +614,10 @@ sub prepare {
 }
 sub execute {
     my ($sth, $value) = @_;
+    if (($ENV{MB2110} // '') =~ /\Aexecute/) {
+        $sth->{err} = $ENV{MB2110} eq 'execute' ? 2013 : 'private driver code';
+        return undef;
+    }
     return undef if $sth->{final} && $ENV{MB2121} eq 'execute';
     warn "network lookup\n" if $ENV{MB2120} && $sth->{table} eq 'NETWORK';
     if ($ENV{MB2119}) {
@@ -725,7 +733,7 @@ DRIVER
             }
         }
         local $ENV{MB2109} = 'ok';
-        for my $mode (qw(NETWORK SERVERS partial empty)) {
+        for my $mode (qw(NETWORK SERVERS partial empty prepare execute execute_text)) {
             local $ENV{MB2110} = $mode;
             unlink "$legacy/conf_servers.log" or die $!;
             my $out = qx{cd "\$MB51_DIR/legacy" && bash ../configure -s ../mediabot.sample.conf -l 2>&1};
@@ -734,14 +742,16 @@ DRIVER
                 like($out, qr/No irc server found/, 'report an empty result after a clean fetch');
                 next;
             }
-            is($?, 10 << 8, "fail on interrupted $mode fetch") or diag $out;
-            my $table = $mode eq 'partial' ? 'SERVERS' : $mode;
+            is($?, 10 << 8, "fail on incomplete list ($mode)") or diag $out;
+            my $table = $mode eq 'partial' || $mode eq 'SERVERS' ? 'SERVERS' : 'NETWORK';
             like($out, qr/irc\.example\.org/, 'server row preceded the error') if $mode eq 'partial';
             open my $log, '<', "$legacy/conf_servers.log" or die $!;
             my $logged = do { local $/; <$log> };
             close $log;
             for my $text ($out, $logged) {
-                like($text, qr/Incomplete IRC list: failed to read $table .*DBI error 2013/, 'identify incomplete result');
+                my $detail = $mode eq 'execute_text' ? '' : ' (DBI error 2013)';
+                like($text, qr/Incomplete IRC list: failed to read \Q$table$detail\E\./, 'identify incomplete result');
+                unlike($text, qr/private driver|SELECT id_network|undefined value/, 'omit driver details, SQL and Perl exceptions');
                 unlike($text, qr/No irc server found|No server defined|If your current network/, 'no false empty list or completion advice');
             }
         }

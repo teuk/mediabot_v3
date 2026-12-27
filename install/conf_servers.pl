@@ -363,14 +363,18 @@ sub getIrcServerId {
 	exit 10;
 }
 
+sub fail_list_read {
+	my ($table, $code) = @_;
+	my $detail = defined($code) && $code =~ /\A[0-9]+\z/ ? " (DBI error $code)" : "";
+	log_messageln("Incomplete IRC list: failed to read $table$detail. Check MariaDB and retry.");
+	exit 10;
+}
+
 sub check_list_fetch {
 	my ($sth, $table) = @_;
 	# DBI returns undef both at end of data and on a failed fetch.
 	my $code = $sth->err;
-	return unless $code;
-	my $detail = $code =~ /\A[0-9]+\z/ ? " (DBI error $code)" : "";
-	log_messageln("Incomplete IRC list: failed to read $table$detail. Check MariaDB and retry.");
-	exit 10;
+	fail_list_read($table, $code) if $code;
 }
 
 sub getIrcserversNetwork {
@@ -563,9 +567,9 @@ sub displayAll {
 	}
 	my $sQuery = "SELECT id_network, network_name FROM NETWORK";
 	my $sth = $dbh->prepare($sQuery);
-	unless ($sth->execute()) {
-		log_messageln("SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-		exit 10;
+	unless ($sth && $sth->execute()) {
+		# A failed prepare has no statement handle to report the error.
+		fail_list_read("NETWORK", $sth ? $sth->err : $dbh->err);
 	}
 	else {
 		while (my $ref = $sth->fetchrow_hashref()) {
