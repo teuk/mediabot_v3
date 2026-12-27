@@ -39,6 +39,13 @@ The helper connects to the database even when listing servers
 with `-l`. A failed connection exits with status `9` before any query.
 Check MariaDB availability and the credentials in the selected file.
 
+Both legacy modes append to `conf_servers.log` in the working directory.
+The helper flushes each entry before continuing. A log failure exits with
+status `1` (a close failure preserves an earlier nonzero status). Check
+free space and permissions. If changes may already be saved, inspect the
+configuration and the network and server rows before retrying. A logging
+failure does not roll back earlier changes.
+
 The `Current network` marker requires an exact, case-sensitive match with
 `CONN_SERVER_NETWORK`. Brackets and other punctuation are literal. A blank
 or unmatched setting leaves every row unmarked.
