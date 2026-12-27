@@ -93,6 +93,12 @@ on `NETWORK.id_network`,
 `SERVERS.id_server` and `CHANNEL.id_channel`. It uses the generated network
 ID when inserting the server row into `SERVERS`.
 
+The packaged schema declares `ENGINE=InnoDB` immediately after each IRC
+table’s closing parenthesis. Quick setup and resume also verify all three
+engines in MariaDB before writing IRC settings so the transaction can roll
+back. If a table fails this check, inspect the database before retrying
+with `--resume`. The wizard does not convert tables.
+
 For `CHAR` and `VARCHAR`, the network and server names must each hold
 253 characters, the channel name 64 including `#`, the description 7
 (`console`) and the modes 4 (`+stn`). The check also accepts the `TEXT`
