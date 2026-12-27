@@ -28,6 +28,11 @@ Quote paths containing spaces. For a filename starting with a dash, use
 `-c ./-name.conf` so it cannot be confused with an option. The same rule applies to
 legacy server lists, for example `./configure -s ./-name.conf -l`.
 
+Choose one configuration file per invocation. Repeating the exact same
+path with `-c` or its alias `--config` is allowed. The same applies to
+repeated `-s` options. Keep legacy `-s` separate from `-c` and `--config`,
+even when they refer to the same file.
+
 If tools are missing, the wizard lists them together and prints one Debian 13
 command for an administrator to run. It never runs the package manager.
 Use the [Debian preparation instructions](../README.md#quick-installation-on-debian-13)
