@@ -412,7 +412,7 @@ check_quick_schema() {
             "CHANNEL.name" => 64, "CHANNEL.description" => length("console"),
             "CHANNEL.chanmode" => length("+stn"),
         );
-        my ($table, %columns, %primary);
+        my ($table, %columns, %primary, %innodb);
         my %needed = map { $_ => 1 } keys %required;
         while (<$sql>) {
             print or die "Cannot stage $file: $!";
@@ -425,6 +425,8 @@ check_quick_schema() {
                 $table = $2;
                 delete $needed{$table};
             } elsif (/^\s*\)/) {
+                # The release declares the engine immediately after the closing parenthesis.
+                $innodb{$table} = 1 if defined $table && /^\s*\)\s*ENGINE\s*=?\s*InnoDB\b/i;
                 undef $table;
             } elsif (defined $table && exists $required{$table}) {
                 # Packaged DDL has one column per line. A KEY index does
@@ -449,6 +451,9 @@ check_quick_schema() {
             unless $last && $footer;
         die "Incomplete $file. Missing IRC table declarations: "
             . join(", ", sort keys %needed) . ". Restore the full schema.\n" if %needed;
+        my @unsafe = grep { !$innodb{$_} } sort keys %required;
+        die "Incompatible $file. Expected ENGINE=InnoDB for "
+            . join(", ", @unsafe) . ". Restore the full schema.\n" if @unsafe;
         my (@missing, @short);
         for my $name (sort keys %required) {
             for my $column (@{$required{$name}}) {

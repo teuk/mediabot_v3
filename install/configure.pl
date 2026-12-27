@@ -61,7 +61,20 @@ if ($resume_quick || defined $quick_server || defined $quick_channel) {
     my $network = cfg('connection.CONN_SERVER_NETWORK', 1);
     $dbh->begin_work;
     $quick_tx = 'active';
-    if ($dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM NETWORK) OR EXISTS(SELECT 1 FROM CHANNEL) OR EXISTS(SELECT 1 FROM SERVERS)')) {
+    my $occupied = $dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM NETWORK) OR EXISTS(SELECT 1 FROM CHANNEL) OR EXISTS(SELECT 1 FROM SERVERS)');
+    # Check the imported tables inside the transaction, including on resume.
+    my $rows = $dbh->selectall_arrayref(q{
+        SELECT IF(@@lower_case_table_names, UPPER(TABLE_NAME), TABLE_NAME), ENGINE
+        FROM information_schema.TABLES
+        WHERE BINARY TABLE_SCHEMA = BINARY DATABASE() AND TABLE_NAME IN ('NETWORK', 'SERVERS', 'CHANNEL')
+    });
+    my %engine = map { $_->[0] => lc($_->[1] // '') } @$rows;
+    my @unsafe = grep { ($engine{$_} // '') ne 'innodb' } qw(NETWORK SERVERS CHANNEL);
+    if (@unsafe) {
+        $dbh->rollback;
+        die "Quick setup requires InnoDB for " . join(', ', @unsafe) . ". No IRC settings written.\n";
+    }
+    if ($occupied) {
         die "Quick setup needs an empty IRC configuration\n" unless $resume_quick;
         # A previous run may have committed just before losing its terminal.
         my ($matches) = $dbh->selectrow_array(q{

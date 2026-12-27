@@ -85,13 +85,13 @@ CREATE TABLE NETWORK (
     id_network INT AUTO_INCREMENT,
     network_name VARCHAR(255),
     PRIMARY KEY (id_network)
-);
+) ENGINE=InnoDB;
 CREATE TABLE `SERVERS` (
     id_server INT auto_increment,
     id_network INT,
     `server_hostname` VARCHAR(255),
     PRIMARY KEY (`id_server`)
-);
+) ENGINE=InnoDB;
 CREATE TABLE CHANNEL (
     id_channel INT AUTO_INCREMENT,
     name VARCHAR(255),
@@ -101,7 +101,7 @@ CREATE TABLE CHANNEL (
     auto_join INT,
     PRIMARY KEY (id_channel),
     KEY idx_name (name)
-);
+) ENGINE=InnoDB;
 COMMIT;
 -- END OF SCHEMA
 SQL
@@ -163,9 +163,14 @@ sub begin_work {
     return 1;
 }
 sub rollback {
-    die "fixture rollback refused" if $ENV{MB72_LOG} eq 'rollback';
+    die "fixture rollback refused" if ($ENV{MB72_LOG} // '') eq 'rollback';
     warn "fixture rollback\n";
     return 1;
+}
+sub selectall_arrayref {
+    die "unexpected metadata query" unless $_[1] =~ /information_schema\.TABLES/;
+    return [map { [$_, ($_ eq ($ENV{MB93_ENGINE} // '') ? 'MyISAM' : 'InnoDB')] }
+            qw(NETWORK SERVERS CHANNEL)];
 }
 sub selectrow_array { $ENV{MB53_CONFLICT} && $_[1] =~ /^SELECT EXISTS/ ? 1 : 0 }
 sub prepare { bless { Database => $_[0], query => $_[1] }, 'DBI' }
@@ -349,6 +354,14 @@ PERL
         $stub->('install/mediabot.sql', $inline);
         my $out_inline = qx{$run --check </dev/null 2>&1};
         is($?, 0, 'accept an inline primary key') or diag $out_inline;
+        for my $table (qw(NETWORK SERVERS CHANNEL)) {
+            my $broken = $schema_sql;
+            $broken =~ s/(CREATE TABLE `?\Q$table\E`? \(.*?\) ENGINE=)InnoDB/${1}MyISAM COMMENT='ENGINE=InnoDB'/s;
+            $stub->('install/mediabot.sql', $broken);
+            my $out = qx{$run --check </dev/null 2>&1};
+            isnt($?, 0, "reject MyISAM on $table");
+            like($out, qr/Expected ENGINE=InnoDB for \Q$table\E\./, 'name affected IRC table');
+        }
         my $boundary = $schema_sql;
         for my $spec ([network_name => 253], [server_hostname => 253], [name => 64],
                       [description => 7], [chanmode => 4]) {
@@ -750,6 +763,15 @@ SH
             "--conf=$ENV{MB79_PATH}", qw(--strict --types --indexes), $dir, 'mediabot.pl',
             "--conf=$ENV{MB79_PATH}", ''), 'Bash passes exact paths to simulated Perl from outside project');
     }
+    {
+        local $ENV{MB93_ENGINE} = 'CHANNEL';
+        my $before = $read->('events');
+        my $out = qx{printf '%s\\n' '' '' '' y | $run -c "\$MB51_DIR/engine.conf" 2>&1};
+        isnt($?, 0, 'unexpected engine after import blocks initial IRC setup');
+        like($out, qr/fixture rollback.*requires InnoDB for CHANNEL/s, 'rollback before IRC inserts');
+        unlike(substr($read->('events'), length $before), qr/NETWORK|SERVERS|CHANNEL/, 'no partial IRC records');
+        ok(-f "$dir/run/engine.conf.quick-resume", 'keep recovery point after import');
+    }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
     my $partial = qx{printf '%s\\n' '' WrongBot old e irc.libera.chat RetryBot retry y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
@@ -885,6 +907,14 @@ SH
             ok(-e "$dir/$marker", 'retain checkpoint for review');
         }
         my $checkpoint = $read->($marker);
+        for my $table (qw(NETWORK SERVERS CHANNEL)) {
+            local $ENV{MB93_ENGINE} = $table;
+            my $out = qx{$resume </dev/null 2>&1};
+            isnt($?, 0, 'nontransactional imported table blocks resume');
+            like($out, qr/requires InnoDB for \Q$table\E\./, 'identify actual engine mismatch');
+            is($read->('events'), $before, 'no IRC writes on wrong engine');
+            ok($read->($marker) eq $checkpoint, 'preserve checkpoint on engine mismatch');
+        }
         for my $file (qw(mediabot.pl Mediabot/IRC/Recovery.pm Mediabot/IRC/Timer.pm
                          Mediabot/IRC/OutputRules.pm Mediabot/Channel/FloodRules.pm
                          mediabot.sample.conf install/configure.pl tools/check_schema_drift.pl install/configure_config.pl
