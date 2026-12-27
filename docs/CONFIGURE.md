@@ -549,6 +549,12 @@ persistence and the strict schema/type/index contract agree on Debian 13 /
 MariaDB. The generated database password is not printed when `db_install.sh`
 is called with `-c`; it is stored only in the private configuration file.
 
+The gate also runs two interactive server helpers with separate temporary
+configurations against that disposable MariaDB instance. A third connection
+holds the network lock. The test checks the five-second timeout without an
+insert, waits for both helpers to queue, then disconnects the lock holder.
+It requires one saved server, one duplicate report and a free lock.
+
 The container gate deliberately does **not** claim to replace live systemd or
 IRC end-to-end validation. Those deployment/runtime boundaries remain separate
 readiness checks.

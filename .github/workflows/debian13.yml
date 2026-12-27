@@ -534,6 +534,10 @@ jobs:
                 --indexes
             '
 
+          # Use the installed candidate and the disposable loopback database.
+          sudo -u mediabot env HOME=/home/mediabot PERL5LIB="$PERL5LIB" \
+            MEDIABOT_TEST_FRESH_DB=1 perl "$GITHUB_WORKSPACE/t/integration/irc_server_lock.pl"
+
       - name: Exercise stable 3.3 to current database upgrade
         shell: bash
         run: |
