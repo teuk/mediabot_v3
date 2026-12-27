@@ -609,6 +609,7 @@ sub execute {
             $sth->{Database} = $sth;
             return 1;
         }
+        warn "lookup $_[2]\n" if $ENV{MB2118};
         die "unexpected lookup" unless $sth->{sql} =~ /WHERE id_network=\? AND server_hostname=\?/;
         $sth->{row} = {id_server => 7} if $_[2] eq 'ircX1.example.org';
         $sth->{err} = 2013 if $ENV{MB2115} eq 'error';
@@ -782,6 +783,26 @@ DRIVER
                 like($out, qr/Server already exists \(id_server : 7\)/, 'reject local duplicate');
                 my @added = $out =~ /insert server (\S+) on network 2/g;
                 is_deeply(\@added, [$host], 'only insert requested hostname on selected network');
+            }
+            {
+                local $ENV{MB2118} = 1;
+                my $label = 'a' x 63;
+                my $host = "$label.$label.$label." . ('b' x 61);
+                my @bad = ('', 'irc:0', 'irc:65536', 'irc:70000', 'irc:', 'irc:tls', ':6667',
+                    'irc://bad/path', 'bad host', 'bad..host', '-bad', 'bad-', '::1',
+                    '[::1]:6667', '256.0.0.1', '1.2.3', "${label}a.net", "$host:12");
+                my @good = ('localhost:1', '192.0.2.1:65535', 'irc.example.org:6667', "$host:1");
+                local $ENV{MB2118_INPUT} = join("\n", 'y', 'a', @bad, $good[0],
+                    (map { ('a', $_) } @good[1..$#good]), 'q', '');
+                my $out = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2118_INPUT" | bash ../configure -s add.conf 2>&1};
+                is($?, 0, 'retry invalid server entries in the same prompt') or diag $out;
+                my @queries = $out =~ /lookup ([^\n]+)/g;
+                my @added = $out =~ /insert server (\S+) on network 2/g;
+                is_deeply(\@queries, \@good, 'only valid endpoints reach the lookup');
+                is_deeply(\@added, \@good, 'preserve valid hosts and boundary ports');
+                like($out, qr/Port must be .*1 to 65535/, 'explain port bounds');
+                like($out, qr/Invalid IPv4 address/, 'explain IPv4 bounds');
+                like($out, qr/without a URL scheme or path/, 'explain how to correct a URL');
             }
             local $ENV{MB2115} = 'error';
             my $out = qx{cd "\$MB51_DIR/legacy" && printf 'y\\na\\nirc.example.org\\nq\\n' | bash ../configure -s add.conf 2>&1};
