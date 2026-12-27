@@ -359,11 +359,19 @@ sub prompt_secret_or_existing {
     return $line;
 }
 
+sub check_quick_network_id {
+    my ($id) = @_;
+    return unless $quick_tx eq 'active';
+    abort_quick("Missing or invalid IRC network ID. Check the database before retrying with --resume.")
+        unless defined($id) && $id =~ /\A[1-9][0-9]*\z/;
+}
+
 sub ensure_network {
     my ($network_name) = @_;
     my $sth = $dbh->prepare('SELECT id_network, network_name FROM NETWORK WHERE network_name = ?');
     $sth->execute($network_name);
     if (my $row = $sth->fetchrow_hashref) {
+        check_quick_network_id($row->{id_network});
         log_messageln("Network '$row->{network_name}' already exists (id $row->{id_network}).");
         return $row->{id_network};
     }
@@ -371,6 +379,7 @@ sub ensure_network {
     $sth = $dbh->prepare('INSERT INTO NETWORK (network_name) VALUES (?)');
     $sth->execute($network_name);
     my $id = $sth->{Database}->last_insert_id(undef, undef, undef, undef);
+    check_quick_network_id($id);
     log_messageln($quick_tx eq 'active' ? "Pending IRC commit: Network '$network_name' (id $id)"
                                         : "Network '$network_name' added (id $id).");
     return $id;

@@ -201,9 +201,13 @@ sub execute {
     }
     return 1;
 }
-sub last_insert_id { 1 }
+sub last_insert_id {
+    return 1 if $_[0]{SERVERS} || !defined $ENV{MB2100_ID};
+    return undef if $ENV{MB2100_ID} eq 'missing';
+    return $ENV{MB2100_ID};
+}
 sub commit {
-    warn "unexpected commit\n" if $ENV{MB98_BEGIN} || $ENV{MB99_READ};
+    warn "unexpected commit\n" if $ENV{MB98_BEGIN} || $ENV{MB99_READ} || defined $ENV{MB2100_ID};
     die "lost connection with sensitive detail\n" if ($ENV{MB97_COMMIT} // '') eq 'lost';
     return 0 if ($ENV{MB97_COMMIT} // '') eq 'false';
     warn "unexpected commit\n" if $ENV{MB94_CHANGE} || $ENV{MB96_SQL};
@@ -926,6 +930,29 @@ SH
         }
         my $out = qx{$retry </dev/null 2>&1};
         is($?, 0, 'recover with valid SQL results') or diag $out;
+    }
+    {
+        my $retry = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/network-id.conf"';
+        for my $id (qw(missing 0 12x)) {
+            local $ENV{MB2100_ID} = $id;
+            my $offset = length $read->('install/configure.log');
+            my $before = length $read->('events');
+            my $out = $id eq 'missing'
+                ? qx{printf '%s\\n' '' First room y | $run -c "\$MB51_DIR/network-id.conf" 2>&1}
+                : qx{$retry </dev/null 2>&1};
+            isnt($?, 0, "reject network ID $id");
+            my $events = substr($read->('events'), $before);
+            like($events, qr/^NETWORK /m, 'network insert attempted');
+            unlike($events, qr/^(?:SERVERS|CHANNEL) /m, 'no dependent IRC inserts');
+            like($out, qr/fixture rollback/, 'roll back network insert');
+            unlike($out, qr/uninitialized value|unexpected commit|IRC settings saved|Configuration completed/i,
+                'no undefined ID warning, commit or success');
+            like(substr($read->('install/configure.log'), $offset),
+                qr/invalid IRC network ID.*--resume.*IRC transaction rolled back/, 'log reason and recovery');
+            ok(-f "$dir/run/network-id.conf.quick-resume", 'keep checkpoint for valid network ID');
+        }
+        my $out = qx{$retry </dev/null 2>&1};
+        is($?, 0, 'recover with valid network ID') or diag $out;
     }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
