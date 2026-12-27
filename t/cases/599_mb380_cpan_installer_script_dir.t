@@ -83,12 +83,14 @@ MODULE
     my $schema_sql = <<'SQL';
 CREATE TABLE NETWORK (
     id_network INT AUTO_INCREMENT,
-    network_name VARCHAR(255)
+    network_name VARCHAR(255),
+    PRIMARY KEY (id_network)
 );
 CREATE TABLE `SERVERS` (
     id_server INT auto_increment,
     id_network INT,
-    `server_hostname` VARCHAR(255)
+    `server_hostname` VARCHAR(255),
+    PRIMARY KEY (`id_server`)
 );
 CREATE TABLE CHANNEL (
     id_channel INT AUTO_INCREMENT,
@@ -97,6 +99,7 @@ CREATE TABLE CHANNEL (
     `key` VARCHAR(255),
     chanmode VARCHAR(255),
     auto_join INT,
+    PRIMARY KEY (id_channel),
     KEY idx_name (name)
 );
 COMMIT;
@@ -323,6 +326,29 @@ PERL
         my $bad_id = qx{$run </dev/null 2>&1};
         like($bad_id, qr/Missing AUTO_INCREMENT: CHANNEL\.id_channel/, 'real setup checks generated IDs');
         unlike($bad_id, qr/IRC server hostname/, 'stop before prompts for missing ID generation');
+        for my $field (qw(NETWORK.id_network SERVERS.id_server CHANNEL.id_channel)) {
+            my ($column) = $field =~ /\.(\w+)$/;
+            my $broken = $schema_sql;
+            $broken =~ s/^(    PRIMARY KEY \(`?$column`?\))/-- $1/m;
+            $stub->('install/mediabot.sql', $broken);
+            my $out = qx{$run --check </dev/null 2>&1};
+            isnt($?, 0, "missing primary key blocks preview for $field");
+            like($out, qr/single-column PRIMARY KEY: \Q$field\E\./, 'identify the table and expected ID');
+        }
+        for my $key ('PRIMARY KEY (id_network)', 'PRIMARY KEY (id_server, id_network)', 'KEY (id_server)') {
+            my $broken = $schema_sql;
+            $broken =~ s/PRIMARY KEY \(`id_server`\)/$key/;
+            $stub->('install/mediabot.sql', $broken);
+            my $out = qx{$run </dev/null 2>&1};
+            like($out, qr/PRIMARY KEY: SERVERS\.id_server/, "reject $key on SERVERS before setup");
+            unlike($out, qr/IRC server hostname/, 'stop before prompts');
+        }
+        my $inline = $schema_sql;
+        $inline =~ s/id_server INT auto_increment,/id_server INT auto_increment primary key,/;
+        $inline =~ s/,\n    PRIMARY KEY \(`id_server`\)//;
+        $stub->('install/mediabot.sql', $inline);
+        my $out_inline = qx{$run --check </dev/null 2>&1};
+        is($?, 0, 'accept an inline primary key') or diag $out_inline;
         my $boundary = $schema_sql;
         for my $spec ([network_name => 253], [server_hostname => 253], [name => 64],
                       [description => 7], [chanmode => 4]) {

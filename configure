@@ -412,7 +412,7 @@ check_quick_schema() {
             "CHANNEL.name" => 64, "CHANNEL.description" => length("console"),
             "CHANNEL.chanmode" => length("+stn"),
         );
-        my ($table, %columns);
+        my ($table, %columns, %primary);
         my %needed = map { $_ => 1 } keys %required;
         while (<$sql>) {
             print or die "Cannot stage $file: $!";
@@ -429,7 +429,9 @@ check_quick_schema() {
             } elsif (defined $table && exists $required{$table}) {
                 # Packaged DDL has one column per line. A KEY index does
                 # not declare the quoted CHANNEL.key column.
-                if (/^\s*(?!KEY\b)(`?)(\w+)\1\s+([a-z].*)/i) {
+                if (/^\s*PRIMARY\s+KEY\s*\(\s*(`?)(\w+)\1\s*\)/i) {
+                    $primary{$table} = lc $2;
+                } elsif (/^\s*(?!KEY\b)(`?)(\w+)\1\s+([a-z].*)/i) {
                     $columns{$table}{lc $2} = $3;
                 }
             }
@@ -469,17 +471,21 @@ check_quick_schema() {
             . join(", ", @short) . ". Restore the full schema.\n" if @short;
         # These IDs are omitted from INSERT. SERVERS.id_network is supplied
         # by the wizard using the ID generated for the new network.
-        my @manual;
+        my (@manual, @unkeyed);
         for my $field (qw(NETWORK.id_network SERVERS.id_server CHANNEL.id_channel)) {
             my ($name, $column) = split /\./, $field;
             my $decl = $columns{$name}{$column};
             $decl =~ s/([\x27"])(?:\\.|(?!\1).)*\1/ /g;
             $decl =~ s{/\*.*?\*/}{ }g;
             $decl =~ s/(?:--\s|#).*//;
+            push @unkeyed, $field unless ($primary{$name} // "") eq $column
+                || $decl =~ /\sPRIMARY\s+KEY(?=[\s,]|$)/i;
             push @manual, $field unless $decl =~ /\sAUTO_INCREMENT(?=[\s,]|$)/i;
         }
         die "Incompatible $file. Missing AUTO_INCREMENT: "
             . join(", ", @manual) . ". Restore the full schema.\n" if @manual;
+        die "Incompatible $file. Expected single-column PRIMARY KEY: "
+            . join(", ", @unkeyed) . ". Restore the full schema.\n" if @unkeyed;
         # Quick setup omits the key. Recovery matches the saved row with IS NULL.
         my $key = $columns{CHANNEL}{key};
         # Ignore quoted comments without hiding attributes that follow them.
