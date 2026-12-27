@@ -88,7 +88,8 @@ Before prompting, quick setup looks for the packaged single-line
 `CREATE TABLE` headers for `NETWORK`, `SERVERS` and `CHANNEL` used by the
 IRC wizard. It checks the column names used by quick setup and recovery
 within each table, using the release format of one column per line.
-The wizard expects `AUTO_INCREMENT` on `NETWORK.id_network`,
+The wizard expects a single-column primary key with `AUTO_INCREMENT`
+on `NETWORK.id_network`,
 `SERVERS.id_server` and `CHANNEL.id_channel`. It uses the generated network
 ID when inserting the server row into `SERVERS`.
 
@@ -102,7 +103,7 @@ prevent recovery from recognizing the saved channel.
 
 The wizard checks for the final `COMMIT;` and `-- END OF SCHEMA` marker.
 These checks run again when staging the private copy before database
-creation. They do not validate SQL syntax, indexes or other constraints.
+creation. They do not validate SQL syntax, secondary indexes or other constraints.
 Resume skips the SQL file.
 
 Quick setup and recovery follow single-line `use Mediabot::…` declarations
