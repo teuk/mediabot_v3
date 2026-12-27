@@ -585,6 +585,12 @@ sub import { *main::time2str = sub { 'fixture' } }
 FORMAT
         $stub->('legacy/DBI.pm', <<'DRIVER');
 package DBI;
+use Fcntl qw(LOCK_EX LOCK_NB);
+sub probe_writer {
+    my ($stage) = @_;
+    open my $probe, '+<', 'writer.conf.lock' or die $!;
+    warn "writer lock held at $stage\n" unless flock($probe, LOCK_EX | LOCK_NB);
+}
 sub import {
     return unless ($ENV{MB2123} // '') eq 'close';
     # Report a delayed I/O failure only for the log, after releasing its descriptor.
@@ -609,6 +615,7 @@ sub break_server_log {
     die "server log descriptor missing";
 }
 sub connect {
+    probe_writer('connect') if $ENV{MB2125};
     warn "fixture connect\n" if $ENV{MB2123};
     $errstr = 'private driver message';
     die "$errstr\n" if $ENV{MB2109} eq 'throw';
@@ -644,6 +651,7 @@ sub execute {
     }
     return undef if $sth->{final} && $ENV{MB2121} eq 'execute';
     warn "network lookup\n" if $ENV{MB2120} && $sth->{table} eq 'NETWORK';
+    probe_writer('server list') if $ENV{MB2125} && $sth->{sql} =~ /FROM SERVERS/;
     break_server_log() if ($ENV{MB2123} // '') eq 'saved' && $sth->{sql} =~ /FROM SERVERS/;
     if ($ENV{MB2119}) {
         if ($sth->{sql} =~ /^INSERT INTO (NETWORK|SERVERS)/) {
@@ -1125,6 +1133,38 @@ EOF};
             $out = qx{$list};
             is($?, 0, 'reuse regular log') or diag $out;
             cmp_ok(-s $log, '>', $before, 'append to existing log');
+        }
+        {
+            my $lock = "$legacy/writer.conf.lock";
+            $stub->('legacy/writer.conf', $sample);
+            my $edit = q{cd "$MB51_DIR/legacy" && printf 'n\\nOtherNet\\nq\\n' | timeout 5 bash ../configure -s writer.conf 2>&1};
+            local $ENV{MB2119} = 'id';
+            local $ENV{MB2119_ID} = 8;
+            open my $owner, '>', $lock or die $!;
+            flock($owner, LOCK_EX | LOCK_NB) or die $!;
+            my $out = qx{$edit};
+            is($?, 11 << 8, 'busy writer lock fails without waiting') or diag $out;
+            like($out, qr/Cannot lock configuration/, 'explain lock contention');
+            unlike($out, qr/Connect to database|fixture insert|keep that network/, 'no connection, insert or prompt');
+            open my $in, '<', "$legacy/writer.conf" or die $!;
+            is(do { local $/; <$in> }, $sample, 'busy writer leaves the configuration intact');
+            close $in;
+            $out = qx{cd "\$MB51_DIR/legacy" && timeout 5 bash ../configure -s writer.conf -l 2>&1};
+            is($?, 0, 'listing remains available under the writer lock') or diag $out;
+            close $owner or die $!;
+            local $ENV{MB2125} = 1;
+            $out = qx{$edit};
+            is($?, 0, 'edit succeeds after release') or diag $out;
+            like($out, qr/writer lock held at connect/, 'acquire before DBI connect');
+            is(scalar(() = $out =~ /writer lock held at server list/g), 2, 'hold across rename through final server read');
+            open my $again, '+<', $lock or die $!;
+            ok(flock($again, LOCK_EX | LOCK_NB), 'release on exit without deleting lock file');
+            close $again;
+            unlink $lock or die $!;
+            symlink 'writer.conf', $lock or die $!;
+            $out = qx{$edit};
+            is($?, 11 << 8, 'reject a symlink at the lock path') or diag $out;
+            unlike($out, qr/Connect to database/, 'unsafe lock stops before database access');
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
     }

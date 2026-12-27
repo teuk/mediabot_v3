@@ -74,6 +74,17 @@ It does not test IRC connectivity. If the count is zero, run
 network and choose `a` to add a server. A failed final read exits with
 status `10` without a count. The saved network remains in the file.
 
+Interactive `-s` takes the same exclusive writer lock as `Mediabot::Conf`
+before connecting to MariaDB. It holds the lock through the final server
+listing, including while waiting for input. A competing edit exits with
+status `11` without waiting. Finish the active session before retrying.
+Read-only `-s FILE -l` remains available.
+
+The adjacent `FILE.lock` stays on disk. The operating system releases the
+lock when the process exits. Do not remove the file to unlock it. This
+coordinates writers using the same configuration, and does not serialize
+different configurations that share a database.
+
 Interactive `-s` saves the network through a private temporary file in the
 configuration directory. Use a writable regular file you own, without
 symbolic or hard links, in a writable directory. Listing with `-l` does
