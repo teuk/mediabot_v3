@@ -202,7 +202,8 @@ sub execute {
     return 1;
 }
 sub last_insert_id {
-    return 1 if $_[0]{SERVERS} || !defined $ENV{MB2100_ID};
+    die "unexpected server ID lookup" if $_[0]{SERVERS};
+    return 1 unless defined $ENV{MB2100_ID};
     return undef if $ENV{MB2100_ID} eq 'missing';
     return $ENV{MB2100_ID};
 }
@@ -592,6 +593,8 @@ PERL
     for my $text ($output, $read->('install/configure.log')) {
         like($text, qr/Pending IRC commit: Network .*Pending IRC commit: IRC server .*Pending IRC commit: Console channel .*IRC settings saved/s,
             'provisional messages precede successful commit');
+        like($text, qr/Pending IRC commit: IRC server irc\.libera\.chat$/m,
+            'identify the server by hostname without fetching its ID');
     }
     my $events = $read->('events');
     like($events, qr/NETWORK Libera.*SERVERS 1 irc\.libera\.chat.*CHANNEL #MyBot/s, 'apply reviewed IRC values');
@@ -953,6 +956,8 @@ SH
         }
         my $out = qx{$retry </dev/null 2>&1};
         is($?, 0, 'recover with valid network ID') or diag $out;
+        like($out, qr/Pending IRC commit: IRC server irc\.undernet\.org$/m,
+            'resume identifies the server without an ID lookup');
     }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
