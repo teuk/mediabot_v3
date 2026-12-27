@@ -400,7 +400,14 @@ check_quick_schema() {
         my $file = shift;
         open my $sql, "<", $file or die "$file: $!";
         my ($last, $footer, $comment);
-        my %needed = map { $_ => 1 } qw(NETWORK SERVERS CHANNEL);
+        # Fields read or written by the quick IRC setup and recovery queries.
+        my %required = (
+            NETWORK => [qw(id_network network_name)],
+            SERVERS => [qw(id_network server_hostname)],
+            CHANNEL => [qw(name description key chanmode auto_join)],
+        );
+        my ($table, %columns);
+        my %needed = map { $_ => 1 } keys %required;
         while (<$sql>) {
             print or die "Cannot stage $file: $!";
             # Match the packaged one-line headers, ignoring commented examples.
@@ -409,7 +416,16 @@ check_quick_schema() {
                 next;
             }
             if (/^\s*(?i:CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?)(`?)(\w+)\1\s*\(/) {
-                delete $needed{$2};
+                $table = $2;
+                delete $needed{$table};
+            } elsif (/^\s*\)/) {
+                undef $table;
+            } elsif (defined $table && exists $required{$table}) {
+                # Packaged DDL has one column per line. A KEY index does
+                # not declare the quoted CHANNEL.key column.
+                if (/^\s*`(\w+)`\s+[A-Za-z]/ || /^\s*(?!KEY\b)(\w+)\s+[A-Za-z]/i) {
+                    $columns{$table}{lc $1} = 1;
+                }
             }
             next if /^\s*$/;
             if (/^\s*--/) {
@@ -425,6 +441,14 @@ check_quick_schema() {
             unless $last && $footer;
         die "Incomplete $file. Missing IRC table declarations: "
             . join(", ", sort keys %needed) . ". Restore the full schema.\n" if %needed;
+        my @missing;
+        for my $name (sort keys %required) {
+            for my $column (@{$required{$name}}) {
+                push @missing, "$name.$column" unless $columns{$name}{$column};
+            }
+        }
+        die "Incomplete $file. Missing IRC columns: "
+            . join(", ", @missing) . ". Restore the full schema.\n" if @missing;
     ' "$INSTALL_DIR/mediabot.sql"
 }
 

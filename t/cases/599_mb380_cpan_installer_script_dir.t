@@ -81,9 +81,22 @@ MODULE
     $stub->('Mediabot/IRC/JoinSchedule.pm', 'use Mediabot::IRC::Timer qw(countdown);');
     $stub->('Mediabot/IRC/Timer.pm', 'use Mediabot::IRC::Recovery;');
     my $schema_sql = <<'SQL';
-CREATE TABLE NETWORK (id INT);
-CREATE TABLE `SERVERS` (id INT);
-CREATE TABLE CHANNEL (id INT);
+CREATE TABLE NETWORK (
+    id_network INT,
+    network_name VARCHAR(255)
+);
+CREATE TABLE `SERVERS` (
+    id_network INT,
+    `server_hostname` VARCHAR(255)
+);
+CREATE TABLE CHANNEL (
+    name VARCHAR(255),
+    description VARCHAR(255),
+    `key` VARCHAR(255),
+    chanmode VARCHAR(255),
+    auto_join INT,
+    KEY idx_name (name)
+);
 COMMIT;
 -- END OF SCHEMA
 SQL
@@ -283,6 +296,19 @@ PERL
         my $missing = qx{$run </dev/null 2>&1};
         like($missing, qr/Missing IRC table declarations: CHANNEL/, 'real setup checks the same schema');
         unlike($missing, qr/IRC server hostname/, 'stop before prompts');
+        for my $field (qw(NETWORK.id_network NETWORK.network_name SERVERS.id_network SERVERS.server_hostname
+                          CHANNEL.name CHANNEL.description CHANNEL.key CHANNEL.chanmode CHANNEL.auto_join)) {
+            my ($table, $column) = split /\./, $field;
+            my $broken = $schema_sql;
+            $broken =~ s/(CREATE TABLE `?\Q$table\E`? \(\n.*?)(^    `?\Q$column\E`? )/$1-- $2/ms;
+            $stub->('install/mediabot.sql', $broken);
+            my $out = qx{$run --check </dev/null 2>&1};
+            like($out, qr/Missing IRC columns: \Q$field\E\./, "identify missing $field in its own table");
+        }
+        my $bad_column = qx{$run </dev/null 2>&1};
+        isnt($?, 0, 'missing column blocks installation');
+        like($bad_column, qr/Missing IRC columns: CHANNEL\.auto_join/, 'name missing field during installation');
+        unlike($bad_column, qr/IRC server hostname/, 'stop before prompting for IRC settings');
         $stub->('install/mediabot.sql', $schema_sql);
         chmod 0600, "$dir/install/cpan_install.sh" or die $!;
         my $out = qx{printf '%s\\n' '' '' '' y | $run 2>&1};
