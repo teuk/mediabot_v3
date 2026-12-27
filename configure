@@ -1035,6 +1035,10 @@ if [[ "$CHECK_ONLY" -eq 1 && ( -n "$LEGACY_SERVER_CONF" || "$LEGACY_LIST" -eq 1 
 fi
 
 if [[ -n "$LEGACY_SERVER_CONF" ]]; then
+    if [[ "$SKIP_DB" -eq 1 || "$SYNC_ONLY" -eq 1 || "$DRIFT_ONLY" -eq 1 ]]; then
+        printf '%s\n' 'ERROR: -s requires database access and cannot be combined with --skip-db, --sync-only or --drift-only. Use -c instead of -s for these options.' >&2
+        exit 2
+    fi
     LEGACY_SERVER_CONF="$(absolute_path "$LEGACY_SERVER_CONF")"
     [[ -f "$LEGACY_SERVER_CONF" ]] || fail "$LEGACY_SERVER_CONF does not exist"
     args=(--conf="$LEGACY_SERVER_CONF")

@@ -33,6 +33,11 @@ path with `-c` or its alias `--config` is allowed. The same applies to
 repeated `-s` options. Keep legacy `-s` separate from `-c` and `--config`,
 even when they refer to the same file.
 
+Legacy server mode connects to the database even when listing servers
+with `-l`. The wizard rejects `-s` with `--skip-db`, `--sync-only` or
+`--drift-only` before connecting. Use `-c` to select the configuration for
+those options.
+
 If tools are missing, the wizard lists them together and prints one Debian 13
 command for an administrator to run. It never runs the package manager.
 Use the [Debian preparation instructions](../README.md#quick-installation-on-debian-13)
