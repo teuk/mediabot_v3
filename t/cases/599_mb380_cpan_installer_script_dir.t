@@ -592,9 +592,20 @@ sub connect {
     return bless {}, 'DBI' if $ENV{MB2109} eq 'ok';
     return undef;
 }
-sub prepare { bless {}, 'DBI' }
+sub prepare { bless { table => $_[1] =~ /FROM NETWORK/ ? 'NETWORK' : 'SERVERS' }, 'DBI' }
 sub execute { 1 }
-sub fetchrow_hashref { return }
+sub fetchrow_hashref {
+    my ($sth) = @_;
+    my $mode = $ENV{MB2110} // '';
+    return unless $mode;
+    if (!$sth->{seen}++) {
+        return {id_network => 1, network_name => 'Undernet'} if $sth->{table} eq 'NETWORK';
+        return {id_server => 2, server_hostname => 'irc.example.org'} unless $mode eq 'SERVERS' || $mode eq 'empty';
+    }
+    $sth->{err} = 2013 if $mode eq $sth->{table} || ($mode eq 'partial' && $sth->{table} eq 'SERVERS');
+    return;
+}
+sub err { $_[0]{err} }
 sub finish { 1 }
 1;
 DRIVER
@@ -617,6 +628,27 @@ DRIVER
                 like($text, qr/Database connection failed/, 'explain connection failure');
                 unlike($text, qr/Connected to|private driver message|uninitialized|Current network set|prepare/, 'no false success or driver details');
                 like($text, qr/DBI error 1045/, 'retain numeric DBI error') if $mode eq 'code';
+            }
+        }
+        local $ENV{MB2109} = 'ok';
+        for my $mode (qw(NETWORK SERVERS partial empty)) {
+            local $ENV{MB2110} = $mode;
+            unlink "$legacy/conf_servers.log" or die $!;
+            my $out = qx{cd "\$MB51_DIR/legacy" && bash ../configure -s ../mediabot.sample.conf -l 2>&1};
+            if ($mode eq 'empty') {
+                is($?, 0, 'genuinely empty server list succeeds');
+                like($out, qr/No irc server found/, 'report an empty result after a clean fetch');
+                next;
+            }
+            is($?, 10 << 8, "fail on interrupted $mode fetch") or diag $out;
+            my $table = $mode eq 'partial' ? 'SERVERS' : $mode;
+            like($out, qr/irc\.example\.org/, 'server row preceded the error') if $mode eq 'partial';
+            open my $log, '<', "$legacy/conf_servers.log" or die $!;
+            my $logged = do { local $/; <$log> };
+            close $log;
+            for my $text ($out, $logged) {
+                like($text, qr/Incomplete IRC list: failed to read $table .*DBI error 2013/, 'identify incomplete result');
+                unlike($text, qr/No irc server found|No server defined|If your current network/, 'no false empty list or completion advice');
             }
         }
         unlink "$dir/install/conf_servers.pl" or die $!;

@@ -328,6 +328,16 @@ sub getIrcServerId {
 	}
 }
 
+sub check_list_fetch {
+	my ($sth, $table) = @_;
+	# DBI returns undef both at end of data and on a failed fetch.
+	my $code = $sth->err;
+	return unless $code;
+	my $detail = $code =~ /\A[0-9]+\z/ ? " (DBI error $code)" : "";
+	log_messageln("Incomplete IRC list: failed to read $table$detail. Check MariaDB and retry.");
+	exit 10;
+}
+
 sub getIrcserversNetwork {
 	my ($id_network) = @_;
 	my $sQuery = "SELECT id_server, server_hostname FROM SERVERS WHERE id_network=?";
@@ -342,6 +352,7 @@ sub getIrcserversNetwork {
 			log_messageln("Server id : " . $ref->{'id_server'} . "\t" . $ref->{'server_hostname'});
 			$i++;
 		}
+		check_list_fetch($sth, "SERVERS");
 		unless ( $i ) {
 			log_messageln("No irc server found for this network");
 			return 0;
@@ -530,5 +541,6 @@ sub displayAll {
 				log_messageln("No server defined for this network");
 			}
 		}
+		check_list_fetch($sth, "NETWORK");
 	}
 }
