@@ -403,8 +403,8 @@ check_quick_schema() {
         # Fields read or written by the quick IRC setup and recovery queries.
         my %required = (
             NETWORK => [qw(id_network network_name)],
-            SERVERS => [qw(id_network server_hostname)],
-            CHANNEL => [qw(name description key chanmode auto_join)],
+            SERVERS => [qw(id_server id_network server_hostname)],
+            CHANNEL => [qw(id_channel name description key chanmode auto_join)],
         );
         # Generic networks use the hostname. Channel names include the #.
         my %minimum = (
@@ -467,6 +467,19 @@ check_quick_schema() {
             . join(", ", @missing) . ". Restore the full schema.\n" if @missing;
         die "Incompatible $file. IRC text columns: "
             . join(", ", @short) . ". Restore the full schema.\n" if @short;
+        # These IDs are omitted from INSERT. SERVERS.id_network is supplied
+        # by the wizard using the ID generated for the new network.
+        my @manual;
+        for my $field (qw(NETWORK.id_network SERVERS.id_server CHANNEL.id_channel)) {
+            my ($name, $column) = split /\./, $field;
+            my $decl = $columns{$name}{$column};
+            $decl =~ s/([\x27"])(?:\\.|(?!\1).)*\1/ /g;
+            $decl =~ s{/\*.*?\*/}{ }g;
+            $decl =~ s/(?:--\s|#).*//;
+            push @manual, $field unless $decl =~ /\sAUTO_INCREMENT(?=[\s,]|$)/i;
+        }
+        die "Incompatible $file. Missing AUTO_INCREMENT: "
+            . join(", ", @manual) . ". Restore the full schema.\n" if @manual;
         # Quick setup omits the key. Recovery matches the saved row with IS NULL.
         my $key = $columns{CHANNEL}{key};
         # Ignore quoted comments without hiding attributes that follow them.
