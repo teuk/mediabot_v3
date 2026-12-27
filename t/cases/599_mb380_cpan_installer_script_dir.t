@@ -507,6 +507,21 @@ PERL
         }
         ok(!-e "$dir/events" && !-e "$dir/mediabot.conf", 'no sudo or configuration on log conflicts');
     }
+    {
+        for my $args ("-c", "-c ''", "--config --quick", "-c 'test.conf\n'") {
+            my $out = qx{$run --check $args </dev/null 2>&1};
+            is($?, 2 << 8, 'reject missing or ambiguous configuration path');
+            like($out, qr/requires a file path|control characters/, 'explain the path error');
+            unlike($out, qr/Prerequisites OK|Continue in Bash|unbound variable/, 'no misleading preview');
+        }
+        my $resume = qx{bash "\$MB51_DIR/configure" --resume --config '' </dev/null 2>&1};
+        is($?, 2 << 8, 'empty resume path cannot select the default checkpoint');
+        my $dash = qx{$run --check -c ./-name.conf </dev/null 2>&1};
+        is($?, 0, 'allow explicitly qualified dash-prefixed filename') or diag $dash;
+        like($dash, qr{Config: .*?/-name\.conf}, 'keep dash-prefixed filename');
+        ok(!-e "$dir/events" && !-e "$dir/configure.log" && !-e "$dir/mediabot.conf",
+            'path validation precedes setup and logging');
+    }
     my $preview = qx{$run --check </dev/null 2>&1};
     is($?, 0, 'quick preview accepts a new installation') or diag $preview;
     like($preview, qr/Continue .*--quick/, 'preview keeps quick mode');

@@ -22,6 +22,11 @@ a configuration, change the log, run sudo or connect to a database. It checks
 the selected tools and configuration path, not credentials, sudo permissions
 or server availability. It cannot be combined with legacy `-s` or `-l`.
 
+Omit `-c` to use the default configuration during a preview. When you
+supply `-c` or `--config`, give a nonempty path without control characters.
+Quote paths containing spaces. For a filename starting with a dash, use
+`-c ./-name.conf` so it cannot be confused with an option.
+
 If tools are missing, the wizard lists them together and prints one Debian 13
 command for an administrator to run. It never runs the package manager.
 Use the [Debian preparation instructions](../README.md#quick-installation-on-debian-13)
