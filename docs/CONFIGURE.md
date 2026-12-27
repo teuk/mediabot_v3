@@ -52,6 +52,13 @@ network selection exits with status `2` and leaves the configuration and
 database unchanged. Once the network is saved, closing input exits the
 server menu. An unfinished hostname or server ID is discarded.
 
+On exit, the server menu reads the selected network's server list again.
+Status `0` means the configuration was saved and the final read succeeded.
+It does not test IRC connectivity. If the count is zero, run
+`./configure -s path/to/mediabot.conf` again with the same file, keep the
+network and choose `a` to add a server. A failed final read exits with
+status `10` without a count. The saved network remains in the file.
+
 Interactive `-s` saves the network through a private temporary file in the
 configuration directory. Use a writable regular file you own, without
 symbolic or hard links, in a writable directory. Listing with `-l` does

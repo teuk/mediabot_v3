@@ -184,8 +184,12 @@ while ( $sChoice ne "q" ) {
 	$sChoice = menuServers($id_network);
 }
 log_messageln("---------------------------------------------------------------------");
-log_messageln("Configuration written for network $CONN_SERVER_NETWORK with servers :");
-getIrcserversNetwork($id_network);
+my $server_count = getIrcserversNetwork($id_network);
+my $label = $server_count == 1 ? 'server' : 'servers';
+log_messageln("Configuration written for network $CONN_SERVER_NETWORK. Configured: $server_count IRC $label.");
+unless ($server_count) {
+	log_messageln("IRC setup incomplete. Run ./configure -s again with the same file, keep this network and choose (a)dd to add a server.");
+}
 log_messageln("---------------------------------------------------------------------");
 
 # +---------------------------------------------------------------------------+
@@ -373,25 +377,19 @@ sub getIrcserversNetwork {
 	my ($id_network) = @_;
 	my $sQuery = "SELECT id_server, server_hostname FROM SERVERS WHERE id_network=?";
 	my $sth = $dbh->prepare($sQuery);
-	unless ($sth->execute($id_network)) {
-		log_messageln("SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
+	unless ($sth && $sth->execute($id_network)) {
+		log_messageln("Incomplete IRC list: failed to read SERVERS. Check MariaDB and retry.");
 		exit 10;
 	}
-	else {
-		my $i = 0;
-		while (my $ref = $sth->fetchrow_hashref()) {
-			log_messageln("Server id : " . $ref->{'id_server'} . "\t" . $ref->{'server_hostname'});
-			$i++;
-		}
-		check_list_fetch($sth, "SERVERS");
-		unless ( $i ) {
-			log_messageln("No irc server found for this network");
-			return 0;
-		}
-		else {
-			return 1;
-		}
+	my $count = 0;
+	while (my $ref = $sth->fetchrow_hashref()) {
+		log_messageln("Server id : " . $ref->{'id_server'} . "\t" . $ref->{'server_hostname'});
+		$count++;
 	}
+	# A partial fetch cannot establish the final server count.
+	check_list_fetch($sth, "SERVERS");
+	log_messageln("No irc server found for this network") unless $count;
+	return $count;
 }
 
 sub server_input_error {
