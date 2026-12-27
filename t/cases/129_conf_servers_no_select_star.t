@@ -58,8 +58,8 @@ return sub {
 
     $assert->like(
         $src,
-        qr/SELECT id_server FROM SERVERS WHERE id_server=\?/,
-        'SERVERS delete lookup selects only id_server'
+        qr/DELETE FROM SERVERS WHERE id_server=\? AND id_network=\?/,
+        'SERVERS deletion requires both server and network IDs'
     );
 
     $assert->like(
