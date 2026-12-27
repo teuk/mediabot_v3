@@ -395,6 +395,11 @@ sub insert_irc_row {
 	return $id if defined($id) && $id =~ /\A[1-9][0-9]{0,19}\z/
 		&& (length($id) < 20 || $id le '18446744073709551615');
 
+	return undef;
+}
+
+sub unconfirmed_insert {
+	my ($table) = @_;
 	# AutoCommit may already have saved the row. Never repeat the insert here.
 	log_messageln("Cannot confirm $table insertion. The row may already exist. Check the database before retrying.");
 	exit 10;
@@ -403,14 +408,44 @@ sub insert_irc_row {
 sub insert_network {
 	my ($name) = @_;
 	my $id = insert_irc_row('NETWORK', 'INSERT INTO NETWORK (network_name) VALUES (?)', $name);
+	unconfirmed_insert("NETWORK") unless defined $id;
 	log_messageln("Added network $name in database (id_network : $id)");
 	return $id;
 }
 
 sub addIrcServer {
 	my ($id_network, $server_hostname) = @_;
-	my $id_server = insert_irc_row('SERVERS',
-		'INSERT INTO SERVERS (id_network,server_hostname) VALUES (?,?)', $id_network, $server_hostname);
+	# Different configuration files can share a database. Serialize only the
+	# duplicate check and insert, using the same scope for all spelling variants.
+	my $key = "CONCAT('mediabot.servers.', DATABASE(), '.', ?)";
+	my $locked = eval { $dbh->selectrow_array("SELECT GET_LOCK($key, 5)", undef, $id_network) };
+	unless (defined($locked) && $locked eq '1') {
+		log_messageln("Cannot lock IRC server list. No server added. Check MariaDB and retry.");
+		exit 10;
+	}
+
+	my ($existing, $id_server);
+	my $ok = eval {
+		$existing = getIrcServerId($id_network, $server_hostname);
+		$id_server = insert_irc_row('SERVERS',
+			'INSERT INTO SERVERS (id_network,server_hostname) VALUES (?,?)', $id_network, $server_hostname)
+			unless defined $existing;
+		1;
+	};
+	my $released = eval { $dbh->selectrow_array("SELECT RELEASE_LOCK($key)", undef, $id_network) };
+	unless (defined($released) && $released eq '1') {
+		log_messageln("Cannot confirm IRC lock release. Check the server list before retrying.");
+		exit 10;
+	}
+	unless ($ok) {
+		log_messageln("IRC server lookup failed. No server added. Check MariaDB and retry.");
+		exit 10;
+	}
+	if (defined $existing) {
+		log_messageln("Server already exists (id_server : $existing)");
+		return undef;
+	}
+	unconfirmed_insert("SERVERS") unless defined $id_server;
 	log_messageln("IRC Server $server_hostname added in SERVERS table with id : $id_server");
 	return $id_server;
 }
@@ -424,8 +459,7 @@ sub getIrcServerId {
 		return undef unless $row || $sth->err;
 	}
 
-	log_messageln("IRC server lookup failed. No server added. Check MariaDB and retry.");
-	exit 10;
+	die "server lookup failed\n";  # Caller releases the lock before reporting failure.
 }
 
 sub fail_list_read {
@@ -506,13 +540,7 @@ sub menuServers {
 				log_messageln($error);
 				next;
 			}
-			my $id_server = getIrcServerId($id_network, $hostname);
-			if (defined $id_server) {
-				log_messageln("Server already exists (id_server : $id_server)");
-				next;
-			}
-			addIrcServer($id_network, $hostname);
-			last;
+			last if defined addIrcServer($id_network, $hostname);
 		}
 		return "a";
 	}

@@ -623,6 +623,22 @@ sub connect {
     return bless {}, 'DBI' if $ENV{MB2109} eq 'ok';
     return undef;
 }
+sub selectrow_array {
+    my ($db, $sql, $attr, $network) = @_;
+    my $mode = $ENV{MB2126} // '';
+    die "wrong lock scope" unless $network == 2 && $sql =~ /CONCAT\('mediabot.servers.', DATABASE\(\), '\.', \?\)/;
+    if ($sql =~ /GET_LOCK\(.*?, 5\)/) {
+        warn "guard acquire\n" if $mode;
+        return 0 if $mode eq 'busy';
+        return undef if $mode eq 'null';
+        die "private lock exception" if $mode eq 'throw';
+        die "recursive lock" if $db->{held};
+        return $db->{held} = 1;
+    }
+    die "unexpected release" unless $sql =~ /RELEASE_LOCK/ && delete $db->{held};
+    warn "guard release\n" if $mode;
+    return $mode eq 'lost' ? 0 : 1;
+}
 my $server_reads = 0;
 sub prepare {
     if (($ENV{MB2110} // '') eq 'prepare') {
@@ -664,6 +680,9 @@ sub execute {
         $sth->{row} = {id_network => 2, network_name => 'Undernet'}
             if $sth->{table} eq 'NETWORK' && $ENV{MB2119_SERVER};
         return 1;
+    }
+    if ($ENV{MB2126} && $sth->{sql} =~ /^(SELECT id_server FROM|INSERT INTO) SERVERS/) {
+        warn $sth->{sql} =~ /^INSERT/ ? "guard insert\n" : "guard lookup\n";
     }
     if ($ENV{MB2115} && $sth->{sql} =~ /^(SELECT id_server FROM|INSERT INTO) SERVERS/) {
         die "wrong server parameters" unless @_ == 3 && $value == 2;
@@ -882,6 +901,21 @@ DRIVER
                 like($out, qr/Port must be .*1 to 65535/, 'explain port bounds');
                 like($out, qr/Invalid IPv4 address/, 'explain IPv4 bounds');
                 like($out, qr/without a URL scheme or path/, 'explain how to correct a URL');
+            }
+            for my $mode (qw(busy null throw lost duplicate lookup)) {
+                local $ENV{MB2126} = $mode;
+                local $ENV{MB2115} = $mode eq 'lookup' ? 'error' : 'add';
+                local $ENV{MB2126_INPUT} = "y\na\n" . ($mode eq 'duplicate' ? "ircX1.example.org\n" : '') . "irc.example.org\nq\n";
+                my $text = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2126_INPUT" | bash ../configure -s add.conf 2>&1};
+                is($?, $mode eq 'duplicate' ? 0 : 10 << 8, "server lock outcome ($mode)") or diag $text;
+                my @events = $text =~ /guard (\w+)/g;
+                my @expected = $mode eq 'duplicate' ? qw(acquire lookup release acquire lookup insert release)
+                    : $mode eq 'lost' ? qw(acquire lookup insert release)
+                    : $mode eq 'lookup' ? qw(acquire lookup release) : qw(acquire);
+                is_deeply(\@events, \@expected, "only touch SERVERS inside the lock ($mode)");
+                unlike($text, qr/private lock exception|added in SERVERS|Configuration written/, 'no false success or driver detail')
+                    unless $mode eq 'duplicate';
+                like($text, qr/Check the server list before retrying/, 'warn about a possible saved row') if $mode eq 'lost';
             }
             local $ENV{MB2115} = 'error';
             my $out = qx{cd "\$MB51_DIR/legacy" && printf 'y\\na\\nirc.example.org\\nq\\n' | bash ../configure -s add.conf 2>&1};
