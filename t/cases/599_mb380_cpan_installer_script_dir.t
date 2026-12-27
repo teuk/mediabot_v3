@@ -530,6 +530,20 @@ PERL
             is($?, 2 << 8, 'reject invalid legacy configuration argument');
             unlike($out, qr/legacy invoked|Prerequisites OK/, 'no legacy dispatch or fallback');
         }
+        for my $args ('--check --quick -c first.conf --config second.conf',
+                      '--resume --config first.conf -c second.conf',
+                      '-s mediabot.sample.conf -s ./--check -l',
+                      '-c first.conf -s ./--check', '-s ./--check --config ./--check') {
+            my $out = qx{cd "\$MB51_DIR" && bash ./configure $args </dev/null 2>&1};
+            is($?, 2 << 8, "reject conflicting selection: $args");
+            like($out, qr/Conflicting configuration paths|Cannot combine -s/, 'explain the conflict');
+            unlike($out, qr/legacy invoked|Prerequisites OK/, 'no dispatch or silent selection');
+        }
+        my $same = qx{$run --check --config first.conf -c first.conf 2>&1};
+        is($?, 0, 'allow repeated identical paths across aliases') or diag $same;
+        my $repeat = qx{cd "\$MB51_DIR" && bash ./configure -s ./--check -s ./--check -l 2>&1};
+        is($?, 0, 'allow repeated identical legacy paths') or diag $repeat;
+        ok(!-e "$dir/events" && !-e "$dir/configure.log", 'no provisioning or wizard log on conflict');
         my $list = qx{cd "\$MB51_DIR" && bash ./configure -s ./--check -l 2>&1};
         is($?, 0, 'allow qualified legacy filename starting with a dash');
         like($list, qr{legacy invoked: --conf=\Q$dir/./--check\E --list}, 'preserve legacy list arguments');

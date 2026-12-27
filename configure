@@ -982,6 +982,15 @@ while [[ $# -gt 0 ]]; do
                 printf 'ERROR: %s does not accept control characters in the configuration path.\n' "$1" >&2
                 exit 2
             fi
+            if [[ ( "$1" == -s && -n "$CONFIG_FILE" ) || ( "$1" != -s && -n "$LEGACY_SERVER_CONF" ) ]]; then
+                printf 'ERROR: Cannot combine -s with -c or --config. Choose one configuration mode.\n' >&2
+                exit 2
+            fi
+            if [[ ( -n "$CONFIG_FILE" && "$CONFIG_FILE" != "$2" ) ||
+                  ( -n "$LEGACY_SERVER_CONF" && "$LEGACY_SERVER_CONF" != "$2" ) ]]; then
+                printf 'ERROR: Conflicting configuration paths. Specify one file per invocation.\n' >&2
+                exit 2
+            fi
             if [[ "$1" == -s ]]; then
                 LEGACY_SERVER_CONF="$2"
             else
