@@ -228,14 +228,15 @@ sub dbConnect {
 	$dbport = 3306 unless defined($dbport) && $dbport =~ /^\d+$/;
 	my $tcp_host = ($dbhost eq 'localhost') ? '127.0.0.1' : $dbhost;
 	my $connectionInfo="DBI:MariaDB:database=$dbname;host=$tcp_host;port=$dbport";
-	my $dbh;                                                   				 # Database handle
-	
-	unless ( $dbh = DBI->connect($connectionInfo,$dbuser,$dbpasswd, { RaiseError => 0, PrintError => 0 }) ) {
-	        log_messageln("dbConnect() DBI Error : " . $DBI::errstr);
-	        log_messageln("dbConnect() DBI Native error code : " . $DBI::err);
-	        if ( defined( $DBI::err ) ) {
-	        	exit 9;
-	        }
+	my $dbh = eval {
+		DBI->connect($connectionInfo, $dbuser, $dbpasswd, { RaiseError => 0, PrintError => 0 });
+	};
+	unless ($dbh) {
+		# Driver messages can contain connection details. Keep only the numeric code.
+		my $code = defined($DBI::err) ? $DBI::err : "";
+		my $detail = $code =~ /\A[0-9]+\z/ ? " (DBI error $code)" : "";
+		log_messageln("Database connection failed$detail. Check MariaDB and the configured credentials.");
+		exit 9;
 	}
 	log_messageln("Connected to $dbname.");
 	return $dbh;

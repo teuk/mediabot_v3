@@ -574,6 +574,53 @@ LEGACY
         }
         unlink "$dir/--check" or die $!;
     }
+    {
+        my $legacy = "$dir/legacy";
+        make_path("$legacy/Date");
+        copy("$root/install/conf_servers.pl", "$dir/install/conf_servers.pl") or die $!;
+        $stub->('legacy/Date/Format.pm', <<'FORMAT');
+package Date::Format;
+sub import { *main::time2str = sub { 'fixture' } }
+1;
+FORMAT
+        $stub->('legacy/DBI.pm', <<'DRIVER');
+package DBI;
+sub connect {
+    $errstr = 'private driver message';
+    die "$errstr\n" if $ENV{MB2109} eq 'throw';
+    $err = 1045 if $ENV{MB2109} eq 'code';
+    return bless {}, 'DBI' if $ENV{MB2109} eq 'ok';
+    return undef;
+}
+sub prepare { bless {}, 'DBI' }
+sub execute { 1 }
+sub fetchrow_hashref { return }
+sub finish { 1 }
+1;
+DRIVER
+        local $ENV{PERL5LIB} = $legacy;
+        for my $mode (qw(missing code throw ok)) {
+            local $ENV{MB2109} = $mode;
+            my $out = qx{cd "\$MB51_DIR/legacy" && bash ../configure -s ../mediabot.sample.conf -l 2>&1};
+            my $rc = $?;
+            if ($mode eq 'ok') {
+                is($rc, 0, 'successful legacy listing') or diag $out;
+                like($out, qr/Connected to mediabot\./, 'report a confirmed connection');
+                next;
+            }
+            is($rc, 9 << 8, "legacy connection failure exits 9 ($mode)") or diag $out;
+            open my $log, '<', "$legacy/conf_servers.log" or die $!;
+            my $logged = do { local $/; <$log> };
+            close $log;
+            unlink "$legacy/conf_servers.log" or die $!;
+            for my $text ($out, $logged) {
+                like($text, qr/Database connection failed/, 'explain connection failure');
+                unlike($text, qr/Connected to|private driver message|uninitialized|Current network set|prepare/, 'no false success or driver details');
+                like($text, qr/DBI error 1045/, 'retain numeric DBI error') if $mode eq 'code';
+            }
+        }
+        unlink "$dir/install/conf_servers.pl" or die $!;
+    }
     my $preview = qx{$run --check </dev/null 2>&1};
     is($?, 0, 'quick preview accepts a new installation') or diag $preview;
     like($preview, qr/Continue .*--quick/, 'preview keeps quick mode');

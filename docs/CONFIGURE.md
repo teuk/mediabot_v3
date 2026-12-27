@@ -36,7 +36,9 @@ even when they refer to the same file.
 Legacy server mode runs `install/conf_servers.pl` through Perl. The script
 must be readable and nonempty. It does not need execute permission.
 The helper connects to the database even when listing servers
-with `-l`. The wizard rejects `-s` with `--skip-db`, `--sync-only` or
+with `-l`. A failed connection exits with status `9` before any query.
+Check MariaDB availability and the credentials in the selected file.
+The wizard rejects `-s` with `--skip-db`, `--sync-only` or
 `--drift-only` before connecting. Use `-c` to select the configuration for
 those options.
 
