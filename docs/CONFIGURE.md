@@ -205,6 +205,11 @@ If the file changed or disappeared, the wizard stops. Keep any replacement
 file and inspect the database before retrying. IRC settings may already
 have been committed.
 
+Before committing, the wizard reads back the network, linked server and
+console channel. If they differ from the confirmed settings, it rolls back
+the new IRC rows and keeps the checkpoint. Inspect the database before
+retrying with `--resume`. Previously committed matching rows are reused.
+
 If the IRC log fails during a quick setup transaction, the helper attempts
 a rollback. If the transaction already committed, the error says so.
 Repair `install/configure.log` and retry with `--resume` using the original

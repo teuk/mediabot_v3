@@ -76,30 +76,32 @@ if ($resume_quick || defined $quick_server || defined $quick_channel) {
     }
     if ($occupied) {
         die "Quick setup needs an empty IRC configuration\n" unless $resume_quick;
-        # A previous run may have committed just before losing its terminal.
-        my ($matches) = $dbh->selectrow_array(q{
-            SELECT (SELECT COUNT(*) FROM NETWORK) = 1
-               AND (SELECT COUNT(*) FROM SERVERS) = 1
-               AND (SELECT COUNT(*) FROM CHANNEL) = 1
-               AND EXISTS(SELECT 1 FROM NETWORK JOIN SERVERS USING(id_network)
-                          WHERE BINARY network_name = ? AND BINARY server_hostname = ?)
-               AND EXISTS(SELECT 1 FROM CHANNEL WHERE BINARY name = ?
-                          AND description = 'console' AND auto_join = 1
-                          AND BINARY chanmode = '+stn' AND `key` IS NULL)
-        }, undef, $network, $quick_server, $quick_channel);
-        die "Existing IRC records differ from the saved plan. Review before resuming.\n" unless $matches;
-        $dbh->commit;
-        $quick_tx = 'committed';
-        finish_log("IRC settings already saved. No duplicate entries added.");
-        $dbh->disconnect;
-        exit 0;
+    } else {
+        my $id = ensure_network($network);
+        addIrcServer($id, $quick_server);
+        addConsoleChannel($quick_channel, '');
     }
-    my $id = ensure_network($network);
-    addIrcServer($id, $quick_server);
-    addConsoleChannel($quick_channel, '');
+
+    # Apply the same check to new writes and a previously committed setup.
+    my ($matches) = $dbh->selectrow_array(q{
+        SELECT (SELECT COUNT(*) FROM NETWORK) = 1
+           AND (SELECT COUNT(*) FROM SERVERS) = 1
+           AND (SELECT COUNT(*) FROM CHANNEL) = 1
+           AND EXISTS(SELECT 1 FROM NETWORK JOIN SERVERS USING(id_network)
+                      WHERE BINARY network_name = ? AND BINARY server_hostname = ?)
+           AND EXISTS(SELECT 1 FROM CHANNEL WHERE BINARY name = ?
+                      AND BINARY description = 'console' AND auto_join = 1
+                      AND BINARY chanmode = '+stn' AND `key` IS NULL)
+    }, undef, $network, $quick_server, $quick_channel);
+    unless ($matches) {
+        $dbh->rollback;
+        die "Existing IRC records differ from the saved plan. Review before resuming.\n" if $occupied;
+        die "IRC records differ from the saved plan. Changes rolled back. Check the database before retrying --resume.\n";
+    }
     $dbh->commit;
     $quick_tx = 'committed';
-    finish_log("IRC settings saved. The bot has not been started.");
+    finish_log($occupied ? "IRC settings already saved. No duplicate entries added."
+                         : "IRC settings saved. The bot has not been started.");
     $dbh->disconnect;
     exit 0;
 }
