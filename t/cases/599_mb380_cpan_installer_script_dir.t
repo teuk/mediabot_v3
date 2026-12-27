@@ -178,12 +178,14 @@ sub selectall_arrayref {
 }
 sub selectrow_array {
     my ($db, $sql, undef, $network, $server, $channel) = @_;
+    return undef if ($ENV{MB99_READ} // '') eq 'missing' && $sql =~ /^SELECT EXISTS/;
     return $ENV{MB53_CONFLICT} || $ENV{MB94_SAVED} || 0 if $sql =~ /^SELECT EXISTS/;
     die "unexpected verification query" unless $sql =~ /JOIN SERVERS USING/ && $sql =~ /BINARY name/;
+    return '0E0' if ($ENV{MB99_READ} // '') eq 'invalid';
     return 0 if $ENV{MB53_CONFLICT};
     return 1 if $ENV{MB94_SAVED};
     return $db->{NETWORK}[0] eq $network && $db->{SERVERS}[1] eq $server
-        && $db->{CHANNEL}[0] eq $channel;
+        && $db->{CHANNEL}[0] eq $channel ? 1 : 0;
 }
 sub prepare { bless { Database => $_[0], query => $_[1] }, 'DBI' }
 sub fetchrow_hashref { return }
@@ -201,7 +203,7 @@ sub execute {
 }
 sub last_insert_id { 1 }
 sub commit {
-    warn "unexpected commit\n" if $ENV{MB98_BEGIN};
+    warn "unexpected commit\n" if $ENV{MB98_BEGIN} || $ENV{MB99_READ};
     die "lost connection with sensitive detail\n" if ($ENV{MB97_COMMIT} // '') eq 'lost';
     return 0 if ($ENV{MB97_COMMIT} // '') eq 'false';
     warn "unexpected commit\n" if $ENV{MB94_CHANGE} || $ENV{MB96_SQL};
@@ -899,6 +901,31 @@ SH
         is($?, 0, 'resume when transaction start succeeds') or diag $out;
         like($out, qr/IRC settings saved/, 'confirm recovered setup');
         ok(!-e "$dir/run/begin.conf.quick-resume", 'clear checkpoint after recovery');
+    }
+    {
+        my $retry = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/reads.conf"';
+        for my $mode (qw(missing invalid)) {
+            local $ENV{MB99_READ} = $mode;
+            my $offset = length $read->('install/configure.log');
+            my $before = length $read->('events');
+            my $out = $mode eq 'missing'
+                ? qx{printf '%s\\n' '' First room y | $run -c "\$MB51_DIR/reads.conf" 2>&1}
+                : qx{$retry </dev/null 2>&1};
+            isnt($?, 0, "reject $mode IRC query result");
+            if ($mode eq 'missing') {
+                unlike(substr($read->('events'), $before), qr/NETWORK|SERVERS|CHANNEL/, 'unknown occupancy blocks inserts');
+            } else {
+                like($out, qr/Pending IRC commit: Console channel/, 'verification follows provisional writes');
+            }
+            my $reason = $mode eq 'missing' ? qr/Cannot determine whether IRC settings exist/ : qr/Cannot verify IRC settings/;
+            for my $text ($out, substr($read->('install/configure.log'), $offset)) {
+                like($text, qr/$reason.*--resume.*IRC transaction rolled back/, 'explain failed read and rollback');
+                unlike($text, qr/unexpected commit|IRC settings saved|Configuration completed/, 'no commit or success');
+            }
+            ok(-f "$dir/run/reads.conf.quick-resume", 'preserve checkpoint after failed read');
+        }
+        my $out = qx{$retry </dev/null 2>&1};
+        is($?, 0, 'recover with valid SQL results') or diag $out;
     }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
