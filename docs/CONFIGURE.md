@@ -55,6 +55,11 @@ In interactive mode, a failed network lookup also exits with status `10`
 before adding a network or updating the configuration. This applies both
 when keeping the configured network and when entering another name.
 
+When adding a server, the wizard checks for duplicates on the selected
+network only. MariaDB compares the hostname using column equality, so
+`_` and `%` have no wildcard meaning. A failed lookup stops the addition
+with status `10`.
+
 To remove a server, enter its numeric ID from the selected network.
 The wizard checks both IDs in the deletion query. If the server is absent
 or belongs to another network, it leaves the row untouched and prompts

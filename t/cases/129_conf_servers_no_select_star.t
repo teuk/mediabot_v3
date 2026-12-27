@@ -46,8 +46,8 @@ return sub {
 
     $assert->like(
         $src,
-        qr/SELECT id_server FROM SERVERS WHERE server_hostname LIKE \?/,
-        'SERVERS hostname lookup selects only id_server'
+        qr/SELECT id_server FROM SERVERS WHERE id_network=\? AND server_hostname=\?/,
+        'SERVERS hostname lookup selects only id_server on the chosen network'
     );
 
     $assert->like(
