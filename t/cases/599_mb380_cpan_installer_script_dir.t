@@ -585,7 +585,31 @@ sub import { *main::time2str = sub { 'fixture' } }
 FORMAT
         $stub->('legacy/DBI.pm', <<'DRIVER');
 package DBI;
+sub import {
+    return unless ($ENV{MB2123} // '') eq 'close';
+    # Report a delayed I/O failure only for the log, after releasing its descriptor.
+    *CORE::GLOBAL::close = sub (*) {
+        my $fd = fileno($_[0]);
+        my $path = readlink("/proc/self/fd/$fd") // '';
+        my $ok = CORE::close($_[0]);
+        return $ok unless $path eq "$ENV{MB51_DIR}/legacy/conf_servers.log";
+        $! = 5;
+        return 0;
+    };
+}
+sub break_server_log {
+    require POSIX;
+    for my $path (glob '/proc/self/fd/*') {
+        next unless (readlink($path) // '') eq "$ENV{MB51_DIR}/legacy/conf_servers.log";
+        my ($fd) = $path =~ m{/(\d+)$};
+        open my $full, '>', '/dev/full' or die $!;
+        POSIX::dup2(fileno($full), $fd) == $fd or die $!;
+        return;
+    }
+    die "server log descriptor missing";
+}
 sub connect {
+    warn "fixture connect\n" if $ENV{MB2123};
     $errstr = 'private driver message';
     die "$errstr\n" if $ENV{MB2109} eq 'throw';
     $err = 1045 if $ENV{MB2109} eq 'code';
@@ -620,9 +644,11 @@ sub execute {
     }
     return undef if $sth->{final} && $ENV{MB2121} eq 'execute';
     warn "network lookup\n" if $ENV{MB2120} && $sth->{table} eq 'NETWORK';
+    break_server_log() if ($ENV{MB2123} // '') eq 'saved' && $sth->{sql} =~ /FROM SERVERS/;
     if ($ENV{MB2119}) {
         if ($sth->{sql} =~ /^INSERT INTO (NETWORK|SERVERS)/) {
             warn "fixture insert $1\n";
+            break_server_log() if ($ENV{MB2123} // '') eq 'insert';
             return '0E0' if $ENV{MB2119} eq 'none';
             return 2 if $ENV{MB2119} eq 'many';
             return 1;
@@ -1021,6 +1047,41 @@ EOF};
                     }
                 }
                 close $log;
+            }
+        }
+        SKIP: {
+            skip 'Linux log fault injection unavailable', 21 unless -d '/proc/self/fd' && -w '/dev/full';
+            local $ENV{MB2119} = 'id';
+            local $ENV{MB2119_ID} = 8;
+            for my $stage (qw(start insert saved)) {
+                local $ENV{MB2123} = $stage;
+                $stub->('legacy/log.conf', $sample);
+                unlink "$legacy/conf_servers.log" or die $!;
+                if ($stage eq 'start') {
+                    symlink '/dev/full', "$legacy/conf_servers.log" or die $!;
+                }
+                my $out = qx{cd "\$MB51_DIR/legacy" && printf 'n\\nOtherNet\\nq\\n' | bash ../configure -s log.conf 2>&1};
+                is($?, 1 << 8, "fail on log write error ($stage)") or diag $out;
+                like($out, qr/Could not write conf_servers\.log/, 'identify the failed log');
+                unlike($out, qr/Choose what to do|Configuration written/, 'stop before the menu and summary');
+                if ($stage eq 'start') {
+                    unlike($out, qr/fixture connect/, 'fail before DBI connect');
+                } else {
+                    like($out, qr/Check the database and configuration before retrying/, 'warn about saved changes');
+                    is_deeply([$out =~ /fixture insert (\w+)/g], ['NETWORK'], 'do not repeat the insert');
+                }
+                my $expected = $sample;
+                $expected =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=OtherNet/m if $stage eq 'saved';
+                open my $file, '<', "$legacy/log.conf" or die $!;
+                is(do { local $/; <$file> }, $expected, "preserve config at failure point ($stage)");
+                close $file;
+            }
+            local $ENV{MB2123} = 'close';
+            for my $mode ('ok', 'missing') {
+                local $ENV{MB2109} = $mode;
+                my $out = qx{cd "\$MB51_DIR/legacy" && bash ../configure -s log.conf -l 2>&1};
+                is($?, ($mode eq 'ok' ? 1 : 9) << 8, "log close failure respects $mode connection status") or diag $out;
+                like($out, qr/Could not close conf_servers\.log/, 'report delayed log failure');
             }
         }
         unlink "$dir/install/conf_servers.pl" or die $!;

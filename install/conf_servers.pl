@@ -49,6 +49,8 @@ my $MAIN_PROG_DBHOST;
 my $MAIN_PROG_DBPORT;
 my $CONFIG_FILE;
 my $CONFIG_LIST;
+my $log_file = 'conf_servers.log';
+my ($log_fh, $log_failed, $changes_possible);
 
 # Check command line parameters
 my $result = GetOptions (
@@ -61,7 +63,7 @@ unless (defined($CONFIG_FILE) && ($CONFIG_FILE ne "")) {
 	exit 1;
 }
 
-init_log("conf_servers.log");
+init_log();
 
 # Get database connection settings
 log_messageln("Get database connection settings");
@@ -195,40 +197,59 @@ log_messageln("-----------------------------------------------------------------
 # +---------------------------------------------------------------------------+
 # !          SUBS                                                             !
 # +---------------------------------------------------------------------------+
-sub init_log {
-	my ($sLogFilename) = @_;
-	unless (open LOG, ">>$sLogFilename") {
-		print STDERR "Could not open $sLogFilename for writing.\n";
+sub log_error {
+	my ($operation) = @_;
+	print STDERR "Could not $operation $log_file: $!\n";
+	print STDERR "Changes may already be saved. Check the database and configuration before retrying.\n"
+		if $changes_possible;
+}
+
+sub write_log {
+	my ($text) = @_;
+	local $SIG{XFSZ} = 'IGNORE';
+	unless ((print {$log_fh} $text) && $log_fh->flush) {
+		$log_failed = 1;
+		log_error('write');
 		exit 1;
 	}
-	$|=1;
-	print LOG "+--------------------------------------------------------------------------------------------------+\n";
+}
+
+END {
+	# Check both normal completion and early exits without masking an earlier failure.
+	local $SIG{XFSZ} = 'IGNORE';
+	if (defined($log_fh) && defined(fileno($log_fh)) && !close($log_fh) && !$log_failed) {
+		log_error('close');
+		$? ||= 1;
+	}
+}
+
+sub init_log {
+	unless (open $log_fh, '>>', $log_file) {
+		log_error('open');
+		exit 1;
+	}
+	STDOUT->autoflush(1);
+	write_log("+--------------------------------------------------------------------------------------------------+\n");
 }
 
 sub log_messageln {
 	my ($sMsg) = @_;
-	if (defined($sMsg) && ($sMsg ne "")) {
-		my $sDisplayMsg = time2str("[%d/%m/%Y %H:%M:%S]",time) . " $sMsg\n";
-		print $sDisplayMsg;
-		print LOG $sDisplayMsg;
-	}
+	log_message("$sMsg\n") if defined($sMsg) && length($sMsg);
 }
 
 sub log_message {
 	my ($sMsg) = @_;
-	if (defined($sMsg) && ($sMsg ne "")) {
-		my $sDisplayMsg = time2str("[%d/%m/%Y %H:%M:%S]",time) . " $sMsg";
-		print $sDisplayMsg;
-		print LOG $sDisplayMsg;
-	}
+	return unless defined($sMsg) && length($sMsg);
+	my $text = time2str("[%d/%m/%Y %H:%M:%S]",time) . " $sMsg";
+	write_log($text);
+	print $text;
 }
 
 sub log_messageln_wots {
 	my ($sMsg) = @_;
-	if (defined($sMsg) && ($sMsg ne "")) {
-		print "$sMsg\n";
-		print LOG "$sMsg\n";
-	}
+	return unless defined($sMsg) && length($sMsg);
+	write_log("$sMsg\n");
+	print "$sMsg\n";
 }
 
 sub dbConnect {
@@ -320,6 +341,7 @@ sub insert_irc_row {
 	my ($table, $sql, @values) = @_;
 	my $id = eval {
 		my $sth = $dbh->prepare($sql) or die;
+		$changes_possible = 1;
 		my $rows = $sth->execute(@values);
 		# DBI's zero-row result "0E0" is true in boolean context.
 		die unless defined($rows) && $rows eq '1';
@@ -544,6 +566,7 @@ sub writeNetworkToConf {
 		die "configuration changed during setup\n" unless @current &&
 			!grep { $current[$_] != $original[$_] } (0, 1, 2, 3, 4, 5, 7, 9, 10);
 		rename $tmp, $CONFIG_FILE or die "rename: $!\n";
+		$changes_possible = 1;
 		1;
 	};
 	unless ($saved) {
