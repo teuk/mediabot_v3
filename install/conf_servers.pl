@@ -244,24 +244,19 @@ sub dbConnect {
 
 sub getNetworkInfos {
 	my ($sNetworkParam) = @_;
-	my $sNetworkName;
-	my $id_network;
 	my $sQuery = "SELECT id_network, network_name FROM NETWORK WHERE network_name LIKE ?";
 	my $sth = $dbh->prepare($sQuery);
-	unless ($sth->execute($sNetworkParam)) {
-		log_messageln("SQL Error : " . $DBI::errstr . " Query : " . $sQuery);
-		exit 10;
+	if ($sth && $sth->execute($sNetworkParam)) {
+		my $ref = $sth->fetchrow_hashref();
+		return ($ref->{'id_network'}, $ref->{'network_name'}) if $ref;
+		return (undef, undef) unless $sth->err;
 	}
-	else {
-		if (my $ref = $sth->fetchrow_hashref()) {
-			$sNetworkName = $ref->{'network_name'};
-			$id_network = $ref->{'id_network'};
-			return ($id_network,$sNetworkName);
-		}
-		else {
-			return (undef,undef);
-		}
-	}
+
+	# An unsuccessful lookup cannot establish that the network is absent.
+	my $code = $sth ? $sth->err : $dbh->err;
+	my $detail = defined($code) && $code =~ /\A[0-9]+\z/ ? " (DBI error $code)" : "";
+	log_messageln("IRC network lookup failed$detail. No network added. Check MariaDB and retry.");
+	exit 10;
 }
 
 sub addIrcNetwork {

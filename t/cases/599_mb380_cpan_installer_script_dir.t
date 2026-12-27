@@ -592,10 +592,21 @@ sub connect {
     return bless {}, 'DBI' if $ENV{MB2109} eq 'ok';
     return undef;
 }
-sub prepare { bless { table => $_[1] =~ /FROM NETWORK/ ? 'NETWORK' : 'SERVERS' }, 'DBI' }
+sub prepare {
+    die "INSERT attempted" if $_[1] =~ /^INSERT INTO NETWORK/;
+    if (($ENV{MB2112} // '') eq 'prepare') {
+        $_[0]{err} = 2013;
+        return undef;
+    }
+    return bless { table => $_[1] =~ /FROM NETWORK/ ? 'NETWORK' : 'SERVERS' }, 'DBI';
+}
 sub execute { 1 }
 sub fetchrow_hashref {
     my ($sth) = @_;
+    if ($ENV{MB2112}) {
+        $sth->{err} = 2013 if $ENV{MB2112} eq 'fetch';
+        return;
+    }
     if ($ENV{MB2111} && $sth->{table} eq 'NETWORK') {
         my @names = qw(Undernet Undernet-Test Net[1] Net1 Open[);
         my $i = $sth->{seen}++;
@@ -670,6 +681,22 @@ DRIVER
             my @marked = $out =~ /Network : (.*?) +<= Current network/g;
             my $expected = $name eq '' || $name eq 'undernet' ? [] : [$name];
             is_deeply(\@marked, $expected, "mark only the exact nonempty name '$name'");
+        }
+        $stub->('legacy/edit.conf', $sample);
+        for my $case (['fetch', "y\n"], ['fetch', "n\nOtherNet\n"], ['prepare', "y\n"], ['absent', "y\n"]) {
+            local $ENV{MB2112} = $case->[0];
+            local $ENV{MB2112_INPUT} = $case->[1];
+            my $out = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2112_INPUT" | bash ../configure -s edit.conf 2>&1};
+            if ($case->[0] eq 'absent') {
+                like($out, qr/INSERT attempted/, 'only a clean miss reaches the insert');
+                next;
+            }
+            is($?, 10 << 8, 'failed lookup stops interactive setup') or diag $out;
+            like($out, qr/IRC network lookup failed .*DBI error 2013/, 'report network lookup failure');
+            unlike($out, qr/INSERT attempted|Added network|Going on with|private driver message/, 'no insert, continuation or raw error');
+            open my $file, '<', "$legacy/edit.conf" or die $!;
+            is(do { local $/; <$file> }, $sample, 'preserve the configuration after a failed lookup');
+            close $file;
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
     }
