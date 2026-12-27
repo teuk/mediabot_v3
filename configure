@@ -1113,14 +1113,14 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
     fi
     printf 'Prerequisites OK (%s)\nConfig: %s\n' "$mode" "$CONFIG_FILE"
     printf 'Tools and path only. No database connection or sudo access tested.\n'
-    printf 'Continue from the project directory: ./configure -c %q' "$CONFIG_FILE"
+    printf 'Continue in Bash: (cd -- %q && bash ./configure -c %q' "$APP_DIR" "$CONFIG_FILE"
     if [[ "$QUICK" -eq 1 ]]; then printf ' --quick'; fi
     if [[ "$DRIFT_ONLY" -eq 1 ]]; then printf ' --drift-only'; fi
     if [[ "$SYNC_ONLY" -eq 1 ]]; then printf ' --sync-only'; fi
     if [[ "$SKIP_DB" -eq 1 ]]; then printf ' --skip-db'; fi
     if [[ "$SKIP_CPAN" -eq 1 ]]; then printf ' --skip-cpan'; fi
     if [[ "$ASSUME_YES" -eq 1 ]]; then printf ' --yes'; fi
-    printf '\n'
+    printf ')\n'
     exit 0
 fi
 

@@ -510,6 +510,21 @@ PERL
     my $preview = qx{$run --check </dev/null 2>&1};
     is($?, 0, 'quick preview accepts a new installation') or diag $preview;
     like($preview, qr/Continue .*--quick/, 'preview keeps quick mode');
+    {
+        local $ENV{MB2103_CONF} = "$dir/My Bot's.conf";
+        chmod 0644, "$dir/configure" or die $!;
+        my $check = qx{$run --check -c "\$MB2103_CONF" </dev/null 2>&1};
+        is($?, 0, 'preview works with a readable non-executable wizard') or diag $check;
+        my ($command) = $check =~ /^Continue [^:]*: (.+)$/m;
+        local $ENV{MB2103_RUN} = $command // 'exit 1';
+        my $out = qx{cd "\$MB51_DIR" && printf '\\n\\n\\nn\\n' | bash -c "\$MB2103_RUN" 2>&1};
+        is($?, 2 << 8, 'printed command reaches quick review without execute permission') or diag $out;
+        $out = qx{cd "\$MB51_DIR/bin" && printf '\\n\\n\\nn\\n' | bash -c "\$MB2103_RUN" 2>&1};
+        is($?, 2 << 8, 'same command can be cancelled from another directory') or diag $out;
+        like($out, qr/Configuration: \Q$ENV{MB2103_CONF}\E.*Cancelled/s, 'review keeps the exact custom path');
+        ok(!-e $ENV{MB2103_CONF} && !-e "$dir/events", 'no writes or sudo on cancellation');
+        chmod 0755, "$dir/configure" or die $!;
+    }
     for my $reply ("\n", "n\n", "", "y") {
         local $ENV{MB51_INPUT} = "\n\n\n$reply";
         my $out = qx{printf '%s' "\$MB51_INPUT" | $run --yes 2>&1};
