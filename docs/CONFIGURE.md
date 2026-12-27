@@ -222,6 +222,11 @@ have saved the rows before losing the connection. Inspect the database
 and retry with `--resume`. Matching rows are reused and an empty IRC
 configuration is populated from the saved plan.
 
+If the wizard cannot determine whether IRC settings exist, it stops before
+writing any IRC rows. If the final verification returns an invalid result,
+the wizard attempts a rollback. In either case, check the database and
+keep the checkpoint for `--resume`.
+
 Before committing, the wizard reads back the network, linked server and
 console channel. If they differ from the confirmed settings, it rolls back
 the new IRC rows and keeps the checkpoint. Inspect the database before

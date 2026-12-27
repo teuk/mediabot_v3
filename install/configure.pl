@@ -160,6 +160,8 @@ sub now_stamp { return strftime('[%d/%m/%Y %H:%M:%S]', localtime); }
 sub prepare_quick_irc {
     my ($network) = @_;
     my $occupied = $dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM NETWORK) OR EXISTS(SELECT 1 FROM CHANNEL) OR EXISTS(SELECT 1 FROM SERVERS)');
+    abort_quick("Cannot determine whether IRC settings exist. No IRC settings written. Keep the checkpoint for --resume.")
+        unless defined($occupied) && $occupied =~ /\A[01]\z/;
     # Check the imported tables inside the transaction, including on resume.
     my $rows = $dbh->selectall_arrayref(q{
         SELECT IF(@@lower_case_table_names, UPPER(TABLE_NAME), TABLE_NAME), ENGINE
@@ -190,6 +192,8 @@ sub prepare_quick_irc {
                       AND BINARY description = 'console' AND auto_join = 1
                       AND BINARY chanmode = '+stn' AND `key` IS NULL)
     }, undef, $network, $quick_server, $quick_channel);
+    abort_quick("Cannot verify IRC settings against the saved plan. Keep the checkpoint for --resume.")
+        unless defined($matches) && $matches =~ /\A[01]\z/;
     unless ($matches) {
         abort_quick($occupied ? "Existing IRC records differ from the saved plan. Review before resuming."
                               : "IRC records differ from the saved plan. Check the database before retrying --resume.");
