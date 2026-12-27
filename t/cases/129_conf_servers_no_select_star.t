@@ -40,8 +40,8 @@ return sub {
 
     $assert->like(
         $src,
-        qr/SELECT id_network, network_name FROM NETWORK WHERE network_name LIKE \?/,
-        'NETWORK lookup selects only id_network and network_name'
+        qr/SELECT id_network, network_name FROM NETWORK WHERE network_name = \?/,
+        'NETWORK equality lookup selects only id_network and network_name'
     );
 
     $assert->like(
