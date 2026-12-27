@@ -60,6 +60,13 @@ bits, checks the write and close, then renames the completed file over
 the original. If the save fails (status `11`), inspect the file and database
 before retrying. A network already inserted in MariaDB is not rolled back.
 
+For interactive selection, use a network name of 1–255 UTF-8 characters.
+Internal spaces and accents are allowed. Leading or trailing whitespace,
+control characters and line breaks are rejected. An invalid selection exits
+with status `2` before the network lookup. Choose `n` to replace an invalid
+configured name. An invalid name returned by MariaDB stops the edit with
+status `10` before the configuration is written.
+
 Interactive network selection treats `_` and `%` as literal characters.
 MariaDB compares names using the column's collation. For example, entering
 `Net_1` no longer selects `NetX1`.
