@@ -85,6 +85,14 @@ lock when the process exits. Do not remove the file to unlock it. This
 coordinates writers using the same configuration, and does not serialize
 different configurations that share a database.
 
+When adding a server, interactive helpers sharing the same MariaDB instance,
+database and network use a named lock around the duplicate check and insert.
+The helper waits up to five seconds for the lock and releases it before
+asking for more input. If acquisition fails, the helper exits with status
+`10` without attempting the server insert. If release cannot be confirmed,
+check the server list with `-s FILE -l` before retrying. This coordination
+does not remove existing duplicates or cover writers that bypass the lock.
+
 Interactive `-s` saves the network through a private temporary file in the
 configuration directory. Use a writable regular file you own, without
 symbolic or hard links, in a writable directory. Listing with `-l` does
