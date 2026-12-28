@@ -529,6 +529,26 @@ for my $prompt ('comment vas-tu ?', "j'ai mal dormi et c'est de ta faute",
     is(Mediabot::AI::MetaPolicy::intent_route(%args,prompt=>'Pourquoi ?',recent_chat=>1,mode=>'always'),
         'research','forced research still takes precedence');
 }
+# MB2169
+{
+    my @web=map {+{task_type=>'factual',needs_web=>1,external_fact=>'topic'}} 1..2;
+    my $route=sub { Mediabot::AI::MetaPolicy::intent_route(drafts=>\@web,prompt=>shift,@_) };
+    for my $prompt ('tu déconnes ?', 'tu te fous de moi ?', 'C’est une blague ?','Are you kidding me?') {
+        is($route->($prompt,recent_chat=>1),'chat',"short social reaction");
+        is($route->($prompt,recent_reply=>1),'research','factual challenge retains web votes');
+    }
+    for my $prompt ('plus court','fais plus court','Et en français ?', 'et en anglais ?', 'Shorter, please') {
+        is($route->($prompt,recent_reply=>1),'task',"edit previous reply");
+        is($route->($prompt),"research","no editing override without current context");
+        is($route->($prompt,recent_chat=>1),'task','editing a joke is a task');
+        is($route->($prompt,recent_reply=>1,mode=>'always'),'research','forced web preserved');
+    }
+    for my $prompt ('Tu déconnes ? Vérifie tes sources', 'plus court avec sources',
+                    'Et en français ? https://example.org','C’est une blague ? Quelle version de Debian ?') {
+        is($route->($prompt,recent_chat=>1,recent_reply=>1),'research','additional request retains research');
+    }
+}
+# End MB2169
 my $social=[map {{task_type=>'conversation',needs_web=>0}} 1..3];
 for my $prompt ("t'as décidé d'être intelligent aujourd'hui ?", "Tu as décidé d’être drôle aujourd’hui ?",
                 'tu bosses ou tu fais semblant ?', 'alors, heureux ?', 'tu dors ?', 'comment vas-tu aujourd’hui ?',

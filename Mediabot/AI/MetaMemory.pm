@@ -188,8 +188,13 @@ sub begin_turn {
         # Only the last delivered turn in this room can establish continuity.
         # Old records carry no chat marker and keep normal intent routing.
         my $last=$room->{turns}[-1];
-        $recall{recent_chat}=1 if $last && $last->{chat} && $last->{actor} eq $actor
-            && defined($last->{at}) && $last->{at}<=$now && $now-$last->{at}<=300;
+        if ($last && $last->{actor} eq $actor && defined($last->{at})
+            && $last->{at}<=$now && $now-$last->{at}<=300) {
+            # A delivered factual answer can be edited without turning the
+            # next challenge into banter. Never persist these ticket flags.
+            $recall{recent_reply}=1;
+            $recall{recent_chat}=1 if $last->{chat};
+        }
         if ($recall_sources) {
             # A new substantive reply ends the topic, even if it had no sources.
             my ($previous)=grep {!is_acknowledgement($_->{prompt})} reverse @{$room->{turns}};

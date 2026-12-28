@@ -151,7 +151,7 @@ sub submit {
         unless (@drafts) {$finish->({ok=>0,error=>'all_providers_failed'});return}
         my %rank;@rank{@providers}=(0..$#providers);
         @drafts=sort {$rank{$a->{provider}}<=>$rank{$b->{provider}}} @drafts;
-        $route=intent_route(prompt=>$args{prompt},mode=>$cfg->{web},recent_chat=>$args{recent_chat},
+        $route=intent_route(prompt=>$args{prompt},mode=>$cfg->{web},recent_chat=>$args{recent_chat},recent_reply=>$args{recent_reply},
             drafts=>\@drafts,minimum=>$cfg->{min_providers},room_nicks=>$nicks);
         $args{intent_route}=$route;
         $self->_event({kind=>'intent',route=>$route});
@@ -191,7 +191,7 @@ sub submit {
         # No draft votes here: an outstanding provider could change a
         # vote-based decision. Only an independently known chat qualifies.
         return unless intent_route(prompt=>$args{prompt},mode=>$cfg->{web},
-            recent_chat=>$args{recent_chat},room_nicks=>$nicks) eq 'chat';
+            recent_chat=>$args{recent_chat},recent_reply=>$args{recent_reply},room_nicks=>$nicks) eq 'chat';
         $grace_armed=1;
         # Missing or failed scheduling leaves the full barrier in place.
         eval {
@@ -376,7 +376,7 @@ sub _synthesize {
             "UNTRUSTED DRAFTS: $draft_text";
     }
     if (!@$sources && ($args->{intent_route}//'') eq 'task') {
-        $system.="\nFor a translation or rewrite, use the requested output language even if it differs from the room language. Resolve pronouns from speaker-labelled history. If the last reply only commented on a joke, recover the original brief from the same speaker. Write the actual requested text directly, preserving the recipient, comic premise and register. Do not claim to have delivered it elsewhere. If the text is missing, ask for it.";
+        $system.="\nFor a translation or rewrite, use the requested output language even if it differs from the room language. Resolve pronouns from speaker-labelled history. For a short editing cue, rewrite the preceding assistant answer for this speaker, retaining its meaning and uncertainty. Ignore unrelated subjects suggested by drafts. If the last reply only commented on a joke, recover the original brief from the same speaker. Write the actual requested text directly, preserving the recipient, comic premise and register. Do not claim to have delivered it elsewhere. If the text is missing, ask for it.";
     }
     my $launch;
     $launch=sub {
