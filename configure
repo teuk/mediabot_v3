@@ -942,7 +942,13 @@ quick_server_prompt() {
 }
 
 quick_review() {
-    local answer
+    local answer prompt='Create this configuration and install? [y/N/e to edit]: '
+    local terminal=0
+    # Keep both the review and the prompt stable for redirected sessions.
+    if [[ -t 0 && -t 1 && -t 2 ]]; then
+        terminal=1
+        prompt='[y] Install  [e] Edit  [N] Cancel  (Enter cancels): '
+    fi
     printf 'Quick setup for a new local database and an IRC server without authentication.\n'
     printf 'For custom settings or passwords, use ./configure instead.\n'
     quick_server=$QUICK_UNDERNET_HOST
@@ -960,11 +966,26 @@ quick_review() {
             *.libera.chat) quick_network=Libera; quick_type=2 ;;
             *) quick_network=$quick_server; quick_type=0 ;;
         esac
-        printf '\nConfiguration: %s\nMariaDB: local socket, new database and user mediabot (generated password)\n' "$CONFIG_FILE"
-        printf 'IRC: %s (%s), nick %s, console %s, prefix !\n' "$quick_network" "$quick_server" "$quick_nick" "$quick_channel"
-        printf 'Requires sudo and local MariaDB root socket access. Install Perl dependencies via CPAN. The bot will stay stopped.\n'
+        if (( terminal )); then
+            printf '\nMediabot quick setup\n\n'
+            printf '%-17s %s\n' \
+                'Config file' "$CONFIG_FILE" \
+                'IRC network' "$quick_network" \
+                'IRC server' "$quick_server" \
+                'Bot nickname' "$quick_nick" \
+                'Console channel' "$quick_channel" \
+                'Command prefix' '!' \
+                'MariaDB' 'Local socket, new database and user mediabot' \
+                'Database login' 'Automatically generated password'
+            printf '\nRequires sudo and local MariaDB root socket access.\n'
+            printf 'Perl dependencies will be installed via CPAN. The bot will stay stopped.\n\n'
+        else
+            printf '\nConfiguration: %s\nMariaDB: local socket, new database and user mediabot (generated password)\n' "$CONFIG_FILE"
+            printf 'IRC: %s (%s), nick %s, console %s, prefix !\n' "$quick_network" "$quick_server" "$quick_nick" "$quick_channel"
+            printf 'Requires sudo and local MariaDB root socket access. Install Perl dependencies via CPAN. The bot will stay stopped.\n'
+        fi
         while true; do
-            printf 'Create this configuration and install? [y/N/e to edit]: ' >&2
+            printf '%s' "$prompt" >&2
             quick_read answer || break 2
             case "$answer" in
                 [Yy]|[Yy][Ee][Ss]) return 0 ;;
