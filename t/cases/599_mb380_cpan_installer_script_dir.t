@@ -625,6 +625,10 @@ sub connect {
 }
 sub selectrow_array {
     my ($db, $sql, $attr, $network) = @_;
+    if ($sql =~ /^SELECT COUNT\(\*\) FROM NETWORK/) {
+        return undef if ($ENV{MB2130} // '') eq 'error';
+        return $ENV{MB2130} ? 0 : 1;
+    }
     my $mode = $ENV{MB2126} // '';
     die "wrong lock scope" unless $network == 2 && $sql =~ /CONCAT\('mediabot.servers.', DATABASE\(\), '\.', \?\)/;
     if ($sql =~ /GET_LOCK\(.*?, 5\)/) {
@@ -699,9 +703,11 @@ sub execute {
         warn $sth->{sql} =~ /^INSERT/ ? "guard insert\n" : "guard lookup\n";
     }
     if ($ENV{MB2115} && $sth->{sql} =~ /^(SELECT id_server FROM|INSERT INTO) SERVERS/) {
-        die "wrong server parameters" unless @_ == 3 && $value == 2;
         if ($sth->{sql} =~ /^INSERT/) {
-            warn "insert server $_[2] on network $value\n";
+            die "unguarded server insert" unless @_ == 4 && $_[2] == 2 && $_[3] eq 'Undernet'
+                && $sth->{sql} =~ /FROM NETWORK WHERE id_network=\? AND BINARY network_name=\?/;
+            return '0E0' if $ENV{MB2130};
+            warn "insert server $value on network $_[2]\n";
             if (($ENV{MB2126} // '') eq 'gone') {
                 $sth->{err} = 1452;
                 return undef;
@@ -709,6 +715,7 @@ sub execute {
             $sth->{Database} = $sth;
             return 1;
         }
+        die "wrong server parameters" unless @_ == 3 && $value == 2;
         warn "lookup $_[2]\n" if $ENV{MB2118};
         die "unexpected lookup" unless $sth->{sql} =~ /WHERE id_network=\? AND server_hostname=\?/;
         $sth->{row} = {id_server => 7} if $_[2] eq 'ircX1.example.org';
@@ -717,7 +724,9 @@ sub execute {
     }
     if ($ENV{MB2114} && $sth->{sql} =~ /^DELETE/) {
         die "unscoped delete" unless $sth->{sql} =~ /WHERE id_server=\? AND id_network=\?/
-            && @_ == 3 && $_[2] == 2;
+            && @_ == 4 && $_[2] == 2 && $_[3] eq 'Undernet'
+            && $sth->{sql} =~ /id_network=SERVERS\.id_network AND BINARY network_name=\?/;
+        return '0E0' if $ENV{MB2130};
         warn "delete request $value on network $_[2]\n";
         return undef if $ENV{MB2114} eq 'error';
         return $value eq '42' ? '0E0' : 1;
@@ -1246,6 +1255,21 @@ EOF};
                 open my $in, '<', "$legacy/race.conf" or die $!;
                 is(do { local $/; <$in> }, $conf, 'publish only the stored network name on success');
                 close $in;
+            }
+        }
+        {
+            local $ENV{MB2113} = 'Undernet';
+            local $ENV{MB2114} = 'remove';
+            local $ENV{MB2115} = 'add';
+            for my $mode (qw(add remove quit error)) {
+                local $ENV{MB2130} = $mode;
+                local $ENV{MB2130_INPUT} = $mode eq 'add' ? "y\na\nirc.example.org\nq\n"
+                    : $mode eq 'remove' ? "y\nr\n7\nq\n" : "y\nq\n";
+                $stub->('legacy/rename.conf', $sample);
+                my $text = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2130_INPUT" | bash ../configure -s rename.conf 2>&1};
+                is($?, 10 << 8, "stop on stale or unverifiable network ($mode)") or diag $text;
+                like($text, $mode eq 'error' ? qr/Cannot verify/ : qr/select the network again/i, 'actionable diagnostic');
+                unlike($text, qr/Configuration written|added in SERVERS|Deleted server|not found on this network/, 'no stale success or retry');
             }
         }
         unlink "$dir/install/conf_servers.pl" or die $!;

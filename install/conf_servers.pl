@@ -214,6 +214,7 @@ while ( $sChoice ne "q" ) {
 }
 log_messageln("---------------------------------------------------------------------");
 my $server_count = getIrcserversNetwork($id_network);
+verify_selected_network($id_network);
 my $label = $server_count == 1 ? 'server' : 'servers';
 log_messageln("Configuration written for network $CONN_SERVER_NETWORK. Configured: $server_count IRC $label.");
 unless ($server_count) {
@@ -385,20 +386,32 @@ sub valid_irc_id {
 		&& (length($id) < 20 || $id le '18446744073709551615');
 }
 
+sub verify_selected_network {
+	my ($id) = @_;
+	my $match = eval {
+		$dbh->selectrow_array('SELECT COUNT(*) FROM NETWORK WHERE id_network=? AND BINARY network_name=?',
+			undef, $id, $CONN_SERVER_NETWORK);
+	};
+	return if defined($match) && $match eq '1';
+	my $reason = defined($match) ? "Selected IRC network was renamed or removed." : "Cannot verify the selected IRC network.";
+	log_messageln("$reason Run ./configure -s with the same file and select the network again.");
+	exit 10;
+}
+
 sub insert_irc_row {
 	my ($sql, @values) = @_;
-	my $error;
+	my ($error, $rows);
 	my $id = eval {
 		my $sth = $dbh->prepare($sql) or die;
 		$changes_possible = 1;
-		my $rows = $sth->execute(@values);
+		$rows = $sth->execute(@values);
 		$error = $sth->err unless defined $rows;
 		# DBI's zero-row result "0E0" is true in boolean context.
 		die unless defined($rows) && $rows eq '1';
 		$dbh->last_insert_id(undef, undef, undef, undef);
 	};
 
-	return (valid_irc_id($id) ? $id : undef, $error);
+	return (valid_irc_id($id) ? $id : undef, $error, $rows);
 }
 
 sub unconfirmed_insert {
@@ -436,11 +449,13 @@ sub addIrcServer {
 		exit 10;
 	}
 
-	my ($existing, $id_server, $insert_error);
+	my ($existing, $id_server, $insert_error, $rows);
 	my $ok = eval {
 		$existing = getIrcServerId($id_network, $server_hostname);
-		($id_server, $insert_error) = insert_irc_row(
-			'INSERT INTO SERVERS (id_network,server_hostname) VALUES (?,?)', $id_network, $server_hostname)
+		# Test the stored spelling in the write itself, even under a case-insensitive collation.
+		($id_server, $insert_error, $rows) = insert_irc_row(
+			'INSERT INTO SERVERS (id_network,server_hostname) SELECT id_network, ? FROM NETWORK WHERE id_network=? AND BINARY network_name=?',
+			$server_hostname, $id_network, $CONN_SERVER_NETWORK)
 			unless defined $existing;
 		1;
 	};
@@ -454,12 +469,13 @@ sub addIrcServer {
 		exit 10;
 	}
 	if (defined $existing) {
+		verify_selected_network($id_network);
 		log_messageln("Server already exists (id_server : $existing)");
 		return undef;
 	}
-	# fk_servers_network rejected the insert after the network disappeared.
-	if (defined($insert_error) && $insert_error eq '1452') {
-		log_messageln("Selected IRC network no longer exists. No server added. Run ./configure -s with the same file and select the network again.");
+	# A filtered-out INSERT returns zero affected rows. A concurrent delete can also fail the FK check.
+	if ((defined($rows) && $rows eq '0E0') || (defined($insert_error) && $insert_error eq '1452')) {
+		log_messageln("Selected IRC network was renamed or removed. No server added. Run ./configure -s with the same file and select the network again.");
 		exit 10;
 	}
 	unconfirmed_insert("SERVERS") unless defined $id_server;
@@ -573,13 +589,15 @@ sub menuServers {
 			}
 
 			# Check membership at deletion time, including after a concurrent move.
-			my $sth = $dbh->prepare("DELETE FROM SERVERS WHERE id_server=? AND id_network=?");
-			my $rows = $sth && $sth->execute($id_server, $id_network);
+			my $sth = $dbh->prepare('DELETE FROM SERVERS WHERE id_server=? AND id_network=? '
+				. 'AND EXISTS (SELECT 1 FROM NETWORK WHERE id_network=SERVERS.id_network AND BINARY network_name=?)');
+			my $rows = $sth && $sth->execute($id_server, $id_network, $CONN_SERVER_NETWORK);
 			if (defined($rows) && $rows eq "1") {
 				log_messageln("Deleted server id : $id_server");
 				last;
 			}
 			if (defined($rows) && $rows eq "0E0") {
+				verify_selected_network($id_network);
 				log_messageln("Server id $id_server not found on this network. Nothing deleted.");
 				next;
 			}
