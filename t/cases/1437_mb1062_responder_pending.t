@@ -1115,5 +1115,61 @@ for my $stage (qw(add start callback)) {
     is($metrics->{mediabot_hailo_exclusion_invalidations_total}, 128, 'each stale turn counted once');
     is($metrics->{mediabot_hailo_exclusion_rejections_total}, 1, 'edit adds no rejection');
 }
+{
+    no warnings qw(once redefine);
+    local *Mediabot::Hailo::ExclusionQueue::_arm = sub {};
+    local *Mediabot::ResponderQueue::_arm = sub { $_[1]{busy} = 1 };
+    local *MB2161::Metrics::add = sub { $_[0]{$_[1]} += $_[2] };
+    local *MB2161::Metrics::set = sub { $_[0]{$_[1]} = $_[2] };
+    local *MB2161::Metrics::observe = sub {};
+    # One bit per batch chooses the worker that completes first.
+    for my $mask (0, 255, 85) {
+        my $b = fixture_1437();
+        $b->{db} = {};
+        my $metrics = $b->{metrics} = bless {}, 'MB2161::Metrics';
+        my (%jobs, @wins, @fallback);
+        local *Mediabot::AsyncWorker::start = sub {
+            my ($class, %args) = @_;
+            push @{$jobs{$args{label}}}, $args{on_done};
+            return 1;
+        };
+        # Model the public callback: a winning responder bypasses Hailo.
+        my $submit = sub {
+            my ($id) = @_;
+            my $gate = Mediabot::Hailo::ExclusionQueue::request($b, '#test', "User$id");
+            Mediabot::ResponderQueue::enqueue($b, '#test', "text$id", sub {
+                return push @wins, $id if $_[1] == 0;
+                Mediabot::Hailo::ExclusionQueue::when_allowed($b, $gate, sub { push @fallback, $id });
+            });
+        };
+        $submit->($_) for 1..128;
+        for my $batch (0..8) {
+            if ($batch == 8) { $submit->(161); $submit->(162) } # both paths after saturation
+            Mediabot::Hailo::ExclusionQueue::_drain($b);
+            Mediabot::ResponderQueue::_drain($b, $b->{_responder_queue});
+            if (!$batch) { $submit->($_) for 129..160 }
+            my @ids = $batch == 8 ? (161,162) : (16*$batch+1 .. 16*$batch+16);
+            my %reply = (
+                hailo_exclusion => [map { $_ % 5 ? 0 : 1 } @ids],
+                responder_lookup => {queries=>scalar @ids, values=>[map { $_ % 7 ? undef : 0 } @ids]},
+            );
+            my @order = qw(hailo_exclusion responder_lookup);
+            @order = reverse @order if $mask & (1 << $batch);
+            for my $label (@order) {
+                my $done = shift @{$jobs{$label}} or die "missing $label batch $batch";
+                $done->({ok=>1, value=>$reply{$label}}) for 1..2;
+            }
+        }
+        my @accepted = (1..128, 161,162);
+        is_deeply(\@wins, [grep { !($_ % 7) } @accepted], "responder wins once in order ($mask)");
+        is_deeply(\@fallback, [grep { $_ % 7 && $_ % 5 } @accepted], "only allowed misses reach Hailo ($mask)");
+        for my $name (qw(hailo_exclusion responder)) {
+            is_deeply([map { $metrics->{"mediabot_" . $name . "_$_"} } qw(rejections_total messages_total queue_depth)],
+                [32,130,0], "$name accounts for overflow and recovery ($mask)");
+        }
+        ok(!$b->{_hailo_excl_queue} && !$b->{_responder_queue} && !grep({ @$_ } values %jobs),
+            "no pending work after duplicate completions ($mask)");
+    }
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
