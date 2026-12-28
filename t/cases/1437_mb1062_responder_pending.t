@@ -575,5 +575,41 @@ for my $stage (qw(add start callback)) {
     unlike($metrics->render_prometheus, qr/^mediabot_hailo_exclusion_.*(?:Alice|Guest|#test)/m,
         'no nicknames or channel labels in exclusion series');
 }
+{
+    no warnings qw(redefine once);
+    my $b = fixture_1437();
+    $b->{db} = {};
+    my (@jobs, @seen);
+    local *Mediabot::Hailo::ExclusionQueue::_arm = sub {};
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        push @jobs, \%args;
+        return 1;
+    };
+    my $activity = sub {
+        my ($id) = @_;
+        my $gate = Mediabot::Hailo::ExclusionQueue::request($b, '#test', 'Alice');
+        Mediabot::Hailo::ExclusionQueue::when_allowed($b, $gate, sub {
+            push @seen, $id;
+            die "private activity detail\n" if $id == 1 || $id == 3;
+        });
+    };
+    $activity->(1);
+    $activity->(2);
+    Mediabot::Hailo::ExclusionQueue::_drain($b);
+    $jobs[0]{on_done}->({ok=>1, value=>[0]});
+    is_deeply(\@seen, [1,2], 'one failing continuation leaves its batch sibling intact');
+    ok(eval { $activity->(3); 1 }, 'cached failure returns control to the IRC handler');
+    $activity->(4);
+    is_deeply(\@seen, [1..4], 'each activity runs once and the next cache hit succeeds');
+    is(scalar @jobs, 1, 'one shared exclusion lookup without retries');
+    is_deeply([grep { $_->[0] == 1 } @{$b->{logger}{lines}}],
+        [[1,'Hailo exclusion: deferred callback failed']], 'both paths share a rate-limited generic warning');
+    my $gate = Mediabot::Hailo::ExclusionQueue::request($b, '#test', 'Alice');
+    my @pair = Mediabot::Hailo::ExclusionQueue::when_allowed($b, $gate, sub { (0,1) });
+    is_deeply(\@pair, [0,1], 'cached callback keeps list context');
+    is(scalar Mediabot::Hailo::ExclusionQueue::when_allowed($b, $gate, sub { 0 }), 0,
+        'false callback result is preserved');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;

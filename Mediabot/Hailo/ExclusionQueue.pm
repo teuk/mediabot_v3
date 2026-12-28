@@ -55,6 +55,25 @@ sub when_allowed {
     my ($bot, $turn, $callback) = @_;
     return $callback->($bot) unless $turn; # synchronous caller
     return push @{$turn->{waiting}}, $callback if $turn->{waiting};
+    # A cache hit skips _drain. Protect both paths here, preserving the
+    # caller's context and distinguishing a false return from an exception.
+    local $@;
+    my $want = wantarray;
+    my (@values, $value);
+    eval {
+        if (!defined $want) { _deliver(@_) }
+        elsif ($want)       { @values = _deliver(@_) }
+        else                { $value = _deliver(@_) }
+        1;
+    } or do {
+        _warn($bot, 'deferred callback failed');
+        return;
+    };
+    return $want ? @values : $value;
+}
+
+sub _deliver {
+    my ($bot, $turn, $callback) = @_;
     return unless $turn->{allowed} && _current($bot, $turn);
     return if Mediabot::Hailo::is_hailo_excluded_nick($bot, $turn->{nick}, cache_only => 1) // 1;
     return $callback->($bot);
@@ -186,8 +205,7 @@ sub _drain {
             }
             $turn->{allowed} = 1;
             for my $cb (@$waiting) {
-                eval { when_allowed($bot, $turn, $cb); 1 }
-                    or _warn($bot, 'deferred callback failed');
+                when_allowed($bot, $turn, $cb);
             }
         }
         splice @$queue, 0, scalar @batch;
