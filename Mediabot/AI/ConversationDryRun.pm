@@ -137,13 +137,16 @@ sub handle_public_line {
         unless _plain_scalar($channel) && "$channel" =~ /^#/;
 
     my ($channel_key, $keys) = $self->_request_keys($channel);
-    $self->_supersede($channel_key) if delete $args{addressed};
+    $self->_supersede($channel_key) if $args{addressed};
     my $language = _runtime_language($args{language});
     my $style = delete($args{style}) // 'wit';
     croak 'invalid conversation style' unless !ref($style) && $style =~ /^(?:wit|quip|mixed)\z/;
     my $quip = $style ne 'wit';
     my $context_blocked = delete $args{context_blocked};
     my $room = eval { $self->{room}->observe_public_line(%args) };
+    delete $args{addressed};
+    my $reaction=ref($room) eq 'HASH' ? ($room->{reaction}//'') : '';
+    $self->_supersede($channel_key) if $reaction eq 'pause';
     if ($quip) {
         my $observation_cb = $on_observation;
         $on_observation = sub {
@@ -190,6 +193,13 @@ sub handle_public_line {
 
     my $now = $self->{clock}->();
 
+    if ($reaction) {
+        if ($reaction eq 'laugh') {
+            ++$_->{laughs} for values %{$self->{inflight}{$channel_key} || {}};
+        }
+        $on_observation->(_runtime_no_reply('room_busy', language=>$language, provider=>'auto'));
+        return 0;
+    }
     if ($context_blocked || ($quip && (ref($room) ne 'HASH' || !$room->{ready}))) {
         my $reason = $context_blocked ? 'conversation_busy'
             : ref($room) eq 'HASH' ? $room->{reason} : 'room_error';
@@ -232,7 +242,9 @@ sub handle_public_line {
         }
 
         if (ref($result) eq 'HASH' && ($result->{action} // '') eq 'reply') {
-            my $current = !$turn->{superseded} && ($quip
+            my $current = !$turn->{superseded}
+                && (!$turn->{laughs} || ($turn->{laughs} == 1 && $self->_timely($now,5)))
+                && ($quip
                 ? $self->room_current($channel, $room->{fingerprint}, $now)
                 : $self->_timely($now));
             unless ($current) {
@@ -378,9 +390,9 @@ sub channel_inflight {
 }
 
 sub _timely {
-    my ($self, $started_at) = @_;
+    my ($self, $started_at, $limit) = @_;
     my $now = $self->{clock}->();
-    return $now >= $started_at && $now - $started_at <= 30;
+    return $now >= $started_at && $now - $started_at <= ($limit // 30);
 }
 
 sub room_current {

@@ -135,6 +135,78 @@ return sub {
         }
     }
 
+    # MB2173: a brief laugh may keep the opening alive; serious turns close it.
+    for my $mode (qw(wit quip mixed)) {
+        for my $case (['mdr !',1,5],['😂',1],['LOL',0,6],['haha',0,4,'mdr'],
+                      ['mdr mais stop les vannes',0],['Stop les vannes.',0],
+                      ['Je viens de perdre mon père.',0],['I need urgent help.',0]) {
+            my ($text,$expected,$age,$second)=@$case;
+            my $clock=2000;
+            my $ex=MB732Runtime::Executor->new;
+            my $state=Mediabot::AI::ConversationRuntimeState->new;
+            $state->mark_connected;
+            $state->mark_joined('#test');
+            my $bot={flags=>{Wit=>$mode ne 'quip',Quip=>$mode ne 'wit'},
+                conf=>MB732Runtime::Conf->new,logger=>MB732Runtime::Logger->new,wire=>[],
+                wit_runtime_state=>$state,wit_dryrun=>Mediabot::AI::ConversationDryRun->new(
+                    executor=>$ex,runtime_state=>$state,clock=>sub{$clock})};
+            my $irc=MB732Runtime::IRC->new;
+            for my $pair (['Alice','A confident claim.'],['Bob','A skeptical reply.'],['Alice','Some cheerful banter.']) {
+                $hook->($bot,$irc,'#test',@$pair,0);$clock++;
+            }
+            $hook->($bot,$irc,'#TEST','Bob',$text,0);
+            $hook->($bot,$irc,'#test','Alice',$second,0) if defined $second;
+            $clock=($mode eq 'wit' ? 2000 : 2002)+$age if defined $age;
+            $ex->complete;
+            $a->is(scalar @{$ex->{calls}},1,"$mode keeps one request");
+            $a->is(scalar @{$bot->{wire}},$expected,"$mode expected $expected after reaction");
+        }
+    }
+
+    {
+        my $clock=1000;
+        my $ex=MB732Runtime::Executor->new;
+        my $state=Mediabot::AI::ConversationRuntimeState->new;
+        $state->mark_connected;
+        $state->update_isupport('CASEMAPPING=rfc1459');
+        my $rt=Mediabot::AI::ConversationDryRun->new(
+            executor=>$ex,runtime_state=>$state,clock=>sub{$clock});
+        my @seen;
+        my $line=sub {
+            my ($room,$text,%extra)=@_;
+            $rt->handle_public_line(channel=>$room,message=>$text,nick=>'Alice',bot_nick=>'Bot',
+                enabled=>1,command_char=>'!',room_generation=>1,%extra,
+                on_observation=>sub { push @seen,$_[0]{reason} }, on_result=>sub {});
+        };
+        $line->('#[a]',"Je suis en \x02deuil\x02.");
+        $line->('#{a}','Sensitive follow-up.');
+        $clock+=29;
+        $line->('#{a}','Still private.');
+        $a->is(scalar @{$ex->{calls}},0,'serious turn and pause never start a request');
+        $a->is(scalar @{$rt->{room}->snapshot('#[a]')->{context}},0,'do not retain paused text');
+        $line->('#other','A different conversation.');
+        $a->is(scalar @{$ex->{calls}},1,'another room remains available');
+        $clock++;
+        $line->('#{a}','Back to the party.');
+        $a->is(scalar @{$ex->{calls}},2,'Wit resumes at 30 seconds through channel alias');
+        $line->('#laugh','mdr') for 1..20;
+        $a->is(scalar @{$ex->{calls}},2,'laughter alone cannot start a request');
+        $a->is($seen[-1],'flood_suppression','laughs still count towards flood control');
+        $line->('#reset','No more jokes.');
+        $line->('#reset','Another conversation.',room_generation=>2);
+        $a->is(scalar @{$ex->{calls}},3,'new membership forgets the old pause');
+        $line->('#command','!echo stop les vannes');
+        $line->('#command','Ordinary conversation.');
+        $a->is(scalar @{$ex->{calls}},4,'command payload cannot silence the room');
+        $line->('#direct','Bot, arrête les vannes',addressed=>1,from_bot=>1);
+        $line->('#direct','Another remark.');
+        $a->is(scalar @{$ex->{calls}},4,'a human can ask the bot directly for quiet');
+        $line->('#relay','Stop les vannes',from_bot=>1);
+        $line->('#relay','A new remark.');
+        $a->is(scalar @{$ex->{calls}},5,'automated messages cannot start a pause');
+        $ex->complete for 1..5;
+    }
+
     # MB2170: exercise both sides of provider submission through public ingress.
     for my $mode (qw(wit quip mixed)) {
         for my $case (qw(pending late other released)) {
