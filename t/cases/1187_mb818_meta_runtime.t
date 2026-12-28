@@ -692,6 +692,27 @@ for my $case (
     is(scalar @queries,1,"$lang: the next turn can still request research");
 }
 
+# MB2169: a factual turn permits an edit without a second lookup.
+{
+    ($bot,$client,$runtime,$dir)=fixture();
+    ask($bot,'Alice','#test','quelle est la dernière version de Debian ?');
+    drafts($client,0,1);
+    final($client,3,'Version de test 42.',[1]);
+    while (my $timer=shift @timers) {$timer->[1]->()}
+    my $offset=@{$client->{calls}};
+    ask($bot,'Alice','#test','Fais plus court');
+    drafts($client,$offset,1);
+    my $request=$client->{calls}[$offset+3]{request};
+    like($request->{system},qr/requested output language/,'short cue selects editing synthesis');
+    like(join(' ',map {$_->{content}} @{$request->{messages}}),qr/Version de test 42/,'editor receives delivered text');
+    is(scalar @queries,1,'only the initial question went to web search');
+    # The client returns JSON text, not an encoded UTF-8 byte stream.
+    $client->{calls}[$offset+3]{done}->({ok=>1,
+        answer=>JSON::PP->new->encode({answer=>'Vérifié.',source_ids=>[]})});
+    while (my $timer=shift @timers) {$timer->[1]->()}
+    is($sent[-1][1],'Vérifié.','edited text reaches IRC');
+}
+
 # MB1753: ask for a playful notice, then rewrite the same brief in another language.
 {
     ($bot,$client,$runtime,$dir)=fixture();

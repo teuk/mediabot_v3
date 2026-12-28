@@ -347,6 +347,20 @@ sub _room_chat {
     return !_external_facts($topic);
 }
 
+# Elliptical edits apply only to the same speaker's last delivered reply.
+# Match the entire cue so added facts or source requests take the usual path.
+sub _brief_edit {
+    my ($args)=@_;
+    return 0 unless $args->{recent_reply} || $args->{recent_chat};
+    my $s=lc clean($args->{prompt});
+    return $s =~ /\A(?:
+        (?:fais\s+)?(?:encore\s+)?plus\s+(?:court|concis|simple)
+        |(?:et\s+)?en\s+(?:fran[çc]ais|anglais|espagnol|allemand|italien|portugais)
+        |(?:make\s+it\s+)?(?:shorter|simpler)
+        |(?:and\s+)?in\s+(?:french|english|spanish|german|italian|portuguese)
+    )(?:[,\s]+(?:stp|s['’]il\s+te\s+pla[iî]t|please))?\s*[.!?]*\z/x ? 1:0;
+}
+
 sub _chat_followup {
     my ($args)=@_;
     return 0 unless $args->{recent_chat};
@@ -358,6 +372,8 @@ sub _chat_followup {
         (?:et\s+)?(?:toi(?:\s+alors)?|alors|apr[eè]s|pourquoi|ensuite)
         |(?:et\s+)?(?:comment\s+(?:[çc]a\s+se\s+fait|se\s+fait-il)\s+que\s+tu|pourquoi\s+tu)
             \s+(?:n'y\s+arrives?|y\s+arrives?|ne\s+r[eé]ussis|r[eé]ussis)\s+(?:toujours\s+)?(?:pas|jamais)
+        |tu\s+(?:d[eé]connes|plaisantes|rigoles|te\s+(?:fous|moques)\s+de\s+moi)
+        |c'est\s+une\s+(?:blague|vanne)|are\s+you\s+kidding(?:\s+me)?|is\s+this\s+a\s+joke
         |ah\s+bon|vraiment|s[eé]rieux|(?:tu\s+es|t'es)\s+s[uû]r[e]?|vas[ -]y|continue
         |(?:and\s+)?(?:you|why|then)|what\s+about\s+you|really|are\s+you\s+sure|go\s+on
     )\s*[.!?]*\z/x ? 1:0;
@@ -451,7 +467,7 @@ sub _semantic_route {
 sub research_needed {
     my (%args)=@_;my $prompt=$args{prompt};
     return 1 if ($args{mode}//'auto') eq 'always';
-    return 0 if _chat_followup(\%args) || _addressed_chat($prompt);
+    return 0 if _brief_edit(\%args) || _chat_followup(\%args) || _addressed_chat($prompt);
     # An explicit request for an explanation survives even unanimous social votes.
     return 1 if !_personal_context(lc clean($prompt)) && clean($prompt) =~ /\A(?:
         (?:tu\s+(?:peux|pourrais|vas)|(?:peux|pourrais|vas)-tu)\s+(?:me\s+dire|m['’]expliquer|nous\s+(?:dire|expliquer))
@@ -484,7 +500,7 @@ sub intent_route {
     my (%args)=@_;
     return 'research' if research_needed(%args);
     my $prompt=lc clean($args{prompt},2000);
-    return 'task' if _rewrite_followup($prompt);
+    return 'task' if _brief_edit(\%args) || _rewrite_followup($prompt);
     return 'chat' if _chat_followup(\%args) || _addressed_chat($prompt) || _room_chat($args{prompt},$args{room_nicks});
     my $semantic=_semantic_route(\%args);
     return $semantic if defined $semantic;
