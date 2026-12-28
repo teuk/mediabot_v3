@@ -436,10 +436,10 @@ sub addIrcServer {
 		exit 10;
 	}
 
-	my ($existing, $id_server);
+	my ($existing, $id_server, $insert_error);
 	my $ok = eval {
 		$existing = getIrcServerId($id_network, $server_hostname);
-		($id_server) = insert_irc_row(
+		($id_server, $insert_error) = insert_irc_row(
 			'INSERT INTO SERVERS (id_network,server_hostname) VALUES (?,?)', $id_network, $server_hostname)
 			unless defined $existing;
 		1;
@@ -456,6 +456,11 @@ sub addIrcServer {
 	if (defined $existing) {
 		log_messageln("Server already exists (id_server : $existing)");
 		return undef;
+	}
+	# fk_servers_network rejected the insert after the network disappeared.
+	if (defined($insert_error) && $insert_error eq '1452') {
+		log_messageln("Selected IRC network no longer exists. No server added. Run ./configure -s with the same file and select the network again.");
+		exit 10;
 	}
 	unconfirmed_insert("SERVERS") unless defined $id_server;
 	log_messageln("IRC Server $server_hostname added in SERVERS table with id : $id_server");

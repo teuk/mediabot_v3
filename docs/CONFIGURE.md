@@ -93,6 +93,12 @@ asking for more input. If acquisition fails, the helper exits with status
 check the server list with `-s FILE -l` before retrying. This coordination
 does not remove existing duplicates or cover writers that bypass the lock.
 
+The installed schema uses `fk_servers_network` with `ON DELETE CASCADE`.
+Deleting a network removes its servers. If the network disappears while
+the server menu is open, MariaDB rejects an insert against the old ID.
+The helper exits with status `10` and leaves the saved configuration
+unchanged. Run `./configure -s FILE` again and select an existing network.
+
 Interactive `-s` saves the network through a private temporary file in the
 configuration directory. Use a writable regular file you own, without
 symbolic or hard links, in a writable directory. Listing with `-l` does

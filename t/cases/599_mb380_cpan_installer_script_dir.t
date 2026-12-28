@@ -702,6 +702,10 @@ sub execute {
         die "wrong server parameters" unless @_ == 3 && $value == 2;
         if ($sth->{sql} =~ /^INSERT/) {
             warn "insert server $_[2] on network $value\n";
+            if (($ENV{MB2126} // '') eq 'gone') {
+                $sth->{err} = 1452;
+                return undef;
+            }
             $sth->{Database} = $sth;
             return 1;
         }
@@ -916,7 +920,7 @@ DRIVER
                 like($out, qr/Invalid IPv4 address/, 'explain IPv4 bounds');
                 like($out, qr/without a URL scheme or path/, 'explain how to correct a URL');
             }
-            for my $mode (qw(busy null throw lost duplicate lookup)) {
+            for my $mode (qw(busy null throw lost duplicate lookup gone)) {
                 local $ENV{MB2126} = $mode;
                 local $ENV{MB2115} = $mode eq 'lookup' ? 'error' : 'add';
                 local $ENV{MB2126_INPUT} = "y\na\n" . ($mode eq 'duplicate' ? "ircX1.example.org\n" : '') . "irc.example.org\nq\n";
@@ -924,11 +928,20 @@ DRIVER
                 is($?, $mode eq 'duplicate' ? 0 : 10 << 8, "server lock outcome ($mode)") or diag $text;
                 my @events = $text =~ /guard (\w+)/g;
                 my @expected = $mode eq 'duplicate' ? qw(acquire lookup release acquire lookup insert release)
-                    : $mode eq 'lost' ? qw(acquire lookup insert release)
+                    : ($mode eq 'lost' || $mode eq 'gone') ? qw(acquire lookup insert release)
                     : $mode eq 'lookup' ? qw(acquire lookup release) : qw(acquire);
                 is_deeply(\@events, \@expected, "only touch SERVERS inside the lock ($mode)");
                 unlike($text, qr/private lock exception|added in SERVERS|Configuration written/, 'no false success or driver detail')
                     unless $mode eq 'duplicate';
+                if ($mode eq 'gone') {
+                    open my $log, '<', "$legacy/conf_servers.log" or die $!;
+                    my $last = (readline $log)[-1];
+                    close $log;
+                    for my $message ($text, $last) {
+                        like($message, qr/No server added.*select the network again/i, 'explain missing network');
+                        unlike($message, qr/row may already exist|private driver/, 'no ambiguous insert warning');
+                    }
+                }
                 like($text, qr/Check the server list before retrying/, 'warn about a possible saved row') if $mode eq 'lost';
             }
             local $ENV{MB2115} = 'error';
