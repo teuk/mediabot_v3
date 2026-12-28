@@ -485,8 +485,16 @@ sub addIrcServer {
 
 sub getIrcServerId {
 	my ($id_network, $hostname) = @_;
-	my $sth = $dbh->prepare("SELECT id_server FROM SERVERS WHERE id_network=? AND server_hostname=?");
-	if ($sth && $sth->execute($id_network, $hostname)) {
+	# Input is validated. Compare every accepted decimal spelling (1-5 digits)
+	# under the column collation, without rewriting the value used for INSERT.
+	my ($host, $port) = split /:/, $hostname, 2;
+	$port = 0 + ($port // 6667);
+	my @variants = map { sprintf('%s:%0*d', $host, $_, $port) } length($port) .. 5;
+	push @variants, $host if $port == 6667;
+	my @names = ($hostname, grep { $_ ne $hostname && length($_) <= 255 } @variants);
+	my $marks = join ', ', ('?') x @names;
+	my $sth = $dbh->prepare("SELECT id_server FROM SERVERS WHERE id_network=? AND server_hostname IN ($marks) ORDER BY id_server LIMIT 1");
+	if ($sth && $sth->execute($id_network, @names)) {
 		my $row = $sth->fetchrow_hashref();
 		return $row->{'id_server'} if $row && defined $row->{'id_server'};
 		return undef unless $row || $sth->err;

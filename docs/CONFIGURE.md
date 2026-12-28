@@ -145,9 +145,13 @@ network ID stops the configuration save. A server insertion happens after
 the network selection has been saved.
 
 When adding a server, the wizard checks for duplicates on the selected
-network only. MariaDB compares the hostname using column equality, so
-`_` and `%` have no wildcard meaning. A failed lookup stops the addition
-with status `10`.
+network only. An omitted port, `:6667` and `:06667` are equivalent. Leading
+zeros are ignored for other valid decimal ports too. Different ports remain
+distinct. MariaDB uses the column collation for hostname comparisons, so
+`_` and `%` are literal. A trailing DNS dot is preserved. No DNS lookup is
+performed. The wizard keeps the original spelling on insert and leaves
+existing rows unchanged. If several rows match, it reports the lowest
+server ID. A failed lookup stops the addition with status `10`.
 
 To remove a server, enter its numeric ID from the selected network.
 The wizard checks both IDs in the deletion query. If the server is absent

@@ -46,8 +46,8 @@ return sub {
 
     $assert->like(
         $src,
-        qr/SELECT id_server FROM SERVERS WHERE id_network=\? AND server_hostname=\?/,
-        'SERVERS hostname lookup selects only id_server on the chosen network'
+        qr/SELECT id_server FROM SERVERS WHERE id_network=\? AND server_hostname IN \(\$marks\) ORDER BY id_server LIMIT 1/,
+        'SERVERS endpoint lookup returns the first matching ID on the chosen network'
     );
 
     $assert->like(
