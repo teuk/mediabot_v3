@@ -152,6 +152,30 @@ my $saved_hosts = $db->selectcol_arrayref('SELECT server_hostname FROM SERVERS W
 die "Padded port was changed or duplicated\n" unless @$saved_hosts == 1 && $saved_hosts->[0] eq "$host:06667";
 print "MB2131 verified implicit, explicit and padded default ports, distinct port and network isolation\n";
 
+# Two different configurations try to remove the two remaining servers.
+# Both inputs end after the ID, so only the first deletion may succeed.
+$db->do('INSERT INTO SERVERS (id_network,server_hostname) VALUES (?,?)', undef, $winner_id, 'second.example.test');
+my $ids = $db->selectcol_arrayref('SELECT id_server FROM SERVERS WHERE id_network=?', undef, $winner_id);
+die "Expected two removal targets\n" unless @$ids == 2;
+my $remove_key = "mediabot.servers.mediabot.$winner_id";
+die "Cannot queue removals\n" unless $db->selectrow_array('SELECT GET_LOCK(?, 0)', undef, $remove_key);
+my @removers = map { start_helper("remove-$_", "n\n$winner\nr\n$_\n") } @$ids;
+wait_for_helpers($db, 2);
+die "Cannot release removal lock\n" unless $db->selectrow_array('SELECT RELEASE_LOCK(?)', undef, $remove_key);
+my @removed = map { finish_helper($_, 0) } @removers;
+my $left = $db->selectcol_arrayref('SELECT id_server FROM SERVERS WHERE id_network=?', undef, $winner_id);
+die "Concurrent removals must keep the last server on EOF\n"
+    unless @$left == 1 && (grep { /Deleted server id/ } @removed) == 1
+        && (grep { /last server/ } @removed) == 1;
+my $remove = "n\n$winner\nr\n$left->[0]\n";
+my $declined = finish_helper(start_helper('declined', $remove . "n\nq\n"), 0);
+die "Negative answer removed the last server\n" unless $declined =~ /last server/
+    && $db->selectrow_array('SELECT COUNT(*) FROM SERVERS WHERE id_network=?', undef, $winner_id) == 1;
+my $confirmed = finish_helper(start_helper('confirmed', $remove . "y\nq\n"), 0);
+die "Confirmed last removal failed\n" unless $confirmed =~ /Deleted server id/
+    && $db->selectrow_array('SELECT COUNT(*) FROM SERVERS WHERE id_network=?', undef, $winner_id) == 0;
+print "MB2132 verified concurrent removals, EOF protection, decline and explicit confirmation\n";
+
 # The unique key covers only the first 191 characters of the 255-character name.
 my $prefix = 'x' x 191;
 $db->do('INSERT INTO NETWORK (network_name) VALUES (?)', undef, $prefix . 'A');
