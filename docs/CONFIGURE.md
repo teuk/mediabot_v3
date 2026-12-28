@@ -69,7 +69,12 @@ does not matter. Other answers repeat the question. The last-server
 removal confirmation still requires a single `y` or `Y`.
 
 When choosing another network or setting up the first one, the wizard
-lists existing IDs and names. Type `/id 42` to select the displayed
+lists each ID, name and registered server count. `[current]` marks the
+exact name in the configuration file. `[incomplete]` means no server is
+registered. Both labels can appear together. Counts reflect the database
+when the list was read and do not test IRC connectivity.
+
+Type `/id 42` to select the displayed
 network with ID 42. A plain `42` remains a network name and can create
 a new network. An unknown or malformed ID repeats the prompt without
 creating a row. If the list cannot be read or the selected name has

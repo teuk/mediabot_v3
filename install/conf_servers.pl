@@ -407,23 +407,36 @@ sub read_network_answer {
 }
 
 sub network_choices {
-	my $sth = $dbh->prepare('SELECT id_network, network_name FROM NETWORK ORDER BY id_network');
+	# Count the non-NULL IDs so a network with no matching server shows zero.
+	my $sth = $dbh->prepare(
+		'SELECT n.id_network, n.network_name, COUNT(s.id_server) AS server_count '
+		. 'FROM NETWORK n LEFT JOIN SERVERS s ON s.id_network=n.id_network '
+		. 'GROUP BY n.id_network, n.network_name ORDER BY n.id_network'
+	);
 	unless ($sth && $sth->execute()) {
 		fail_list_read("NETWORK", $sth ? $sth->err : $dbh->err);
 	}
-	my (@ids, %names);
+	my (@lines, %names);
 	while (my $row = $sth->fetchrow_hashref()) {
 		my ($id, $name) = @$row{qw(id_network network_name)};
 		unless (valid_irc_id($id) && valid_network_name($name)) {
 			log_messageln("Skipping an invalid IRC network entry.");
 			next;
 		}
-		push @ids, $id;
+		my $count = $row->{server_count};
+		fail_list_read("NETWORK") unless defined($count) && $count =~ /\A[0-9]+\z/;
 		$names{$id} = $name;
+		# Compare the display copy with the raw UTF-8 bytes from the configuration.
+		utf8::encode($name) if utf8::is_utf8($name);
+		my $label = $count == 1 ? 'server' : 'servers';
+		my $line = "  $id - $name ($count $label)";
+		$line .= " [current]" if defined($CONN_SERVER_NETWORK) && $name eq $CONN_SERVER_NETWORK;
+		$line .= " [incomplete]" if $count == 0;
+		push @lines, $line;
 	}
 	check_list_fetch($sth, "NETWORK");
-	log_messageln(@ids ? "Available IRC networks:" : "No selectable IRC networks. Enter a new name.");
-	log_messageln_wots("  $_ - $names{$_}") for @ids;
+	log_messageln(@lines ? "Available IRC networks:" : "No selectable IRC networks. Enter a new name.");
+	log_messageln_wots($_) for @lines;
 	return \%names;
 }
 

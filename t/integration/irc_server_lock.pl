@@ -141,6 +141,9 @@ check_config('racer', $fixture);
 my $eof = finish_helper(start_helper('empty', "n\n$winner\n"), 0);
 die "EOF switched to empty network\n" unless $eof =~ /Network not switched/;
 check_config('empty', $fixture);
+die "Incorrect network counts before first server\n"
+    unless $eof =~ /^\s*\Q$id - $network\E \(1 server\) \[current\]$/m
+        && $eof =~ /^\s*\Q$winner_id - $winner\E \(0 servers\) \[incomplete\]$/m;
 print "MB2128 observed competing INSERT and reused committed network ID and spelling\n";
 
 my $before_cancel = $db->selectrow_array('SELECT COUNT(*) FROM NETWORK');
@@ -208,11 +211,14 @@ die "Expected two removal targets\n" unless @$ids == 2;
 for my $case (['quit', "Q\nr\n$ids->[0]\n"], ['cancel', " R \n\tQ \n$ids->[1]\nq\n"]) {
     my ($action, $input) = @$case;
     my $text = finish_helper(start_helper("menu-$action", "n\n$winner\n$input"), 0);
+    die "Incorrect network count after adding two servers\n"
+        unless $text =~ /^\s*\Q$winner_id - $winner\E \(2 servers\)$/m;
     die "Unexpected removal prompt count ($action)\n"
         unless scalar(() = $text =~ /Enter server id/g) == ($action eq 'quit' ? 0 : 1);
     die "Server removed after $action\n" unless $db->selectrow_array(
         'SELECT COUNT(*) FROM SERVERS WHERE id_network=?', undef, $winner_id) == 2;
 }
+print "MB2139 verified zero, one and two registered servers and network labels\n";
 print "MB2135 verified menu quit and removal cancellation with queued input\n";
 
 my $remove_key = "mediabot.servers.mediabot.$winner_id";
