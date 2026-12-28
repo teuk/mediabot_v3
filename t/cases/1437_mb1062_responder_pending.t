@@ -1096,6 +1096,24 @@ for my $stage (qw(add start callback)) {
     is_deeply(\@seen, [128,130], 'live Hailo callbacks run once in order');
     is($metrics->{mediabot_hailo_exclusion_rejections_total}, 1, 'only live saturation rejects');
     is($metrics->{observed}, 129, 'each accepted turn contributes one duration');
+
+    # A new exclusion epoch invalidates waiting turns before their TTL.
+    @seen = ();
+    @jobs = ();
+    $request->($_) for 201..328;
+    $q = $b->{_hailo_excl_queue};
+    Mediabot::Hailo::ExclusionQueue::_drain($b);
+    ++$b->{_hailo_excl_epoch};
+    my $stale = $q->[16];
+    ok($request->(329)->{waiting}, 'exclusion edit makes room for a fresh turn');
+    ok(!exists $stale->{waiting}, 'invalidated waiting turn releases its callbacks');
+    is($metrics->{mediabot_hailo_exclusion_invalidations_total}, 1, 'one invalidation at admission');
+    $jobs[0]->({ok=>1, value=>[(0)x16]});
+    Mediabot::Hailo::ExclusionQueue::_drain($b) for 1..7;
+    $jobs[1]->({ok=>1, value=>[0]}) if $jobs[1];
+    is_deeply(\@seen, [329], 'only the post-edit Hailo turn runs');
+    is($metrics->{mediabot_hailo_exclusion_invalidations_total}, 128, 'each stale turn counted once');
+    is($metrics->{mediabot_hailo_exclusion_rejections_total}, 1, 'edit adds no rejection');
 }
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
