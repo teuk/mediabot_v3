@@ -930,5 +930,42 @@ for my $stage (qw(add start callback)) {
     is_deeply(\@results, [undef,37], 'one fallback then one success despite duplicate completion');
     is($b->{metrics}{mediabot_responder_sql_errors_total}, 1, 'session failure counted once');
 }
+{
+    no warnings qw(once redefine);
+    my $b = fixture_1437();
+    $b->{loop} = bless {}, 'MB2154::Loop';
+    $b->{metrics} = bless {}, 'MB2154::Metrics';
+    local *MB2154::Metrics::set = sub { $_[0]{$_[1]} = $_[2] };
+    local *MB2154::Metrics::add = sub { $_[0]{$_[1]} += $_[2] };
+    local *Mediabot::ResponderQueue::now = sub { 5 };
+    my (@timers, @seen, @jobs);
+    my $enqueue = sub {
+        my ($text) = @_;
+        Mediabot::ResponderQueue::enqueue($b, '#test', $text, sub { push @seen, $text });
+    };
+    local *MB2154::Loop::watch_time = sub {
+        my ($loop, %args) = @_;
+        push @timers, $args{code};
+        return 2 if @timers > 1;
+        delete $b->{_responder_queue};
+        $enqueue->('fresh');
+        die "old timer refused\n";
+    };
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        push @jobs, $args{on_done};
+        return 1;
+    };
+    $enqueue->('old');
+    is($b->{metrics}{mediabot_responder_queue_depth}, 1, 'failed timer preserves replacement depth');
+    is($b->{metrics}{mediabot_responder_discards_total}, 1, 'only the old turn is discarded');
+    $timers[0]->();
+    is(scalar @jobs, 0, 'retained callback from refused timer is inert');
+    $timers[1]->();
+    is(scalar @jobs, 1, 'replacement timer starts its lookup');
+    $jobs[0]->({ok=>1, value=>{queries=>1, values=>[37]}}) if @jobs;
+    is_deeply(\@seen, ['fresh'], 'replacement turn survives registration failure');
+    is($b->{metrics}{mediabot_responder_queue_depth}, 0, 'replacement drains normally');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
