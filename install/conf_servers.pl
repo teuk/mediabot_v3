@@ -180,8 +180,8 @@ if ( $CONFIG_LIST ) {
 }
 
 my $id_network;
+my $CONN_SERVER_NETWORK_OLD = $CONN_SERVER_NETWORK;
 if (defined($CONN_SERVER_NETWORK) && ($CONN_SERVER_NETWORK ne "")) {
-	my $CONN_SERVER_NETWORK_OLD = $CONN_SERVER_NETWORK;
 	my $display = valid_network_name($CONN_SERVER_NETWORK) ? $CONN_SERVER_NETWORK : '[invalid name]';
 	log_messageln("Current defined network : $display");
 	my $answer = read_network_answer("Do you want to keep that network (y/n) [y] : ");
@@ -205,7 +205,25 @@ else {
 }
 
 log_messageln("Going on with IRC Network $CONN_SERVER_NETWORK (id_network : $id_network)");
-writeNetworkToConf($CONFIG_FILE,$CONN_SERVER_NETWORK);
+# Keep the original file until the final list is complete, even on EOF.
+my $defer_switch = 0;
+if (valid_network_name($CONN_SERVER_NETWORK_OLD) && $CONN_SERVER_NETWORK_OLD ne $CONN_SERVER_NETWORK) {
+	# Compare IDs too: MariaDB can return a different spelling of the same network.
+	$defer_switch = eval {
+		$dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM NETWORK n JOIN SERVERS s ON s.id_network=n.id_network WHERE n.network_name=? AND n.id_network<>?)',
+			undef, $CONN_SERVER_NETWORK_OLD, $id_network);
+	};
+	unless (defined($defer_switch) && $defer_switch =~ /\A[01]\z/) {
+		log_messageln("Cannot check the previous IRC network. Configuration unchanged. Check MariaDB and retry.");
+		exit 10;
+	}
+}
+if ($defer_switch) {
+	log_messageln("Network switch pending. Add a server if needed. The configuration will change on exit only if servers are listed.");
+}
+else {
+	writeNetworkToConf($CONFIG_FILE,$CONN_SERVER_NETWORK);
+}
 getIrcserversNetwork($id_network);
 my $sChoice = menuServers($id_network);
 while ( $sChoice ne "q" ) {
@@ -215,6 +233,13 @@ while ( $sChoice ne "q" ) {
 log_messageln("---------------------------------------------------------------------");
 my $server_count = getIrcserversNetwork($id_network);
 verify_selected_network($id_network);
+if ($defer_switch) {
+	unless ($server_count) {
+		log_messageln("Network not switched. $CONN_SERVER_NETWORK has no servers. Configuration unchanged. Run ./configure -s again with the same file, select $CONN_SERVER_NETWORK and choose (a)dd.");
+		exit 0;
+	}
+	writeNetworkToConf($CONFIG_FILE,$CONN_SERVER_NETWORK);
+}
 my $label = $server_count == 1 ? 'server' : 'servers';
 log_messageln("Configuration written for network $CONN_SERVER_NETWORK. Configured: $server_count IRC $label.");
 unless ($server_count) {

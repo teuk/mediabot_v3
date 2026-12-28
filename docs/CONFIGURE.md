@@ -64,15 +64,23 @@ acting on any rows already displayed.
 
 Press Enter to confirm each answer. Closing input before completing the
 network selection exits with status `2` and leaves the configuration and
-database unchanged. Once the network is saved, closing input exits the
+database unchanged. After selection, closing input exits the
 server menu. An unfinished hostname or server ID is discarded.
 
-On exit, the server menu reads the selected network's server list again.
-Status `0` means the configuration was saved and the final read succeeded.
-It does not test IRC connectivity. If the count is zero, run
-`./configure -s path/to/mediabot.conf` again with the same file, keep the
-network and choose `a` to add a server. A failed final read exits with
-status `10` without a count. The saved network remains in the file.
+When switching from a network with registered servers to a different
+network, the wizard waits until you leave the server menu to update the
+file. If the destination has no servers at that point, both `q` and EOF
+leave the file unchanged and report `Network not switched`. Database
+edits, including a newly created network, remain in MariaDB. Select that
+network again with `./configure -s path/to/mediabot.conf` and choose `a`
+to add a server. Keeping the same network or starting without registered
+servers still saves the selection before the menu.
+
+On exit, the wizard reads the server list again and checks the network
+identity. Status `0` means the menu closed normally, including a skipped
+switch. Look for `Configuration written` to confirm the save. The count
+does not test IRC connectivity. A failed final read exits with status
+`10` without a count and prevents any pending switch.
 
 Interactive `-s` takes the same exclusive writer lock as `Mediabot::Conf`
 before connecting to MariaDB. It holds the lock through the final server
@@ -142,8 +150,8 @@ row and a valid positive ID. If either is unconfirmed, it exits with
 status `10`. MariaDB may already have saved the row. Check the network
 and server list with `./configure -s /path/to/mediabot.conf -l` before
 retrying. The wizard never retries the insert automatically. An unconfirmed
-network ID stops the configuration save. A server insertion happens after
-the network selection has been saved.
+network ID stops the configuration save. A server insertion can precede a
+pending switch, so check both the file and the database after an error.
 
 When adding a server, the wizard checks for duplicates on the selected
 network only. An omitted port, `:6667` and `:06667` are equivalent. Leading

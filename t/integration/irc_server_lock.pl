@@ -129,9 +129,17 @@ $db->commit;
 my $result = finish_helper($racer, 0);
 die "Expected the existing network and ID\n" unless $result =~
     /Going on with IRC Network \Q$winner\E \(id_network : \Q$winner_id\E\)/ && $result !~ /Added network/;
-open my $saved, '<', 'racer.conf' or die $!;
-die "Wrong network spelling saved\n" unless grep { /^CONN_SERVER_NETWORK=\Q$winner\E$/ } <$saved>;
-close $saved or die $!;
+sub check_config {
+    my ($name, $expected) = @_;
+    open my $saved, '<', "$name.conf" or die $!;
+    die "Unexpected network configuration ($name)\n" unless do { local $/; <$saved> } eq $expected;
+    close $saved or die $!;
+}
+die "Missing empty network warning\n" unless $result =~ /Network not switched/ && $result !~ /Configuration written/;
+check_config('racer', $fixture);
+my $eof = finish_helper(start_helper('empty', "n\n$winner\n"), 0);
+die "EOF switched to empty network\n" unless $eof =~ /Network not switched/;
+check_config('empty', $fixture);
 print "MB2128 observed competing INSERT and reused committed network ID and spelling\n";
 
 # Reuse the two isolated networks. EOF ends a duplicate retry prompt.
@@ -150,6 +158,10 @@ die "Expected an independent insert then a duplicate on the second network\n"
     unless $other =~ /added in SERVERS table.*?Server already exists /s;
 my $saved_hosts = $db->selectcol_arrayref('SELECT server_hostname FROM SERVERS WHERE id_network=?', undef, $winner_id);
 die "Padded port was changed or duplicated\n" unless @$saved_hosts == 1 && $saved_hosts->[0] eq "$host:06667";
+my $switched = $fixture;
+$switched =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=$winner/m;
+check_config('other', $switched);
+print "MB2133 verified original file on quit and EOF, then switch after adding a server\n";
 print "MB2131 verified implicit, explicit and padded default ports, distinct port and network isolation\n";
 
 # Two different configurations try to remove the two remaining servers.
@@ -174,6 +186,7 @@ die "Negative answer removed the last server\n" unless $declined =~ /last server
 my $confirmed = finish_helper(start_helper('confirmed', $remove . "y\nq\n"), 0);
 die "Confirmed last removal failed\n" unless $confirmed =~ /Deleted server id/
     && $db->selectrow_array('SELECT COUNT(*) FROM SERVERS WHERE id_network=?', undef, $winner_id) == 0;
+check_config('confirmed', $fixture);
 print "MB2132 verified concurrent removals, EOF protection, decline and explicit confirmation\n";
 
 # The unique key covers only the first 191 characters of the 255-character name.
