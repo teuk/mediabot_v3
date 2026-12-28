@@ -87,8 +87,7 @@ return sub {
     $a->is(MB732Runtime::_wit_send_transport($unicode_bot,'#test','🦉' x 101),0,'mb732: emoji-heavy reply obeys byte limit too');
     $a->is(scalar @{$unicode_bot->{wire}},1,'mb732: oversized replies never reach the shared helper');
     for my $mode (qw(wit quip mixed)) {
-        for my $scenario (qw(deliver revoke disarm rejoin leave disconnect shutdown expired leave_during_check failure revoke_wit late_revoke)) {
-            next if $scenario eq 'expired' && $mode eq 'wit';
+        for my $scenario (qw(deliver addressed revoke disarm rejoin leave disconnect shutdown expired leave_during_check failure revoke_wit late_revoke)) {
             next if $scenario eq 'revoke_wit' && $mode ne 'mixed';
             my $clock=1000;
             my $executor=MB732Runtime::Executor->new;
@@ -111,6 +110,10 @@ return sub {
             $bot->{wit_runtime_state}->mark_left('#test') if $scenario eq 'leave';
             $bot->{wit_runtime_state}->mark_disconnected if $scenario eq 'disconnect';
             $bot->{wit_runtime_state}->mark_shutdown if $scenario eq 'shutdown';
+            if ($scenario eq 'addressed') {
+                $hook->($bot,$irc,'#TEST','Bob','What do you think, Bot?',0);
+                $a->is(scalar @{$executor->{calls}},1,'a direct mention never starts a second request');
+            }
             $clock += 31 if $scenario eq 'expired';
             $bot->{leave_during_check} = 1 if $scenario eq 'leave_during_check';
             $bot->{checks} = [];
@@ -122,13 +125,40 @@ return sub {
             my $required = $mode eq 'quip' ? 'Quip'
                 : $mode eq 'mixed' && $scenario !~ /^(failure|revoke_wit)$/ ? 'Wit,Quip' : 'Wit';
             my $expected = $scenario =~ /^(deliver|late_revoke)$/ ? "$required,$required" : $required;
-            $expected = '' if $scenario =~ /^(rejoin|leave|disconnect|shutdown|expired)$/;
+            $expected = '' if $scenario =~ /^(rejoin|leave|disconnect|shutdown|expired|addressed)$/;
             $a->is($checks, $expected, "only required late checks for $mode ($scenario)");
             $a->is(scalar @{$bot->{wire}},$scenario eq 'deliver'?1:0,"mb732: actual $mode hook respects $scenario");
             if($scenario eq 'deliver') {
                 $a->ok($bot->{wire}[0][2]{no_defer},'mb732: shared transport requests immediate-only delivery');
             }
         }
+    }
+
+    # MB2168: a direct turn takes priority only in the same logical room.
+    for my $case (['ascii','#{bot}','Hello Bot!',1],
+                  ['rfc1459','#{bot}','Hello Bot!',0],
+                  ['ascii','#[bot]','Indeed, it has two tabs.',1]) {
+        my ($map,$channel,$text,$sent)=@$case;
+        my $clock=1000;
+        my $state=Mediabot::AI::ConversationRuntimeState->new;
+        $state->mark_connected;
+        $state->update_isupport("CASEMAPPING=$map");
+        $state->mark_joined('#[bot]');
+        my $executor=MB732Runtime::Executor->new;
+        my $runtime=Mediabot::AI::ConversationDryRun->new(
+            executor=>$executor,clock=>sub{$clock},runtime_state=>$state);
+        my $bot={flags=>{Wit=>1},conf=>MB732Runtime::Conf->new,
+            logger=>MB732Runtime::Logger->new,wire=>[],
+            wit_runtime_state=>$state,wit_dryrun=>$runtime};
+        my $irc=MB732Runtime::IRC->new;
+        $hook->($bot,$irc,'#[bot]','Alice','My plan cannot fail.',0);
+        $clock++;
+        $hook->($bot,$irc,$channel,'Bob',$text,0);
+        $a->is($runtime->channel_inflight('#[bot]'),1,'keep the slot until completion');
+        $clock+=29;
+        $executor->complete;
+        $a->is(scalar @{$bot->{wire}},$sent,"$map at 30 seconds with $text");
+        $a->is($runtime->channel_inflight('#[bot]'),0,'release the provider slot');
     }
 
     # MB1913: run both spellings through the real public-line hook.

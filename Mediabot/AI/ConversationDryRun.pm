@@ -111,6 +111,13 @@ sub _request_keys {
     return ($keys{$mapping} // $ascii, [values %keys]);
 }
 
+# Mark the actual requests, not a permanent per-room timestamp. The callback
+# still owns the provider slot until completion, including across IRC aliases.
+sub _supersede {
+    my ($self,$key)=@_;
+    $_->{superseded}=1 for values %{$self->{inflight}{$key} || {}};
+}
+
 sub handle_public_line {
     my ($self, %args) = @_;
     croak 'dry-run object is required' unless ref($self);
@@ -130,6 +137,7 @@ sub handle_public_line {
         unless _plain_scalar($channel) && "$channel" =~ /^#/;
 
     my ($channel_key, $keys) = $self->_request_keys($channel);
+    $self->_supersede($channel_key) if delete $args{addressed};
     my $language = _runtime_language($args{language});
     my $style = delete($args{style}) // 'wit';
     croak 'invalid conversation style' unless !ref($style) && $style =~ /^(?:wit|quip|mixed)\z/;
@@ -209,7 +217,8 @@ sub handle_public_line {
     return 0 unless ref($observation) eq 'HASH'
         && ($observation->{action} // '') eq 'consider';
 
-    ++$self->{inflight}{$_} for @$keys;
+    my $turn = {};
+    $self->{inflight}{$_}{$turn} = $turn for @$keys;
 
     my $completed = 0;
     my $finish = sub {
@@ -218,13 +227,18 @@ sub handle_public_line {
 
         # Multiple ASCII requests can share one RFC1459 key.
         for my $key (@$keys) {
-            delete $self->{inflight}{$key} unless --$self->{inflight}{$key};
+            delete $self->{inflight}{$key}{$turn};
+            delete $self->{inflight}{$key} unless keys %{$self->{inflight}{$key}};
         }
 
-        if ($quip && ref($result) eq 'HASH' && ($result->{action} // '') eq 'reply'
-            && !$self->room_current($channel, $room->{fingerprint}, $now)) {
-            $on_result->({ ok => 1, action => 'no_reply', reason => 'room_changed' });
-            return;
+        if (ref($result) eq 'HASH' && ($result->{action} // '') eq 'reply') {
+            my $current = !$turn->{superseded} && ($quip
+                ? $self->room_current($channel, $room->{fingerprint}, $now)
+                : $self->_timely($now));
+            unless ($current) {
+                $on_result->(_runtime_no_reply('room_changed'));
+                return;
+            }
         }
 
         # MB702-A3: a provider reply that was started before flood suppression
@@ -363,14 +377,19 @@ sub channel_inflight {
     return $self->{inflight}{$key} ? 1 : 0;
 }
 
+sub _timely {
+    my ($self, $started_at) = @_;
+    my $now = $self->{clock}->();
+    return $now >= $started_at && $now - $started_at <= 30;
+}
+
 sub room_current {
     my ($self, $channel, $fingerprint, $started_at) = @_;
     return 0 unless defined($fingerprint) && !ref($fingerprint) && $fingerprint =~ /^[a-f0-9]{64}\z/
         && defined($started_at) && !ref($started_at) && "$started_at" =~ /^\d+(?:\.\d+)?\z/;
     my $room = eval { $self->{room}->snapshot($channel) };
     return 0 unless ref($room) eq 'HASH' && $room->{ready};
-    my $now = $self->{clock}->();
-    return $now >= $started_at && $now - $started_at <= 30
+    return $self->_timely($started_at)
         && $room->{fingerprint} eq $fingerprint ? 1 : 0;
 }
 
@@ -386,6 +405,8 @@ sub note_bot_pressure {
 
 sub forget_room {
     my ($self, $channel) = @_;
+    my ($key) = $self->_request_keys($channel);
+    $self->_supersede($key);
     return $self->{room}->forget_channel($channel);
 }
 
