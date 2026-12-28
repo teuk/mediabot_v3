@@ -175,9 +175,12 @@ sub _arm {
         1;
     } or do {
         return if $finished++;
-        delete $bot->{_responder_queue};
+        # Registration may have installed a replacement before throwing.
+        if (!$bot->{_responder_queue} || $bot->{_responder_queue} == $q) {
+            delete $bot->{_responder_queue};
+            _depth($bot, []);
+        }
         _count($bot, 'discards', scalar @{$q->{rows}});
-        _depth($bot, []);
         _warn($bot, 'timer unavailable');
     };
 }
