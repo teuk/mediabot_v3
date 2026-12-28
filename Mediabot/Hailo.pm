@@ -460,6 +460,11 @@ sub hailo_submit_candidate {
     return 0 unless defined($candidate) && !ref($candidate) && length($candidate);
     return 0 unless defined($trigger) && !ref($trigger) && length($trigger);
 
+    my $blocked = sub {
+        return $mode eq 'chatter' && $self->{_meta_ai_runtime}
+            && $self->{_meta_ai_runtime}->channel_inflight($channel);
+    };
+    return 0 if $blocked->();
     my $runtime = hailo_post_edit_runtime($self);
     return 0 unless $runtime;
     my $generation = eval {
@@ -473,6 +478,7 @@ sub hailo_submit_candidate {
     }
 
     my $state_cb = sub {
+        return { enabled => 0 } if $blocked->();
         my $policy = hailo_channel_policy($self, $channel, fresh => 1);
         my $enabled = $policy->{master}
             && ($mode eq 'chatter' ? $policy->{chatter} : $policy->{respond});
@@ -1333,6 +1339,8 @@ sub _hailo_effective_pct {
 # branche d'apprentissage, comme avant.
 sub hailo_should_chatter {
     my ($self, $channel) = @_;
+    return 0 if $self->{_meta_ai_runtime}
+        && $self->{_meta_ai_runtime}->channel_inflight($channel);
     my $ratio = $self->get_hailo_channel_ratio($channel);
     return 0 unless defined($ratio) && $ratio >= 0;   # -1 = non configuré
     my $eff = _hailo_effective_pct($self, $channel, $ratio);

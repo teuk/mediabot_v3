@@ -29,6 +29,13 @@ sub new {
         jobs=>{},previews=>{},rate=>{},memories=>{},client_factory=>$args{client_factory},
         web_start=>$args{web_start},schedule_cb=>$args{schedule_cb},shorten_start=>$args{shorten_start}},$class;
 }
+# Read the existing reservation without creating a runtime or querying SQL.
+# Both local answers and provider replies own it through final delivery.
+sub channel_inflight {
+    my ($self,$channel)=@_;
+    return exists $self->{jobs}{channel_key($self->{bot},$channel)} ? 1:0;
+}
+
 sub _signature {
     my ($self,$cfg)=@_;
     return sha256_hex(JSON::PP->new->canonical->utf8->encode($cfg));

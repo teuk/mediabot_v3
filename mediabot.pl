@@ -359,6 +359,8 @@ sub _spark_delivery_state {
         $flood_suppressed = 1 if $@;
     }
 
+    my $pending_reply = $bot->{_meta_ai_runtime}
+        && $bot->{_meta_ai_runtime}->channel_inflight($channel);
     my $pressure = eval { $bot->{spark_orchestrator}->delivery_pressure($channel) };
     $pressure = { bot_pressure => 1, action_bot_pressure => 1 }
         unless ref($pressure) eq 'HASH';
@@ -374,8 +376,8 @@ sub _spark_delivery_state {
         game_active        => _spark_game_active($bot, $channel) ? 1 : 0,
         wit_pending        => $wit_pending,
         current_generation => $current_generation,
-        bot_pressure       => $pressure->{bot_pressure} ? 1 : 0,
-        action_bot_pressure => $pressure->{action_bot_pressure} ? 1 : 0,
+        bot_pressure       => ($pending_reply || $pressure->{bot_pressure}) ? 1 : 0,
+        action_bot_pressure => ($pending_reply || $pressure->{action_bot_pressure}) ? 1 : 0,
     };
 }
 
@@ -1607,6 +1609,11 @@ sub _spark_tick_all {
                 eval { $bot->{spark_ai_dryrun}->invalidate_channel($channel); };
             }
         }
+
+        # Service active event timers above, but do not start a spontaneous
+        # event while a direct answer is pending in this room.
+        next if $bot->{_meta_ai_runtime}
+            && $bot->{_meta_ai_runtime}->channel_inflight($channel);
 
         # The momentum lane owns a small contextual ambient repertoire.
         # Evaluation remains metadata-only; provider work starts only behind
@@ -4178,7 +4185,9 @@ sub _on_message_PRIVMSG_body {
                     enabled                 => 1,
                     style                   => $conversation_style,
                     addressed               => $mention,
-                    context_blocked         => $quip_enabled ? _conversation_busy($mediabot, $where) : 0,
+                    context_blocked         => (($mediabot->{_meta_ai_runtime}
+                        && $mediabot->{_meta_ai_runtime}->channel_inflight($where))
+                        || ($quip_enabled && _conversation_busy($mediabot, $where))),
                     room_generation         => eval { $mediabot->{wit_runtime_state}->capture_generation($where) },
                     channel                 => $where,
                     nick                    => $who,
@@ -4213,6 +4222,8 @@ sub _on_message_PRIVMSG_body {
                         # candidate evaluation and again just before delivery.
                         # A denied Wit check already rules out mixed delivery.
                         my $wit_state_cb = sub {
+                            return { enabled => 0 } if $mediabot->{_meta_ai_runtime}
+                                && $mediabot->{_meta_ai_runtime}->channel_inflight($where);
                             # MB1910: reject obsolete work before a possible SQL wait.
                             # Recheck the live snapshot below after the switch reads.
                             my $generation = eval {
