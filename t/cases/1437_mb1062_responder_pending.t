@@ -859,5 +859,43 @@ for my $stage (qw(add start callback)) {
     is_deeply(\@seen, [qw(first fresh)], 'replacement turn runs once');
     ok(!$b->{_responder_queue}, 'replacement queue released');
 }
+{
+    no warnings qw(once redefine);
+    local *MB2152::DB::selectrow_hashref = sub { $_[0]{row} };
+    local *MB2152::DB::err = sub { $_[0]{error} };
+    local *MB2152::DB::do = sub { $_[0]{updated} };
+    local *Mediabot::DBCommands::evalAction = sub { 'hello' };
+    my (@sent, @errors, @results);
+    local *Mediabot::DBCommands::botPrivmsg = sub { push @sent, $_[2] };
+    my $db = bless {}, 'MB2152::DB';
+    local *Mediabot::ResponderQueue::run = sub {
+        my ($bot, $label, $work, $done) = @_;
+        my $result = eval { $work->($db) };
+        push @errors, [$label, $@] if $@;
+        push @results, $result;
+        $done->($result);
+    };
+    my $deliver = sub {
+        my $b = fixture_1437();
+        my $job = $b->{_responder_pending} = {};
+        my $binding = Mediabot::IRC::DeliveryContext::capture_delivery_context($b, '#test');
+        Mediabot::DBCommands::_deliver_async($b, $job, $binding, undef, 'Alice', '#test', 'ping');
+        return !$b->{_responder_pending};
+    };
+    $db->{error} = 42;
+    ok($deliver->(), 'failed delivery read releases the reservation');
+    is_deeply([splice @errors], [['responder_delivery',"responder_sql_error\n"]], 'read error uses SQL marker');
+    delete $db->{error};
+    $deliver->();
+    is_deeply($results[-1], {}, 'clean miss remains a successful empty result');
+    is_deeply(\@sent, [], 'neither read sends a message');
+    $db->{row} = {id_responders=>3, answer=>'hello'};
+    ok($deliver->(), 'failed counter update releases the reservation');
+    is_deeply([splice @errors], [['responder_hits',"responder_sql_error\n"]], 'counter error uses SQL marker');
+    $db->{updated} = '0E0';
+    $deliver->();
+    is_deeply(\@errors, [], 'zero affected rows is a successful update');
+    is_deeply(\@sent, [qw(hello hello)], 'counter results never replay a delivery');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;

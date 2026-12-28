@@ -2460,6 +2460,7 @@ sub _deliver_async {
     Mediabot::ResponderQueue::run($bot, 'responder_delivery', sub {
         my ($db) = @_;
         my $row = $db->selectrow_hashref(Mediabot::ResponderQueue::DELIVERY, undef, $channel, $text);
+        die "responder_sql_error\n" if $db->err;
         return $row || {};
     }, sub {
         my ($row) = @_;
@@ -2474,7 +2475,8 @@ sub _deliver_async {
                 setLastReponderTs($bot, time);
                 Mediabot::ResponderQueue::run($bot, 'responder_hits', sub {
                     my ($db) = @_;
-                    $db->do('UPDATE RESPONDERS SET hits=hits+1 WHERE id_responders=?', undef, $id);
+                    $db->do('UPDATE RESPONDERS SET hits=hits+1 WHERE id_responders=?', undef, $id)
+                        or die "responder_sql_error\n";
                     return 1;
                 }, sub {});
             }
