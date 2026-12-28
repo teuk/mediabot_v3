@@ -103,6 +103,24 @@ sub run {
     $done->({ok => 0}) unless $worker;
 }
 
+# A cached miss runs in the IRC receive handler, outside the worker guard.
+# A false return is valid; only an exception should produce a diagnostic.
+sub _invoke_turn {
+    my ($bot, $callback, $chance) = @_;
+    my $want = wantarray;
+    my (@results, $result);
+    eval {
+        if (!defined $want) { $callback->($bot, $chance) }
+        elsif ($want)       { @results = $callback->($bot, $chance) }
+        else                { $result = $callback->($bot, $chance) }
+        1;
+    } or do {
+        _warn($bot, 'turn failed');
+        return;
+    };
+    return $want ? @results : $result;
+}
+
 sub enqueue {
     my ($bot, $channel, $text, $callback) = @_;
     my $binding = capture_delivery_context($bot, $channel);
@@ -118,7 +136,7 @@ sub enqueue {
     my $start = now();
     if (!$q->{busy} && cached($bot, $key, $start)) {
         _count($bot, 'cache_hits');
-        return $callback->($bot, 100);
+        return _invoke_turn($bot, $callback, 100);
     }
     push @{$q->{rows}}, {
         channel => $channel, text => $text, key => $key, binding => $binding,
@@ -209,8 +227,7 @@ sub _drain {
                 _discard($bot, $row);
                 next;
             }
-            eval { $row->{callback}->($bot, $answers[$index] // 100); 1 }
-                or _warn($bot, 'turn failed');
+            _invoke_turn($bot, $row->{callback}, $answers[$index] // 100);
         }
         return _arm($bot, $q) if @$rows;
         delete $bot->{_responder_queue};

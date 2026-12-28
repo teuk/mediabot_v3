@@ -375,6 +375,35 @@ for my $stage (qw(add start callback)) {
 {
     no warnings qw(redefine once);
     my $b = fixture_1437();
+    $b->{db} = {};
+    my ($jobs, $calls) = (0, 0);
+    local *Mediabot::ResponderQueue::now = sub { 5 };
+    local *Mediabot::ResponderQueue::_arm = sub { $_[1]{busy} = 1 };
+    local *Mediabot::ResponderQueue::run = sub {
+        ++$jobs;
+        $_[3]->({queries => 1, values => [undef]});
+    };
+    local *Mediabot::Helpers::chanset_enabled = sub { 1 };
+    local *MB1062::Bot::getIdChansetList = sub { undef };
+    local *MB1062::Bot::hailo_should_chatter = sub {
+        die "private fallback detail\n" if ++$calls <= 2;
+        return 0;
+    };
+    invoke_1437($b);
+    Mediabot::ResponderQueue::_drain($b, $b->{_responder_queue});
+    {
+        local $b->{logger}{throws} = 1;
+        is(invoke_1437($b), '', 'cached miss contains both fallback and logger exceptions');
+    }
+    is(invoke_1437($b), '', 'the next cached turn still runs');
+    is_deeply([$jobs, $calls], [1, 3], 'no retry, duplicate fallback or extra worker');
+    is_deeply([grep { $_->[0] == 1 } @{$b->{logger}{attempts}}],
+        [[1, 'Responder: turn failed'], [1, 'Responder: turn failed']],
+        'one sanitized diagnostic per failure and none for a false result');
+}
+{
+    no warnings qw(redefine once);
+    my $b = fixture_1437();
     my $metrics = $b->{metrics} = Mediabot::Metrics->new(enabled=>1);
     my $metric = sub { $metrics->get("mediabot_responder_$_[0]") };
     my $db = DBI->connect('dbi:SQLite:dbname=:memory:', '', '', {RaiseError=>1});
