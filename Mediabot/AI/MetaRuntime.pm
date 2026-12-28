@@ -596,6 +596,8 @@ sub _ask {
         web_start=>sub {$self->_decision('web_attempt');return $web_start->(@_)},
         on_event=>sub {$self->_log_event($_[0])},evidence_mode=>'passage_ids');
     my $ok=eval {$engine->submit(messages=>$ticket->{messages},prompt=>$prompt,room_nicks=>$room_nicks,
+        bot_nick=>scalar(eval {$bot->{irc}->nick}),
+        casemapping=>scalar(eval {$bot->{wit_runtime_state}->casemapping}),
         recent_chat=>$ticket->{recent_chat},recent_reply=>$ticket->{recent_reply},
         language=>$lang,on_done=>$done,is_current=>$alive);1};
     $done->({ok=>0,error=>'failed'}) unless $ok;
