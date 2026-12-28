@@ -184,16 +184,18 @@ my $CONN_SERVER_NETWORK_OLD = $CONN_SERVER_NETWORK;
 if (defined($CONN_SERVER_NETWORK) && ($CONN_SERVER_NETWORK ne "")) {
 	my $display = valid_network_name($CONN_SERVER_NETWORK) ? $CONN_SERVER_NETWORK : '[invalid name]';
 	log_messageln("Current defined network : $display");
-	my $answer;
 	while (1) {
-		$answer = lc read_network_answer("Do you want to keep that network (y/n) [y] : ");
-		last if $answer =~ /\A(?:y|yes|n|no)?\z/;
-		log_messageln("Please answer y/yes or n/no. Press Enter to keep this network.");
-	}
-	if ($answer eq "n" || $answer eq "no") {
-		($id_network,$CONN_SERVER_NETWORK) = addIrcNetwork();
-	}
-	else {
+		my $answer = lc read_network_answer("Do you want to keep that network (y/n) [y] : ");
+		if ($answer eq "n" || $answer eq "no") {
+			my @selected = addIrcNetwork();
+			next unless @selected;
+			($id_network,$CONN_SERVER_NETWORK) = @selected;
+			last;
+		}
+		unless ($answer eq "" || $answer eq "y" || $answer eq "yes") {
+			log_messageln("Please answer y/yes or n/no. Press Enter to keep this network.");
+			next;
+		}
 		log_messageln("Keeping $display, checking database");
 		($id_network,$CONN_SERVER_NETWORK) = getNetworkInfos($CONN_SERVER_NETWORK);
 		if (defined($id_network)) {
@@ -202,11 +204,14 @@ if (defined($CONN_SERVER_NETWORK) && ($CONN_SERVER_NETWORK ne "")) {
 		else {
 			($id_network, $CONN_SERVER_NETWORK) = insert_network($CONN_SERVER_NETWORK_OLD);
 		}
+		last;
 	}
 }
 else {
 	log_messageln("No current defined network");
-	($id_network,$CONN_SERVER_NETWORK) = addIrcNetwork();
+	my @selected = addIrcNetwork();
+	exit 2 unless @selected;
+	($id_network,$CONN_SERVER_NETWORK) = @selected;
 }
 
 log_messageln("Going on with IRC Network $CONN_SERVER_NETWORK (id_network : $id_network)");
@@ -404,8 +409,14 @@ sub read_network_answer {
 sub addIrcNetwork {
 	my $line;
 	do {
-		$line = read_network_answer("Enter network name : ");
+		$line = read_network_answer("Enter network name (/cancel to cancel, //cancel for literal /cancel) : ");
 	} until (length $line);
+	if ($line =~ m{\A[ \t]*/cancel[ \t]*\z}i) {
+		log_messageln("Network selection cancelled. No changes made.");
+		return ();
+	}
+	# Escape only names that would otherwise collide with the command.
+	$line =~ s{\A/(?=/+cancel\z)}{}i;
 	my ($id_network,$sNetworkName) = getNetworkInfos($line);
 	if (defined($id_network)) {
 		log_messageln("Network $sNetworkName already exists in database (id_network : $id_network)");

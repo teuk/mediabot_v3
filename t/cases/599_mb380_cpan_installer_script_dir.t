@@ -1047,6 +1047,35 @@ DRIVER
             local $ENV{MB2113} = 'Undernet';
             $stub->('legacy/eof.conf', $sample);
             my $edit = 'cd "$MB51_DIR/legacy" && printf "%s" "$MB2116_INPUT" | timeout 5 bash ../configure -s eof.conf 2>&1';
+            {
+                local $ENV{MB2120} = 1;
+                for my $empty (0, 1) {
+                    my $conf = $sample;
+                    $conf =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=/m if $empty;
+                    $stub->('legacy/eof.conf', $conf);
+                    local $ENV{MB2116_INPUT} = $empty ? "/cancel\ny\n" : "n\n /CANCEL\t\r\n";
+                    my $out = qx{$edit};
+                    is($?, 2 << 8, 'cancel without completing a network selection');
+                    like($out, qr{Enter network name[^\n]*/cancel.*Network selection cancelled}s, 'show cancellation');
+                    unlike($out, qr/network lookup|INSERT attempted|Set CONN_SERVER_NETWORK|Choose what to do/,
+                        'no network lookup, insertion or save on cancel');
+                    open my $in, '<', "$legacy/eof.conf" or die $!;
+                    is(do { local $/; <$in> }, $conf, 'preserve original file');
+                    close $in;
+                }
+                for my $case (["n\n/cancel\ny\n", 'Undernet'], ["n\n/cancel\nn\nOther\n", 'Other'],
+                              ["n\n//Cancel\n", '/Cancel'], ["n\n///cancel\n", '//cancel'],
+                              ["n\n/cancel.net\n", '/cancel.net']) {
+                    $stub->('legacy/eof.conf', $sample);
+                    local $ENV{MB2116_INPUT} = $case->[0] . "q\n";
+                    local $ENV{MB2113} = $case->[1];
+                    my $out = qx{$edit};
+                    is($?, 0, 'resume selection or use a literal name') or diag $out;
+                    is(scalar(() = $out =~ /network lookup/g), 1, 'one lookup for confirmed name only');
+                    like($out, qr/Configuration written for network \Q$case->[1]\E\./, 'selected expected name');
+                }
+                $stub->('legacy/eof.conf', $sample);
+            }
             for my $reply ('N', 'no', 'No', "n\r", '?', 'yes please', "n\r\r") {
                 local $ENV{MB2116_INPUT} = "$reply\n";
                 my $out = qx{$edit};

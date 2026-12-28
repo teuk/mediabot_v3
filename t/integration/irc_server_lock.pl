@@ -142,6 +142,14 @@ die "EOF switched to empty network\n" unless $eof =~ /Network not switched/;
 check_config('empty', $fixture);
 print "MB2128 observed competing INSERT and reused committed network ID and spelling\n";
 
+my $before_cancel = $db->selectrow_array('SELECT COUNT(*) FROM NETWORK');
+my $back = finish_helper(start_helper('network-back', "n\n /CANCEL\t\r\ny\nq\n"), 0);
+die "Did not return to configured network\n" unless $back =~ /Network selection cancelled.*Keeping \Q$network\E,/s;
+check_config('network-back', $fixture);
+die "Unexpected network created on cancellation\n"
+    unless $db->selectrow_array('SELECT COUNT(*) FROM NETWORK') == $before_cancel;
+print "MB2137 verified cancellation and return to current network without creating a row\n";
+
 # Reuse the two isolated networks. EOF ends a duplicate retry prompt.
 my $alias = uc($host) . ':6667';
 my $ports = finish_helper(start_helper('ports', "y\na\n$alias\n$host:6697\nq\n"), 0);
