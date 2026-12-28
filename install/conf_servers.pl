@@ -684,9 +684,13 @@ sub menuServers {
 	} until ($sResponse eq "a" || $sResponse eq "r" || $sResponse eq "q");
 	if ( $sResponse eq "a" ) {
 		while (1) {
-			log_message("Enter server hostname (or hostname:port) : ");
+			log_message("Enter server hostname (or hostname:port), /cancel to return to menu : ");
 			my $hostname = read_server_line();
 			return "q" unless defined $hostname;
+			if ($hostname =~ m{\A[ \t]*/cancel[ \t]*\z}i) {
+				log_messageln("Addition cancelled. No server added.");
+				last;
+			}
 			my $error = server_input_error($hostname);
 			if ($error) {
 				log_messageln($error);

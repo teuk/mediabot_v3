@@ -167,9 +167,20 @@ print "MB2134 verified uppercase N and CRLF add on the selected network\n";
 print "MB2133 verified original file on quit and EOF, then switch after adding a server\n";
 print "MB2131 verified implicit, explicit and padded default ports, distinct port and network isolation\n";
 
+# Cancel at the initial prompt and after both kinds of retry.
+my $cancel_add = finish_helper(start_helper('cancel-add',
+    "n\n$winner\na\n/cancel\na\nbad:0\n /CANCEL\t\r\na\n$host\n/cancel\nq\n"), 0);
+die "Unexpected insert during cancelled addition\n"
+    unless scalar(() = $cancel_add =~ /Addition cancelled/g) == 3 && $cancel_add =~ /Server already exists/
+        && $db->selectrow_array('SELECT COUNT(*) FROM SERVERS WHERE id_network=?', undef, $winner_id) == 1;
+my $literal = finish_helper(start_helper('literal-q', "n\n$winner\na\nq\nq\n"), 0);
+die "Literal q hostname not saved\n" unless $literal =~ /IRC Server q added in SERVERS/
+    && $db->selectrow_array('SELECT COUNT(*) FROM SERVERS WHERE id_network=? AND server_hostname=?',
+        undef, $winner_id, 'q') == 1;
+print "MB2136 verified three cancellations and literal hostname q\n";
+
 # Two different configurations try to remove the two remaining servers.
 # Both inputs end after the ID, so only the first deletion may succeed.
-$db->do('INSERT INTO SERVERS (id_network,server_hostname) VALUES (?,?)', undef, $winner_id, 'second.example.test');
 my $ids = $db->selectcol_arrayref('SELECT id_server FROM SERVERS WHERE id_network=?', undef, $winner_id);
 die "Expected two removal targets\n" unless @$ids == 2;
 # Queued lines after quit must never delete either of the two test servers.

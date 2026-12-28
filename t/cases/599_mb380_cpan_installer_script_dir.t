@@ -953,6 +953,23 @@ DRIVER
             local $ENV{MB2113} = 'Undernet';
             local $ENV{MB2115} = 'add';
             $stub->('legacy/add.conf', $sample);
+            {
+                local $ENV{MB2126} = 'trace';
+                for my $case (["/cancel\nq\n", 0, []], ["bad:0\n /CANCEL\t\r\nq\r\n", 0, []],
+                              ["ircX1.example.org\n/cancel\nq\n", 1, []],
+                              ["/cancel\na\nq\nq\n", 1, ['q']]) {
+                    my ($answers, $expected_locks, $hosts) = @$case;
+                    local $ENV{MB2136_INPUT} = "y\na\n$answers";
+                    my $out = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2136_INPUT" | bash ../configure -s add.conf 2>&1};
+                    is($?, 0, 'cancel server addition') or diag $out;
+                    like($out, qr{Enter server hostname[^\n]*/cancel.*Addition cancelled.*Choose what to do}s,
+                        'offer cancellation and return to menu');
+                    is(scalar(() = $out =~ /guard acquire/g), $expected_locks, 'no lock for cancellation');
+                    is(scalar(() = $out =~ /guard lookup/g), $expected_locks, 'no lookup for cancellation');
+                    my @added = $out =~ /insert server (\S+) on network 2/g;
+                    is_deeply(\@added, $hosts, 'only a new add command can insert the literal hostname q');
+                }
+            }
             for my $host (qw(irc.example.org irc_1.example.org irc%1.example.org)) {
                 local $ENV{MB2115_INPUT} = "y\na\nircX1.example.org\n$host\nq\n";
                 my $out = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2115_INPUT" | bash ../configure -s add.conf 2>&1};
