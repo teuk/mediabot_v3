@@ -763,5 +763,31 @@ for my $stage (qw(add start callback)) {
     is_deeply([@seen[3,4]], [['later',100], ['later',100]], 'next batch and its cache hit both run');
     is(scalar @jobs, 2, 'no replay or extra lookup');
 }
+{
+    no warnings qw(once redefine);
+    local *Mediabot::ResponderQueue::now = sub { 5 };
+    local *Mediabot::ResponderQueue::_arm = sub { $_[1]{busy} = 1 };
+    for my $mode (qw(prepare execute fetch finish)) {
+        my $b = fixture_1437();
+        my $db = bless {mode=>$mode}, 'MB1813::Fault';
+        my (@errors, @seen);
+        local *Mediabot::ResponderQueue::run = sub {
+            my ($bot, $label, $work, $done) = @_;
+            my $report = eval { $work->($db) };
+            push @errors, $@ if $@;
+            $done->($report);
+        };
+        my $lookup = sub {
+            Mediabot::ResponderQueue::enqueue($b, '#test', 'ping', sub { push @seen, $_[1] });
+            Mediabot::ResponderQueue::_drain($b, $b->{_responder_queue}) if $b->{_responder_queue}{busy};
+        };
+        $lookup->();
+        $db->{mode} = 'ok';
+        $lookup->() for 1..2;
+        is_deeply(\@errors, ["responder_sql_error\n"], "$mode failure uses the SQL marker");
+        is($db->{calls}, 2, "$mode failure is retried on the next message and only a clean miss is cached");
+        is_deeply(\@seen, [100,100,100], "$mode preserves one fallback per message");
+    }
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
