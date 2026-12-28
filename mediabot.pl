@@ -4140,12 +4140,17 @@ sub _on_message_PRIVMSG_body {
             $line, $self->nick, lc(eval { $self->isupport('CASEMAPPING') }
                 // eval { $mediabot->{wit_runtime_state}->casemapping } // 'ascii')
         );
-        # Treat an accepted continuation like a direct address for ambient
+        # Treat an accepted implicit request like a direct address for ambient
         # cancellation, without manufacturing a nickname in the prompt.
-        my $implicit = $followup_window && !$mention && !$from_conversation_bot
-            && substr($line,0,1) ne ($mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR') // '')
-            && eval { Mediabot::AI::MetaRuntime::handle_followup(
-                $mediabot,$followup_window,$message,$who,$where,$line) };
+        my $implicit = !$mention && !$from_conversation_bot
+            && eval {
+                ($followup_window
+                    && substr($line,0,1) ne ($mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR') // '')
+                    && Mediabot::AI::MetaRuntime::handle_followup(
+                        $mediabot,$followup_window,$message,$who,$where,$line))
+                || Mediabot::AI::MetaRuntime::handle_unaddressed(
+                    $mediabot,$message,$who,$where,$line)
+            };
         $mention ||= $implicit;
         eval {
             _spark_observe_public_line(

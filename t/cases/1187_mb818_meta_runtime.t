@@ -982,7 +982,9 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         return ($bot,$client,$runtime);
     };
     for my $line ('et ensuite ?', 'Et en quelle année ?', 'Tu peux préciser ?', 'D’autres infos ?', 'sur cette chanson particulière',
-                  'And who sang with him?', 'Plus de détails ?') {
+                  'And who sang with him?', 'Plus de détails ?', 'Et pourquoi ?', 'Comment ça marche ?',
+                  'Tu peux m’en dire plus ?', 'Plus court stp', 'Explique-moi ça autrement',
+                  'Et qui l’a réalisé ?', 'Tu peux me donner un exemple concret ?') {
         ok(Mediabot::AI::MetaRuntime::_continuation($line),'recognise a bounded continuation');
     }
     for my $line ('ok','gut','et toi ?','quoi ?','qui est là ?', 'qui vient demain ?', 'qui vient avec lui ?',
@@ -1064,6 +1066,51 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         return Mediabot::AI::MetaRuntime::handle_followup($bot,$window,
             [$nick,'ident','public.example.org'],$nick,'#test',$line);
     };
+    {
+        my ($room,$ai,$rt)=$fixture->();
+        $room->{nicks}{'#test'}=['Reader','[Guest]'];
+        my $lookups=0;
+        local *MB818RuntimeBot::get_user_from_message=sub {++$lookups;return $account};
+        my $start=sub {Mediabot::AI::MetaRuntime::handle_unaddressed(
+            $room,['Reader','ident','public.example.org'],'Reader','#test',$_[0])};
+        for my $line ('Salut','Tu viens ce soir ?','Et pourquoi ?', 'Plus court stp',
+                      'Explique-moi ça autrement','Explique-moi {guest}', 'Explique-moi https://example.org',
+                      'Explique-moi ton mot de passe','!help','Tu peux m’expliquer le tri, Bob ?') {
+            ok(!$start->($line),'ambient, directed or sensitive text ignored');
+        }
+        is($lookups,0,'no account lookup for unrelated lines or folded peer names');
+        my $prompt='Tu peux m’expliquer le tri rapide ?';
+        {
+            local $account->{authenticated}=0;
+            ok(!$start->($prompt),'logged out');
+        }
+        {
+            local $account->{registered}='reader';
+            ok(!$start->($prompt),'other registered account');
+        }
+        {
+            local $room->{nicks}={};
+            ok(!$start->($prompt),'missing roster');
+        }
+        {
+            local *Mediabot::AI::MetaRuntime::channel_policy=sub {+{enabled=>0}};
+            ok(!$start->($prompt),'disabled room');
+        }
+        is(scalar @{$ai->{calls}},0,'no provider work on rejection');
+        ok($start->($prompt),'authenticated request without previous address');
+        is(scalar @{$ai->{calls}},3,'one ensemble');
+        like($ai->{calls}[0]{request}{messages}[-1]{content},qr/\Q$prompt\E\z/,'original wording');
+        Mediabot::AI::MetaRuntime::take_followup($room,'[Guest]','#test');
+        drafts($ai,0,0);
+        is_deeply(\@sent,[],'intervening line cancels initial implicit reply');
+        ok(!$rt->channel_inflight('#test'),'room released');
+        ok($start->('Quel est mon nick ?'),'standalone local question');
+        like($sent[-1][1],qr/Reader/,'current nick');
+        ok($next->($room,'Reader','Et qui t’a codé ?'),'first continuation');
+        ok($next->($room,'Reader','Et mon prénom ?'),'second continuation');
+        ok(!$next->($room,'Reader','Et mon prénom ?'),'window closed');
+        is(scalar @{$ai->{calls}},3,'local identity stays local');
+    }
     my ($bot,$client,$runtime,$dir)=$fixture->();
     ok(ask($bot,'OtherNick','#test','Comment je m’appelle ?'),'recognized by account under another wire nick');
     like($sent[-1][1],qr/Christophe.*codé/,'credit tied to authenticated account');

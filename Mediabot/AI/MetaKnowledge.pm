@@ -50,7 +50,7 @@ sub author_intent {
 
 # Use the same registered account field as !whoami. The wire nickname,
 # a claimed role and the USER.username autologin marker are not identities.
-sub _is_author {
+sub authenticated_author {
     my ($bot,$message)=@_;
     local $bot->{_user_cache}={};
     local $bot->{_user_cache_ts}={};
@@ -237,10 +237,10 @@ sub answer {
         } elsif ($plan->{intent} eq 'credit_source') {
             $text=$fr?'Les crédits du projet indiquent qui m’a développé.':'The project credits name my developer.';
         } elsif ($plan->{intent} eq 'recognition_source') {
-            $text=_is_author($bot,$args{message})
+            $text=authenticated_author($bot,$args{message})
                 ? ($fr?'Je reconnais ton compte Mediabot authentifié et je connais les crédits du projet.':'I recognize your authenticated Mediabot account and the project credits.')
                 : ($fr?'Ton pseudo seul ne me permet pas de confirmer ton identité.':'Your nickname alone cannot confirm your identity.');
-        } elsif (_is_author($bot,$args{message})) {
+        } elsif (authenticated_author($bot,$args{message})) {
             $text=$plan->{intent} eq 'speaker'
                 ? ($fr?'Tu t’appelles Christophe, et c’est toi qui m’as codé !':'Your name is Christophe, and you coded me!')
                 : $plan->{intent} eq 'first_name'

@@ -472,6 +472,13 @@ for my $entry ('Mediabot::Karma') {
         pop @meta;
     }
 
+    {
+        my @starts;
+        local *Mediabot::AI::MetaRuntime::handle_unaddressed=sub {push @starts,$_[4];1};
+        $say->('Reader','#test','Explique-moi le tri rapide');
+        $say->('Relay','#test','Explique-moi la suite');
+        is_deeply(\@starts,['Explique-moi le tri rapide'],'only a human can start without a window');
+    }
     local $MB1126::Ingress::bNickTriggerCommand=1;
     local *MB1126::Bot::mbCommandPublic=\&Mediabot::mbCommandPublic;
     local *Mediabot::checkChanFlood=sub {0};

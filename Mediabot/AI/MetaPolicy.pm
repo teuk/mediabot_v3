@@ -388,9 +388,13 @@ sub _room_chat {
 sub _brief_edit {
     my ($args)=@_;
     return 0 unless $args->{recent_reply} || $args->{recent_chat};
-    my $s=lc clean($args->{prompt});
+    return brief_edit_cue($args->{prompt});
+}
+sub brief_edit_cue {
+    my $s=lc clean(shift);
     return $s =~ /\A(?:
-        (?:fais\s+)?(?:encore\s+)?plus\s+(?:court|concis|simple)
+        (?:explique[-\s]moi\s+[çc]a\s+autrement|reformule(?:\s+(?:[çc]a|ta\s+r[eé]ponse))?)
+        |(?:fais\s+)?(?:encore\s+)?plus\s+(?:court|concis|simple)
         |(?:et\s+)?en\s+(?:fran[çc]ais|anglais|espagnol|allemand|italien|portugais)
         |(?:make\s+it\s+)?(?:shorter|simpler)
         |(?:and\s+)?in\s+(?:french|english|spanish|german|italian|portuguese)
