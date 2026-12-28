@@ -257,7 +257,11 @@ The final confirmation must end with a newline.
 3. Choose the console channel. A nickname of `MyBot` suggests `#MyBot`.
    Enter `room` or `#room` to select `#room`. The name after `#` accepts 1–63
    ASCII letters, digits, underscores or hyphens.
-4. Review the settings and enter `y` or `yes` to install. Enter alone cancels.
+4. Review the configuration path, IRC settings and local database details.
+   In a terminal, each setting appears on its own line. The review also
+   explains which permissions are needed and that the bot will stay stopped.
+   Redirecting input, output or errors keeps the compact review and prompt.
+   Enter `y` or `yes` to install. Enter alone cancels.
    Even `--yes` leaves this confirmation in place. Enter `n` or `no` to cancel.
    In a terminal, an unrecognized answer repeats only the confirmation.
    With redirected input, an unrecognized answer cancels immediately.

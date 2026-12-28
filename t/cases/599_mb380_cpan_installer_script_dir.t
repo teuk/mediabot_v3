@@ -1593,14 +1593,27 @@ EOF};
     my $pipe = qx{printf '%s\\n' '' First room yse yes | $run --yes 2>&1};
     is($?, 2 << 8, 'invalid piped confirmation cannot consume a later yes');
     unlike($pipe, qr/Invalid choice/, 'redirected input never retries confirmation');
+    like($pipe, qr/IRC: Undernet \(irc\.undernet\.org\), nick First, console #room, prefix !.*Create this configuration and install\? \[y\/N\/e to edit\]/s,
+        'redirected input retains compact review and confirmation');
+    unlike($pipe, qr/Mediabot quick setup/, 'no terminal layout in redirected output');
     SKIP: {
-        skip 'requires util-linux script for terminal input', 4 unless -x '/usr/bin/script' && $^O eq 'linux';
+        skip 'requires util-linux script for terminal input', 10 unless -x '/usr/bin/script' && $^O eq 'linux';
         local $ENV{SHELL} = '/bin/sh';
-        my $tty = qx{printf '%s\\n' '' First room yse e '' Second '' no | /usr/bin/script -qec '$run --yes' /dev/null 2>&1};
+        my $tty = qx{printf '%s\\n' '' First room yse e /2 Second '' no | /usr/bin/script -qec '$run --yes' /dev/null 2>&1};
         is($?, 2 << 8, 'explicit no cancels after terminal retry and edit');
-        like($tty, qr/Invalid choice.*nick Second, console #room.*Cancelled/s, 'retry can edit prior choices');
-        is(() = $tty =~ /Create this configuration/g, 3, 'ask again after typo and after edit');
-        is(() = $tty =~ /Bot nickname/g, 2, 'only edit repeats the nickname prompt');
+        $tty =~ s/\r\n/\n/g;
+        like($tty, qr/IRC network +Undernet\nIRC server +irc\.undernet\.org\nBot nickname +First\n/, 'show initial IRC settings');
+        like($tty, qr/Invalid choice.*IRC network +Libera\nIRC server +irc\.libera\.chat\nBot nickname +Second\nConsole channel +#room\nCommand prefix +!\n.*Cancelled/s,
+            'retry can edit prior choices and keep the channel');
+        is(() = $tty =~ /\[y\] Install  \[e\] Edit  \[N\] Cancel/g, 3, 'ask again after typo and after edit');
+        is(() = $tty =~ /Bot nickname \[/g, 2, 'only edit repeats the nickname prompt');
+        is(() = $tty =~ /Mediabot quick setup/g, 2, 'render summary only after entering or editing settings');
+        like($tty, qr/Config file +\Q$dir\E\/mediabot\.conf\n/, 'show exact configuration path');
+        like($tty, qr/MariaDB +Local socket.*mediabot.*generated password.*sudo.*CPAN.*bot will stay stopped/s,
+            'review local database, privileges and installation effects');
+        unlike($tty, qr/MAIN_PROG_DBPASS|IRC: Undernet/, 'no credentials or duplicate compact review');
+        my $cancel = qx{printf '%s\\n' '' '' '' '' | /usr/bin/script -qec '$run --yes' /dev/null 2>&1};
+        ok($? == 2 << 8 && $cancel =~ /Enter cancels.*Cancelled/s, 'Enter cancels even with --yes');
     }
     ok(!-e "$dir/events", 'no sudo on invalid input');
     my $output = qx{printf '%s\\r\\n' /2 MyBot '' y | $run 2>&1};
