@@ -625,6 +625,12 @@ sub connect {
 }
 sub selectrow_array {
     my ($db, $sql, $attr, $network) = @_;
+    if ($sql =~ /^SELECT EXISTS/) {
+        return 0 unless $ENV{MB2133};
+        die "wrong switch scope" unless $network eq 'Undernet' && $_[4] == 2;
+        return undef if $ENV{MB2133} eq 'error';
+        return 1;
+    }
     if ($sql =~ /^SELECT COUNT\(\*\), MAX/) {
         die "wrong removal scope" unless $db->{held} && $_[4] == 2;
         return () if ($ENV{MB2132} // '') eq 'error';
@@ -1309,6 +1315,24 @@ EOF};
                 is($?, 10 << 8, "stop on stale or unverifiable network ($mode)") or diag $text;
                 like($text, $mode eq 'error' ? qr/Cannot verify/ : qr/select the network again/i, 'actionable diagnostic');
                 unlike($text, qr/Configuration written|added in SERVERS|Deleted server|not found on this network/, 'no stale success or retry');
+            }
+        }
+        {
+            local $ENV{MB2113} = 'OtherNet';
+            for my $mode (qw(quit eof ready partial error)) {
+                local $ENV{MB2133} = $mode;
+                local $ENV{MB2121} = $mode eq 'partial' ? 'partial' : $mode eq 'ready' ? 1 : 0;
+                local $ENV{MB2133_INPUT} = "n\nOtherNet\n" . ($mode eq 'eof' ? '' : "q\n");
+                $stub->('legacy/switch.conf', $sample);
+                my $text = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2133_INPUT" | bash ../configure -s switch.conf 2>&1};
+                is($?, $mode =~ /partial|error/ ? 10 << 8 : 0, "switch exit ($mode)") or diag $text;
+                my $expected = $sample;
+                $expected =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=OtherNet/m if $mode eq 'ready';
+                open my $in, '<', "$legacy/switch.conf" or die $!;
+                is(do { local $/; <$in> }, $expected, "switch only after a complete nonempty list ($mode)");
+                close $in;
+                unlike($text, qr/Configuration written/, 'no premature success') unless $mode eq 'ready';
+                like($text, qr/Network not switched.*choose \(a\)dd/, 'explain how to finish') if $mode =~ /quit|eof/;
             }
         }
         unlink "$dir/install/conf_servers.pl" or die $!;
