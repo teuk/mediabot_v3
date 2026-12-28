@@ -122,10 +122,16 @@ sub _arm {
     my ($bot) = @_;
     my $loop = $bot->{loop};
     weaken($bot);
+    # A late or repeated expiry must not drain a newer batch.
+    my $finished;
     eval {
-        $loop->watch_time(after => 0.02, code => sub { _drain($bot) if $bot });
+        $loop->watch_time(after => 0.02, code => sub {
+            return if $finished++;
+            _drain($bot) if $bot;
+        });
         1;
     } or do {
+        return if $finished++; # revoke even if the loop retained the callback
         _warn($bot, 'timer unavailable');
         my $queue = delete $bot->{_hailo_excl_queue};
         _count($bot, 'discards', scalar @$queue);
