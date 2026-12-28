@@ -62,10 +62,16 @@ list diagnostic includes the table and any numeric DBI error code, omitting
 the SQL and raw driver message. Check MariaDB and rerun the listing before
 acting on any rows already displayed.
 
-Press Enter to confirm each answer. Closing input before completing the
-network selection exits with status `2` and leaves the configuration and
-database unchanged. After selection, closing input exits the
-server menu. An unfinished hostname or server ID is discarded.
+Press Enter to confirm each answer. The server wizard accepts LF and CRLF.
+At the prompt to keep the current network, enter `y` or `yes` to keep it
+(the default on Enter), or `n` or `no` to select another network. Case
+does not matter. Other answers repeat the question. The last-server
+removal confirmation still requires a single `y` or `Y`.
+
+Closing input before completing the network selection exits with status `2`
+and leaves the configuration and database unchanged. After selection,
+closing input exits the server menu. An unfinished hostname or server ID
+is discarded.
 
 When switching from a network with registered servers to a different
 network, the wizard waits until you leave the server menu to update the
