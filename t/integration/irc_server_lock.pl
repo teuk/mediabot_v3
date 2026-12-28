@@ -134,6 +134,24 @@ die "Wrong network spelling saved\n" unless grep { /^CONN_SERVER_NETWORK=\Q$winn
 close $saved or die $!;
 print "MB2128 observed competing INSERT and reused committed network ID and spelling\n";
 
+# Reuse the two isolated networks. EOF ends a duplicate retry prompt.
+my $alias = uc($host) . ':6667';
+my $ports = finish_helper(start_helper('ports', "y\na\n$alias\n$host:6697\nq\n"), 0);
+die "Expected duplicate default port followed by a distinct port\n"
+    unless $ports =~ /Server already exists .*?added in SERVERS table/s;
+my $endpoints = $db->selectcol_arrayref(
+    'SELECT server_hostname FROM SERVERS WHERE id_network=? ORDER BY id_server', undef, $id);
+die "Unexpected server spelling or count\n"
+    unless @$endpoints == 2 && $endpoints->[0] eq $host && $endpoints->[1] eq "$host:6697";
+$db->do('DELETE FROM SERVERS WHERE id_network=? AND server_hostname=?', undef, $id, "$host:6697");
+
+my $other = finish_helper(start_helper('other', "n\n$winner\na\n$host:06667\na\n$host\n"), 0);
+die "Expected an independent insert then a duplicate on the second network\n"
+    unless $other =~ /added in SERVERS table.*?Server already exists /s;
+my $saved_hosts = $db->selectcol_arrayref('SELECT server_hostname FROM SERVERS WHERE id_network=?', undef, $winner_id);
+die "Padded port was changed or duplicated\n" unless @$saved_hosts == 1 && $saved_hosts->[0] eq "$host:06667";
+print "MB2131 verified implicit, explicit and padded default ports, distinct port and network isolation\n";
+
 # The unique key covers only the first 191 characters of the 255-character name.
 my $prefix = 'x' x 191;
 $db->do('INSERT INTO NETWORK (network_name) VALUES (?)', undef, $prefix . 'A');

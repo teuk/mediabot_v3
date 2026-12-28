@@ -715,10 +715,11 @@ sub execute {
             $sth->{Database} = $sth;
             return 1;
         }
-        die "wrong server parameters" unless @_ == 3 && $value == 2;
+        die "wrong server parameters" unless $value == 2 && @_ == 1 + ($sth->{sql} =~ tr/?/?/);
         warn "lookup $_[2]\n" if $ENV{MB2118};
-        die "unexpected lookup" unless $sth->{sql} =~ /WHERE id_network=\? AND server_hostname=\?/;
-        $sth->{row} = {id_server => 7} if $_[2] eq 'ircX1.example.org';
+        die "unexpected lookup" unless $sth->{sql} =~ /WHERE id_network=\? AND server_hostname IN \(\?(?:, \?)*\)/;
+        my $stored = $ENV{MB2131} // 'ircX1.example.org';
+        $sth->{row} = {id_server => 7} if grep { lc($_) eq lc($stored) } @_[2..$#_];
         $sth->{err} = 2013 if $ENV{MB2115} eq 'error';
         return 1;
     }
@@ -928,6 +929,21 @@ DRIVER
                 like($out, qr/Port must be .*1 to 65535/, 'explain port bounds');
                 like($out, qr/Invalid IPv4 address/, 'explain IPv4 bounds');
                 like($out, qr/without a URL scheme or path/, 'explain how to correct a URL');
+            }
+            for my $case (['irc.test', 'IRC.TEST:6667'], ['irc.test:6667', 'irc.test'],
+                          ['irc.test:06667', 'irc.test'], ['irc.test:80', 'irc.test:00080'],
+                          ['irc.test:00001', 'irc.test:1'], ['irc.test:6667', 'irc.test:06667'],
+                          ['irc.test', 'irc.test:6697', 1], ['irc.test:80', 'irc.test', 1],
+                          ['irc.test', 'irc.test.', 1], ['irc.test', 'irc.test:00669', 1]) {
+                my ($stored, $requested, $distinct) = @$case;
+                local $ENV{MB2131} = $stored;
+                local $ENV{MB2131_INPUT} = "y\na\n$requested\n";
+                my $text = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2131_INPUT" | bash ../configure -s add.conf 2>&1};
+                is($?, 0, "compare $requested with $stored") or diag $text;
+                is_deeply([$text =~ /insert server (\S+) on network 2/g], $distinct ? [$requested] : [],
+                    'only insert a distinct endpoint and preserve its spelling');
+                is(scalar(() = $text =~ /Server already exists \(id_server : 7\)/g), $distinct ? 0 : 1,
+                    'report the existing ID for equivalent spellings');
             }
             for my $mode (qw(busy null throw lost duplicate lookup gone)) {
                 local $ENV{MB2126} = $mode;
