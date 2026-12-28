@@ -406,17 +406,51 @@ sub read_network_answer {
 	return $answer;
 }
 
-sub addIrcNetwork {
-	my $line;
-	do {
-		$line = read_network_answer("Enter network name (/cancel to cancel, //cancel for literal /cancel) : ");
-	} until (length $line);
-	if ($line =~ m{\A[ \t]*/cancel[ \t]*\z}i) {
-		log_messageln("Network selection cancelled. No changes made.");
-		return ();
+sub network_choices {
+	my $sth = $dbh->prepare('SELECT id_network, network_name FROM NETWORK ORDER BY id_network');
+	unless ($sth && $sth->execute()) {
+		fail_list_read("NETWORK", $sth ? $sth->err : $dbh->err);
 	}
-	# Escape only names that would otherwise collide with the command.
-	$line =~ s{\A/(?=/+cancel\z)}{}i;
+	my (@ids, %names);
+	while (my $row = $sth->fetchrow_hashref()) {
+		my ($id, $name) = @$row{qw(id_network network_name)};
+		unless (valid_irc_id($id) && valid_network_name($name)) {
+			log_messageln("Skipping an invalid IRC network entry.");
+			next;
+		}
+		push @ids, $id;
+		$names{$id} = $name;
+	}
+	check_list_fetch($sth, "NETWORK");
+	log_messageln(@ids ? "Available IRC networks:" : "No selectable IRC networks. Enter a new name.");
+	log_messageln_wots("  $_ - $names{$_}") for @ids;
+	return \%names;
+}
+
+sub addIrcNetwork {
+	my $names = network_choices();
+	my $line;
+	while (1) {
+		$line = read_network_answer("Enter network name, /id NUMBER or /cancel (double / for literal commands) : ");
+		next unless length $line;
+		if ($line =~ m{\A[ \t]*/cancel[ \t]*\z}i) {
+			log_messageln("Network selection cancelled. No changes made.");
+			return ();
+		}
+		if ($line =~ m{\A[ \t]*/id(?:[ \t]|\z)}i) {
+			my ($id) = $line =~ m{\A[ \t]*/id[ \t]+([0-9]+)[ \t]*\z}i;
+			unless (valid_irc_id($id) && exists $names->{$id}) {
+				log_messageln("Choose a listed network ID with /id NUMBER, or enter a network name.");
+				next;
+			}
+			# The operator may have waited while another session renamed the network.
+			verify_selected_network($id, $names->{$id});
+			return ($id, $names->{$id});
+		}
+		last;
+	}
+	# Escape only names that would otherwise collide with a command.
+	$line =~ s{\A/(?=/+(?:cancel\z|id(?:[ \t]|\z)))}{}i;
 	my ($id_network,$sNetworkName) = getNetworkInfos($line);
 	if (defined($id_network)) {
 		log_messageln("Network $sNetworkName already exists in database (id_network : $id_network)");
@@ -435,10 +469,11 @@ sub valid_irc_id {
 }
 
 sub verify_selected_network {
-	my ($id) = @_;
+	my ($id, $name) = @_;
+	$name //= $CONN_SERVER_NETWORK;
 	my $match = eval {
 		$dbh->selectrow_array('SELECT COUNT(*) FROM NETWORK WHERE id_network=? AND BINARY network_name=?',
-			undef, $id, $CONN_SERVER_NETWORK);
+			undef, $id, $name);
 	};
 	return if defined($match) && $match eq '1';
 	my $reason = defined($match) ? "Selected IRC network was renamed or removed." : "Cannot verify the selected IRC network.";

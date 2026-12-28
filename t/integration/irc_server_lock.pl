@@ -34,17 +34,18 @@ sub connect_db {
 }
 
 sub start_helper {
-    my ($name, $answers, $at_menu) = @_;
+    my ($name, $answers, $at_menu, $at_selection) = @_;
     open my $file, '>', "$name.conf" or die $!;
     print {$file} $fixture or die $!;
     close $file or die $!;
     my $pid = open2(my $out, my $input, 'timeout', '15', 'bash', "$root/configure", '-s', "$name.conf");
     $answers //= "y\na\n$host\n";
     if ($at_menu) {
-        print {$input} "y\n" or die $!;
+        my $wait_for = $at_selection ? qr/Enter network name/ : qr/Choose what to do/;
+        print {$input} ($at_selection ? "n\n" : "y\n") or die $!;
         $input->flush or die $!;
         my $prompt = '';
-        until ($prompt =~ /Choose what to do/) {
+        until ($prompt =~ $wait_for) {
             sysread($out, my $chunk, 4096) or die "Server menu not reached\n";
             $prompt .= $chunk;
         }
@@ -169,6 +170,18 @@ die "Padded port was changed or duplicated\n" unless @$saved_hosts == 1 && $save
 my $switched = $fixture;
 $switched =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=$winner/m;
 check_config('other', $switched);
+my $picked = finish_helper(start_helper('pick-id', "n\n/id 0\n/id $winner_id\nq\n"), 0);
+die "ID selection failed\n" unless $picked =~ /\Q$winner_id - $winner\E.*Choose a listed network ID/s
+    && $db->selectrow_array('SELECT COUNT(*) FROM NETWORK') == $before_cancel;
+check_config('pick-id', $switched);
+my $stale_pick = start_helper('stale-id', "/id $winner_id\nq\n", sub {
+    $db->do('UPDATE NETWORK SET network_name=? WHERE id_network=?', undef, uc($winner), $winner_id);
+}, 1);
+my $rejected = finish_helper($stale_pick, 10);
+die "Stale selection accepted\n" unless $rejected =~ /renamed or removed/ && $rejected !~ /Set CONN_SERVER_NETWORK/;
+check_config('stale-id', $fixture);
+$db->do('UPDATE NETWORK SET network_name=? WHERE id_network=?', undef, $winner, $winner_id);
+print "MB2138 verified network ID selection, retry and rejection after case-only rename\n";
 die "Original network changed during CRLF selection\n"
     unless $count->() == 1 && $db->selectrow_array('SELECT COUNT(*) FROM SERVERS WHERE id_network=?', undef, $id) == 1;
 print "MB2134 verified uppercase N and CRLF add on the selected network\n";

@@ -68,10 +68,18 @@ At the prompt to keep the current network, enter `y` or `yes` to keep it
 does not matter. Other answers repeat the question. The last-server
 removal confirmation still requires a single `y` or `Y`.
 
+When choosing another network or setting up the first one, the wizard
+lists existing IDs and names. Type `/id 42` to select the displayed
+network with ID 42. A plain `42` remains a network name and can create
+a new network. An unknown or malformed ID repeats the prompt without
+creating a row. If the list cannot be read or the selected name has
+changed, the wizard exits with status `10`. Run it again for a fresh list.
+Use `//id 42` for the literal name `/id 42`.
+
 At the network name prompt, `/cancel` returns to the question about
 keeping the current network. If no network is configured, it exits with
-status `2`. Cancellation does not look up or create a network or write the
-file. The command accepts either case and surrounding spaces or tabs.
+status `2`. Cancellation skips the name lookup and leaves the database and
+file unchanged. The command accepts either case and surrounding spaces or tabs.
 To enter the literal name `/cancel`, type `//cancel`. Add one extra slash
 for names made of more slashes followed by `cancel`. Other names such as
 `/cancel.net` are unchanged. Keeping an existing name requires no escaping.
