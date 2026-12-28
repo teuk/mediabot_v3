@@ -611,5 +611,47 @@ for my $stage (qw(add start callback)) {
     is(scalar Mediabot::Hailo::ExclusionQueue::when_allowed($b, $gate, sub { 0 }), 0,
         'false callback result is preserved');
 }
+{
+    no warnings qw(redefine once);
+    my $b = fixture_1437();
+    $b->{db} = {};
+    my (@jobs, @seen, $arms, $attempts);
+    local *Mediabot::Hailo::ExclusionQueue::_arm = sub { ++$arms };
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        push @jobs, \%args;
+        return 1;
+    };
+    my $request = sub {
+        my ($nick) = @_;
+        my $gate = Mediabot::Hailo::ExclusionQueue::request($b, '#test', $nick);
+        Mediabot::Hailo::ExclusionQueue::when_allowed($b, $gate, sub { push @seen, $nick });
+    };
+    $request->($_) for qw(Alice ALICE Bob);
+    Mediabot::Hailo::ExclusionQueue::_drain($b);
+    $request->('Carol');
+    {
+        my $remember = \&Mediabot::Hailo::_remember_exclusion;
+        local *Mediabot::Hailo::_remember_exclusion = sub {
+            if ($_[1] eq 'alice') {
+                ++$attempts;
+                die "private cache detail\n";
+            }
+            return $remember->(@_);
+        };
+        ok(eval { $jobs[0]{on_done}->({ok=>1, value=>[0,0]}); 1 }, 'cache failure contained');
+    }
+    is_deeply(\@seen, ['Bob'], 'only the unrelated allowed nick runs');
+    is($attempts, 1, 'coalesced turns share the failed publication');
+    is_deeply([grep { $_->[0] == 1 } @{$b->{logger}{lines}}],
+        [[1,'Hailo exclusion: cache update failed']], 'cache warning omits private details');
+    is($arms, 2, 'next timer armed for arrivals during the batch');
+    is(scalar @{$b->{_hailo_excl_queue}}, 1, 'only Carol remains queued');
+    if ($arms == 2) {
+        Mediabot::Hailo::ExclusionQueue::_drain($b);
+        $jobs[1]{on_done}->({ok=>1, value=>[0]});
+    }
+    is_deeply(\@seen, [qw(Bob Carol)], 'next batch runs without replay');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;

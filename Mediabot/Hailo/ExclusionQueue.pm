@@ -197,11 +197,17 @@ sub _drain {
             if (defined $i) {
                 my $value = $values->[$i];
                 next unless defined($value) && !ref($value) && $value =~ /\A[01]\z/;
-                unless ($published{$i}++) {
-                    Mediabot::Hailo::_remember_exclusion($bot,
-                        Mediabot::Hailo::_hailo_sql_cache_key($turn->{nick}), $value, $start);
+                # A failed cache write invalidates only this shared decision.
+                # _remember_exclusion returns zero for an allowed nick.
+                unless (exists $published{$i}) {
+                    $published{$i} = eval {
+                        Mediabot::Hailo::_remember_exclusion($bot,
+                            Mediabot::Hailo::_hailo_sql_cache_key($turn->{nick}), $value, $start);
+                        1;
+                    };
+                    _warn($bot, 'cache update failed') unless $published{$i};
                 }
-                next if $value;
+                next if !$published{$i} || $value;
             }
             $turn->{allowed} = 1;
             for my $cb (@$waiting) {
