@@ -139,17 +139,17 @@ sub enqueue {
     return unless delivery_context_current($bot, $binding);
     my $q = $bot->{_responder_queue} ||= {rows => []};
     if (@{$q->{rows}} >= CAPACITY) {
-        # FIFO timestamps are monotonic. Only inspect the oldest waiting
-        # turn, leaving the prefix owned by the active lookup untouched.
+        # Apply the drain's validity check to just the oldest waiting turn.
+        # Never evict a row owned by the active lookup or scan the backlog.
         my $first = $q->{in_flight} // 0;
         my $waiting = $q->{rows}[$first];
-        if (!$waiting || now() - $waiting->{start} < MAX_AGE) {
+        if (!$waiting || _current($bot, $waiting)) {
             _count($bot, 'rejections');
             _warn($bot, 'queue full, dropping new turns') unless $q->{full}++;
             return;
         }
         splice @{$q->{rows}}, $first, 1;
-        _count($bot, 'expirations');
+        _discard($bot, $waiting);
     }
     _count($bot, 'lookups');
     my $key = key($channel, $text);
