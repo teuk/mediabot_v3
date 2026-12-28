@@ -506,6 +506,59 @@ unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extra
     is(scalar @{$s->{client}{calls}},4,'failure does not block ordinary completion');
 }
 
+# MB2172: reuse only fresh, offline conversational drafts from the same turn.
+{
+    my $old='Je surveille la pause café.';
+    my $stock='Je suis là pour t’aider.';
+    my $fresh='Même la cafetière a demandé une mutation.';
+    my $reply=sub {
+        my ($writer,$choices,%opt)=@_;
+        my $prompt=$opt{prompt}//'Et toi ?';
+        my @messages;
+        for my $line (@{$opt{past}//[$old]}) {
+            push @messages,{role=>'user',content=>'Alice: Tu bosses ?'},
+                {role=>'assistant',content=>$line};
+        }
+        push @messages,{role=>'user',content=>"Alice: $prompt"};
+        my $client=MB818ChatClient->new;
+        my @done;
+        my $engine=Mediabot::AI::MetaChat->new(client=>$client,conf=>$conf,settings=>$cfg,
+            web_start=>sub {die 'unexpected search'});
+        $engine->submit(prompt=>$prompt,messages=>\@messages,language=>'fr',recent_chat=>1,
+            on_done=>sub {push @done,shift});
+        for my $i (2,1,0) {
+            my $choice=$choices->[$i];
+            my %vote=ref($choice) ? %$choice : (answer=>$choice);
+            $client->{calls}[$i]{done}->({ok=>1,answer=>JSON::PP->new->encode({
+                task_type=>'conversation',needs_web=>0,%vote})});
+        }
+        my $cb=$client->{calls}[3]{done};
+        $cb->(defined($writer) ? {ok=>1,answer=>JSON::PP->new->encode({answer=>$writer,source_ids=>[]})}
+            : {ok=>0});
+        is(scalar @done,1,'one result');
+        is(scalar @{$client->{calls}},4,'no extra provider request');
+        ok(!$done[0]{web_attempted},'offline reply');
+        return $done[0];
+    };
+    for my $writer ($old,'Ah, tu sais, JE SURVEILLE la pause café ! 😏',$stock,undef) {
+        my $out=$reply->($writer,[$old,$stock,$fresh]);
+        is($out->{answer},$fresh,'prefer the unused conversational line');
+        ok($out->{degraded},'draft substitution marked');
+    }
+    my $other='La pause a porté plainte.';
+    is($reply->($old,[$fresh,$other,$old])->{answer},$fresh,'stable provider order');
+    is($reply->($other,[$fresh,$stock,$old])->{answer},$other,'keep a fresh synthesis');
+    is($reply->($old,[$old,$stock,$fresh],past=>[$old,$other,$other])->{answer},$fresh,'third previous turn included');
+    is($reply->($old,[$old,$stock,$fresh],past=>[$old,$other,$other,$other])->{answer},$old,'bounded to three turns');
+    is($reply->($old,[$fresh,$stock,$other],prompt=>'Répète mot pour mot')->{answer},$old,'explicit repetition');
+    is($reply->($old,[$fresh,$stock,$other],prompt=>'Fais plus court')->{answer},$old,'editing task untouched');
+    is($reply->('Salut !',[$fresh,$stock,$other],prompt=>'Salut !')->{answer},'Salut !','keep greetings');
+    is($reply->($old,[{answer=>$other,needs_web=>1},'Voir https://example.org','Merci !'])->{answer},
+        $old,'no eligible draft keeps original');
+    is($reply->($stock,[{answer=>$other,external_fact=>'topic'},{answer=>$old,task_type=>'factual'},$fresh])->{answer},
+        $fresh,'exclude external claims and factual drafts');
+}
+
 # MB1747: a failed chat synthesis should not let a research draft
 # displace a usable conversational answer, even if it arrived first.
 {
