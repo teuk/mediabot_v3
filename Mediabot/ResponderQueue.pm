@@ -103,7 +103,8 @@ sub run {
                 # Send a fixed marker across the pipe, never the driver diagnostic.
                 $db->{HandleError} = sub { die "responder_sql_error\n" };
                 $db->{RaiseError} = 1;
-                $db->do('SET SESSION innodb_lock_wait_timeout=1, lock_wait_timeout=1');
+                $db->do('SET SESSION innodb_lock_wait_timeout=1, lock_wait_timeout=1')
+                    or die "responder_sql_error\n";
                 my $value = $work->($db);
                 $db->disconnect;
                 return $value;

@@ -897,5 +897,38 @@ for my $stage (qw(add start callback)) {
     is_deeply(\@errors, [], 'zero affected rows is a successful update');
     is_deeply(\@sent, [qw(hello hello)], 'counter results never replay a delivery');
 }
+{
+    no warnings qw(once redefine);
+    local *MB2153::DB::connect_isolated_handle = sub { $_[0] };
+    local *MB2153::DB::do = sub { $_[0]{status} };
+    local *MB2153::DB::disconnect = sub { 1 };
+    local *MB2153::Metrics::add = sub { $_[0]{$_[1]} += $_[2] };
+    my (@errors, @results, @work);
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        my $value = eval { $args{child}->() };
+        my $error = $@;
+        chomp $error;
+        push @errors, $error if length $error;
+        my $report = length($error)
+            ? {ok=>0, error=>'worker_exception', detail=>$error}
+            : {ok=>1, value=>$value};
+        $args{on_done}->($report) for 1..2;
+        return 1;
+    };
+    my $b = fixture_1437();
+    $b->{db} = bless {}, 'MB2153::DB';
+    $b->{metrics} = bless {}, 'MB2153::Metrics';
+    for my $status (undef, '0E0') {
+        $b->{db}{status} = $status;
+        Mediabot::ResponderQueue::run($b, 'responder_lookup',
+            sub { push @work, $_[0]{status}; return 37 },
+            sub { push @results, $_[0] });
+    }
+    is_deeply(\@work, ['0E0'], 'only a configured session runs the work');
+    is_deeply(\@errors, ['responder_sql_error'], 'session failure uses the SQL marker');
+    is_deeply(\@results, [undef,37], 'one fallback then one success despite duplicate completion');
+    is($b->{metrics}{mediabot_responder_sql_errors_total}, 1, 'session failure counted once');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
