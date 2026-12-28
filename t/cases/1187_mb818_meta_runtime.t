@@ -1103,6 +1103,39 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         final($client,3,'A translation');
         ok(!$next->($bot,'OtherNick','Comment tu le sais ?'),'ordinary turns do not trigger account explanations');
     }
+    {
+        my ($bot,$client)=$fixture->();
+        $bot->{nicks}{'#test'}=['Reader','Guest[1]','guest{1}','FixtureBot','Third'];
+        ask($bot,'Reader','#test','Tu sais qui sont les gens ici ?');
+        like($sent[-1][1],qr/3 pseudos.*Guest\[1\].*Third/,'room list from live channel with folded aliases and self removed');
+        ok($next->($bot,'Reader','J’ai un rôle particulier ?'),'role follow-up');
+        like($sent[-1][1],qr/Christophe.*codeur/,'recognizes the authenticated developer');
+        ok($next->($bot,'Reader','Quel est mon nick ?'),'nick follow-up');
+        like($sent[-1][1],qr/Reader/,'use wire nick, not account');
+        is(scalar @{$client->{calls}},0,'no room list sent to contributors');
+    }
+    {
+        my ($bot,$client)=$fixture->();
+        ask($bot,'Reader','#test','Qui sur ce chan est ton codeur ?');
+        like($sent[-1][1],qr/toi.*Christophe/,'room-scoped attribution');
+        ok($next->($bot,'Reader','Mais qui suis-je ?'),'contrastive continuation');
+        ok(!$next->($bot,'Reader','Il fallait bien le faire un jour, non ?'),'aside gets no reply');
+        $now+=120;
+        ok($next->($bot,'Reader',"Et c'est quoi mon nick ?"),'one aside and two minutes allowed');
+        like($sent[-1][1],qr/Reader/,'wire nickname preserved');
+        ask($bot,'Reader','#test',"Qui t'as codé ?");
+        like($sent[-1][1],qr/toi.*Christophe/,'common spelling variant');
+    }
+    for my $mode (qw(expiry other twice)) {
+        my ($bot)=$fixture->();
+        ask($bot,'Reader','#test','Qui suis-je ?');
+        $now+=80;
+        ok(!$next->($bot,'Reader','Une seconde'),'aside stays silent');
+        $now+=41 if $mode eq 'expiry';
+        $next->($bot,'Guest','Hello') if $mode eq 'other';
+        $next->($bot,'Reader','Encore une seconde') if $mode eq 'twice';
+        ok(!$next->($bot,'Reader','Quel est mon nick ?'),"$mode still closes identity window");
+    }
     for my $mode (qw(logout other missing)) {
         my ($bot,$client)=$fixture->();
         $account=bless {registered=>'teuk',authenticated=>1},'MB2177Account';
@@ -1120,11 +1153,55 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         my ($bot,$client)=$fixture->();
         $accepted=0 if $case eq 'refusal';
         ask($bot,'Reader','#test','Qui est ton développeur ?');
-        $now+=61 if $case eq 'timeout';
+        $now+=121 if $case eq 'timeout';
         my $q=$case eq 'chatter'?'Et ensuite ?':$case eq 'no_question'?'mon prénom':'Et mon prénom ?';
         ok(!$next->($bot,$case eq 'peer'?'Other':'Reader',$q),"$case cannot continue a local turn");
         is(scalar @{$client->{calls}},0,"$case cannot start a provider request");
     }
     $accepted=1;
+}
+{
+    no warnings qw(once redefine);
+    my (@workers,$lookups);
+    local *Mediabot::AI::Transport::usable_loop=sub {bless {},'MB2180Loop'};
+    local *Mediabot::AsyncWorker::start=sub {my (undef,%args)=@_;push @workers,\%args;return 1};
+    local *Mediabot::External::YouTube::_youtube_search_fetch_sync=sub {
+        ++$lookups;
+        return {ok=>1,entries=>[
+            {id=>'invalid',title=>'Orage bleu'},
+            {id=>'xxxxxxxxxxx',title=>'Other title'},
+            {id=>'yyyyyyyyyyy',title=>'Orage bleu cover'},
+            {id=>'ABCdef12345',title=>'Orage Bleu (clip)'}]};
+    };
+    for my $case (qw(direct missing failed stale disabled revoked)) {
+        my ($bot,$client,$runtime)=fixture();
+        $bot->{irc}=bless({up=>1},'MB1797Transport');
+        $bot->{conf}{'main.YOUTUBE_APIKEY'}='fixture' unless $case eq 'missing';
+        my $enabled=$case ne 'disabled';
+        local *Mediabot::Helpers::chanset_enabled=sub {$_[2] eq 'Youtube' ? $enabled : 1};
+        @workers=();$lookups=0;
+        my $q=$case eq 'missing'?'Donne-nous le lien YouTube de Café bleu'
+            :'Cherche sur YouTube et donne nous le lien YouTube de Orage bleu';
+        ok(ask($bot,'Reader','#test',$q),"$case handled");
+        is($lookups,0,'no blocking lookup on IRC ingress');
+        if ($case eq 'missing' || $case eq 'disabled') {
+            is(scalar @workers,0,'no worker without key and permission');
+        } else {
+            is(scalar @workers,1,'one worker per request');
+            my $worker=$workers[0];
+            my $record=$case eq 'failed'?{ok=>0}:{ok=>1,value=>$worker->{child}->()};
+            $enabled=0 if $case eq 'revoked';
+            $bot->{wit_runtime_state}{generation}++ if $case eq 'stale';
+            $worker->{on_done}->($record);
+            $worker->{on_done}->($record);
+        }
+        is(scalar @sent,($case eq 'revoked' || $case eq 'stale')?0:1,"$case delivery count");
+        like($sent[0][1],qr{\Ahttps://www\.youtube\.com/watch\?v=ABCdef12345\z},'single matched canonical URL') if $case eq 'direct';
+        like($sent[0][1],qr{results\?search_query=Caf%C3%A9%20bleu},'encoded search fallback') if $case eq 'missing';
+        like($sent[0][1],qr{results\?search_query=Orage%20bleu},'failed worker gives search link') if $case eq 'failed';
+        unlike($sent[0][1],qr{https?://},'disabled channel receives no link') if $case eq 'disabled';
+        ok(!$runtime->channel_inflight('#test'),'slot released');
+        is(scalar @{$client->{calls}},0,'no AI request');
+    }
 }
 done_testing;

@@ -449,7 +449,7 @@ sub _offer_followup {
     my $now=$self->{clock}->();
     my $windows=$self->{followups}||={};
     for my $room (keys %$windows) {
-        delete $windows->{$room} if $now-$windows->{$room}{at}>60;
+        delete $windows->{$room} if $now-$windows->{$room}{at}>($windows->{$room}{author_only}?120:60);
     }
     return if keys(%$windows)>=128;
     my $binding=capture_delivery_context($self->{bot},$channel);
@@ -498,12 +498,17 @@ sub handle_followup {
     return 0 unless $window;
     my $intent=Mediabot::AI::MetaKnowledge::author_intent($line);
     if ($window->{author_only} && $line =~ /\A(?:(?:et\s+)?(?:comment\s+(?:tu\s+le\s+sais|le\s+sais-tu|tu\s+sais\s+[çc]a)|d['’]o[uù]\s+tu\s+sais\s+[çc]a)|(?:and\s+)?how\s+do\s+you\s+know(?:\s+that)?)\s*\?\s*\z/i) {
-        $intent=$window->{author_only} eq 'author' ? 'credit_source' : 'recognition_source';
+        $intent=$window->{author_only} =~ /^(?:room|nick)$/ ? 'irc_source'
+            : $window->{author_only} eq 'author' ? 'credit_source' : 'recognition_source';
     }
-    return 0 unless ($intent && $line =~ /\?\s*\z/) || (!$window->{author_only} && _continuation($line));
+    my $candidate=($intent && $line =~ /\?\s*\z/) || (!$window->{author_only} && _continuation($line));
+    # A short aside by this same speaker may intervene after a local
+    # identity answer. Never promote it, retain its text or reset the clock.
+    return 0 unless $candidate || ($window->{author_only} && !$window->{aside}
+        && length($line)<=120 && $line =~ /\A\p{L}/ && $line !~ m{[\x00-\x1f@#:/]});
     my $self=$bot->{_meta_ai_runtime} or return 0;
     my $age=$self->{clock}->()-$window->{at};
-    return 0 if $age<0 || $age>60 || $window->{depth}>=2;
+    return 0 if $age<0 || $age>($window->{author_only}?120:60) || $window->{depth}>=2;
     my $binding=$window->{binding};
     return 0 unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
     return 0 unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
@@ -513,6 +518,11 @@ sub handle_followup {
     my %members=map {fold_irc($_,$mapping)=>1} $bot->gethChannelsNicksOnChan($channel);
     while ($line =~ /($NICK_TOKEN)/g) {
         return 0 if $members{fold_irc($1,$mapping)};
+    }
+    unless ($candidate) {
+        $window->{aside}=1;
+        $self->{followups}{channel_key($bot,$channel)}=$window;
+        return 0;
     }
     my $cfg=settings($bot->{conf});
     return 0 unless sha256_hex(encode('UTF-8',$self->_scope($channel))) eq $window->{scope}
@@ -700,6 +710,72 @@ sub _ask {
     $done->({ok=>0,error=>'failed'}) unless $ok;
     return 1;
 }
+# Only metadata from the configured search service can supply a video ID.
+# Do not return error details, descriptions or unchecked URLs from the child.
+sub _video_match {
+    my ($query,$data)=@_;
+    return {} unless ref($data) eq 'HASH' && $data->{ok} && ref($data->{entries}) eq 'ARRAY';
+    my @words=lc($query)=~/([\p{L}\p{N}]+)/g;
+    return {} unless @words;
+    for my $item (@{$data->{entries}}) {
+        next unless ref($item) eq 'HASH' && !ref($item->{id})
+            && ($item->{id}//'') =~ /\A[A-Za-z0-9_-]{11}\z/;
+        my $title=clean($item->{title},160);
+        my $by=clean($item->{channel_title},80);
+        my %terms=map {$_=>1} lc("$title $by")=~/([\p{L}\p{N}]+)/g;
+        next unless length($title) && !grep {!$terms{$_}} @words;
+        next unless grep {$title =~ /(?<![\p{L}\p{N}])\Q$_\E(?![\p{L}\p{N}])/i} @words;
+        next if grep {$terms{$_} && $query !~ /\b\Q$_\E/i} qw(cover karaoke remix reaction);
+        return {id=>$item->{id}};
+    }
+    return {};
+}
+
+sub _youtube_link {
+    my ($self,$channel,$query,$lang,$alive,$owner,$key)=@_;
+    my $bot=$self->{bot};
+    my $binding=capture_delivery_context($bot,$channel);
+    my $enabled=sub {Mediabot::Helpers::chanset_enabled($bot,$channel,'Youtube',default=>0)};
+    my $allowed=eval {$enabled->()};
+    my $api=eval {$bot->{conf}->get('main.YOUTUBE_APIKEY')};
+    my $loop=eval {Mediabot::AI::Transport::usable_loop($bot)};
+    my $finished=0;
+    my $complete=sub {
+        my ($record)=@_;
+        return if $finished++ || ($self->{jobs}{$key}//0)!=$owner;
+        eval {
+            return unless delivery_context_current($bot,$binding) && $alive->();
+            return if $allowed && !$enabled->();
+            my $value=ref($record) eq 'HASH' && $record->{ok} ? $record->{value} : undef;
+            my $id=ref($value) eq 'HASH' ? $value->{id}:undef;
+            my $text;
+            if (!$allowed) {
+                $text=$lang eq 'fr'?'YouTube est désactivé sur ce canal.':'YouTube is disabled here.';
+            } elsif (defined($id) && !ref($id) && $id =~ /\A[A-Za-z0-9_-]{11}\z/) {
+                $text="https://www.youtube.com/watch?v=$id";
+            } else {
+                require Mediabot::External::URLCodec;
+                my $url='https://www.youtube.com/results?search_query='.Mediabot::External::URLCodec::_uri_escape_bytes($query);
+                $text=($lang eq 'fr'?'Recherche YouTube : ':'YouTube search: ').$url;
+                $text=$lang eq 'fr'?'Peux-tu raccourcir le titre ?':'Can you shorten the title?' if length($text)>380;
+            }
+            Mediabot::Helpers::botPrivmsg($bot,$channel,$text,{no_defer=>1});
+        };
+        delete $self->{jobs}{$key} if ($self->{jobs}{$key}//0)==$owner;
+    };
+    my $worker=$allowed && $loop && defined($api) && !ref($api) && length($api) && eval {
+        require Mediabot::AsyncWorker;
+        require Mediabot::External;
+        Mediabot::AsyncWorker->start(loop=>$loop,label=>'meta YouTube search',
+            timeout=>23,max_output=>2048,child=>sub {
+                my $data=eval {Mediabot::External::YouTube::_youtube_search_fetch_sync($api,$query)};
+                return _video_match($query,$data);
+            },on_done=>$complete);
+    };
+    $complete->() unless $worker;
+    return 1;
+}
+
 sub _local {
     my ($self,$message,$nick,$channel,$prompt,$cfg,$plan,$depth)=@_;
     $depth//=0;
@@ -722,9 +798,10 @@ sub _local {
     }
     push @{$self->{rate}{$key}},$now;push @{$self->{rate}{__global__}},$now;
     $self->_decision('local');
-    my $result=eval {Mediabot::AI::MetaKnowledge::answer(bot=>$bot,plan=>$plan,channel=>$channel,
+    my $video=$plan->{kind} eq 'youtube_link';
+    my $result=$video ? {} : eval {Mediabot::AI::MetaKnowledge::answer(bot=>$bot,plan=>$plan,channel=>$channel,
         message=>$message,nick=>$nick,language=>$lang,settings=>$cfg)};
-    unless (ref($result) eq 'HASH' && length($result->{text}//'')) {$self->_decision('local_failed');$self->_notice($nick,$lang,'failed') unless $depth;return 1}
+    unless ($video || (ref($result) eq 'HASH' && length($result->{text}//''))) {$self->_decision('local_failed');$self->_notice($nick,$lang,'failed') unless $depth;return 1}
     my $signature=$self->_signature($cfg);
     my $epoch=policy_epoch($bot,$channel);
     my $owner={kind=>'local',implicit=>$depth};
@@ -738,9 +815,10 @@ sub _local {
         return 0 if $result->{guard} && !$result->{guard}->();
         return 1;
     };
-    my $chunks=format_ai_reply(clean_answer($result->{text}),max_lines=>2,wrap_bytes=>400,truncation_suffix=>' …');
+    my $chunks=$video ? undef : format_ai_reply(clean_answer($result->{text}),max_lines=>2,wrap_bytes=>400,truncation_suffix=>' …');
     $self->{jobs}{$key}=$owner;
     $self->_cancel_preview($key);
+    return $self->_youtube_link($channel,$plan->{query},$lang,$alive,$owner,$key) if $video;
     my $sender=$result->{private} ? sub {Mediabot::Helpers::botNotice($bot,$nick,$_[0]);1}:undef;
     $self->_emit($channel,$chunks,$cfg,$alive,sub {
         return unless ($self->{jobs}{$key}//0)==$owner;

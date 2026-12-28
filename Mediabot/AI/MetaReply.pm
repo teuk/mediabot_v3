@@ -63,6 +63,11 @@ sub shorturl_ready {
 sub clean_answer {
     my ($text,$max)=@_;
     return '' unless defined($text) && !ref($text);
+    # Remove one stray escape layer around paired prose quotes only.
+    # Preserve code, quoted JSON, file paths and unpaired escapes.
+    if ($text !~ m{[\x60{}=<>|\$]|\A(?:echo|print|printf|say|return|curl)\b|[a-z]:\\|\\\\|https?://}i) {
+        $text =~ s/(^|[\s(«])\\"([^"\\\r\n]{1,240})\\"(?=\s|[.,!?:;…)»]|\z)/$1"$2"/g;
+    }
     # Normalize accidental serialized line breaks in provider prose only.
     # Keep ambiguous path/code sequences such as C:\new intact. Incoming
     # questions, web extracts, source URLs and legacy replies are untouched.
