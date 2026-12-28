@@ -671,6 +671,10 @@ sub prepare {
         warn "INSERT attempted\n";
         return undef;
     }
+    if ($_[1] =~ /FROM NETWORK ORDER BY id_network/) {
+        return undef if ($ENV{MB2138} // '') eq 'prepare';
+        return bless { choices => 1, sql => $_[1], table => 'NETWORK' }, 'DBI';
+    }
     if (($ENV{MB2112} // '') eq 'prepare') {
         $_[0]{err} = 2013;
         return undef;
@@ -679,6 +683,10 @@ sub prepare {
 }
 sub execute {
     my ($sth, $value) = @_;
+    if ($sth->{choices}) {
+        return undef if ($ENV{MB2138} // '') eq 'execute';
+        return 1;
+    }
     if (($ENV{MB2110} // '') =~ /\Aexecute/) {
         $sth->{err} = $ENV{MB2110} eq 'execute' ? 2013 : 'private driver code';
         return undef;
@@ -766,6 +774,12 @@ sub execute {
 }
 sub fetchrow_hashref {
     my ($sth) = @_;
+    if ($sth->{choices}) {
+        return unless $ENV{MB2138};
+        return {id_network => 2, network_name => 'Other Net'} unless $sth->{seen}++;
+        $sth->{err} = 2013 if $ENV{MB2138} eq 'partial';
+        return;
+    }
     if ($sth->{final}) {
         my $n = ++$sth->{seen};
         my $partial = $ENV{MB2121} eq 'partial';
@@ -1075,6 +1089,39 @@ DRIVER
                     like($out, qr/Configuration written for network \Q$case->[1]\E\./, 'selected expected name');
                 }
                 $stub->('legacy/eof.conf', $sample);
+            }
+            {
+                local $ENV{MB2138} = 'ok';
+                local $ENV{MB2120} = 1;
+                local $ENV{MB2116_INPUT} = "n\n/id 99\n/id bad\n/id 0\n /ID 2\t\r\nq\n";
+                my $text = qx{$edit};
+                is($?, 0, 'retry invalid IDs and select a displayed network') or diag $text;
+                like($text, qr{2 - Other Net.*Enter network name.*/id.*Configuration written for network Other Net\.}s,
+                    'list before prompt and save stored name');
+                is(scalar(() = $text =~ /Choose a listed network ID/g), 3, 'reject unknown and malformed IDs');
+                unlike($text, qr/network lookup|INSERT attempted/, 'ID selection never enters lookup by name or creation');
+                for my $case (['42', '42'], ['//id 2', '/id 2'], ['/idea', '/idea']) {
+                    $stub->('legacy/eof.conf', $sample);
+                    local $ENV{MB2113} = $case->[1];
+                    local $ENV{MB2116_INPUT} = "n\n$case->[0]\nq\n";
+                    my $out = qx{$edit};
+                    is($?, 0, 'literal network name accepted') or diag $out;
+                    like($out, qr/Configuration written for network \Q$case->[1]\E\./, 'preserve literal spelling');
+                }
+                $stub->('legacy/eof.conf', $sample);
+                for my $mode (qw(prepare execute partial stale)) {
+                    local $ENV{MB2138} = $mode;
+                    local $ENV{MB2130} = 'stale' if $mode eq 'stale';
+                    local $ENV{MB2116_INPUT} = "n\n/id 2\nq\n";
+                    my $out = qx{$edit};
+                    is($?, 10 << 8, "fail closed on $mode choice") or diag $out;
+                    like($out, $mode eq 'stale' ? qr/renamed or removed/ : qr/Incomplete IRC list.*NETWORK/,
+                        'explain unsafe choice');
+                    unlike($out, qr/INSERT attempted|Set CONN_SERVER_NETWORK|Choose what to do/, 'no edit after failure');
+                    open my $in, '<', "$legacy/eof.conf" or die $!;
+                    is(do { local $/; <$in> }, $sample, 'unchanged configuration');
+                    close $in;
+                }
             }
             for my $reply ('N', 'no', 'No', "n\r", '?', 'yes please', "n\r\r") {
                 local $ENV{MB2116_INPUT} = "$reply\n";
