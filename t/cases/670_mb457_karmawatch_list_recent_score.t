@@ -134,6 +134,9 @@ use Mediabot::Karma;
   $p->{state}{vote_finishes}++ if$p && $p->{kind} eq 'vote';
   return $s->SUPER::finish;
  }
+ package MB2164::Owner;
+ sub ensure_connected { ++$_[0]{checks}; $_[0]{dbh} }
+ sub dbh { $_[0]{dbh} }
  package MB919::Bot;
  sub gethChannelsNicksOnChan {qw(Alice Bob Carol Dave Erin)}
  package MB919::Channel;
@@ -208,13 +211,26 @@ for my$style(qw(automatic explicit)){
  $out{recovery}=summary($b,$s);
  $b->{dbh}->disconnect;
 }
+# Use the native statement lifecycle, including rank and history.
+{
+ my($b,$s)=fixture('');
+ my $owner=$b->{db}=bless {dbh=>$b->{dbh}},'MB2164::Owner';
+ Mediabot::Karma::processKarma($b,'Alice','#test','bob++ carol-- dave++');
+ $out{multi}=[ $owner->{checks}, scalar(@{$s->{messages}}),
+     scalar($b->{dbh}->selectrow_array('SELECT COUNT(*) FROM KARMA_LOG')) ];
+ Mediabot::Karma::processKarma($b,'Alice','#test','erin++');
+ $out{next_checks}=$owner->{checks};
+ $b->{dbh}->disconnect;
+}
 # A refused target must not suppress a subsequent valid target in the message.
 {
  my($b,$s)=fixture('');
  $b->{_karma_watch}{Watcher}=['bob','carol'];
+ $b->{db}=bless {dbh=>$b->{dbh}},'MB2164::Owner';
  $b->{dbh}->do(q{CREATE TRIGGER reject_bob BEFORE INSERT ON KARMA WHEN NEW.nick='bob' BEGIN SELECT RAISE(FAIL,'fixture rejects bob'); END});
  Mediabot::Karma::processKarma($b,'Alice','#test','bob++ carol--');
  $out{mixed}=summary($b,$s);
+ $out{mixed_checks}=$b->{db}{checks};
  $out{mixed}{scores}=$b->{dbh}->selectall_arrayref('SELECT nick,score FROM KARMA ORDER BY nick');
  $b->{dbh}->disconnect;
 }
@@ -286,6 +302,10 @@ MB919_NATIVE
         $json->encode([1, [['Watcher', '[karmawatch] bob received ++ karma from Alice on #test']],
             1, 2, {mediabot_karma_votes_total => 2}]),
         'after the existing cooldown expires a later vote succeeds and is announced once');
+    $assert->is($json->encode($r->{multi}), '[1,3,3]',
+        'three stored votes share one connection check and keep all announcements and history');
+    $assert->is($r->{next_checks}, 2, 'the next message checks its own session');
+    $assert->is($r->{mixed_checks}, 2, 'a failed vote forces a fresh check for the next target');
     $assert->is($json->encode([@{$r->{mixed}}{qw(scores notices messages history_rows vote_finishes)}]),
         $json->encode([[['carol', -1]], [['Watcher', '[karmawatch] carol received -- karma from Alice on #test']],
             [['#test', "carol's karma: -1 (rank #1)"]], 1, 2]),

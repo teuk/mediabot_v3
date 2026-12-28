@@ -202,7 +202,7 @@ sub processKarma {
     return unless is_channel($channel) && defined($nick) && length($nick)
         && defined($text) && $text =~ /(?:\+\+|--)/;
 
-    my $id_channel;
+    my ($id_channel, $verified);
     # One channel identity for both admission guards, matching the channel
     # cache. Keep the received spelling for wire output and stored history.
     my $channel_key = lc $channel;
@@ -293,7 +293,16 @@ sub processKarma {
         my $delta = ($op eq '++') ? 1 : -1;
         # Keep MB919 attempt accounting even when the owner cannot reconnect.
         # Pin the write, score, rank and history to one session for this vote.
-        my $dbh = Mediabot::Helpers::current_dbh($self);
+        # Reuse only a completed vote's session in this message. Hooks may
+        # replace the owner's handle between targets. Never replay a write.
+        my $dbh = $verified;
+        $verified = undef;
+        unless ($dbh && $self->{db} && eval {
+            my $current = $self->{db}->dbh;
+            $current && $current == $dbh && $dbh->{Active};
+        }) {
+            $dbh = Mediabot::Helpers::current_dbh($self);
+        }
         unless ($dbh) {
             botNotice($self, $nick, 'Karma: database unavailable.')
                 if $options && $options->{decorated_aliases};
@@ -307,7 +316,7 @@ sub processKarma {
             $sth->finish if $sth;
             next;
         }
-        $sth->finish;
+        my $clean = $sth->finish;
 
         # MB919: announce only a successfully stored vote. Keep cooldown and
         # attempt accounting above the write, including when SQL is unavailable.
@@ -325,20 +334,22 @@ sub processKarma {
         # Fetch updated score
         my $sth2 = $dbh->prepare('SELECT score FROM KARMA WHERE id_channel = ? AND nick = ?');
         if ($sth2 && $sth2->execute($id_channel, $target)) {
-            my $row = $sth2->fetchrow_hashref; $sth2->finish;
+            my $row = $sth2->fetchrow_hashref;
+            $clean = $sth2->finish && $row && $clean;
             my $score = $row ? $row->{score} : $delta;
             my $sign  = $score > 0 ? '+' : '';
 
             # T4: compute rank on channel
             my $rank_str = '';
-            eval {
+            my $rank_ok = eval {
                 my $sth_rank = $dbh->prepare(
                     'SELECT COUNT(*)+1 AS rank FROM KARMA WHERE id_channel=? AND score>?'
                 );
                 if ($sth_rank && $sth_rank->execute($id_channel, $score)) {
                     my $rr = $sth_rank->fetchrow_hashref;
-                    $sth_rank->finish;
+                    my $finished = $sth_rank->finish;
                     $rank_str = " (rank #$rr->{rank})" if $rr && defined $rr->{rank};
+                    $finished && $rr && defined $rr->{rank};
                 }
             };
 
@@ -401,7 +412,7 @@ sub processKarma {
 
             if ($sth_log && $sth_log->execute($id_channel, $target,
                     ($op eq '++' ? 1 : -1), $nick, $score)) {
-                $sth_log->finish;
+                $verified = $dbh if $sth_log->finish && $clean && $rank_ok;
             }
             else {
                 $sth_log->finish if $sth_log;
