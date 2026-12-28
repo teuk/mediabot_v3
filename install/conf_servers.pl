@@ -679,6 +679,8 @@ sub menuServers {
 		$sResponse = read_server_line();
 		return "q" unless defined $sResponse;
 		$sResponse = "a" if $sResponse eq "";
+		# Normalize only a single menu command. Whitespace alone is not Enter.
+		$sResponse = lc($1) if $sResponse =~ /\A[ \t]*([aArRqQ])[ \t]*\z/;
 	} until ($sResponse eq "a" || $sResponse eq "r" || $sResponse eq "q");
 	if ( $sResponse eq "a" ) {
 		while (1) {
@@ -699,7 +701,7 @@ sub menuServers {
 			log_message("Enter server id or (q)uit : ");
 			my $id_server = read_server_line();
 			return "q" unless defined $id_server;
-			last if $id_server eq "q";
+			last if $id_server =~ /\A[ \t]*[qQ][ \t]*\z/;
 			unless ($id_server =~ /\A[1-9][0-9]*\z/) {
 				log_messageln("Enter a positive numeric server ID.");
 				next;

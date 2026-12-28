@@ -168,10 +168,16 @@ performed. The wizard keeps the original spelling on insert and leaves
 existing rows unchanged. If several rows match, it reports the lowest
 server ID. A failed lookup stops the addition with status `10`.
 
+In the server menu, `a` adds a server, `r` starts removal and `q` exits.
+These commands accept either case and surrounding spaces or tabs. Enter
+alone selects add. A line containing only spaces or tabs repeats the menu.
+
 To remove a server, enter its numeric ID from the selected network.
 The wizard checks both IDs in the deletion query. If the server is absent
 or belongs to another network, it leaves the row untouched and prompts
-again. Enter `q` to cancel. Only one affected row confirms deletion.
+again. At the ID prompt, `q` or `Q` (also with surrounding spaces or tabs)
+cancels removal and returns to the menu. Enter the ID as digits without
+padding. Only one affected row confirms deletion.
 
 Removing the last server prevents normal startup unless you specify a
 server override. The helper releases the database lock and prompts for
