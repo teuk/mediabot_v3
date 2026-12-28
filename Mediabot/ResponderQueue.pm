@@ -152,13 +152,17 @@ sub _arm {
     $q->{busy} = 1;
     my $loop = $bot->{loop};
     weaken($bot);
+    # The same queue can outlive several timers. Consume each expiry once.
+    my $finished;
     eval {
         $loop->watch_time(after => 0.05, code => sub {
+            return if $finished++;
             return unless $bot && ($bot->{_responder_queue} // 0) == $q;
             _drain($bot, $q);
         });
         1;
     } or do {
+        return if $finished++;
         delete $bot->{_responder_queue};
         _count($bot, 'discards', scalar @{$q->{rows}});
         _depth($bot, []);
