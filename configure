@@ -154,10 +154,52 @@ report_missing_tools() {
     exit 1
 }
 
+# Only the parent wizard owns progress. SQL and checkpoint subshells keep
+# their own EXIT traps and propagate their status to the current step.
+quick_stage=''
+quick_can_resume=0
+
+quick_stage_done() {
+    [[ -n "$quick_stage" ]] || return 0
+    printf '%s OK\n' "$quick_stage" >&2
+    quick_stage=''
+}
+
+quick_stage_start() {
+    [[ -t 1 && -t 2 ]] || return 0
+    quick_stage_done
+    quick_stage="$1"
+    printf '%s IN PROGRESS\n' "$quick_stage" >&2
+}
+
+setup_exit() {
+    local rc=$1
+    shift
+    # Paths are passed only once mktemp has successfully created them.
+    if (( $# )); then rm -f -- "$@"; fi
+    [[ "$rc" -ne 0 && -n "$quick_stage" ]] || return 0
+    printf '%s FAILED (exit %s)\n' "$quick_stage" "$rc" >&2
+    # Do not recommend a replaced checkpoint or a changed configuration.
+    if (( quick_can_resume )) && (
+        LOG_READY=0
+        check_active_checkpoint
+        read_quick_checkpoint
+    ) >/dev/null 2>&1; then
+        printf 'Resume with: %s\n' "$(quick_resume_command)" >&2
+    fi
+}
+
 fresh_step() {
     if [[ "$INSTALL_MODE" == fresh && "$SYNC_ONLY" -eq 0 ]]; then
         step=$((step + 1))
-        log "[$step/$steps] $1"
+        local label="[$step/$steps] $1"
+        if [[ "$QUICK" -eq 1 && -t 1 && -t 2 ]]; then
+            quick_stage_start "$label"
+            # Already displayed above. Keep the existing single log entry.
+            log "$label" >/dev/null
+        else
+            log "$label"
+        fi
     fi
 }
 
@@ -865,6 +907,8 @@ resume_quick() {
     perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
     LOG_ID=$(wizard_log_io resume "") || fail "Cannot reopen $LOG_FILE"
     log "Resuming quick setup after database import."
+    quick_can_resume=1
+    quick_stage_start "[2/5] Check Perl modules and install missing dependencies"
     "$verifier" --verify-only || rc=$?
     # Only status 1 reports unavailable modules. Never escalate execution errors.
     if [[ "$rc" -eq 1 ]]; then
@@ -878,12 +922,15 @@ resume_quick() {
         printf 'ERROR: Perl module verification failed (exit %s). Check %s and retry --resume.\n' "$rc" "$verifier" >&2
         return "$rc"
     fi
+    quick_stage_start "[3/5] Check database credentials and schema"
     # Verify the original credentials and schema before touching IRC records.
     perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes
+    quick_stage_start "[4/5] Restore IRC settings"
     check_setup_log "$INSTALL_DIR/configure.log"
     check_active_checkpoint
     perl "$INSTALL_DIR/configure.pl" --conf="$CONFIG_FILE" --resume-quick \
         --quick-server="$quick_server" --quick-channel="$quick_channel"
+    quick_stage_start "[5/5] Verify database and configuration"
     perl "$DRIFT_TOOL" --conf "$CONFIG_FILE" --strict --types --indexes
     perl "$CONFIG_HELPER" --sample "$SAMPLE_CONF" --config "$CONFIG_FILE" --mode audit --strict
     finish_quick_setup "Configuration completed after resume"
@@ -1091,9 +1138,12 @@ if [[ "$RESUME" -eq 1 || "$QUICK" -eq 1 ]]; then
     cd "$APP_DIR"
     CONFIG_FILE="$(absolute_path "$CONFIG_FILE")"
     if [[ "$RESUME" -eq 1 ]]; then
+        trap 'setup_exit "$?"' EXIT
+        quick_stage_start "[1/5] Check saved configuration and checkpoint"
         check_configuration_outputs
         checkpoint="$(quick_checkpoint_path)"
         resume_quick
+        quick_stage_done
         quick_next_steps
         exit 0
     fi
@@ -1209,6 +1259,7 @@ else
     log "Fresh installation detected: $CONFIG_FILE"
     step=0
     steps=$((6 - SKIP_CPAN - 2 * SKIP_DB))
+    if [[ "$QUICK" -eq 1 ]]; then trap 'setup_exit "$?"' EXIT; fi
     fresh_step "Create configuration"
     if [[ "$SYNC_ONLY" -eq 0 && "$QUICK" -eq 0 ]]; then
         printf 'Press Enter to accept a default. Have your IRC server, nickname and console channel ready.\n'
@@ -1220,9 +1271,9 @@ fi
 
 # Register each path only after mktemp has successfully created it.
 DEFAULTS_FILE="$(make_overlay)"
-trap 'rm -f -- "$DEFAULTS_FILE"' EXIT
+trap 'setup_exit "$?" "$DEFAULTS_FILE"' EXIT
 OVERLAY_FILE="$(make_overlay)"
-trap 'rm -f -- "$DEFAULTS_FILE" "$OVERLAY_FILE"' EXIT
+trap 'setup_exit "$?" "$DEFAULTS_FILE" "$OVERLAY_FILE"' EXIT
 chmod 600 "$DEFAULTS_FILE" "$OVERLAY_FILE"
 
 YTDLP_PATH="$(command -v yt-dlp 2>/dev/null || true)"
@@ -1318,6 +1369,7 @@ if [[ "$INSTALL_MODE" == "fresh" ]]; then
             provision_quick_database
             unset quick_password
             active_checkpoint=$(checkpoint_identity) || fail "Database imported but cannot identify $checkpoint."
+            quick_can_resume=1
         else
             sudo "$INSTALL_DIR/db_install.sh" -c "$CONFIG_FILE"
         fi
@@ -1364,9 +1416,9 @@ if [[ "$SKIP_DB" -eq 0 ]]; then
     log "Next check  : $(schema_check_command)"
 fi
 
-if [[ "$QUICK" -eq 1 ]]; then finish_quick_setup "Configuration completed"; fi
-
 if [[ "$QUICK" -eq 1 ]]; then
+    finish_quick_setup "Configuration completed"
+    quick_stage_done
     quick_next_steps
 elif [[ "$INSTALL_MODE" == fresh ]]; then
     printf 'Before starting, review %s and run: perl -I. -c mediabot.pl\n' "$CONFIG_FILE"

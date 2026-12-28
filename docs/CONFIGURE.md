@@ -286,6 +286,14 @@ and the database schema. The separate foreground start command connects to
 IRC. Both commands use the project directory and selected configuration,
 even when launched from another directory.
 
+When both output streams go to the terminal, quick setup reports
+`IN PROGRESS` and `OK` for six steps after preflight. Step 3 covers both
+CPAN installation and verification as the bot user. The last step includes
+checkpoint cleanup. A failure during a step shows `FAILED` with the exit
+code. Read the preceding diagnostic before retrying. The wizard repeats
+the recovery command only if it can still verify the active checkpoint,
+configuration and required files. Redirected output keeps the compact logs.
+
 Use `./configure --quick --check` to preview prerequisites
 without connecting. Both commands check `mediabot.pl`, the SQL schema, IRC setup script,
 schema checker and CPAN scripts before prompting or invoking sudo. If a
@@ -362,6 +370,11 @@ Inspect `configure.log` and the database state before retrying.
 Keep any existing credentials. The quick path never resets an existing account.
 
 ## Resume an interrupted quick installation
+
+In a terminal, resume reports five steps. It checks the saved configuration
+and checkpoint, checks Perl dependencies, validates the database, restores
+IRC settings and runs final checks including cleanup. It skips database
+creation and import.
 
 When the database import finishes, the wizard prints a recovery command.
 Paste the complete command into Bash as the same user from any directory.

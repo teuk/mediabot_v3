@@ -1730,6 +1730,59 @@ SH
     # Stop in the CPAN phase after provisioning. Verify resume never
     # regenerates credentials, provisions again or repeats an IRC import.
     $ENV{MB51_RC} = 0;
+    SKIP: {
+        skip 'requires util-linux script for progress checks', 22 unless -x '/usr/bin/script' && $^O eq 'linux';
+        local $ENV{SHELL} = '/bin/sh';
+        my $start = sub {
+            local $ENV{MB2142_FILE} = "$dir/$_[0].conf";
+            return scalar qx{printf '%s\\n' '' '' '' y | /usr/bin/script -qec '$run -c "\$MB2142_FILE"' /dev/null 2>&1};
+        };
+        my $full = $start->('progress');
+        is($?, 0, 'terminal setup completes') or diag $full;
+        my @stages = $full =~ /\[(\d)\/6\] [^\n]*? (IN PROGRESS|OK)\r?$/mg;
+        is_deeply(\@stages, [map { ($_, 'IN PROGRESS', $_, 'OK') } 1..6], 'six ordered starts and completions');
+        like($full, qr/Configuration completed.*\[6\/6\] Verify configuration OK.*start manually/s,
+            'finish only after checkpoint cleanup');
+        unlike($output, qr/IN PROGRESS|\[6\/6\] Verify configuration OK/, 'keep redirected output compact');
+        {
+            local $ENV{MB51_RC} = 44;
+            my $sql = $start->('progress-db');
+            is($?, 44 << 8, 'retain database exit status');
+            like($sql, qr{\[2/6\] Set up the database and application user FAILED \(exit 44\)}, 'identify failed provisioning');
+            unlike($sql, qr{--resume|\[3/6\]}, 'no resume before import or later step');
+        }
+        {
+            local $ENV{MB61_SWAP} = "$dir/run/progress-swap.conf.quick-resume";
+            my $changed = $start->('progress-swap');
+            isnt($?, 0, 'replacement stops final cleanup');
+            like($changed, qr{\[6/6\] Verify configuration FAILED}, 'attribute cleanup failure to final step');
+            unlike($changed, qr{Resume with:|\[6/6\] Verify configuration OK}, 'never repeat advice for a replaced checkpoint');
+        }
+        local $ENV{MB53_STOP} = 1;
+        my $cpan = $start->('progress-cpan');
+        is($?, 47 << 8, 'retain CPAN exit status');
+        like($cpan, qr{\[3/6\] Install and verify Perl modules FAILED \(exit 47\).*Resume with: .*--resume -c \Q$dir/progress-cpan.conf\E}s,
+            'repeat recovery command after failure');
+        unlike($cpan, qr{\[3/6\].*modules OK|\[4/6\]}, 'no false completion or later stage');
+        my $retry = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/progress-cpan.conf"';
+        {
+            local $ENV{MB53_DRIFT} = 42;
+            my $blocked = qx{/usr/bin/script -qec '$retry' /dev/null </dev/null 2>&1};
+            is($?, 42 << 8, 'retain resume schema error');
+            like($blocked, qr{\[3/5\] Check database credentials and schema FAILED \(exit 42\).*Resume with: .*--resume -c \Q$dir/progress-cpan.conf\E}s,
+                'repeat command on verified resume failure');
+            unlike($blocked, qr{\[4/5\]|start manually}, 'stop before IRC and launch advice');
+        }
+        my $done = qx{/usr/bin/script -qec '$retry' /dev/null </dev/null 2>&1};
+        is($?, 0, 'terminal resume completes') or diag $done;
+        my @steps = $done =~ /\[(\d)\/5\] [^\n]*? (IN PROGRESS|OK)\r?$/mg;
+        is_deeply(\@steps, [map { ($_, 'IN PROGRESS', $_, 'OK') } 1..5], 'five ordered resume steps');
+        unlike($done, qr/Set up the database|FAILED/, 'no provisioning on resume');
+        my $bad = qx{/usr/bin/script -qec '$retry' /dev/null </dev/null 2>&1};
+        isnt($?, 0, 'missing checkpoint stops resume');
+        like($bad, qr{\[1/5\] .*FAILED}, 'identify failed checkpoint verification');
+        unlike($bad, qr{Resume with:|\[2/5\]}, 'no advice for missing checkpoint');
+    }
     {
         local $ENV{MB86_CUT} = 'replace';
         local $ENV{MB59_IMPORT_RC} = 52;
