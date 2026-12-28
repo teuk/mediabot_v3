@@ -824,5 +824,40 @@ for my $stage (qw(add start callback)) {
             [[1,'Responder: cache read failed']], "$stage logs one generic warning");
     }
 }
+{
+    no warnings qw(once redefine);
+    my $b = fixture_1437();
+    my (@timers, @jobs, @seen);
+    local *Mediabot::ResponderQueue::now = sub { 5 };
+    local *MB2151::Loop::watch_time = sub {
+        my ($loop, %args) = @_;
+        push @timers, $args{code};
+    };
+    $b->{loop} = bless {}, 'MB2151::Loop';
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        push @jobs, $args{on_done};
+        return 1;
+    };
+    my $enqueue = sub {
+        my ($text) = @_;
+        Mediabot::ResponderQueue::enqueue($b, '#test', $text, sub { push @seen, $text });
+    };
+    Mediabot::ResponderQueue::enqueue($b, '#test', 'first', sub {
+        push @seen, 'first';
+        delete $b->{_responder_queue};
+        $enqueue->('fresh');
+    });
+    $enqueue->('stale');
+    $timers[0]->();
+    $jobs[0]->({ok=>1, value=>{queries=>2, values=>[32,45]}});
+    is_deeply(\@seen, ['first'], 'replacing the queue revokes remaining callbacks');
+    ok($b->{_responder_queue}, 'old completion preserves the replacement queue');
+    $timers[1]->();
+    is(scalar @jobs, 2, 'replacement timer starts its lookup');
+    $jobs[1]->({ok=>1, value=>{queries=>1, values=>[61]}}) if $jobs[1];
+    is_deeply(\@seen, [qw(first fresh)], 'replacement turn runs once');
+    ok(!$b->{_responder_queue}, 'replacement queue released');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
