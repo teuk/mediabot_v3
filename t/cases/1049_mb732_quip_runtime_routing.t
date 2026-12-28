@@ -2,6 +2,7 @@ use strict;
 use warnings;
 use utf8;
 use Mediabot::AI::ConversationRuntimeState;
+use Mediabot::AI::MetaRuntime ();
 use Mediabot::AI::ConversationDryRun;
 use Mediabot::AI::ConversationObserver;
 use Mediabot::AI::ConversationEmission;
@@ -36,7 +37,7 @@ return sub {
     my($a)=@_;
     my $main=do { open my $fh,'<:encoding(UTF-8)','mediabot.pl' or die $!;local $/;<$fh> };
     my $helpers='';
-    for my $name (qw(_spark_game_active _conversation_busy _wit_send_transport _wit_sync_sender_arm)) {
+    for my $name (qw(_spark_game_active _spark_delivery_state _spark_action_arm_enabled _conversation_busy _wit_send_transport _wit_sync_sender_arm)) {
         my($source)=$main =~ /(sub \Q$name\E \{.*?\n\})/s;
         die "Missing runtime helper $name" unless defined $source;
         $helpers.=$source."\n";
@@ -132,6 +133,75 @@ return sub {
                 $a->ok($bot->{wire}[0][2]{no_defer},'mb732: shared transport requests immediate-only delivery');
             }
         }
+    }
+
+    # MB2170: exercise both sides of provider submission through public ingress.
+    for my $mode (qw(wit quip mixed)) {
+        for my $case (qw(pending late other released)) {
+            my $clock=2000;
+            my $ex=MB732Runtime::Executor->new;
+            my $state=Mediabot::AI::ConversationRuntimeState->new;
+            $state->mark_connected;
+            $state->update_isupport('CASEMAPPING=rfc1459');
+            $state->mark_joined('#[bot]');
+            my $bot={flags=>{Wit=>$mode ne 'quip',Quip=>$mode ne 'wit'},
+                conf=>MB732Runtime::Conf->new,logger=>MB732Runtime::Logger->new,wire=>[],
+                wit_runtime_state=>$state,wit_dryrun=>Mediabot::AI::ConversationDryRun->new(
+                    executor=>$ex,runtime_state=>$state,clock=>sub{$clock})};
+            my $meta=$bot->{_meta_ai_runtime}=Mediabot::AI::MetaRuntime->new(bot=>$bot);
+            my $key=$case eq 'other' ? '#other' : "rfc1459\0#{bot}";
+            $meta->{jobs}{$key}={kind=>'conversation'} unless $case eq 'late';
+            my $irc=MB732Runtime::IRC->new;
+            for my $pair (['Alice','A confident claim.'],['Bob','A skeptical reply.'],['Alice','Some cheerful banter.']) {
+                $hook->($bot,$irc,'#[Bot]',@$pair,0);$clock++;
+            }
+            $a->is(scalar @{$ex->{calls}},$case =~ /^(pending|released)$/ ? 0:1,"$mode submission $case");
+            $meta->{jobs}{$key}=1 if $case eq 'late';
+            if ($case eq 'released') {
+                delete $meta->{jobs}{$key};
+                $hook->($bot,$irc,'#[Bot]','Bob','That went surprisingly well.',0);
+            }
+            $bot->{checks}=[];
+            $ex->complete;
+            $a->is(scalar @{$bot->{wire}},$case =~ /^(pending|late)$/ ? 0:1,"$mode delivery $case");
+            $a->is(scalar @{$bot->{checks}},0,"$mode skips late SQL") if $case eq 'late';
+            delete $bot->{_meta_ai_runtime};
+        }
+    }
+
+    {
+        require Mediabot::Hailo;
+        my $state=Mediabot::AI::ConversationRuntimeState->new;
+        $state->mark_connected;
+        $state->mark_joined('#room');
+        my $bot={flags=>{Spark=>1},conf=>MB732Runtime::Conf->new,
+            wit_runtime_state=>$state,spark_orchestrator=>bless({},'MB732Runtime::Pressure')};
+        local *MB732Runtime::Pressure::delivery_pressure=sub { +{} };
+        local *MB732Runtime::Pressure::flood_suppressed=sub { 0 };
+        my $meta=$bot->{_meta_ai_runtime}=Mediabot::AI::MetaRuntime->new(bot=>$bot);
+        my @pending;
+        local *Mediabot::Hailo::hailo_post_edit_runtime=sub { bless {},'MB732Runtime::PostEdit' };
+        local *Mediabot::Hailo::_hailo_conf_bool=sub { 1 };
+        local *Mediabot::Hailo::_hailo_command_prefixes=sub { ['!'] };
+        local *Mediabot::Helpers::channel_lang=sub { 'en' };
+        local *Mediabot::Hailo::hailo_channel_policy=sub { +{master=>1,chatter=>1,respond=>1} };
+        local *MB732Runtime::PostEdit::submit=sub {
+            my ($self,%args)=@_;
+            push @pending,$args{state_cb};
+            return {accepted=>1};
+        };
+        my $submit=sub { Mediabot::Hailo::hailo_submit_candidate($bot,channel=>'#Room',
+            trigger=>'A cheerful line',candidate=>'A cheerful answer',mode=>shift) };
+        $a->ok($submit->('chatter'),'idle room accepts Hailo chatter');
+        $meta->{jobs}{'#room'}=1;
+        $a->ok(!$pending[0]->()->{enabled},'late Hailo chatter yields');
+        $a->ok(!$submit->('chatter'),'busy room declines spontaneous Hailo work');
+        $a->ok($submit->('mention') && $pending[1]->()->{enabled},'explicit Hailo reply remains eligible');
+        for my $ch ('#Room','#other') {
+            my $gate=MB732Runtime::_spark_delivery_state($bot,$ch);
+            $a->is($gate->{$_},$ch eq '#Room'?1:0,"$ch Spark $_") for qw(bot_pressure action_bot_pressure);
+        }
+        delete $bot->{_meta_ai_runtime};
     }
 
     # MB2168: a direct turn takes priority only in the same logical room.

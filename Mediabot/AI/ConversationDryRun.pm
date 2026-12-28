@@ -190,7 +190,7 @@ sub handle_public_line {
 
     my $now = $self->{clock}->();
 
-    if ($quip && (ref($room) ne 'HASH' || !$room->{ready} || $context_blocked)) {
+    if ($context_blocked || ($quip && (ref($room) ne 'HASH' || !$room->{ready}))) {
         my $reason = $context_blocked ? 'conversation_busy'
             : ref($room) eq 'HASH' ? $room->{reason} : 'room_error';
         $on_observation->(_runtime_no_reply($reason, language => $language, provider => 'auto'));
