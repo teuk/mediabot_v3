@@ -30,11 +30,22 @@ sub key {
 sub cached {
     my ($bot, $key, $now) = @_;
     my $cache = $bot->{_responder_misses} or return 0;
-    my ($queue, $seen) = @$cache{qw(order seen)};
-    while (@$queue && $now - $seen->{$queue->[0]} >= 1) {
-        delete $seen->{shift @$queue};
-    }
-    return exists $seen->{$key};
+    # Expiry mutates both structures. A failed eviction must not escape
+    # the IRC handler or leave a batch permanently busy.
+    my $hit;
+    eval {
+        my ($queue, $seen) = @$cache{qw(order seen)};
+        while (@$queue && $now - $seen->{$queue->[0]} >= 1) {
+            delete $seen->{shift @$queue};
+        }
+        $hit = exists $seen->{$key};
+        1;
+    } or do {
+        delete $bot->{_responder_misses};
+        _warn($bot, 'cache read failed');
+        return 0;
+    };
+    return $hit;
 }
 
 sub remember {
