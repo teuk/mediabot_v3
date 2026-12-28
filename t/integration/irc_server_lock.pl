@@ -34,12 +34,22 @@ sub connect_db {
 }
 
 sub start_helper {
-    my ($name, $answers) = @_;
+    my ($name, $answers, $at_menu) = @_;
     open my $file, '>', "$name.conf" or die $!;
     print {$file} $fixture or die $!;
     close $file or die $!;
     my $pid = open2(my $out, my $input, 'timeout', '15', 'bash', "$root/configure", '-s', "$name.conf");
     $answers //= "y\na\n$host\n";
+    if ($at_menu) {
+        print {$input} "y\n" or die $!;
+        $input->flush or die $!;
+        my $prompt = '';
+        until ($prompt =~ /Choose what to do/) {
+            sysread($out, my $chunk, 4096) or die "Server menu not reached\n";
+            $prompt .= $chunk;
+        }
+        $at_menu->();
+    }
     print {$input} $answers or die $!;
     close $input or die $!;  # EOF exits both the menu and a duplicate retry prompt.
     return [$pid, $out];
@@ -135,6 +145,25 @@ die "Prefix collision changed configuration\n" unless do { local $/; <$unchanged
 close $unchanged or die $!;
 print "MB2128 rejected 191-character prefix collision and preserved configuration\n";
 $db->do('DELETE FROM NETWORK WHERE id_network IN (?,?)', undef, $winner_id, $prefix_id);
+
+# Pause at the actual prompt and rename only the case. The network ID
+# and case-insensitive SQL equality both survive this change.
+my ($server_id) = $db->selectrow_array('SELECT id_server FROM SERVERS WHERE id_network=?', undef, $id);
+die "No fixture server\n" unless $server_id;
+for my $case (['add', "a\nrename.example.test\n"], ['remove', "r\n$server_id\n"], ['quit', "q\n"]) {
+    my ($action, $answers) = @$case;
+    my $child = start_helper("rename-$action", $answers, sub {
+        die "Rename failed\n" unless $db->do('UPDATE NETWORK SET network_name=? WHERE id_network=?',
+            undef, uc($network), $id) == 1;
+    });
+    my $text = finish_helper($child, 10);
+    die "Missing stale network diagnostic ($action)\n" unless $text =~ /select the network again/i
+        && $text !~ /Configuration written|added in SERVERS|Deleted server/;
+    my ($rows) = $db->selectrow_array('SELECT COUNT(*) FROM SERVERS WHERE id_network=?', undef, $id);
+    die "Server list changed ($action)\n" unless $rows == 1 && $count->() == 1;
+    $db->do('UPDATE NETWORK SET network_name=? WHERE id_network=?', undef, $network, $id);
+    print "MB2130 rejected stale $action after case-only rename, server preserved\n";
+}
 
 # Hold the add lock until the helper has selected the network. The foreign
 # key must cascade the existing server and reject a subsequent stale insert.
