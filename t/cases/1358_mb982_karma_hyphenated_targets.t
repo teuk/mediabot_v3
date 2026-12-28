@@ -459,6 +459,19 @@ for my $entry ('Mediabot::Karma') {
     $say->('Relay','#test','salut mediabot');
     is(scalar @meta,3,'no partial, channel or automated turn');
 
+    {
+        local $bot->{_meta_ai_runtime}=Mediabot::AI::MetaRuntime->new(bot=>$bot);
+        my @implicit;
+        local *Mediabot::AI::MetaRuntime::take_followup=sub {+{depth=>0}};
+        local *Mediabot::AI::MetaRuntime::handle_followup=sub {push @implicit,$_[5];1};
+        $say->('Reader','#test','Et qui jouait avec elle ?');
+        $say->('Relay','#test','Et ensuite ?');
+        $say->('Reader','#test','Et ensuite Mediabot ?');
+        is_deeply(\@implicit,['Et qui jouait avec elle ?'],'only non-bot unaddressed text can consume a continuation');
+        is(scalar @meta,4,'explicit mention still routes exactly once');
+        pop @meta;
+    }
+
     local $MB1126::Ingress::bNickTriggerCommand=1;
     local *MB1126::Bot::mbCommandPublic=\&Mediabot::mbCommandPublic;
     local *Mediabot::checkChanFlood=sub {0};

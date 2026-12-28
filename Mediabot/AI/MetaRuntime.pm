@@ -5,6 +5,8 @@ use Mediabot::IRC::DeliveryContext qw(capture_delivery_context delivery_context_
 use Mediabot::IRC::TextBudget qw(_utf8_text_bytes);
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use utf8;
+use Scalar::Util qw(weaken);
+use Encode qw(encode);
 use Digest::SHA qw(sha256_hex);
 use File::Basename qw(dirname);
 use File::Spec;
@@ -143,7 +145,7 @@ sub _scope {
 sub _decision {
     my ($self,$code)=@_;
     my %allowed=map {$_=>1} qw(
-        accepted_bare accepted_punctuated disabled unavailable legacy_fallback
+        accepted_bare accepted_punctuated accepted_followup disabled unavailable legacy_fallback
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
@@ -439,14 +441,93 @@ sub _log_event {
     }
     eval {$self->{bot}{logger}->log(0,$line)} if defined $line;
 }
+# A delivered turn offers only the next public line a chance to continue.
+# Do not retain channel text, raw masks, clients or delivery callbacks.
+sub _offer_followup {
+    my ($self,$key,$channel,$ticket,$signature,$depth)=@_;
+    return if $depth>=2;
+    my $now=$self->{clock}->();
+    my $windows=$self->{followups}||={};
+    for my $room (keys %$windows) {
+        delete $windows->{$room} if $now-$windows->{$room}{at}>60;
+    }
+    return if keys(%$windows)>=128;
+    my $binding=capture_delivery_context($self->{bot},$channel);
+    return unless $binding->{irc} && $binding->{runtime} && defined $binding->{generation};
+    weaken($binding->{irc});
+    weaken($binding->{runtime});
+    $windows->{$key}={at=>$now,depth=>$depth,signature=>$signature,binding=>$binding,
+        map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch)};
+}
+
+# Consume before command/exclusion returns. An intervening line can silence
+# speculative work, but must never cancel an explicit request.
+sub take_followup {
+    my ($bot,$nick,$channel)=@_;
+    my $self=$bot->{_meta_ai_runtime} or return;
+    my $key=channel_key($bot,$channel);
+    my $job=$self->{jobs}{$key};
+    return unless $job || $self->{followups}{$key};
+    my $mapping=eval {$bot->{wit_runtime_state}->casemapping} // 'ascii';
+    my $own=eval {$bot->{irc}->nick};
+    return if defined($own) && fold_irc($nick,$mapping) eq fold_irc($own,$mapping);
+    if ($job) {
+        $job->{interrupted}=1;
+        delete $self->{jobs}{$key} if $job->{implicit};
+    }
+    return delete $self->{followups}{$key};
+}
+
+sub _continuation {
+    my ($line)=@_;
+    return 0 unless defined($line) && length($line)<=120 && $line !~ m{[\x00-\x1f@#:/,;]|\bwww\.}i;
+    return $line =~ /\A(?:
+        (?:et\s+)?qui\s+(?:[\p{L}]+ait|a\s+[\p{L}]+)\s+(?:[\p{L}'’_-]+\s+){0,4}
+            avec\s+(?:lui|elle|eux|elles)\s*\?
+        |et\s+(?:ensuite|apr[eè]s|en\s+quelle\s+ann[eé]e|[aà]\s+quelle\s+date)\s*\?
+        |(?:tu\s+peux|peux-tu)\s+(?:pr[eé]ciser|d[eé]velopper|donner\s+un\s+exemple)\s*\?
+        |(?:et\s+)?(?:d['’]autres\s+(?:infos|d[eé]tails)|plus\s+de\s+d[eé]tails|tes\s+sources)\s*\?
+        |(?:sur|pour)\s+ce(?:tte)?\s+(?:chanson|titre|point|sujet|exemple|version)\s+(?:pr[eé]cise?|particuli[eè]re?)\s*[.?]?
+        |(?:and\s+)?(?:who|what)\s+(?:[a-z'-]+\s+){0,7}with\s+(?:him|her|them)\s*\?
+        |(?:what\s+happened\s+next|any\s+more\s+details|your\s+sources)\s*\?
+    )\z/ix ? 1:0;
+}
+
+sub handle_followup {
+    my ($bot,$window,$message,$nick,$channel,$line)=@_;
+    return 0 unless $window && _continuation($line);
+    my $self=$bot->{_meta_ai_runtime} or return 0;
+    my $age=$self->{clock}->()-$window->{at};
+    return 0 if $age<0 || $age>60 || $window->{depth}>=2;
+    my $binding=$window->{binding};
+    return 0 unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
+    return 0 unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
+    my $id=_identity($bot,$message,$nick);
+    return 0 unless defined($id) && Mediabot::AI::MetaMemory->actor($id) eq $window->{actor};
+    my $mapping=$bot->{wit_runtime_state}->casemapping;
+    my %members=map {fold_irc($_,$mapping)=>1} $bot->gethChannelsNicksOnChan($channel);
+    while ($line =~ /($NICK_TOKEN)/g) {
+        return 0 if $members{fold_irc($1,$mapping)};
+    }
+    my $cfg=settings($bot->{conf});
+    return 0 unless sha256_hex(encode('UTF-8',$self->_scope($channel))) eq $window->{scope}
+        && $self->_signature($cfg) eq $window->{signature}
+        && policy_epoch($bot,$channel)==$window->{metaai_policy_epoch}
+        && $self->_enabled($cfg,$channel) && $self->_memory($cfg)->current($window);
+    $self->_decision('accepted_followup');
+    return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1);
+}
+
 sub _ask {
-    my ($self,$message,$nick,$channel,$prompt,$cfg)=@_;
+    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth)=@_;
+    $depth//=0;
     my $bot=$self->{bot};my $lang=Mediabot::Helpers::channel_lang($bot,$channel);
     my $scope=$self->_scope($channel);my $key=channel_key($bot,$channel);
+    delete $self->{followups}{$key};
     my $memory=eval {$self->_memory($cfg)};
-    unless ($memory) {$self->_notice($nick,$lang,'memory');return 1}
+    unless ($memory) {$self->_notice($nick,$lang,'memory') unless $depth;return 1}
     my $actor=_identity($bot,$message,$nick);
-    unless (defined $actor) {$self->_decision('missing_identity');$self->_notice($nick,$lang,'failed');return 1}
+    unless (defined $actor) {$self->_decision('missing_identity');$self->_notice($nick,$lang,'failed') unless $depth;return 1}
     if ($prompt eq '/forget') {
         my $ok=eval {
             $memory->forget_actor($scope,$actor);
@@ -462,13 +543,13 @@ sub _ask {
         delete $self->{jobs}{$key} if $ok && ref($pending) eq 'HASH'
             && ($pending->{kind}//'') eq 'conversation';
         $self->_cancel_preview($key) if $ok;
-        $self->_notice($nick,$lang,$ok?'forgotten':'memory');return 1;
+        $self->_notice($nick,$lang,$ok?'forgotten':'memory') unless $depth;return 1;
     }
     my $generation=eval {$bot->{wit_runtime_state}->capture_generation($channel)};
     unless (defined $generation) {$self->_decision('missing_generation');return 1}
     if (exists($self->{jobs}{$key}) || keys(%{$self->{jobs}})>=$cfg->{max_jobs}) {
         $self->_decision(exists($self->{jobs}{$key})?'channel_busy':'global_busy');
-        $self->_notice($nick,$lang,'busy');return 1;
+        $self->_notice($nick,$lang,'busy') unless $depth;return 1;
     }
     my $now=$self->{clock}->();
     for my $bucket ($key,'__global__') {
@@ -476,19 +557,19 @@ sub _ask {
     }
     if (@{$self->{rate}{$key}}>=$cfg->{rate_max} || @{$self->{rate}{__global__}}>=$cfg->{global_rate_max}) {
         $self->_decision(@{$self->{rate}{$key}}>=$cfg->{rate_max}?'channel_rate':'global_rate');
-        $self->_notice($nick,$lang,'rate');return 1;
+        $self->_notice($nick,$lang,'rate') unless $depth;return 1;
     }
     my $recall=clean($prompt) =~ /\A (?:(?:et|and)\s+)?
         (?:(?:quelles\s+sont\s+)?(?:tes|vos|les)\s+|(?:what\s+are\s+)?your\s+)? sources? \s*[?!.]* \z/ix;
     my @providers=grep {provider_configured($bot->{conf},$_)} @{$cfg->{providers}};
-    if (!$recall && @providers<$cfg->{min_providers}) {$self->_notice($nick,$lang,'not_enough_providers');return 1}
+    if (!$recall && @providers<$cfg->{min_providers}) {$self->_notice($nick,$lang,'not_enough_providers') unless $depth;return 1}
     my $ticket=eval {$memory->begin_turn($scope,$actor,$prompt,$cfg->{daily_limit},$nick,$recall)};
-    unless ($ticket) {$self->_notice($nick,$lang,'memory');return 1}
-    if ($ticket->{error}) {$self->_notice($nick,$lang,$ticket->{error});return 1}
+    unless ($ticket) {$self->_notice($nick,$lang,'memory') unless $depth;return 1}
+    if ($ticket->{error}) {$self->_notice($nick,$lang,$ticket->{error}) unless $depth;return 1}
     $ticket->{metaai_policy_epoch}=policy_epoch($bot,$channel);
     push @{$self->{rate}{$key}},$now;push @{$self->{rate}{__global__}},$now;
     my $signature=$self->_signature($cfg);
-    my $owner={kind=>'conversation'};$self->{jobs}{$key}=$owner;
+    my $owner={kind=>'conversation',implicit=>$depth};$self->{jobs}{$key}=$owner;
     $self->_cancel_preview($key);
     my $owns=sub {
         my $current=$self->{jobs}{$key};
@@ -519,7 +600,7 @@ sub _ask {
                 .' web_attempted='.(ref($result) eq 'HASH' && $result->{web_attempted}?1:0)
                 .' citation_repair='.(ref($result) eq 'HASH' && $result->{citation_repair}?1:0);
             eval {$bot->{logger}->log(0,$line)};
-            $self->_notice($nick,$lang,$error =~ /web/ ? 'web':'failed');return;
+            $self->_notice($nick,$lang,$error =~ /web/ ? 'web':'failed') unless $depth;return;
         }
         my $sources=ref($result->{sources}) eq 'ARRAY'?$result->{sources}:[];
         my $deliver=sub {
@@ -529,13 +610,19 @@ sub _ask {
             my $urls=display_urls($sources,$presentation,$base);
             my @displayed;
             my $source_line=@$sources?_source_line($sources,$lang,$urls,\@displayed):undef;
-            if (@$sources && !defined($source_line)) {$self->_decision('source_format_failed');$release->();$self->_notice($nick,$lang,'web');return}
+            if (@$sources && !defined($source_line)) {$self->_decision('source_format_failed');$release->();$self->_notice($nick,$lang,'web') unless $depth;return}
             my $chunks=$recall && defined($source_line) ? [$source_line] : format_meta_reply($result->{answer});
-            unless (@$chunks) {$self->_decision('empty_answer');$release->();$self->_notice($nick,$lang,'failed');return}
+            unless (@$chunks) {$self->_decision('empty_answer');$release->();$self->_notice($nick,$lang,'failed') unless $depth;return}
             push @$chunks,$source_line if defined($source_line) && !$recall;
             $self->_emit($channel,$chunks,$cfg,$alive,sub {
                 my ($sent)=@_;
-                eval {$memory->commit_turn($ticket,$sent,\@displayed,$result->{intent_route})} if defined($sent) && !$recall;
+                if (defined($sent) && !$recall) {
+                    eval {
+                        my $saved=$memory->commit_turn($ticket,$sent,\@displayed,$result->{intent_route});
+                        $self->_offer_followup($key,$channel,$ticket,$signature,$depth)
+                            if $saved && $owns->() && !$owner->{interrupted};
+                    };
+                }
                 $release->();
                 my $shortened=grep {$urls->{$_} ne $_} keys %$urls;
                 my $anchors=defined($result->{evidence_anchors}) && !ref($result->{evidence_anchors})
@@ -571,7 +658,7 @@ sub _ask {
     my $client=eval {$self->{client_factory} ? $self->{client_factory}->(\%overrides,\@order)
         : Mediabot::AI::Client->new(conf=>$bot->{conf},loop_owner=>$bot,
             config_overrides=>\%overrides,provider_order=>\@order)};
-    unless ($client) {$self->_decision('client_failed');$release->();$self->_notice($nick,$lang,'failed');return 1}
+    unless ($client) {$self->_decision('client_failed');$release->();$self->_notice($nick,$lang,'failed') unless $depth;return 1}
     my $web=Mediabot::AI::MetaWeb->new(api_key=>eval {$bot->{conf}->get('tavily.API_KEY')} // '',
         domains=>$cfg->{domains},clock=>$self->{clock});
     my $web_start=$self->{web_start} || sub {
