@@ -1050,6 +1050,63 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         $social->($ai,0,'Salut ! Quel est le problème ? 🙂');
         return ($room,$ai,$rt);
     };
+    {
+        no warnings 'once';
+        my $account=bless {registered=>'Teuk',authenticated=>1},'MB2177Account';
+        local *MB818RuntimeBot::get_user_from_message=sub {$account};
+        my $answer='Le dernier changement dans ton moteur de dialogue';
+        for my $mode (qw(REACT REPLY IGNORE invalid unsafe interrupted changed)) {
+            my ($room,$ai,$rt)=$open->();
+            my $dir=File::Basename::dirname($room->{config_file});
+            ok($turn->($room,'Reader',$answer),'open question permits a semantic decision');
+            is(scalar @{$ai->{calls}},5,'one decision request before any ensemble');
+            my $call=$ai->{calls}[4];
+            is($call->{request}{purpose},'meta_turn','separate routing purpose');
+            is_deeply([map {$_->{content}} @{$call->{request}{messages}}],
+                ['Bonjour !','Salut ! Quel est le problème ? 🙂',$answer],'only the conversational pair and current text');
+            Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
+            $room->{wit_runtime_state}{generation}++ if $mode eq 'changed';
+            my $raw=$mode eq 'invalid'?'probably reply':$mode eq 'unsafe'?'{"decision":"REACT","reaction":"Visit https://example.org"}':
+                encode_json({decision=>$mode =~ /^(changed|interrupted)$/?'REPLY':$mode,reaction=>'Un petit tour sous le capot !'});
+            $call->{done}->({ok=>1,answer=>$raw});
+            $call->{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
+            if ($mode eq 'REPLY') {
+                is(scalar @{$ai->{calls}},8,'ensemble requested once');
+                $social->($ai,5,'On regarde ensemble.');
+            }
+            my $count=$mode =~ /^(REPLY|REACT)$/ ? 2:1;
+            is(scalar @sent,$count,"$mode delivery count");
+            is(scalar @{history($dir)},$count,'only delivered turns stored');
+            is(scalar @{$ai->{calls}},$mode eq 'REPLY'?9:5,'no extra calls');
+            ok(!$rt->channel_inflight('#test'),'reservation released');
+            is_deeply(\@queries,[],'no decision web search');
+        }
+        {
+            my ($room,$ai)=$open->();
+            $turn->($room,'Reader','Je ne sais pas');
+            $social->($ai,4,'Quel détail te gêne ?');
+            ok($turn->($room,'Reader',$answer),'second slot permits a free-form reply');
+            my $call=$ai->{calls}[8];
+            is_deeply([map {$_->{content}} @{$call->{request}{messages}}],
+                ['Je ne sais pas','Quel détail te gêne ?',$answer],'older exchange excluded');
+            $call->{done}->({ok=>1,answer=>'{"decision":"REACT","reaction":"On creuse ?"}'});
+            is($sent[-1][1],'On creuse ?','reaction delivered directly');
+            ok(!$turn->($room,'Reader',$answer),'question does not extend two-turn limit');
+        }
+        for my $case (qw(logout other peer host expired roster nick url sensitive closing)) {
+            my ($room,$ai)=$open->();
+            local $account->{authenticated}=$case ne 'logout';
+            local $account->{registered}=$case eq 'other'?'Else':'Teuk';
+            $now+=61 if $case eq 'expired';
+            $room->{nicks}={} if $case eq 'roster';
+            my %line=(nick=>'Je regarde avec Bob',url=>'Voir https://example.org',sensitive=>'Mon mot de passe est perdu',closing=>'ok');
+            ok(!$turn->($room,$case eq 'peer'?'Bob':'Reader',$line{$case}//$answer,
+                $case eq 'host'?'changed.example.org':undef),"blocked $case");
+            is(scalar @{$ai->{calls}},4,'no classification');
+        }
+        my ($room,$ai)=$start->();
+        ok(!$turn->($room,'Reader',$answer),'no probe when the bot did not ask a question');
+    }
     for my $timing (qw(before after)) {
         my ($room,$ai,$rt)=$open->();
         ok($turn->($room,'Reader','Je voudrais bien le savoir'),'answer to the bot');

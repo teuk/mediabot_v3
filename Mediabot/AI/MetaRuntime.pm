@@ -146,6 +146,7 @@ sub _decision {
     my ($self,$code)=@_;
     my %allowed=map {$_=>1} qw(
         accepted_bare accepted_punctuated accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
+        turn_reply turn_react turn_ignore turn_failed
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
@@ -553,14 +554,26 @@ sub handle_unaddressed {
 }
 
 sub _same_speaker {
-    my ($bot,$message,$nick,$channel,$line,$actor)=@_;
+    my ($bot,$message,$nick,$channel,$line,$actor,$require_member)=@_;
     my $id=_identity($bot,$message,$nick);
     return 0 unless defined($id) && Mediabot::AI::MetaMemory->actor($id) eq $actor;
     my $mapping=$bot->{wit_runtime_state}->casemapping;
     my %members=map {fold_irc($_,$mapping)=>1} $bot->gethChannelsNicksOnChan($channel);
+    return 0 if $require_member && !$members{fold_irc($nick,$mapping)};
     while ($line =~ /($NICK_TOKEN)/g) {
         return 0 if $members{fold_irc($1,$mapping)};
     }
+    return 1;
+}
+
+# Eligibility only. The model decides whether this answers the bot.
+sub _probe_candidate {
+    my ($line)=@_;
+    return 0 unless length($line)<=200 && $line =~ /\A\p{L}/;
+    return 0 if $line =~ m{[\p{C}@#:/=\\]|\w\.\w|[\w-]{32,}|\d{7}|
+        \b(?:password|passwd|secret|token|mot\s+de\s+passe|mdp|api[-_ ]?key|cl[eé]\s+api)\b}ix;
+    return 0 if standalone_request($line) || is_acknowledgement($line)
+        || Mediabot::AI::MetaPolicy::disputes_answer($line);
     return 1;
 }
 
@@ -582,9 +595,11 @@ sub handle_followup {
             : $window->{author_only} eq 'author' ? 'credit_source' : 'recognition_source';
     }
     my $candidate=($intent && $line =~ /\?\s*\z/) || (!$window->{author_only} && _continuation($line,$window->{asked}));
+    my $probe=!$candidate && !$window->{author_only} && $window->{asked} && !$intent
+        && _probe_candidate($line);
     # A short aside by this same speaker may intervene after a local
     # identity answer. Never promote it, retain its text or reset the clock.
-    return 0 unless $candidate || ($window->{author_only} && !$window->{aside}
+    return 0 unless $candidate || $probe || ($window->{author_only} && !$window->{aside}
         && length($line)<=120 && $line =~ /\A\p{L}/ && $line !~ m{[\x00-\x1f@#:/]});
     my $self=$bot->{_meta_ai_runtime} or return 0;
     my $age=$self->{clock}->()-$window->{at};
@@ -592,8 +607,12 @@ sub handle_followup {
     my $binding=$window->{binding};
     return 0 unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
     return 0 unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
-    return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$window->{actor});
-    unless ($candidate) {
+    return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$window->{actor},$probe);
+    if ($probe) {
+        return 0 if Mediabot::AI::MetaKnowledge::plan($bot,$line,$self->{clock}->());
+        return 0 unless Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
+    }
+    unless ($candidate || $probe) {
         $window->{aside}=1;
         $self->{followups}{channel_key($bot,$channel)}=$window;
         return 0;
@@ -609,11 +628,11 @@ sub handle_followup {
             {kind=>'project_author',intent=>$intent},$window->{depth}+1);
     }
     $self->_decision('accepted_followup');
-    return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1);
+    return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1,$probe);
 }
 
 sub _ask {
-    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth)=@_;
+    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe)=@_;
     # Explicit addresses omit depth. A standalone implicit turn starts at zero.
     my $implicit=defined $depth;
     $depth//=0;
@@ -657,6 +676,7 @@ sub _ask {
     }
     my $recall=clean($prompt) =~ /\A (?:(?:et|and)\s+)?
         (?:(?:quelles\s+sont\s+)?(?:tes|vos|les)\s+|(?:what\s+are\s+)?your\s+)? sources? \s*[?!.]* \z/ix;
+    return 0 if $probe && $recall;
     my @providers=grep {provider_configured($bot->{conf},$_)} @{$cfg->{providers}};
     if (!$recall && @providers<$cfg->{min_providers}) {$self->_notice($nick,$lang,'not_enough_providers') unless $implicit;return 1}
     my $ticket=eval {$memory->begin_turn($scope,$actor,$prompt,$cfg->{daily_limit},$nick,$recall)};
@@ -741,7 +761,7 @@ sub _ask {
         $done->({ok=>1,answer=>$answer,sources=>[map {{url=>$_}} @{$ticket->{source_urls}}]});
         return 1;
     }
-    my ($room_nicks,$clarify)=_room_context($bot,$channel,$prompt,$ticket->{messages});
+    my ($room_nicks,$clarify)=$probe ? ([],0) : _room_context($bot,$channel,$prompt,$ticket->{messages});
     if ($clarify && $cfg->{web} ne 'always') {
         $self->_decision('clarification');
         $self->_log_event({kind=>'intent',route=>'chat'});
@@ -780,12 +800,43 @@ sub _ask {
         },
         web_start=>sub {$self->_decision('web_attempt');return $web_start->(@_)},
         on_event=>sub {$self->_log_event($_[0])},evidence_mode=>'passage_ids');
-    my $ok=eval {$engine->submit(messages=>$ticket->{messages},prompt=>$prompt,room_nicks=>$room_nicks,
-        bot_nick=>scalar(eval {$bot->{irc}->nick}),
-        casemapping=>scalar(eval {$bot->{wit_runtime_state}->casemapping}),
-        recent_chat=>$ticket->{recent_chat},recent_reply=>$ticket->{recent_reply},
-        language=>$lang,on_done=>$done,is_current=>$alive);1};
-    $done->({ok=>0,error=>'failed'}) unless $ok;
+    my $submit=sub {
+        my $ok=eval {$engine->submit(messages=>$ticket->{messages},prompt=>$prompt,room_nicks=>$room_nicks,
+            bot_nick=>scalar(eval {$bot->{irc}->nick}),
+            casemapping=>scalar(eval {$bot->{wit_runtime_state}->casemapping}),
+            recent_chat=>$ticket->{recent_chat},recent_reply=>$ticket->{recent_reply},
+            language=>$lang,answering_bot=>$probe,on_done=>$done,is_current=>$alive);1};
+        $done->({ok=>0,error=>'failed'}) unless $ok;
+    };
+    unless ($probe) {$submit->();return 1}
+    # The admission call uses the same quota and cancellation owner as the
+    # eventual reply. A declined line consumes budget but never enters history.
+    my $messages=$ticket->{messages};
+    unless ($ticket->{recent_reply} && @$messages>=3) {$release->();return 1}
+    my @exchange=map {+{%$_}} @$messages[-3..-1];
+    for my $item (@exchange[0,2]) {
+        unless ($item->{content} =~ s/\Aspeaker\d+(?: \([^)]*\))?:\s*//) {
+            $release->();return 1;
+        }
+    }
+    my $settled=0;
+    my $decide=sub {
+        my ($action,$reaction)=@_;
+        return if $settled++;
+        unless ($alive->()) {$release->();return}
+        $self->_decision('turn_'.lc($action));
+        if ($action eq 'REPLY') {
+            # No unrelated room history even when the ensemble takes over.
+            $ticket->{messages}=[@$messages[-3..-1]];
+            $submit->();
+        } elsif ($action eq 'REACT') {
+            $done->({ok=>1,answer=>$reaction,intent_route=>'chat'});
+        } else {
+            $release->();
+        }
+    };
+    my $started=eval {$engine->classify_turn($providers[0],\@exchange,$lang,$decide)};
+    $decide->('FAILED') unless $started;
     return 1;
 }
 # Only metadata from the configured search service can supply a video ID.
