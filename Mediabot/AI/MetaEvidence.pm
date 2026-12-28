@@ -38,9 +38,81 @@ sub _hits {
     $count++ for grep {$hay =~ /(?<![\p{L}\p{N}])\Q$_\E(?![\p{L}\p{N}])/} @$terms;
     return $count;
 }
+# Keep the speaker's work across a short attribution/date chain. Never
+# derive a title from an assistant answer or send the previous line verbatim.
+sub _song_question {
+    my ($line,$nick)=@_;
+    my $s=clean($line);
+    $s =~ s/(?<!\S)\@?\Q$nick\E[,:]?(?=\s|[?!.]|\z)/ /ig if defined($nick) && length($nick);
+    $s=lc clean($s);
+    $s =~ s/\s*[?!.]*\z//;
+    return $s;
+}
+
+sub _song_detail {
+    my ($s)=@_;
+    return 'duet' if $s =~ /\A(?:
+        (?:et\s+)?qui\s+(?:chantait|a\s+chant[eé]|a\s+enregistr[eé]\s+ce\s+titre)\s+(?:en\s+duo\s+)?avec\s+(?:lui|elle)
+        |(?:and\s+)?who\s+sang\s+with\s+(?:him|her)
+    )\z/x;
+    return 'date' if $s =~ /\Aet\s+(?:en\s+quelle\s+ann[eé]e|[aà]\s+quelle\s+date)\z/;
+    return 'work' if $s =~ /\A(?:sur|pour)\s+(?:cette\s+chanson|ce\s+titre)\s+(?:pr[eé]cise?|particuli[eè]re?)\z/;
+    return '';
+}
+
+sub song_followup {
+    my ($args)=@_;
+    return if ref($args->{room_nicks}) eq 'ARRAY' && @{$args->{room_nicks}};
+    my $nick=$args->{bot_nick};
+    my $detail=_song_detail(_song_question($args->{prompt},$nick)) or return;
+    my $messages=$args->{messages};
+    my $missing=$detail eq 'date' ? undef : {clarify=>1};
+    return $missing unless $args->{recent_reply} && ref($messages) eq 'ARRAY' && @$messages>=3;
+    my ($speaker)=($messages->[-1]{content}//'') =~ /\A(speaker\d+)(?: \([^)]*\))?: /;
+    return $missing unless $speaker;
+    for (my $i=$#$messages-2;$i>=0 && $i>=$#$messages-6;$i-=2) {
+        my $turn=$messages->[$i];
+        last unless ($turn->{role}//'') eq 'user';
+        my $line=$turn->{content}//'';
+        last unless $line =~ s/\A\Q$speaker\E(?: \([^)]*\))?: //;
+        my $s=_song_question($line,$nick);
+        my $prior=_song_detail($s);
+        if ($prior) {
+            $detail=$prior if $detail eq 'work';
+            next;
+        }
+        next if is_acknowledgement($s);
+        # Explicit music titles or a short identification clue only.
+        # Stop on any intervening topic, even for the same participant.
+        last unless $s =~ /\A(?:
+            (?:maintenant\s+)?dans\s+la\s+chanson(?:\s+fran[çc]aise)?\s*,?\s*qui\s+est\s+(?:un[e]?\s+)?
+            |(?:qui\s+(?:chante|chantait|a\s+chant[eé]|interpr[eè]te)|who\s+sings)\s+(?:(?:la\s+chanson|le\s+titre|the\s+song)\s+)?
+            |(?:je\s+(?:te\s+)?parle\s+de\s+la\s+chanson|parle-moi\s+de\s+la\s+chanson)\s+
+        )["«“]?\s*([\p{L}\p{M}’' -]{3,80}?)\s*["»”]?\z/x;
+        my $title=clean($1);
+        last if $title =~ /\b(?:mon|ma|mes|ici|pseudo|salon|secret|password|token|chez|priv[eé]|my|your)\b/;
+        my $terms=_terms($title);
+        last unless @$terms && @$terms<=8;
+        my $target=$detail eq 'date' ? 'année de sortie' : 'interprètes duo';
+        return {terms=>$terms,query=>qq{"$title" chanson $target},alternate=>"$title chanson $target"};
+    }
+    return $missing;
+}
+
+sub song_source_matches {
+    my ($source,$terms)=@_;
+    return 1 unless $terms;
+    my $text=join ' ',map {clean($source->{$_},2400)} qw(title text url);
+    return _hits($text,$terms)==@$terms;
+}
+
 sub research_plan {
     my (%args)=@_;my $prompt=clean($args{prompt},500);
     my $date=_date($args{date})//strftime('%Y-%m-%d',gmtime(time));
+    if (my $song=$args{song}) {
+        return {query=>$song->{query},alternate_query=>$song->{alternate},song_terms=>$song->{terms},
+            as_of=>$date,end_date=>$date,kind=>'general',identifiers=>[],domains=>[],domain_mode=>'prefer'};
+    }
     my (%seen,@queries);
     for my $draft (@{ref($args{drafts}) eq 'ARRAY'?$args{drafts}:[]}) {
         next unless ref($draft) eq 'HASH';my $query=clean($draft->{query},500);
@@ -130,6 +202,7 @@ sub select_sources {
         next if defined($date) && ($date gt ($plan->{end_date}//$plan->{as_of}) || $date gt $plan->{as_of}
             || (defined($plan->{start_date}) && $date lt $plan->{start_date}));
         my $title=clean($row->{title},140);my ($host)=$url =~ m{^https?://([^/]+)}i;
+        next unless song_source_matches({title=>$title,text=>$text,url=>$url},$plan->{song_terms});
         if (@{$plan->{identifiers}||[]}) {
             my $identity="$title $text $url";
             next unless grep {$identity =~ /(?<![A-Za-z0-9])\Q$_\E(?![A-Za-z0-9])/i} @{$plan->{identifiers}};

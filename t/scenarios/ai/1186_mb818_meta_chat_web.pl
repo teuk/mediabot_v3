@@ -721,4 +721,67 @@ is(Mediabot::AI::MetaPolicy::intent_route(prompt=>'comment vas-tu ?',mode=>'alwa
     like($done[0]{answer},qr/quel titre/,'request the missing referent instead of guessing');
     ok(!$done[0]{web_attempted},'no generic web search');
 }
+{
+    my $first='Maintenant TestBot dans la chanson française qui est un voyageur des dunes ?';
+    my $pair='Et qui chantait avec elle ?';
+    my $run=sub {
+        my ($question,@prior)=@_;
+        my $client=MB818ChatClient->new;
+        my (@web,@done,@messages,$reply);
+        for my $q (@prior) {
+            push @messages,{role=>'user',content=>$q},{role=>'assistant',content=>'A different recording'};
+        }
+        push @messages,{role=>'user',content=>"speaker1 (Reader): $question"};
+        my $engine=Mediabot::AI::MetaChat->new(client=>$client,conf=>$conf,settings=>$cfg,
+            web_start=>sub {push @web,$_[2];$reply=$_[1];1});
+        $engine->submit(prompt=>$question,language=>'fr',messages=>\@messages,bot_nick=>'TestBot',
+            recent_reply=>1,on_done=>sub {push @done,shift});
+        for my $i (0..2) {
+            $client->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
+                answer=>'A guess',task_type=>'conversation',speech_act=>'reaction',
+                needs_web=>0,external_fact=>'',query=>'Different recording'})});
+        }
+        return (\@web,\@done,$reply,$client);
+    };
+    my $start="speaker1 (Reader): $first";
+    for my $q ($pair,'Et qui chantait avec elle TestBot ?','Sur cette chanson particulière','Et en quelle année ?') {
+        my ($web)=$run->($q,$start,"speaker1 (Reader): $pair");
+        is(scalar @$web,1,'one work-specific search despite social votes');
+        for my $field (qw(query alternate_query)) {
+            like($web->[0]{$field},qr/voyageur des dunes/,'retain the original clue');
+            unlike($web->[0]{$field},qr/TestBot|Reader|speaker|different|maintenant/i,'no labels, bot, guess or previous sentence');
+        }
+        like($web->[0]{query},$q =~ /année/ ? qr/année/ : qr/duo/,'look up the requested detail');
+    }
+    for my $prior (["speaker2 (Other): $first"],[$start,'speaker1 (Reader): Another topic'],
+                   ['speaker1 (Reader): Qui chante mon secret ?'],['speaker1 (Reader): Bonjour']) {
+        my ($web,$done)=$run->($pair,@$prior);
+        is(scalar @$web,0,'never borrow another topic or speaker');
+        like($done->[0]{answer},qr/titre/,'ask for missing song');
+    }
+    {
+        my ($web,$done,$reply,$client)=$run->($pair,$start);
+        $reply->({ok=>0});
+        my $fallback=$client->{calls}[3];
+        like($fallback->{request}{system},qr/voyageur des dunes/,'native fallback keeps the work');
+        $fallback->{done}->({ok=>1,answer=>'Wrong answer',sources=>[
+            {url=>'https://example.org/another',title=>'Different recording'}]});
+        unlike($done->[0]{answer},qr/Wrong answer/,'unrelated native result withheld');
+        is_deeply($done->[0]{sources},[],'unrelated native citations withheld');
+    }
+    {
+        my ($web,$done,$reply,$client)=$run->($pair,$start);
+        $reply->({ok=>1,sources=>[{id=>1,url=>'https://example.org/duo',title=>'Voyageur des dunes',
+            text=>'The credits for this recording list two performers in a duet.',kind=>'page_excerpt'}]});
+        my $system=$client->{calls}[3]{request}{system};
+        like($system,qr/Voyageur des dunes/,'relevant source survives synthesis');
+        unlike($system,qr/Different recording/,'misleading draft query removed from synthesis');
+    }
+    my ($web)=$run->($pair,'speaker1: Qui chante « La pendule rouge » ?');
+    my $selected=Mediabot::AI::MetaEvidence::select_sources([
+        {url=>'https://example.org/a',title=>'Un autre duo',text=>'La même artiste a enregistré plusieurs autres duos très populaires.'},
+        {url=>'https://example.org/b',title=>'La pendule rouge',text=>'Crédits et interprètes de cette chanson enregistrée en duo.'}
+    ],$web->[0]);
+    is_deeply([map {$_->{url}} @$selected],['https://example.org/b'],'a different duet cannot supply the evidence');
+}
 1;
