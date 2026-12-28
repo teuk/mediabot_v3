@@ -55,6 +55,21 @@ sub finish_helper {
     return $text;
 }
 
+sub wait_for_helpers {
+    my ($db, $expected) = @_;
+    my $deadline = time + 4;
+    while (1) {
+        my ($waiting) = $db->selectrow_array(q{
+            SELECT COUNT(*) FROM information_schema.PROCESSLIST
+            WHERE ID <> CONNECTION_ID() AND DB = DATABASE()
+              AND (STATE = 'User lock' OR INFO LIKE '%GET_LOCK(%')
+        });
+        last if $waiting == $expected;
+        die "Expected $expected assistant(s) waiting for GET_LOCK\n" if time >= $deadline;
+        sleep 0.05;
+    }
+}
+
 my $db = connect_db();
 $db->do('INSERT INTO NETWORK (network_name) VALUES (?)', undef, $network);
 my $id = $db->last_insert_id(undef, undef, undef, undef);
@@ -74,18 +89,7 @@ die "Expected a five-second timeout without insertion\n"
 printf "MB2127 timeout after %.2fs, zero inserts\n", $elapsed;
 
 my @children = map { start_helper($_) } qw(first second);
-# Observe both sessions waiting rather than inferring concurrency from a sleep.
-my $deadline = time + 4;
-while (1) {
-    my ($waiting) = $db->selectrow_array(q{
-        SELECT COUNT(*) FROM information_schema.PROCESSLIST
-        WHERE ID <> CONNECTION_ID() AND DB = DATABASE()
-          AND (STATE = 'User lock' OR INFO LIKE '%GET_LOCK(%')
-    });
-    last if $waiting == 2;
-    die "Two assistants did not reach GET_LOCK together\n" if time >= $deadline;
-    sleep 0.05;
-}
+wait_for_helpers($db, 2);
 print "MB2127 both assistants waiting, disconnecting lock holder\n";
 $holder->disconnect;  # Deliberately omit RELEASE_LOCK.
 my @results = map { finish_helper($_, 0) } @children;
@@ -100,7 +104,7 @@ $db->begin_work;
 $db->do('INSERT INTO NETWORK (network_name) VALUES (?)', undef, $winner);
 my $winner_id = $db->last_insert_id(undef, undef, undef, undef);
 my $racer = start_helper('racer', "n\n" . lc($winner) . "\nq\n");
-$deadline = time + 7;
+my $deadline = time + 7;
 while (1) {
     my ($waiting) = $db->selectrow_array(q{
         SELECT COUNT(*) FROM information_schema.PROCESSLIST
@@ -131,8 +135,22 @@ die "Prefix collision changed configuration\n" unless do { local $/; <$unchanged
 close $unchanged or die $!;
 print "MB2128 rejected 191-character prefix collision and preserved configuration\n";
 $db->do('DELETE FROM NETWORK WHERE id_network IN (?,?)', undef, $winner_id, $prefix_id);
-$db->do('DELETE FROM SERVERS WHERE id_network=?', undef, $id);
-$db->do('DELETE FROM NETWORK WHERE id_network=?', undef, $id);
+
+# Hold the add lock until the helper has selected the network. The foreign
+# key must cascade the existing server and reject a subsequent stale insert.
+die "Could not hold deletion fixture lock\n" unless $db->selectrow_array('SELECT GET_LOCK(?, 0)', undef, $key);
+my $stale = start_helper('stale', "y\na\nstale.example.test\n");
+wait_for_helpers($db, 1);
+die "Expected one deleted network\n" unless $db->do('DELETE FROM NETWORK WHERE id_network=?', undef, $id) == 1;
+die "Existing server did not cascade\n" unless $count->() == 0;
+die "Cannot release deletion fixture lock\n" unless $db->selectrow_array('SELECT RELEASE_LOCK(?)', undef, $key);
+my $refused = finish_helper($stale, 10);
+die "Incorrect missing-network diagnostic\n" unless $refused =~ /No server added.*select the network again/i
+    && $refused !~ /row may already exist|added in SERVERS table/;
+my ($remaining) = $db->selectrow_array('SELECT COUNT(*) FROM SERVERS WHERE id_network=?', undef, $id);
+die "Orphaned server after network deletion\n" unless $remaining == 0;
+die "Server lock still held after refusal\n" unless $db->selectrow_array('SELECT IS_FREE_LOCK(?)', undef, $key);
+print "MB2129 verified cascading delete, stale server refusal, zero orphans and free lock\n";
 $db->disconnect;
 chdir $root or die $!;
 print "MB2127 verified disconnect release, one inserted row and one duplicate detected\n";
