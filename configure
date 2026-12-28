@@ -25,6 +25,8 @@ CHECK_ONLY=0
 QUICK=0
 RESUME=0
 LOG_READY=0
+readonly QUICK_UNDERNET_HOST=irc.undernet.org
+readonly QUICK_LIBERA_HOST=irc.libera.chat
 
 usage() {
     cat <<EOF
@@ -38,6 +40,7 @@ Usage:
 Options:
       --resume          Continue interrupted quick setup after SQL import (-c for custom path)
       --quick           Three IRC questions and explicit confirmation (fresh only)
+                         Choose /1 Undernet, /2 Libera or type a hostname
   -c, --config <file>   Configuration file (default: $APP_DIR/mediabot.conf)
       --check           Check tools and config path without writing or prompting
       --sync-only       Synchronize/complete the config and stop
@@ -911,6 +914,8 @@ quick_server_prompt() {
     local LC_ALL=C host
     local label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
     local pattern="^$label([.]$label)*$"
+    printf 'Choose /1 Undernet (%s), /2 Libera (%s) or type a custom hostname.\n' \
+        "$QUICK_UNDERNET_HOST" "$QUICK_LIBERA_HOST" >&2
     while true; do
         printf 'IRC server hostname [%s]: ' "$1" >&2
         quick_read host || return 2
@@ -918,6 +923,10 @@ quick_server_prompt() {
         host=${host:-$1}
         host=${host#"${host%%[![:space:]]*}"}
         host=${host%"${host##*[![:space:]]}"}
+        case "$host" in
+            /1) host=$QUICK_UNDERNET_HOST ;;
+            /2) host=$QUICK_LIBERA_HOST ;;
+        esac
         if [[ $host == *[:/]* ]]; then
             printf 'Invalid IRC server hostname. Enter a hostname only (e.g. irc.libera.chat). Quick setup cannot set a port, TLS or a URL path here.\n' >&2
             continue
@@ -936,7 +945,7 @@ quick_review() {
     local answer
     printf 'Quick setup for a new local database and an IRC server without authentication.\n'
     printf 'For custom settings or passwords, use ./configure instead.\n'
-    quick_server=irc.undernet.org
+    quick_server=$QUICK_UNDERNET_HOST
     quick_nick=mediabot
     quick_channel=
     while true; do

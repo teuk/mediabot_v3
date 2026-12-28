@@ -243,10 +243,13 @@ from the project directory after preparing Debian and starting MariaDB.
 All four prompts accept Unix (LF) and Windows (CRLF) line endings.
 The final confirmation must end with a newline.
 
-1. Enter the IRC hostname (default `irc.undernet.org`). Pasting a hostname
-   with surrounding whitespace or a final dot is fine. Only an empty answer
-   selects the default. URLs and host:port pairs prompt you to try again.
-   This field cannot select a port or TLS mode.
+1. Choose an IRC network at the hostname prompt. Enter `/1` for Undernet
+   (`irc.undernet.org`), `/2` for Libera (`irc.libera.chat`), or type
+   a custom hostname directly. Enter alone keeps the displayed hostname,
+   initially `irc.undernet.org`. The review shows the full address.
+   A bare `1` or `2` is still a hostname. Surrounding whitespace is ignored.
+   Hostnames may end in a dot. URLs and host:port pairs prompt you to
+   try again. This field cannot select a port or TLS mode.
    The wizard checks the spelling rules for each label before asking for a
    nickname. It does not check DNS or connect to IRC.
 2. Choose a nickname (default `mediabot`). Start with a letter and use up to

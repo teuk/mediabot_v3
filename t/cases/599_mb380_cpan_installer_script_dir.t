@@ -1521,6 +1521,26 @@ EOF};
     }
     my $conflict = qx{$run --skip-db </dev/null 2>&1};
     is($?, 2 << 8, 'quick setup rejects incompatible phases');
+    {
+        for my $case (['/1', 'Undernet (irc.undernet.org)'], [" /2\t", 'Libera (irc.libera.chat)'],
+                      ['irc.custom.test', 'irc.custom.test (irc.custom.test)'], ['2', '2 (2)']) {
+            local $ENV{MB2140_INPUT} = "$case->[0]\r\nQuickBot\r\nroom\r\nn\r\n";
+            my $text = qx{printf '%s' "\$MB2140_INPUT" | $run 2>&1};
+            is($?, 2 << 8, 'cancel after reviewing network choice');
+            like($text, qr{/1 Undernet.*?/2 Libera.*?IRC server hostname}s, 'offer presets before hostname input');
+            like($text, qr/IRC: \Q$case->[1]\E, nick QuickBot, console #room,/, 'review resolved host and preserve answer order');
+            unlike($text, qr/Invalid IRC server hostname/, 'one host answer suffices');
+        }
+        my $switch = qx{printf '%s\\n' /2 First room e /1 '' '' e '' '' '' n | $run --yes 2>&1};
+        is($?, 2 << 8, 'editing presets still requires explicit approval');
+        my @profiles = $switch =~ /IRC: (\w+) \(/g;
+        is_deeply(\@profiles, [qw(Libera Undernet Undernet)], 'switch presets and retain last choice on Enter');
+        my $retry = qx{printf '%s\\n' /3 /2:6697 /2 QuickBot room n | $run 2>&1};
+        like($retry, qr/Invalid IRC server hostname.*Invalid IRC server hostname.*IRC: Libera .*nick QuickBot/s,
+            'unsupported choices and port suffixes retry before nickname');
+        ok(!-e "$dir/events" && !-e "$dir/mediabot.conf" && !-e "$dir/configure.log",
+            'preset review and cancellation leave installation untouched');
+    }
     my $bad = qx{printf '%s\\n' 'invalid server' | $run 2>&1};
     like($bad, qr/Invalid IRC server hostname/, 'invalid hostname requires another answer');
     my $long = 'a' x 63;
@@ -1583,7 +1603,7 @@ EOF};
         is(() = $tty =~ /Bot nickname/g, 2, 'only edit repeats the nickname prompt');
     }
     ok(!-e "$dir/events", 'no sudo on invalid input');
-    my $output = qx{printf '%s\\r\\n' irc.libera.chat MyBot '' y | $run 2>&1};
+    my $output = qx{printf '%s\\r\\n' /2 MyBot '' y | $run 2>&1};
     is($?, 0, 'quick install completes with no more answers') or diag $output;
     like($output, qr/Libera.*MyBot.*#MyBot/, 'review inferred network and channel');
     my $read = sub {
@@ -1977,7 +1997,7 @@ SH
     }
     local $ENV{MB53_STOP} = 1;
     my $resume = 'bash "$MB51_DIR/configure" --resume -c "$MB51_DIR/resume.conf"';
-    my $partial = qx{printf '%s\\n' '' WrongBot old e irc.libera.chat RetryBot retry y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
+    my $partial = qx{printf '%s\\n' '' WrongBot old e /2 RetryBot retry y | $run -c "\$MB51_DIR/resume.conf" 2>&1};
     is($?, 47 << 8, 'interrupt quick install after database setup');
     unlike($partial, qr/start manually/, 'no launch advice while interrupted');
     like($partial, qr/--resume/, 'show the recovery command');
