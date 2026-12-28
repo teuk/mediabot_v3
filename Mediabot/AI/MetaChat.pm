@@ -58,6 +58,7 @@ sub _chat_voice {
     return (
         'When a factual reference cannot be resolved, ask what the speaker means. Never invent an external fact or claim verification.',
         'If the speaker is checking that the conversation works or asking to talk, answer them directly and invite them to continue. Treat earlier requests for links or excerpts as irrelevant unless the speaker is asking about a document.',
+        'For casual conversation, check recent assistant turns before replying. Retire a used opening, excuse or punchline. Build on a different concrete detail. A new emoji or punctuation alone does not make a new joke. Honour explicit requests to repeat.',
         'When someone shares a hope or an expectation, respond to the situation in a fresh line. Do not just echo the sentence back.',
         'When asked whether you understood, show it in your own words using the exchange if available. Without context, answer briefly and honestly. Never enlist a famous name, quotation or outside authority to prove that you understood.',
         'A playful challenge asks you to do something in the conversation. Deliver the joke, vivid image or surprise immediately in the speaker’s language. Skip promises to try, definitions, external claims and references. When the speaker asks for an explanation or verification instead, answer the actual information request.',
@@ -270,6 +271,56 @@ sub _dead_end {
         /(?:je\s+n['’]ai\s+pas\s+de\s+r[eé]ponse\s+s[uû]re\s+[aà]\s+te\s+donner|i\s+don['’]t\s+have\s+a\s+reliable\s+answer\s+to\s+that)/i;
 }
 
+# Compare the words, never rewrite the delivered text. Ignore a stock
+# opening and cosmetic variations, but retain numbers and word order.
+sub _chat_key {
+    my $s=lc clean($_[0],1600);
+    $s =~ s/[^\p{L}\p{M}\p{N}]+/ /g;
+    $s =~ s/\A +| +\z//g;
+    $s =~ s/\A(?:ah tu sais|eh bien|bien s[uû]r|well you know|of course) //;
+    return $s;
+}
+
+sub _stock_chat {
+    return $_[0] =~ /\A(?:
+        je\ suis\ l[aà]\ (?:pour\ t\ aider|je\ t\ [eé]coute)
+        |(?:comment\ puis\ je|en\ quoi\ puis\ je)\ t\ aider
+        |je\ (?:vais\ essayer|ferai\ de\ mon\ mieux)
+        |d[eé]sol[eé]e?\ pour\ (?:la\ confusion|le\ malentendu)
+        |i\ (?:am|m)\ here\ to\ help|how\ can\ i\ help(?:\ you)?
+        |sorry\ for\ the\ confusion|i\ ll\ do\ my\ best
+    )\z/x;
+}
+
+sub _fresh_chat_draft {
+    my ($args,$answer,$drafts)=@_;
+    my $prompt=$args->{prompt}//'';
+    return if is_acknowledgement($prompt) || _ack_only_reply($answer);
+    return if $prompt =~ /\b(?:r[eé]p[eè]te|r[eé]p[eé]ter|redis|redire|mot\s+pour\s+mot|encore\s+une\s+fois|repeat|verbatim|say\s+(?:it|that)\s+again)\b/i;
+    my $cue=social_cue($args);
+    return if $cue eq 'thanks' || $cue eq 'correction';
+    my $key=_chat_key($answer);
+    my %recent;
+    my $count=0;
+    for my $turn (reverse @{$args->{messages}||[]}) {
+        next unless ($turn->{role}//'') eq 'assistant';
+        $recent{_chat_key($turn->{content})}=1;
+        last if ++$count>=3;
+    }
+    return unless _stock_chat($key) || (length($key)>=12 && $recent{$key});
+    for my $draft (@$drafts) {
+        next unless ($draft->{task_type}//'') eq 'conversation' && !$draft->{needs_web}
+            && !length($draft->{external_fact}//'') && !length($draft->{query}//'');
+        my $text=$draft->{answer};
+        next if !length($text) || length($text)>650 || _dead_end($text) || _ack_only_reply($text);
+        next unless length(_plain_reply({ok=>1,answer=>$text}));
+        my $other=_chat_key($text);
+        next if !$other || $other eq $key || $recent{$other} || _stock_chat($other);
+        return $text;
+    }
+    return;
+}
+
 sub _next_step {
     my ($args)=@_;
     my $fr=($args->{language}//'en') eq 'fr';
@@ -438,6 +489,13 @@ sub _synthesize {
                     $choice=$social if $social;
                 }
                 $answer=$choice ? clean_answer($choice->{answer},900) : _next_step($args);
+            }
+            if (!@$sources && ($args->{intent_route}//'') eq 'chat') {
+                my $fresh=_fresh_chat_draft($args,$answer,$drafts);
+                if (defined $fresh) {
+                    $answer=$fresh;
+                    $fallback=1;
+                }
             }
             $answer =~ s{https?://\S+}{}gi;
             $answer =~ s/\s*\[\d+(?:\s*[,;]\s*\d+)*\]//g;
