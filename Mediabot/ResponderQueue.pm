@@ -251,6 +251,9 @@ sub _drain {
                 next;
             }
             _invoke_turn($bot, $row->{callback}, $answers[$index] // 100);
+            # A turn can replace the queue synchronously. Stop before
+            # the next turn, timer registration or queue cleanup.
+            return unless ($bot->{_responder_queue} // 0) == $q;
         }
         return _arm($bot, $q) if @$rows;
         delete $bot->{_responder_queue};
