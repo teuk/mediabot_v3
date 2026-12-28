@@ -457,7 +457,7 @@ sub _offer_followup {
     weaken($binding->{irc});
     weaken($binding->{runtime});
     $windows->{$key}={at=>$now,depth=>$depth,signature=>$signature,binding=>$binding,
-        map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch)};
+        map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch author_only)};
 }
 
 # Consume before command/exclusion returns. An intervening line can silence
@@ -495,7 +495,9 @@ sub _continuation {
 
 sub handle_followup {
     my ($bot,$window,$message,$nick,$channel,$line)=@_;
-    return 0 unless $window && _continuation($line);
+    return 0 unless $window;
+    my $intent=Mediabot::AI::MetaKnowledge::author_intent($line);
+    return 0 unless ($intent && $line =~ /\?\s*\z/) || (!$window->{author_only} && _continuation($line));
     my $self=$bot->{_meta_ai_runtime} or return 0;
     my $age=$self->{clock}->()-$window->{at};
     return 0 if $age<0 || $age>60 || $window->{depth}>=2;
@@ -513,7 +515,12 @@ sub handle_followup {
     return 0 unless sha256_hex(encode('UTF-8',$self->_scope($channel))) eq $window->{scope}
         && $self->_signature($cfg) eq $window->{signature}
         && policy_epoch($bot,$channel)==$window->{metaai_policy_epoch}
-        && $self->_enabled($cfg,$channel) && $self->_memory($cfg)->current($window);
+        && $self->_enabled($cfg,$channel);
+    return 0 unless $window->{author_only} || $self->_memory($cfg)->current($window);
+    if ($intent) {
+        return $self->_local($message,$nick,$channel,$line,$cfg,
+            {kind=>'project_author',intent=>$intent},$window->{depth}+1);
+    }
     $self->_decision('accepted_followup');
     return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1);
 }
@@ -691,12 +698,14 @@ sub _ask {
     return 1;
 }
 sub _local {
-    my ($self,$message,$nick,$channel,$prompt,$cfg,$plan)=@_;
+    my ($self,$message,$nick,$channel,$prompt,$cfg,$plan,$depth)=@_;
+    $depth//=0;
     my $bot=$self->{bot};my $key=channel_key($bot,$channel);
+    delete $self->{followups}{$key};
     my $lang=Mediabot::Helpers::channel_lang($bot,$channel);
     if (exists($self->{jobs}{$key}) || keys(%{$self->{jobs}})>=$cfg->{max_jobs}) {
         $self->_decision(exists($self->{jobs}{$key})?'channel_busy':'global_busy');
-        $self->_notice($nick,$lang,'busy');return 1;
+        $self->_notice($nick,$lang,'busy') unless $depth;return 1;
     }
     my $generation=eval {$bot->{wit_runtime_state}->capture_generation($channel)};
     unless (defined $generation) {$self->_decision('missing_generation');return 1}
@@ -706,16 +715,18 @@ sub _local {
     }
     if (@{$self->{rate}{$key}}>=$cfg->{rate_max} || @{$self->{rate}{__global__}}>=$cfg->{global_rate_max}) {
         $self->_decision(@{$self->{rate}{$key}}>=$cfg->{rate_max}?'channel_rate':'global_rate');
-        $self->_notice($nick,$lang,'rate');return 1;
+        $self->_notice($nick,$lang,'rate') unless $depth;return 1;
     }
     push @{$self->{rate}{$key}},$now;push @{$self->{rate}{__global__}},$now;
     $self->_decision('local');
     my $result=eval {Mediabot::AI::MetaKnowledge::answer(bot=>$bot,plan=>$plan,channel=>$channel,
-        message=>$message,language=>$lang,settings=>$cfg)};
-    unless (ref($result) eq 'HASH' && length($result->{text}//'')) {$self->_decision('local_failed');$self->_notice($nick,$lang,'failed');return 1}
+        message=>$message,nick=>$nick,language=>$lang,settings=>$cfg)};
+    unless (ref($result) eq 'HASH' && length($result->{text}//'')) {$self->_decision('local_failed');$self->_notice($nick,$lang,'failed') unless $depth;return 1}
     my $signature=$self->_signature($cfg);
     my $epoch=policy_epoch($bot,$channel);
+    my $owner={kind=>'local',implicit=>$depth};
     my $alive=sub {
+        return 0 unless ($self->{jobs}{$key}//0)==$owner;
         my $current=settings($bot->{conf});
         return 0 unless $epoch==policy_epoch($bot,$channel);
         return 0 unless $signature eq $self->_signature($current) && $self->_enabled($current,$channel);
@@ -725,13 +736,23 @@ sub _local {
         return 1;
     };
     my $chunks=format_ai_reply(clean_answer($result->{text}),max_lines=>2,wrap_bytes=>400,truncation_suffix=>' …');
-    $self->{jobs}{$key}=1;
+    $self->{jobs}{$key}=$owner;
     $self->_cancel_preview($key);
     my $sender=$result->{private} ? sub {Mediabot::Helpers::botNotice($bot,$nick,$_[0]);1}:undef;
     $self->_emit($channel,$chunks,$cfg,$alive,sub {
+        return unless ($self->{jobs}{$key}//0)==$owner;
         delete $self->{jobs}{$key};
         # Protected results never enter shared memory, provider payloads or logs.
         my ($sent)=@_;
+        # These local exchanges never create a conversation memory record.
+        # Only another identity question may use this limited window.
+        if (defined($sent) && !$owner->{interrupted} && $plan->{kind} eq 'project_author') {
+            my $id=_identity($bot,$message,$nick);
+            $self->_offer_followup($key,$channel,{
+                author_only=>1,actor=>Mediabot::AI::MetaMemory->actor($id),
+                scope=>sha256_hex(encode('UTF-8',$self->_scope($channel))),metaai_policy_epoch=>$epoch,
+            },$signature,$depth) if defined($id);
+        }
         eval {$bot->{logger}->log(0,defined($sent)?'META_AI local completed private='.($result->{private}?1:0):'[WARN] META_AI local delivery_aborted')};
     },$sender);
     return 1;

@@ -1042,4 +1042,74 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         ok(!$turn->($bot,'Reader',$question),"$case cannot open a new window");
     }
 }
+{
+    package MB2177Account;
+    sub nickname {$_[0]{registered}}
+    sub is_authenticated {$_[0]{authenticated}}
+    sub id {17}
+}
+{
+    my $account=bless {registered=>'Teuk',authenticated=>1},'MB2177Account';
+    no warnings 'once';
+    local *MB818RuntimeBot::get_user_from_message=sub {return $account};
+    my $fixture=sub {
+        my ($bot,$client,$runtime,$dir)=fixture();
+        $bot->{irc}=bless({up=>1},'MB1797Transport');
+        return ($bot,$client,$runtime,$dir);
+    };
+    my $next=sub {
+        my ($bot,$nick,$line)=@_;
+        my $window=Mediabot::AI::MetaRuntime::take_followup($bot,$nick,'#test');
+        return 0 unless $window;
+        return Mediabot::AI::MetaRuntime::handle_followup($bot,$window,
+            [$nick,'ident','public.example.org'],$nick,'#test',$line);
+    };
+    my ($bot,$client,$runtime,$dir)=$fixture->();
+    ok(ask($bot,'OtherNick','#test','Comment je m’appelle ?'),'recognized by account under another wire nick');
+    like($sent[-1][1],qr/Christophe.*codé/,'credit tied to authenticated account');
+    ok($next->($bot,'OtherNick','Et tu connais mon vrai prénom ?'),'personal follow-up without address');
+    like($sent[-1][1],qr/Christophe/,'first name confirmed');
+    isnt($sent[-1][1],$sent[0][1],'follow-up avoids repeating the previous answer');
+    ok($next->($bot,'OtherNick','Et qui t’a codé ?'),'second author continuation');
+    like($sent[-1][1],qr/toi.*Christophe/,'developer recognized');
+    ok(!$next->($bot,'OtherNick','Et mon prénom ?'),'same two-turn cap');
+    is(scalar @{$client->{calls}},0,'no provider calls for identity');
+    is_deeply(history($dir),[],'no shared memory for local identity');
+    is_deeply(\@queries,[],'no public search for local identity');
+
+    {
+        my ($bot,$client)=$fixture->();
+        ask($bot,'OtherNick','#test','traduis ce titre en anglais');
+        drafts($client,0,0);
+        final($client,3,'A translation');
+        ok($next->($bot,'OtherNick','Et tu connais mon vrai prénom ?'),'normal conversation can switch to local identity');
+        like($sent[-1][1],qr/Christophe/,'authenticated local answer after ordinary conversation');
+        is(scalar @{$client->{calls}},4,'switching topics starts no provider request');
+        ok(ask($bot,'OtherNick','#test','Tu sais FixtureBot qui t’a codé ?'),'inline address recognized');
+        like($sent[-1][1],qr/toi.*Christophe/,'inline credit is local');
+    }
+    for my $mode (qw(logout other missing)) {
+        my ($bot,$client)=$fixture->();
+        $account=bless {registered=>'teuk',authenticated=>1},'MB2177Account';
+        ask($bot,'teuk','#test','Qui suis-je ?');
+        $account->{authenticated}=0 if $mode eq 'logout';
+        $account->{registered}='another' if $mode eq 'other';
+        $account=undef if $mode eq 'missing';
+        ok($next->($bot,'teuk','Et mon vrai prénom ?'),"$mode handled locally");
+        unlike($sent[-1][1],qr/Christophe|codeur/,"$mode never trusts the displayed nick or prior claim");
+        ok($next->($bot,'teuk','Et qui est ton codeur ?'),"$mode can request public credit");
+        like($sent[-1][1],qr/Christophe \(teuk\)/,"$mode gets only public attribution");
+        is(scalar @{$client->{calls}},0,"$mode remains local");
+    }
+    for my $case (qw(peer chatter no_question refusal timeout)) {
+        my ($bot,$client)=$fixture->();
+        $accepted=0 if $case eq 'refusal';
+        ask($bot,'Reader','#test','Qui est ton développeur ?');
+        $now+=61 if $case eq 'timeout';
+        my $q=$case eq 'chatter'?'Et ensuite ?':$case eq 'no_question'?'mon prénom':'Et mon prénom ?';
+        ok(!$next->($bot,$case eq 'peer'?'Other':'Reader',$q),"$case cannot continue a local turn");
+        is(scalar @{$client->{calls}},0,"$case cannot start a provider request");
+    }
+    $accepted=1;
+}
 done_testing;
