@@ -963,4 +963,83 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         is(scalar keys %{$runtime->{jobs}},0,'channel is available immediately');
     }
 }
+{
+    my $question='Et qui jouait avec elle ?';
+    my $turn=sub {
+        my ($bot,$nick,$line,$host)=@_;
+        my $window=Mediabot::AI::MetaRuntime::take_followup($bot,$nick,'#TEST');
+        return 0 unless $window;
+        return Mediabot::AI::MetaRuntime::handle_followup($bot,$window,
+            [$nick,'ident',$host//'public.example.org'],$nick,'#TEST',$line);
+    };
+    my $start=sub {
+        my ($bot,$client,$runtime)=fixture();
+        $bot->{irc}=bless({up=>1},'MB1797Transport');
+        $bot->{nicks}{'#test'}=['Reader','Bob'];
+        ask($bot,'Reader','#test','traduis ce titre en anglais');
+        drafts($client,0,0);
+        final($client,3,'A translation');
+        return ($bot,$client,$runtime);
+    };
+    for my $line ('et ensuite ?', 'Et en quelle année ?', 'Tu peux préciser ?', 'D’autres infos ?', 'sur cette chanson particulière',
+                  'And who sang with him?', 'Plus de détails ?') {
+        ok(Mediabot::AI::MetaRuntime::_continuation($line),'recognise a bounded continuation');
+    }
+    for my $line ('ok','gut','et toi ?','quoi ?','qui est là ?', 'qui vient demain ?', 'qui vient avec lui ?',
+                  'Bob: et ensuite ?', 'https://example.org','!help','Et ensuite ?!','@Bob et ensuite ?') {
+        ok(!Mediabot::AI::MetaRuntime::_continuation($line),'unrelated or ambiguous text stays out');
+    }
+    my ($owner,$client,$runtime)=$start->();
+    ok(!Mediabot::AI::MetaRuntime::take_followup($owner,'Reader','#other'),'other channel isolated');
+    ok(!Mediabot::AI::MetaRuntime::take_followup($owner,'FixtureBot','#test'),'ignore own echo');
+    $now+=60;
+    ok($turn->($owner,'READER',$question),'same folded identity accepted at sixty seconds');
+    is(scalar @{$client->{calls}},7,'one new ensemble request');
+    my $messages=$client->{calls}[4]{request}{messages};
+    like($messages->[-1]{content},qr/\Q$question\E\z/,'preserve question without nick');
+    like($messages->[-2]{content},qr/A translation/,'delivered answer supplies context');
+    Mediabot::AI::MetaRuntime::take_followup($owner,'Bob','#test');
+    ok(!$runtime->channel_inflight('#test'),'an intervening speaker cancels speculative work');
+    drafts($client,4,0);
+    is(scalar @sent,1,'no late implicit reply');
+    for my $case (qw(timeout peer host nick policy rejoin transport unrelated)) {
+        my ($bot,$client)=$start->();
+        $now+=61 if $case eq 'timeout';
+        $bot->{wit_runtime_state}{generation}++ if $case eq 'rejoin';
+        $bot->{irc}=bless({up=>1},'MB1797Transport') if $case eq 'transport';
+        Mediabot::AI::MetaActivation::note_policy_change($bot,'#test') if $case eq 'policy';
+        my $line=$case eq 'nick'?'Et qui jouait Bob avec elle ?':$case eq 'unrelated'?'bonne nuit':$question;
+        ok(!$turn->($bot,$case eq 'peer'?'Bob':'Reader',$line,$case eq 'host'?'new.example.org':undef),
+            "$case closes the window");
+        ok(!$turn->($bot,'Reader',$question),"$case cannot revive an earlier window");
+        is(scalar @{$client->{calls}},4,"$case sends no text to providers");
+    }
+    {
+        my ($bot,$client)=$start->();
+        for my $i (1,2) {
+            ok($turn->($bot,'Reader','Et ensuite ?'),"continuation $i accepted");
+            for my $offset (0..2) {
+                $client->{calls}[$i*4+$offset]{done}->({ok=>1,answer=>encode_json({
+                    answer=>'Continue',task_type=>'conversation',speech_act=>'reaction',
+                    needs_web=>0,external_fact=>'',query=>''})});
+            }
+            final($client,$i*4+3,"Next step $i");
+            is(scalar @sent,$i+1,"continuation $i delivered");
+        }
+        ok(!$turn->($bot,'Reader','Et ensuite ?'),'third turn needs an explicit address');
+        is(scalar @{$client->{calls}},12,'no provider work beyond the cap');
+    }
+    for my $case (qw(interruption refusal)) {
+        my ($bot,$client,$runtime)=fixture();
+        $bot->{irc}=bless({up=>1},'MB1797Transport');
+        ask($bot,'Reader','#test','traduis ce titre en anglais');
+        Mediabot::AI::MetaRuntime::take_followup($bot,'Bob','#test') if $case eq 'interruption';
+        ok($runtime->channel_inflight('#test'),'explicit request stays active');
+        $accepted=0 if $case eq 'refusal';
+        drafts($client,0,0);
+        final($client,3,'A translation');
+        is(scalar @sent,$accepted,"explicit delivery after $case");
+        ok(!$turn->($bot,'Reader',$question),"$case cannot open a new window");
+    }
+}
 done_testing;

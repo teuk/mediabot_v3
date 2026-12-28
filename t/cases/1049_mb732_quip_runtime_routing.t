@@ -56,7 +56,7 @@ return sub {
         delete $hailo_timeouts->{membership_timeout};
         return 0;
     };
-    my $hook=eval 'package MB732Runtime; sub { my($mediabot,$self,$where,$who,$line,$from_conversation_bot)=@_;'.$block.' }';
+    my $hook=eval 'package MB732Runtime; sub { my($mediabot,$self,$where,$who,$line,$from_conversation_bot,$followup_window,$message)=@_;'.$block.' }';
     die $@ unless $hook;
 
     no warnings 'redefine';
@@ -88,7 +88,7 @@ return sub {
     $a->is(MB732Runtime::_wit_send_transport($unicode_bot,'#test','🦉' x 101),0,'mb732: emoji-heavy reply obeys byte limit too');
     $a->is(scalar @{$unicode_bot->{wire}},1,'mb732: oversized replies never reach the shared helper');
     for my $mode (qw(wit quip mixed)) {
-        for my $scenario (qw(deliver addressed revoke disarm rejoin leave disconnect shutdown expired leave_during_check failure revoke_wit late_revoke)) {
+        for my $scenario (qw(deliver addressed implicit revoke disarm rejoin leave disconnect shutdown expired leave_during_check failure revoke_wit late_revoke)) {
             next if $scenario eq 'revoke_wit' && $mode ne 'mixed';
             my $clock=1000;
             my $executor=MB732Runtime::Executor->new;
@@ -115,6 +115,11 @@ return sub {
                 $hook->($bot,$irc,'#TEST','Bob','What do you think, Bot?',0);
                 $a->is(scalar @{$executor->{calls}},1,'a direct mention never starts a second request');
             }
+            if ($scenario eq 'implicit') {
+                local *Mediabot::AI::MetaRuntime::handle_followup=sub {1};
+                $hook->($bot,$irc,'#TEST','Alice','And who sang with her?',0,{depth=>0},undef);
+                $a->is(scalar @{$executor->{calls}},1,'implicit follow-up blocks a second ambient request');
+            }
             $clock += 31 if $scenario eq 'expired';
             $bot->{leave_during_check} = 1 if $scenario eq 'leave_during_check';
             $bot->{checks} = [];
@@ -126,7 +131,7 @@ return sub {
             my $required = $mode eq 'quip' ? 'Quip'
                 : $mode eq 'mixed' && $scenario !~ /^(failure|revoke_wit)$/ ? 'Wit,Quip' : 'Wit';
             my $expected = $scenario =~ /^(deliver|late_revoke)$/ ? "$required,$required" : $required;
-            $expected = '' if $scenario =~ /^(rejoin|leave|disconnect|shutdown|expired|addressed)$/;
+            $expected = '' if $scenario =~ /^(rejoin|leave|disconnect|shutdown|expired|addressed|implicit)$/;
             $a->is($checks, $expected, "only required late checks for $mode ($scenario)");
             $a->is(scalar @{$bot->{wire}},$scenario eq 'deliver'?1:0,"mb732: actual $mode hook respects $scenario");
             if($scenario eq 'deliver') {

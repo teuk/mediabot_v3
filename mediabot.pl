@@ -3936,6 +3936,8 @@ sub _on_message_PRIVMSG_body {
         redact_last_arg => ($is_channel ? 0 : 1),
     );
 
+    my $followup_window = $is_channel && $mediabot->{_meta_ai_runtime}
+        ? eval { Mediabot::AI::MetaRuntime::take_followup($mediabot,$who,$where) } : undef;
     if ( $mediabot->isIgnored($message,$where,$who,$what)) {
         return undef;
     }
@@ -4138,6 +4140,13 @@ sub _on_message_PRIVMSG_body {
             $line, $self->nick, lc(eval { $self->isupport('CASEMAPPING') }
                 // eval { $mediabot->{wit_runtime_state}->casemapping } // 'ascii')
         );
+        # Treat an accepted continuation like a direct address for ambient
+        # cancellation, without manufacturing a nickname in the prompt.
+        my $implicit = $followup_window && !$mention && !$from_conversation_bot
+            && substr($line,0,1) ne ($mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR') // '')
+            && eval { Mediabot::AI::MetaRuntime::handle_followup(
+                $mediabot,$followup_window,$message,$who,$where,$line) };
+        $mention ||= $implicit;
         eval {
             _spark_observe_public_line(
                 $mediabot, $self->nick, $where, $who, $line,
@@ -4383,6 +4392,7 @@ sub _on_message_PRIVMSG_body {
             eval { $mediabot->{wit_dryrun}->forget_room($where); };
         }
 
+        return undef if $implicit;
         my ($sCommand,@tArgs) = split(/\s+/,$line);
         # Accept compact addresses without rewriting the original IRC line.
         if ($mention && $sCommand =~ /\A([^,:]+[,:])(.+)\z/) {
