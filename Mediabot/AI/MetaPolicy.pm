@@ -537,6 +537,7 @@ sub _fact_followup {
 sub research_needed {
     my (%args)=@_;my $prompt=$args{prompt};
     return 1 if ($args{mode}//'auto') eq 'always';
+    return 1 if $args{song};
     return 1 if _fact_followup(\%args);
     return 0 if social_cue(\%args) || _brief_edit(\%args) || _chat_followup(\%args) || _addressed_chat($prompt);
     # An explicit request for an explanation survives even unanimous social votes.

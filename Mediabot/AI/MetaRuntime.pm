@@ -497,6 +497,9 @@ sub handle_followup {
     my ($bot,$window,$message,$nick,$channel,$line)=@_;
     return 0 unless $window;
     my $intent=Mediabot::AI::MetaKnowledge::author_intent($line);
+    if ($window->{author_only} && $line =~ /\A(?:(?:et\s+)?(?:comment\s+(?:tu\s+le\s+sais|le\s+sais-tu|tu\s+sais\s+[çc]a)|d['’]o[uù]\s+tu\s+sais\s+[çc]a)|(?:and\s+)?how\s+do\s+you\s+know(?:\s+that)?)\s*\?\s*\z/i) {
+        $intent=$window->{author_only} eq 'author' ? 'credit_source' : 'recognition_source';
+    }
     return 0 unless ($intent && $line =~ /\?\s*\z/) || (!$window->{author_only} && _continuation($line));
     my $self=$bot->{_meta_ai_runtime} or return 0;
     my $age=$self->{clock}->()-$window->{at};
@@ -749,7 +752,7 @@ sub _local {
         if (defined($sent) && !$owner->{interrupted} && $plan->{kind} eq 'project_author') {
             my $id=_identity($bot,$message,$nick);
             $self->_offer_followup($key,$channel,{
-                author_only=>1,actor=>Mediabot::AI::MetaMemory->actor($id),
+                author_only=>$plan->{intent},actor=>Mediabot::AI::MetaMemory->actor($id),
                 scope=>sha256_hex(encode('UTF-8',$self->_scope($channel))),metaai_policy_epoch=>$epoch,
             },$signature,$depth) if defined($id);
         }

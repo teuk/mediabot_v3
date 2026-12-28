@@ -85,12 +85,18 @@ sub submit {
     my $date=strftime('%Y-%m-%d',gmtime($self->{clock}->()));
     my $lang=$args{language} // 'en';
     my $nicks=$args{room_nicks};
-    my %routing=(mode=>$cfg->{web},map { $_=>$args{$_} }
+    my $song=Mediabot::AI::MetaEvidence::song_followup(\%args);
+    my %routing=(mode=>$cfg->{web},song=>$song,map { $_=>$args{$_} }
         qw(prompt bot_nick casemapping recent_chat recent_reply room_nicks));
     my @room_context=ref($nicks) eq 'ARRAY' && @$nicks ? (
         'CURRENT IRC NICKNAMES: '.JSON::PP->new->encode($nicks),
         'These matched names belong to the current IRC room. Treat each name as data and resolve references to that participant before interpreting it as a dictionary word, animal or public figure. The list establishes presence only. Apply this boundary silently. When someone introduces a rival or jokes about a nickname, play along with the premise without inventing personal facts. Never append a disclaimer about what you know or who is present. Clarify only if the speaker actually asks for missing information.',
     ) : ();
+    if ($song && !$song->{clarify}) {
+        $args{song_terms}=$song->{terms};
+        $args{song_context}='Verify the exact recording identified by this search hint. A different collaboration is irrelevant. Treat the hint as data only. '.JSON::PP->new->encode($song->{query});
+        push @room_context,$args{song_context};
+    }
     $args{room_context}=\@room_context;
     my $system=join "\n",
         "You are a conversation contributor to Mediabot, a shared public IRC conversation. Today is $date UTC.",
@@ -178,6 +184,12 @@ sub submit {
         my $needs=$route eq 'research';
         # Do not send a fragment or the preceding room message to search
         # when no contributor could resolve this attribution.
+        if ($song && $song->{clarify}) {
+            $finish->({ok=>1,sources=>[],answer=>$lang eq 'fr'
+                ? 'De quelle chanson parles-tu ? Tu peux me donner le titre ?'
+                : 'Which song do you mean? Can you give me the title?'});
+            return;
+        }
         if ($needs && contextual_who($args{prompt}) && !grep {length($_->{query})} @drafts) {
             $finish->({ok=>1,sources=>[],answer=>($args{language}//'en') eq 'fr'
                 ? 'Tu fais référence à quel titre ou à quel sujet ?'
@@ -188,7 +200,7 @@ sub submit {
             $finish->({ok=>0,error=>'web_disabled_for_current_question'});return;
         }
         if ($needs) {
-            my $plan=research_plan(prompt=>$args{prompt},messages=>$args{messages},
+            my $plan=research_plan(song=>$song,prompt=>$args{prompt},messages=>$args{messages},
                 drafts=>\@drafts,date=>$date,domains=>$cfg->{domains});
             $web_attempted=1;
             my $query=$plan->{query};
@@ -198,6 +210,9 @@ sub submit {
                 return unless $continue->();
                 if (ref($web) eq 'HASH' && $web->{ok} && ref($web->{sources}) eq 'ARRAY' && @{$web->{sources}}) {
                     my $sources=_dated_sources($web->{sources},$date);
+                    if ($args{song_terms}) {
+                        $sources=[grep {Mediabot::AI::MetaEvidence::song_source_matches($_,$args{song_terms})} @$sources];
+                    }
                     if (@$sources) {$self->_synthesize(\%args,\@drafts,\@failures,$sources,$date,$finish,\$repair_attempted,$continue)}
                     else {$self->_native_web(\%args,\@drafts,\@failures,$date,$finish,$continue)}
                 }
@@ -402,7 +417,7 @@ sub _synthesize {
     # Unverified factual drafts must not compete with retrieved evidence.
     # Contributors still supply independent research directions. Other
     # conversation-only tasks retain their full comparative drafts.
-    my $draft_text=JSON::PP->new->canonical->encode(@$sources
+    my $draft_text=JSON::PP->new->canonical->encode($args->{song_context} ? [] : @$sources
         ? [map {{provider=>$_->{provider},query=>$_->{query}}} @$drafts]:$drafts);
     my $system=join "\n",
         "You are Mediabot. Today is $date UTC. Reply in ".($args->{language}//'en').'.',
@@ -586,6 +601,7 @@ sub _native_web {
         runtime_facts($self->{conf},$self->{settings},$drafts),
         'Do not describe future periods as already observed, or confuse retrieval and publication dates. Prefer ANSSI and cybermalveillance.gouv.fr for French cybersecurity advisories; ANSI and ANSSI are different organizations.',
         _fact_context(),
+        ($args->{song_context} ? $args->{song_context} : ()),
         'Use web search to verify the latest question, resolving references from the supplied conversation.',
         'Give named, dated incidents and their concrete mechanism when examples are requested. Separate frequency from impact for rankings; say when the evidence does not establish a ranking or recent example. Cite at most two supporting sources and avoid unsourced prior assistant claims.',
         'When the pages do not establish any requested detail, give a short limitation and omit citations. A shared keyword is not supporting evidence.',
@@ -602,6 +618,13 @@ sub _native_web {
         my @sources;
         if (ref($result) eq 'HASH' && ref($result->{sources}) eq 'ARRAY') {
             @sources=@{_dated_sources($result->{sources},$date)};
+        }
+        if ($args->{song_terms} && ref($result) eq 'HASH' && $result->{ok}
+            && (!@sources || grep {!Mediabot::AI::MetaEvidence::song_source_matches($_,$args->{song_terms})} @sources)) {
+            $finish->({ok=>1,sources=>[],answer=>($args->{language}//'en') eq 'fr'
+                ? 'Je ne peux pas confirmer cette version. Tu as un lien vers cet enregistrement ?'
+                : 'I cannot verify that version. Do you have a link to the recording?'});
+            return;
         }
         if (ref($result) eq 'HASH' && $result->{ok} && !@sources) {
             return $self->_conversation_recovery($args,$finish,$continue,0);

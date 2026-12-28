@@ -1088,6 +1088,21 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         ok(ask($bot,'OtherNick','#test','Tu sais FixtureBot qui t’a codé ?'),'inline address recognized');
         like($sent[-1][1],qr/toi.*Christophe/,'inline credit is local');
     }
+    {
+        my ($bot,$client)=$fixture->();
+        ask($bot,'OtherNick','#test','Comment je m’appelle ?');
+        ok($next->($bot,'OtherNick','Et comment tu le sais ?'),'explain recognition after local identity');
+        like($sent[-1][1],qr/compte Mediabot authentifié/,'explain the mechanism');
+        unlike($sent[-1][1],qr/teuk|public\.example|ident!/i,'no account or host metadata in explanation');
+        is(scalar @{$client->{calls}},0,'no external identity follow-up');
+    }
+    {
+        my ($bot,$client)=$fixture->();
+        ask($bot,'OtherNick','#test','traduis ce titre en anglais');
+        drafts($client,0,0);
+        final($client,3,'A translation');
+        ok(!$next->($bot,'OtherNick','Comment tu le sais ?'),'ordinary turns do not trigger account explanations');
+    }
     for my $mode (qw(logout other missing)) {
         my ($bot,$client)=$fixture->();
         $account=bless {registered=>'teuk',authenticated=>1},'MB2177Account';
