@@ -967,5 +967,29 @@ for my $stage (qw(add start callback)) {
     is_deeply(\@seen, ['fresh'], 'replacement turn survives registration failure');
     is($b->{metrics}{mediabot_responder_queue_depth}, 0, 'replacement drains normally');
 }
+{
+    no warnings qw(once redefine);
+    my $b = fixture_1437();
+    $b->{loop} = bless {}, 'MB2155::Loop';
+    my (@seen, $retained);
+    local *Mediabot::ResponderQueue::now = sub { 5 };
+    local *Mediabot::ResponderQueue::run = sub { $_[3]->({queries=>1, values=>[37]}) };
+    local *MB2155::Loop::watch_time = sub {
+        my ($loop, %args) = @_;
+        if (!$retained) { $retained = $args{code} }
+        else { $args{code}->() }
+        die "registration failed\n";
+    };
+    my $enqueue = sub {
+        my ($text) = @_;
+        Mediabot::ResponderQueue::enqueue($b, '#test', $text, sub { push @seen, $text });
+    };
+    ok(!$enqueue->('refused'), 'enqueue reports a discarded turn as rejected');
+    ok(!$b->{_responder_queue}, 'refusal releases the queue');
+    $retained->();
+    is_deeply(\@seen, [], 'refused timer cannot replay the turn');
+    ok($enqueue->('inline'), 'expiry before registration throws is still accepted');
+    is_deeply(\@seen, ['inline'], 'inline turn delivered once');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
