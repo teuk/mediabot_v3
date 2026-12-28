@@ -1171,9 +1171,9 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
             {id=>'invalid',title=>'Orage bleu'},
             {id=>'xxxxxxxxxxx',title=>'Other title'},
             {id=>'yyyyyyyyyyy',title=>'Orage bleu cover'},
-            {id=>'ABCdef12345',title=>'Orage Bleu (clip)'}]};
+            {id=>'ABCdef12345',title=>'Orage Bleu (clip)',channel_title=>'Studio - Topic',duration=>'PT3M14S',views=>'24500'}]};
     };
-    for my $case (qw(direct missing failed stale disabled revoked)) {
+    for my $case (qw(direct missing failed stale disabled revoked refused rejoin disconnect optout)) {
         my ($bot,$client,$runtime)=fixture();
         $bot->{irc}=bless({up=>1},'MB1797Transport');
         $bot->{conf}{'main.YOUTUBE_APIKEY'}='fixture' unless $case eq 'missing';
@@ -1190,18 +1190,47 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
             is(scalar @workers,1,'one worker per request');
             my $worker=$workers[0];
             my $record=$case eq 'failed'?{ok=>0}:{ok=>1,value=>$worker->{child}->()};
+            $accepted=0 if $case eq 'refused';
             $enabled=0 if $case eq 'revoked';
             $bot->{wit_runtime_state}{generation}++ if $case eq 'stale';
             $worker->{on_done}->($record);
             $worker->{on_done}->($record);
         }
-        is(scalar @sent,($case eq 'revoked' || $case eq 'stale')?0:1,"$case delivery count");
+        is(scalar @sent,($case =~ /^(?:revoked|stale|refused)$/)?0:1,"$case delivery count");
         like($sent[0][1],qr{\Ahttps://www\.youtube\.com/watch\?v=ABCdef12345\z},'single matched canonical URL') if $case eq 'direct';
         like($sent[0][1],qr{results\?search_query=Caf%C3%A9%20bleu},'encoded search fallback') if $case eq 'missing';
         like($sent[0][1],qr{results\?search_query=Orage%20bleu},'failed worker gives search link') if $case eq 'failed';
         unlike($sent[0][1],qr{https?://},'disabled channel receives no link') if $case eq 'disabled';
+        if ($case =~ /^(?:direct|rejoin|disconnect|optout)$/) {
+            is(scalar @timers,1,'preview paced after the link');
+            $enabled=0 if $case eq 'optout';
+            $bot->{wit_runtime_state}{generation}++ if $case eq 'rejoin';
+            $bot->{irc}{up}=0 if $case eq 'disconnect';
+            my $timer=shift @timers;
+            if ($timer) {$timer->[1]->();$timer->[1]->()}
+            is(scalar @sent,$case eq 'direct'?2:1,"$case preview delivery count");
+            is($lookups,1,'no extra search or metadata fetch');
+            is(scalar @workers,1,'no second worker');
+            if ($case eq 'direct') {
+                my $text=$sent[1][1]//'';
+                $text =~ s/\x03\d{2}(?:,\d{2})?|\x0f//g;
+                like($text,qr/\[YouTube\] Orage Bleu \(clip\) - 3mn 14s - views 24\.5k - by Studio\s*\z/,
+                    'compact preview uses the matched video fields without a second link');
+            }
+        }
+        is(scalar @timers,0,"$case no stray timer");
         ok(!$runtime->channel_inflight('#test'),'slot released');
         is(scalar @{$client->{calls}},0,'no AI request');
     }
+}
+{
+    my $info={id=>'ABCdef12345',title=>"Orage bleu\n\x01".('🎵' x 150),
+        channel_title=>'Émission '.('é' x 180),duration=>'PT0S',views=>1200};
+    my $result=Mediabot::AI::MetaRuntime::_video_match('Orage bleu',{ok=>1,entries=>[$info]});
+    like($result->{preview},qr/Orage bleu/,'long Unicode title retained');
+    unlike($result->{preview},qr/[\r\n\x01]|https?:/,'no controls or repeated link in title');
+    ok(length(encode('UTF-8',$result->{preview}))<=400,'preview bounded in UTF-8 bytes');
+    like(Mediabot::External::YouTube::_youtube_search_format_entry($info),qr/watch\?v=ABCdef12345/,
+        'ordinary search retains its link');
 }
 done_testing;

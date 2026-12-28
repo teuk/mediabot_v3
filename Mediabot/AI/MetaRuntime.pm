@@ -726,42 +726,53 @@ sub _video_match {
         next unless length($title) && !grep {!$terms{$_}} @words;
         next unless grep {$title =~ /(?<![\p{L}\p{N}])\Q$_\E(?![\p{L}\p{N}])/i} @words;
         next if grep {$terms{$_} && $query !~ /\b\Q$_\E/i} qw(cover karaoke remix reaction);
-        return {id=>$item->{id}};
+        my $match={id=>$item->{id}};
+        my $preview=eval {Mediabot::External::YouTube::_youtube_search_format_entry($item,preview=>1)};
+        $match->{preview}=$preview if defined($preview) && length($preview)
+            && _utf8_text_bytes($preview)<=400 && $preview !~ m{https?://}i;
+        return $match;
     }
     return {};
 }
 
 sub _youtube_link {
-    my ($self,$channel,$query,$lang,$alive,$owner,$key)=@_;
+    my ($self,$channel,$query,$lang,$alive,$owner,$key,$cfg)=@_;
     my $bot=$self->{bot};
     my $binding=capture_delivery_context($bot,$channel);
     my $enabled=sub {Mediabot::Helpers::chanset_enabled($bot,$channel,'Youtube',default=>0)};
     my $allowed=eval {$enabled->()};
     my $api=eval {$bot->{conf}->get('main.YOUTUBE_APIKEY')};
     my $loop=eval {Mediabot::AI::Transport::usable_loop($bot)};
+    my $release=sub {delete $self->{jobs}{$key} if ($self->{jobs}{$key}//0)==$owner};
+    my $current=sub {
+        delivery_context_current($bot,$binding) && $alive->() && (!$allowed || $enabled->())
+    };
     my $finished=0;
     my $complete=sub {
         my ($record)=@_;
         return if $finished++ || ($self->{jobs}{$key}//0)!=$owner;
-        eval {
-            return unless delivery_context_current($bot,$binding) && $alive->();
-            return if $allowed && !$enabled->();
+        my $started=eval {
             my $value=ref($record) eq 'HASH' && $record->{ok} ? $record->{value} : undef;
             my $id=ref($value) eq 'HASH' ? $value->{id}:undef;
-            my $text;
+            my ($text,$preview);
             if (!$allowed) {
                 $text=$lang eq 'fr'?'YouTube est désactivé sur ce canal.':'YouTube is disabled here.';
             } elsif (defined($id) && !ref($id) && $id =~ /\A[A-Za-z0-9_-]{11}\z/) {
                 $text="https://www.youtube.com/watch?v=$id";
+                $preview=$value->{preview};
             } else {
                 require Mediabot::External::URLCodec;
                 my $url='https://www.youtube.com/results?search_query='.Mediabot::External::URLCodec::_uri_escape_bytes($query);
                 $text=($lang eq 'fr'?'Recherche YouTube : ':'YouTube search: ').$url;
                 $text=$lang eq 'fr'?'Peux-tu raccourcir le titre ?':'Can you shorten the title?' if length($text)>380;
             }
-            Mediabot::Helpers::botPrivmsg($bot,$channel,$text,{no_defer=>1});
+            my @lines=($text);
+            push @lines,$preview if defined($preview) && !ref($preview) && length($preview)
+                && _utf8_text_bytes($preview)<=400 && $preview !~ /[\x00\x01\r\n]/;
+            $self->_emit($channel,\@lines,$cfg,$current,$release);
+            1;
         };
-        delete $self->{jobs}{$key} if ($self->{jobs}{$key}//0)==$owner;
+        $release->() unless $started;
     };
     my $worker=$allowed && $loop && defined($api) && !ref($api) && length($api) && eval {
         require Mediabot::AsyncWorker;
@@ -818,7 +829,7 @@ sub _local {
     my $chunks=$video ? undef : format_ai_reply(clean_answer($result->{text}),max_lines=>2,wrap_bytes=>400,truncation_suffix=>' …');
     $self->{jobs}{$key}=$owner;
     $self->_cancel_preview($key);
-    return $self->_youtube_link($channel,$plan->{query},$lang,$alive,$owner,$key) if $video;
+    return $self->_youtube_link($channel,$plan->{query},$lang,$alive,$owner,$key,$cfg) if $video;
     my $sender=$result->{private} ? sub {Mediabot::Helpers::botNotice($bot,$nick,$_[0]);1}:undef;
     $self->_emit($channel,$chunks,$cfg,$alive,sub {
         return unless ($self->{jobs}{$key}//0)==$owner;

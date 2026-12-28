@@ -1020,7 +1020,7 @@ sub _youtube_search_fetch_async {
 }
 
 sub _youtube_search_format_entry {
-    my ($info) = @_;
+    my ($info, %opts) = @_;
     return '' unless ref($info) eq 'HASH';
 
     my $video_id = $info->{id};
@@ -1046,7 +1046,17 @@ sub _youtube_search_format_entry {
     # seul point de vérité pour tout YouTube. '?' si absent/0/non numérique.
     my $views_disp = 'views ' . _yt_format_views($info->{views});
 
-    my $entry = _yt_text(" $title ");
+    # MetaAI has already sent the canonical link. Fit its metadata on
+    # one IRC line using the same field budgets as a compact URL preview.
+    if ($opts{preview}) {
+        $title = _preview_field($title, 208);
+        return '' unless length $title;
+        $channel_title =~ s/ - Topic\z//;
+        $channel_title = _preview_field($channel_title, 92);
+        $dur_disp = _preview_field($dur_disp, 24);
+        $views_disp = _preview_field($views_disp, 20);
+    }
+    my $entry = ($opts{preview} ? _yt_label() : '') . _yt_text(" $title ");
 
     if ($dur_disp ne '') {
         $entry .= _yt_sep('- ');
@@ -1060,6 +1070,8 @@ sub _youtube_search_format_entry {
         $entry .= _yt_sep('- ');
         $entry .= _yt_meta("by $channel_title ");
     }
+
+    return $entry if $opts{preview};
 
     $entry .= _yt_sep('- ');
     $entry .= _yt_link("https://www.youtube.com/watch?v=$video_id");
