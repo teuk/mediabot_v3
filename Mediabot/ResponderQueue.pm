@@ -247,16 +247,19 @@ sub _drain {
     return $done->(undef) unless @reads;
     run($bot, 'responder_lookup', sub {
         my ($db) = @_;
-        my $sth = $db->prepare(LOOKUP);
+        my $sth = $db->prepare(LOOKUP) or die "responder_sql_error\n";
         my (@values, %empty);
         my $queries = 0;
         for my $row (@reads) {
             my $match;
             unless ($empty{$row->{key}}) {
                 ++$queries;
-                $sth->execute($row->{channel}, $row->{text});
+                $sth->execute($row->{channel}, $row->{text}) or die "responder_sql_error\n";
                 $match = $sth->fetchrow_hashref;
-                $sth->finish or die "incomplete lookup\n";
+                # An interrupted fetch also returns undef. Check before finish
+                # can clear the error and turn it into a cached miss.
+                die "responder_sql_error\n" if $sth->err;
+                $sth->finish or die "responder_sql_error\n";
                 $empty{$row->{key}} = 1 unless $match;
             }
             push @values, $match ? $match->{chance} : undef;
