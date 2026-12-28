@@ -103,9 +103,19 @@ sub request {
     }
     # Queue hits behind earlier misses to preserve public context order.
     if ($queue && @$queue >= CAPACITY) {
-        _count($bot, 'rejections');
-        _warn($bot, 'queue full');
-        return {};
+        # The worker owns the prefix until its completion splices it out.
+        # Inspect only the oldest waiting turn, even during a burst.
+        my $first = $queue->[0]{batch_size} // 0;
+        my $waiting = $queue->[$first];
+        if (!$waiting || $turn->{start} - $waiting->{start} < MAX_AGE) {
+            _count($bot, 'rejections');
+            _warn($bot, 'queue full');
+            return {};
+        }
+        splice @$queue, $first, 1;
+        delete $waiting->{waiting};
+        _settled($bot, $waiting);
+        _count($bot, 'expirations');
     }
     $turn->{waiting} = [];
     if ($queue) {
@@ -160,6 +170,8 @@ sub _drain {
     my ($bot) = @_;
     my $queue = $bot->{_hailo_excl_queue} or return;
     my @batch = @$queue[0 .. (@$queue < BATCH ? scalar @$queue : BATCH) - 1];
+    # Keep the active length on the head so it follows this queue only.
+    $batch[0]{batch_size} = scalar @batch if @batch;
     _count($bot, 'batches');
     _count($bot, 'messages', scalar @batch);
     my (@nicks, %index);
