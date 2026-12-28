@@ -146,11 +146,7 @@ sub handle_public_line {
     my $room = eval { $self->{room}->observe_public_line(%args) };
     delete $args{addressed};
     my $reaction=ref($room) eq 'HASH' ? ($room->{reaction}//'') : '';
-    if ($reaction eq 'pause') {
-        $self->_supersede($channel_key);
-    } elsif ($reaction eq 'laugh') {
-        ++$_->{laughs} for values %{$self->{inflight}{$channel_key} || {}};
-    }
+    $self->_supersede($channel_key) if $reaction eq 'pause';
     if ($quip) {
         my $observation_cb = $on_observation;
         $on_observation = sub {
@@ -198,6 +194,9 @@ sub handle_public_line {
     my $now = $self->{clock}->();
 
     if ($reaction) {
+        if ($reaction eq 'laugh') {
+            ++$_->{laughs} for values %{$self->{inflight}{$channel_key} || {}};
+        }
         $on_observation->(_runtime_no_reply('room_busy', language=>$language, provider=>'auto'));
         return 0;
     }
