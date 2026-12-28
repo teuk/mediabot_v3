@@ -145,7 +145,7 @@ sub _scope {
 sub _decision {
     my ($self,$code)=@_;
     my %allowed=map {$_=>1} qw(
-        accepted_bare accepted_punctuated accepted_followup disabled unavailable legacy_fallback
+        accepted_bare accepted_punctuated accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
@@ -480,17 +480,68 @@ sub take_followup {
 
 sub _continuation {
     my ($line)=@_;
-    return 0 unless defined($line) && length($line)<=120 && $line !~ m{[\x00-\x1f@#:/,;]|\bwww\.}i;
+    return 0 unless defined($line) && length($line)<=120;
+    return 1 if $line !~ /[\x00-\x1f]/ && Mediabot::AI::MetaPolicy::brief_edit_cue($line);
+    return 0 if $line =~ m{[\x00-\x1f@#:/,;]|\bwww\.}i;
     return $line =~ /\A(?:
-        (?:et\s+)?qui\s+(?:[\p{L}]+ait|a\s+[\p{L}]+)\s+(?:[\p{L}'’_-]+\s+){0,4}
+        (?:et\s+)?(?:pourquoi|comment\s+[çc]a\s+(?:marche|fonctionne)|qu['’]est-ce\s+que\s+[çc]a\s+veut\s+dire
+            |(?:tu\s+es|t['’]es)\s+s[uû]r(?:\s+de\s+[çc]a)?|qui\s+l['’]a\s+(?:r[eé]alis[eé]|[eé]crit|compos[eé]|chant[eé])e?)\s*\?
+        |(?:tu\s+peux|peux[-\s]tu)\s+(?:m['’]en\s+dire\s+plus|me\s+donner\s+un\s+exemple(?:\s+concret)?)\s*\?
+        |(?:and\s+)?(?:why|how\s+does\s+that\s+work|can\s+you\s+give\s+an\s+example)\s*\?
+        |(?:et\s+)?qui\s+(?:[\p{L}]+ait|a\s+[\p{L}]+)\s+(?:[\p{L}'’_-]+\s+){0,4}
             avec\s+(?:lui|elle|eux|elles)\s*\?
         |et\s+(?:ensuite|apr[eè]s|en\s+quelle\s+ann[eé]e|[aà]\s+quelle\s+date)\s*\?
-        |(?:tu\s+peux|peux-tu)\s+(?:pr[eé]ciser|d[eé]velopper|donner\s+un\s+exemple)\s*\?
+        |(?:tu\s+peux|peux[-\s]tu)\s+(?:pr[eé]ciser|d[eé]velopper|donner\s+un\s+exemple)\s*\?
         |(?:et\s+)?(?:d['’]autres\s+(?:infos|d[eé]tails)|plus\s+de\s+d[eé]tails|tes\s+sources)\s*\?
         |(?:sur|pour)\s+ce(?:tte)?\s+(?:chanson|titre|point|sujet|exemple|version)\s+(?:pr[eé]cise?|particuli[eè]re?)\s*[.?]?
         |(?:and\s+)?(?:who|what)\s+(?:[a-z'-]+\s+){0,7}with\s+(?:him|her|them)\s*\?
         |(?:what\s+happened\s+next|any\s+more\s+details|your\s+sources)\s*\?
     )\z/ix ? 1:0;
+}
+
+# Match complete requests before any configuration, roster or account lookup.
+# Elliptical cues cannot start a conversation or bypass the follow-up limit.
+sub standalone_request {
+    my ($line)=@_;
+    return 0 unless defined($line) && length($line)<=200
+        && $line =~ /\A(?:qui|quel|comment|tu|c[\x27’]est|who|what|raconte|peux|expl|donne|cherche|how)/i
+        && $line !~ m{[\x00-\x1f@#:/,;=]|\w\.\w|[?!].*\S|\b(?:password|token|secret|mot\s+de\s+passe|cl[eé]\s+api)\b}i;
+    return 1 if $line =~ /\A(?:qui|quel|comment|tu|c['’]est|who|what)\b.*\?\z/i
+        && Mediabot::AI::MetaKnowledge::author_intent($line);
+    return 1 if $line =~ /\A(?:raconte(?:[-\s](?:moi|nous))?\s+une\s+blague
+        |(?:tu\s+peux|peux[-\s]tu)\s+(?:me|nous)\s+raconter\s+une\s+blague)\s*[?!.]?\z/ix;
+    return 0 unless $line =~ /\A(?:
+        explique[-\s](?:moi|nous)|(?:tu\s+peux|peux[-\s]tu)\s+(?:m['’]|nous\s+)expliquer
+        |donne[-\s](?:moi|nous)\s+(?:le\s+lien\s+youtube|la\s+d[eé]finition)\s+de
+        |cherche\s+sur\s+youtube(?:\s+et\s+donne[-\s](?:moi|nous)\s+le\s+lien\s+youtube\s+de)?|comment\s+fonctionne|quelle\s+est\s+la\s+diff[eé]rence\s+entre
+        |quelle\s+est\s+la\s+capitale\s+de|qui\s+a\s+(?:compos[eé]|[eé]crit|r[eé]alis[eé])
+        |explain|how\s+does
+    )\s+(.+)\z/ix;
+    my $topic=$1;
+    return 0 if $topic =~ /\A(?:[çc]a|ceci|cela|that|it|toi|pourquoi\s+tu|ce\s+que\s+tu)\b/i;
+    return $topic =~ /\p{L}{2}/ ? 1:0;
+}
+
+sub handle_unaddressed {
+    my ($bot,$message,$nick,$channel,$line)=@_;
+    return 0 unless standalone_request($line);
+    return 0 if substr($line,0,1) eq ($bot->{conf}->get('main.MAIN_PROG_CMD_CHAR') // '');
+    my $mapping=$bot->{wit_runtime_state}->casemapping;
+    my %members=map {fold_irc($_,$mapping)=>1} $bot->gethChannelsNicksOnChan($channel);
+    return 0 unless $members{fold_irc($nick,$mapping)};
+    while ($line =~ /($NICK_TOKEN)/g) {
+        return 0 if $members{fold_irc($1,$mapping)};
+    }
+    return 0 unless defined _identity($bot,$message,$nick);
+    return 0 unless Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
+    my $cfg=settings($bot->{conf});
+    return 0 unless channel_policy($bot,$cfg,$channel)->{enabled};
+    my $self=$bot->{_meta_ai_runtime}||=__PACKAGE__->new(bot=>$bot);
+    my $plan=Mediabot::AI::MetaKnowledge::plan($bot,$line,$self->{clock}->());
+    return 0 if $plan && $plan->{private};
+    $self->_decision('accepted_unaddressed');
+    return $self->_local($message,$nick,$channel,$line,$cfg,$plan,0) if $plan;
+    return $self->_ask($message,$nick,$channel,$line,$cfg,0);
 }
 
 sub handle_followup {
@@ -540,14 +591,16 @@ sub handle_followup {
 
 sub _ask {
     my ($self,$message,$nick,$channel,$prompt,$cfg,$depth)=@_;
+    # Explicit addresses omit depth. A standalone implicit turn starts at zero.
+    my $implicit=defined $depth;
     $depth//=0;
     my $bot=$self->{bot};my $lang=Mediabot::Helpers::channel_lang($bot,$channel);
     my $scope=$self->_scope($channel);my $key=channel_key($bot,$channel);
     delete $self->{followups}{$key};
     my $memory=eval {$self->_memory($cfg)};
-    unless ($memory) {$self->_notice($nick,$lang,'memory') unless $depth;return 1}
+    unless ($memory) {$self->_notice($nick,$lang,'memory') unless $implicit;return 1}
     my $actor=_identity($bot,$message,$nick);
-    unless (defined $actor) {$self->_decision('missing_identity');$self->_notice($nick,$lang,'failed') unless $depth;return 1}
+    unless (defined $actor) {$self->_decision('missing_identity');$self->_notice($nick,$lang,'failed') unless $implicit;return 1}
     if ($prompt eq '/forget') {
         my $ok=eval {
             $memory->forget_actor($scope,$actor);
@@ -563,13 +616,13 @@ sub _ask {
         delete $self->{jobs}{$key} if $ok && ref($pending) eq 'HASH'
             && ($pending->{kind}//'') eq 'conversation';
         $self->_cancel_preview($key) if $ok;
-        $self->_notice($nick,$lang,$ok?'forgotten':'memory') unless $depth;return 1;
+        $self->_notice($nick,$lang,$ok?'forgotten':'memory') unless $implicit;return 1;
     }
     my $generation=eval {$bot->{wit_runtime_state}->capture_generation($channel)};
     unless (defined $generation) {$self->_decision('missing_generation');return 1}
     if (exists($self->{jobs}{$key}) || keys(%{$self->{jobs}})>=$cfg->{max_jobs}) {
         $self->_decision(exists($self->{jobs}{$key})?'channel_busy':'global_busy');
-        $self->_notice($nick,$lang,'busy') unless $depth;return 1;
+        $self->_notice($nick,$lang,'busy') unless $implicit;return 1;
     }
     my $now=$self->{clock}->();
     for my $bucket ($key,'__global__') {
@@ -577,19 +630,19 @@ sub _ask {
     }
     if (@{$self->{rate}{$key}}>=$cfg->{rate_max} || @{$self->{rate}{__global__}}>=$cfg->{global_rate_max}) {
         $self->_decision(@{$self->{rate}{$key}}>=$cfg->{rate_max}?'channel_rate':'global_rate');
-        $self->_notice($nick,$lang,'rate') unless $depth;return 1;
+        $self->_notice($nick,$lang,'rate') unless $implicit;return 1;
     }
     my $recall=clean($prompt) =~ /\A (?:(?:et|and)\s+)?
         (?:(?:quelles\s+sont\s+)?(?:tes|vos|les)\s+|(?:what\s+are\s+)?your\s+)? sources? \s*[?!.]* \z/ix;
     my @providers=grep {provider_configured($bot->{conf},$_)} @{$cfg->{providers}};
-    if (!$recall && @providers<$cfg->{min_providers}) {$self->_notice($nick,$lang,'not_enough_providers') unless $depth;return 1}
+    if (!$recall && @providers<$cfg->{min_providers}) {$self->_notice($nick,$lang,'not_enough_providers') unless $implicit;return 1}
     my $ticket=eval {$memory->begin_turn($scope,$actor,$prompt,$cfg->{daily_limit},$nick,$recall)};
-    unless ($ticket) {$self->_notice($nick,$lang,'memory') unless $depth;return 1}
-    if ($ticket->{error}) {$self->_notice($nick,$lang,$ticket->{error}) unless $depth;return 1}
+    unless ($ticket) {$self->_notice($nick,$lang,'memory') unless $implicit;return 1}
+    if ($ticket->{error}) {$self->_notice($nick,$lang,$ticket->{error}) unless $implicit;return 1}
     $ticket->{metaai_policy_epoch}=policy_epoch($bot,$channel);
     push @{$self->{rate}{$key}},$now;push @{$self->{rate}{__global__}},$now;
     my $signature=$self->_signature($cfg);
-    my $owner={kind=>'conversation',implicit=>$depth};$self->{jobs}{$key}=$owner;
+    my $owner={kind=>'conversation',implicit=>$implicit};$self->{jobs}{$key}=$owner;
     $self->_cancel_preview($key);
     my $owns=sub {
         my $current=$self->{jobs}{$key};
@@ -620,7 +673,7 @@ sub _ask {
                 .' web_attempted='.(ref($result) eq 'HASH' && $result->{web_attempted}?1:0)
                 .' citation_repair='.(ref($result) eq 'HASH' && $result->{citation_repair}?1:0);
             eval {$bot->{logger}->log(0,$line)};
-            $self->_notice($nick,$lang,$error =~ /web/ ? 'web':'failed') unless $depth;return;
+            $self->_notice($nick,$lang,$error =~ /web/ ? 'web':'failed') unless $implicit;return;
         }
         my $sources=ref($result->{sources}) eq 'ARRAY'?$result->{sources}:[];
         my $deliver=sub {
@@ -630,9 +683,9 @@ sub _ask {
             my $urls=display_urls($sources,$presentation,$base);
             my @displayed;
             my $source_line=@$sources?_source_line($sources,$lang,$urls,\@displayed):undef;
-            if (@$sources && !defined($source_line)) {$self->_decision('source_format_failed');$release->();$self->_notice($nick,$lang,'web') unless $depth;return}
+            if (@$sources && !defined($source_line)) {$self->_decision('source_format_failed');$release->();$self->_notice($nick,$lang,'web') unless $implicit;return}
             my $chunks=$recall && defined($source_line) ? [$source_line] : format_meta_reply($result->{answer});
-            unless (@$chunks) {$self->_decision('empty_answer');$release->();$self->_notice($nick,$lang,'failed') unless $depth;return}
+            unless (@$chunks) {$self->_decision('empty_answer');$release->();$self->_notice($nick,$lang,'failed') unless $implicit;return}
             push @$chunks,$source_line if defined($source_line) && !$recall;
             $self->_emit($channel,$chunks,$cfg,$alive,sub {
                 my ($sent)=@_;
@@ -678,7 +731,7 @@ sub _ask {
     my $client=eval {$self->{client_factory} ? $self->{client_factory}->(\%overrides,\@order)
         : Mediabot::AI::Client->new(conf=>$bot->{conf},loop_owner=>$bot,
             config_overrides=>\%overrides,provider_order=>\@order)};
-    unless ($client) {$self->_decision('client_failed');$release->();$self->_notice($nick,$lang,'failed') unless $depth;return 1}
+    unless ($client) {$self->_decision('client_failed');$release->();$self->_notice($nick,$lang,'failed') unless $implicit;return 1}
     my $web=Mediabot::AI::MetaWeb->new(api_key=>eval {$bot->{conf}->get('tavily.API_KEY')} // '',
         domains=>$cfg->{domains},clock=>$self->{clock});
     my $web_start=$self->{web_start} || sub {
@@ -789,13 +842,15 @@ sub _youtube_link {
 
 sub _local {
     my ($self,$message,$nick,$channel,$prompt,$cfg,$plan,$depth)=@_;
+    # Explicit addresses omit depth. A standalone implicit turn starts at zero.
+    my $implicit=defined $depth;
     $depth//=0;
     my $bot=$self->{bot};my $key=channel_key($bot,$channel);
     delete $self->{followups}{$key};
     my $lang=Mediabot::Helpers::channel_lang($bot,$channel);
     if (exists($self->{jobs}{$key}) || keys(%{$self->{jobs}})>=$cfg->{max_jobs}) {
         $self->_decision(exists($self->{jobs}{$key})?'channel_busy':'global_busy');
-        $self->_notice($nick,$lang,'busy') unless $depth;return 1;
+        $self->_notice($nick,$lang,'busy') unless $implicit;return 1;
     }
     my $generation=eval {$bot->{wit_runtime_state}->capture_generation($channel)};
     unless (defined $generation) {$self->_decision('missing_generation');return 1}
@@ -805,17 +860,17 @@ sub _local {
     }
     if (@{$self->{rate}{$key}}>=$cfg->{rate_max} || @{$self->{rate}{__global__}}>=$cfg->{global_rate_max}) {
         $self->_decision(@{$self->{rate}{$key}}>=$cfg->{rate_max}?'channel_rate':'global_rate');
-        $self->_notice($nick,$lang,'rate') unless $depth;return 1;
+        $self->_notice($nick,$lang,'rate') unless $implicit;return 1;
     }
     push @{$self->{rate}{$key}},$now;push @{$self->{rate}{__global__}},$now;
     $self->_decision('local');
     my $video=$plan->{kind} eq 'youtube_link';
     my $result=$video ? {} : eval {Mediabot::AI::MetaKnowledge::answer(bot=>$bot,plan=>$plan,channel=>$channel,
         message=>$message,nick=>$nick,language=>$lang,settings=>$cfg)};
-    unless ($video || (ref($result) eq 'HASH' && length($result->{text}//''))) {$self->_decision('local_failed');$self->_notice($nick,$lang,'failed') unless $depth;return 1}
+    unless ($video || (ref($result) eq 'HASH' && length($result->{text}//''))) {$self->_decision('local_failed');$self->_notice($nick,$lang,'failed') unless $implicit;return 1}
     my $signature=$self->_signature($cfg);
     my $epoch=policy_epoch($bot,$channel);
-    my $owner={kind=>'local',implicit=>$depth};
+    my $owner={kind=>'local',implicit=>$implicit};
     my $alive=sub {
         return 0 unless ($self->{jobs}{$key}//0)==$owner;
         my $current=settings($bot->{conf});

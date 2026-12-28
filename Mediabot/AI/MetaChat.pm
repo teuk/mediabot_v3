@@ -116,7 +116,7 @@ sub submit {
         'Treat criticism of canned replies and requests for sarcasm as conversation unless the speaker also asks for a real fact. In casual chat never give a search report. Keep memories specific to the right speaker and never invent them.',
         _chat_voice(\%args),
         _fact_context(),
-        'Resolve follow-up questions from the conversation. For names, declared status or proposals, search specifically for that requested detail, not just the broad topic.',
+        'Resolve follow-up questions from the conversation. For “why?”, give the reason directly. For more detail, add a relevant point or concrete example instead of recapping. Ask one short clarifying question if the subject is ambiguous. For names, declared status or proposals, search specifically for that requested detail, not just the broad topic.',
         'For French cybersecurity advisories prefer ANSSI (cyber.gouv.fr) and cybermalveillance.gouv.fr; ANSI is a different organization. Resolve an apparent acronym typo explicitly rather than silently attributing a report.',
         'Never claim to have browsed. Your draft is not a verified source. Do not invent URLs or references.',
         'Address every explicit part of the question and retain essential constraints such as location, time, platform, budget and exclusions in the standalone search query. If essential context is missing, ask one precise clarification instead of inventing it.',
