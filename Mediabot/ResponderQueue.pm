@@ -155,8 +155,8 @@ sub enqueue {
         callback => $callback, start => $start, epoch => $bot->{_responder_epoch} // 0,
     };
     _depth($bot, $q->{rows});
-    _arm($bot, $q) unless $q->{busy};
-    return 1;
+    return 1 if $q->{busy};
+    return _arm($bot, $q);
 }
 
 sub _arm {
@@ -174,7 +174,9 @@ sub _arm {
         });
         1;
     } or do {
-        return if $finished++;
+        # An inline expiry already accepted the turn, even if watch_time
+        # subsequently threw. Reporting rejection could invite a replay.
+        return 1 if $finished++;
         # Registration may have installed a replacement before throwing.
         if (!$bot->{_responder_queue} || $bot->{_responder_queue} == $q) {
             delete $bot->{_responder_queue};
@@ -182,7 +184,9 @@ sub _arm {
         }
         _count($bot, 'discards', scalar @{$q->{rows}});
         _warn($bot, 'timer unavailable');
+        return;
     };
+    return 1;
 }
 
 sub _current {
