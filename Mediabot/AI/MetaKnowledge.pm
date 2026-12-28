@@ -4,6 +4,7 @@ use warnings;
 use utf8;
 use Exporter 'import';
 use POSIX qw(strftime);
+use Mediabot::IRC::CaseMapping qw(fold_irc);
 use Unicode::Normalize qw(NFD);
 use Mediabot::AI qw(provider_configured);
 use Mediabot::AI::MetaPolicy qw(clean fold);
@@ -19,8 +20,12 @@ sub author_intent {
     my $s=lc clean(shift);
     return if length($s)>120;
     $s =~ tr/’/'/;
-    $s =~ s/\A(?:et|and)\s+//;
+    $s =~ s/\A(?:et|mais|and)\s+//;
     $s =~ s/\s*[.?!]*\z//;
+    return 'nick' if $s =~ /\A(?:(?:quel\s+est|c'est\s+quoi|tu\s+connais)\s+)?mon\s+(?:nick|pseudo)(?:\s+ici)?\z/
+        || $s =~ /\Awhat(?:'s|\s+is)\s+my\s+nick(?:name)?\z/;
+    return 'role' if $s =~ /\A(?:j'ai\s+un\s+r[oô]le\s+particulier|quel\s+est\s+mon\s+r[oô]le|c'est\s+quoi\s+mon\s+r[oô]le)(?:\s+ici)?\z/;
+    return 'room' if $s =~ /\A(?:(?:tu\s+sais\s+)?qui\s+(?:sont\s+les\s+gens|est\s+l[aà]|est\s+pr[eé]sent|est)\s+(?:ici|sur\s+ce\s+chan(?:nel)?)|qui\s+est\s+l[aà]|who\s+is\s+here)\z/;
     return 'speaker' if $s =~ /\A(?:
         (?:tu\s+sais\s+)?comment\s+je\s+m'appelle
         |qui\s+suis-je|tu\s+sais\s+qui\s+je\s+suis|who\s+am\s+i
@@ -31,7 +36,7 @@ sub author_intent {
         |(?:do\s+you\s+know|what\s+is|what's)\s+my\s+(?:real\s+)?(?:first\s+)?name
     )\z/x;
     return 'author' if $s =~ /\A(?:
-        (?:tu\s+sais\s+)?qui\s+(?:t'a\s+(?:cod[eé]|programm[eé]|d[eé]velopp[eé]|cr[eé][eé])|est\s+ton\s+(?:codeur|cr[eé]ateur|d[eé]veloppeur))
+        (?:tu\s+sais\s+)?qui\s+(?:(?:sur\s+ce\s+chan(?:nel)?|ici)\s+)?(?:t'as?\s+(?:cod[eé]|programm[eé]|d[eé]velopp[eé]|cr[eé][eé])|est\s+ton\s+(?:codeur|cr[eé]ateur|d[eé]veloppeur))
         |c'est\s+qui\s+ton\s+(?:codeur|cr[eé]ateur|d[eé]veloppeur)
         |who\s+(?:(?:coded|created|developed|programmed)\s+you|is\s+your\s+(?:developer|creator))
     )\z/x;
@@ -93,11 +98,25 @@ sub plan {
         return {kind=>'flag',flag=>$flags[0],target=>$channels[0],private=>1,
             manual=>$text =~ /(?:\b(?:active|désactive|desactive|enable|disable|set|change|ajoute|retire|mets)\b)/?1:0};
     }
-    my $local=$text;
+    my $local=clean($prompt);
     my $nick=eval {$bot->{irc}->nick};
-    $local =~ s/[\s,]+\@?\Q$nick\E(?=[.!?…]*\z)//i if defined($nick) && length($nick);
+    $local =~ s/[\s,]+\@?\Q$nick\E(?=\s*[.!?…]*\z)//i if defined($nick) && length($nick);
     my $question=$local;
     $question =~ s/\s+,?\@?\Q$nick\E,?\s+/ /i if defined($nick) && length($nick);
+    if ($question =~ /\A
+        (?:cherche\s+sur\s+youtube\s+et\s+)?
+        (?:donne|envoie|trouve|file)(?:[-\s]+(?:moi|nous))?\s+(?:le|un)\s+lien\s+
+        (?:youtube\s+(?:de|pour)|(?:de|pour))\s+(.+?)\s*[?!.]*\z/ix) {
+        my $query=$1;
+        if ($question =~ /\blien\s+youtube\s/i || $question =~ /\Acherche\s+sur\s+youtube\s/i
+            || $query =~ /\s+sur\s+youtube\z/i) {
+            $query =~ s/\s+sur\s+youtube\z//i;
+            $query =~ s/\A["«“]\s*|\s*["»”]\z//g;
+            return {kind=>'youtube_link',query=>$query} if length($query)<=128
+                && $query =~ /[\p{L}\p{N}]/ && $query !~ m{https?://|[@#]};
+        }
+    }
+    $local=lc clean($local);
     my $intent=author_intent($question);
     return {kind=>'project_author',intent=>$intent} if $intent;
     return {kind=>'identity'} if $local =~ /\A(?:
@@ -182,12 +201,40 @@ sub authorized {
     # Delivery guards must check again, even if the original lookup succeeded.
     return _authorized_dbh(@_) ? 1 : 0;
 }
+sub _room_summary {
+    my ($bot,$channel,$fr)=@_;
+    my $mapping=eval {$bot->{wit_runtime_state}->casemapping}//'ascii';
+    my $own=fold_irc(scalar(eval {$bot->{irc}->nick}),$mapping);
+    my (%seen,@names);
+    for my $member (eval {$bot->gethChannelsNicksOnChan($channel)}) {
+        next unless defined($member) && !ref($member)
+            && $member =~ /\A[\p{L}\p{N}_\-\[\]\\\x60^{}|~]{1,40}\z/;
+        my $folded=fold_irc($member,$mapping);
+        next if $folded eq $own || $seen{$folded}++;
+        push @names,$member;
+    }
+    return $fr?'Je n’ai pas de liste fiable des pseudos ici.':'I have no reliable nick list here.' unless @names;
+    my $count=@names;
+    my $sample=join(', ',@names[0..($count>3?2:$count-1)]);
+    $sample.='…' if $count>3;
+    my $suffix=$count==1?'':'s';
+    return $fr?"Je vois $count pseudo$suffix ici en plus du mien ($sample). Je ne connais pas forcément les personnes derrière."
+        :"I see $count other nick$suffix here ($sample). I don’t necessarily know the people behind them.";
+}
+
 sub answer {
     my (%args)=@_;my ($bot,$plan,$channel,$lang,$cfg)=@args{qw(bot plan channel language settings)};
     my $fr=$lang eq 'fr';my $kind=$plan->{kind};
     my $text;
     if ($kind eq 'project_author') {
-        if ($plan->{intent} eq 'credit_source') {
+        if ($plan->{intent} eq 'nick') {
+            my $nick=clean($args{nick},40);
+            $text=$fr?"Ton nick ici, c’est $nick.":"Your nick here is $nick.";
+        } elsif ($plan->{intent} eq 'room') {
+            $text=_room_summary($bot,$channel,$fr);
+        } elsif ($plan->{intent} eq 'irc_source') {
+            $text=$fr?'IRC me donne les pseudos visibles sur ce canal.':'IRC shows me the visible nicknames in this channel.';
+        } elsif ($plan->{intent} eq 'credit_source') {
             $text=$fr?'Les crédits du projet indiquent qui m’a développé.':'The project credits name my developer.';
         } elsif ($plan->{intent} eq 'recognition_source') {
             $text=_is_author($bot,$args{message})
@@ -205,6 +252,8 @@ sub answer {
             my $nick=clean($args{nick},40);
             $text=length($nick) ? ($fr?"Ici, je te connais sous le pseudo $nick.":"I know you here as $nick.")
                 : ($fr?'Je ne sais pas qui tu es.':'I don’t know who you are.');
+        } elsif ($plan->{intent} eq 'role') {
+            $text=$fr?'Je ne peux pas confirmer de rôle particulier pour toi ici.':'I can’t confirm a special role for you here.';
         } elsif ($plan->{intent} eq 'am_author') {
             $text=$fr?'Je ne peux pas confirmer que tu es mon codeur.':'I can’t confirm that you are my developer.';
         } else {

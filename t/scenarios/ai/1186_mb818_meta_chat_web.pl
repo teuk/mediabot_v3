@@ -784,4 +784,15 @@ is(Mediabot::AI::MetaPolicy::intent_route(prompt=>'comment vas-tu ?',mode=>'alwa
     ],$web->[0]);
     is_deeply([map {$_->{url}} @$selected],['https://example.org/b'],'a different duet cannot supply the evidence');
 }
+{
+    my $clean=\&Mediabot::AI::MetaReply::clean_answer;
+    is($clean->(q{Voici \"L’orage\", puis \"Le soleil\".}),q{Voici "L’orage", puis "Le soleil".},'paired prose quotes');
+    for my $s (q{C:\new\test},q{echo \"x\" > result},q{my $x = \"quoted\";},q{unpaired \"quote},q{JSON {"a":"\"b\""}}) {
+        is($clean->($s),$s,'preserve paths, code and unmatched escapes');
+    }
+    my $suggestion='Tu viens de faire sauter le compteur de compliments.';
+    is(Mediabot::AI::MetaChat::_fresh_chat_draft({prompt=>'Tu es adorable !',messages=>[]},
+        'Je rougirais si j’avais un visage !',[{task_type=>'conversation',answer=>$suggestion}]),
+        $suggestion,'prefer a specific callback to a stock bot disclaimer');
+}
 1;

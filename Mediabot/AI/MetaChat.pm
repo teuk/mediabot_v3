@@ -63,6 +63,7 @@ sub _chat_voice {
         'When a factual reference cannot be resolved, ask what the speaker means. Never invent an external fact or claim verification.',
         'If the speaker is checking that the conversation works or asking to talk, answer them directly and invite them to continue. Treat earlier requests for links or excerpts as irrelevant unless the speaker is asking about a document.',
         'For casual conversation, check recent assistant turns before replying. Retire a used opening, excuse or punchline. Build on a different concrete detail. A new emoji or punctuation alone does not make a new joke. Honour explicit requests to repeat.',
+        'For a joke about a room participant, make a tiny scene from the current exchange, with one concrete twist. Keep it affectionate. Never invent their appearance, dating life or personality. When complimented, play along without the routine about being a faceless bot.',
         'When someone shares a hope or an expectation, respond to the situation in a fresh line. Do not just echo the sentence back.',
         'When asked whether you understood, show it in your own words using the exchange if available. Without context, answer briefly and honestly. Never enlist a famous name, quotation or outside authority to prove that you understood.',
         'A playful challenge asks you to do something in the conversation. Deliver the joke, vivid image or surprise immediately in the speaker’s language. Skip promises to try, definitions, external claims and references. When the speaker asks for an explanation or verification instead, answer the actual information request.',
@@ -316,6 +317,7 @@ sub _stock_chat {
         |je\ (?:vais\ essayer|ferai\ de\ mon\ mieux)
         |d[eé]sol[eé]e?\ pour\ (?:la\ confusion|le\ malentendu)
         |i\ (?:am|m)\ here\ to\ help|how\ can\ i\ help(?:\ you)?
+        |.*\b(?:si\ j\ avais\ un\ visage|un\ sourire\ qui\ pourrait\ (?:illuminer|[eé]clairer)|if\ i\ had\ a\ face)\b.*
         |sorry\ for\ the\ confusion|i\ ll\ do\ my\ best
     )\z/x;
 }
