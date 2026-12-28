@@ -438,17 +438,31 @@ sub insert_network {
 	return ($id, $name);
 }
 
-sub addIrcServer {
-	my ($id_network, $server_hostname) = @_;
-	# Different configuration files can share a database. Serialize only the
-	# duplicate check and insert, using the same scope for all spelling variants.
+# Coordinate all interactive writers, including those using different files.
+sub lock_server_list {
+	my ($id_network) = @_;
 	my $key = "CONCAT('mediabot.servers.', DATABASE(), '.', ?)";
 	my $locked = eval { $dbh->selectrow_array("SELECT GET_LOCK($key, 5)", undef, $id_network) };
 	unless (defined($locked) && $locked eq '1') {
-		log_messageln("Cannot lock IRC server list. No server added. Check MariaDB and retry.");
+		log_messageln("Cannot lock IRC server list. No change made. Check MariaDB and retry.");
 		exit 10;
 	}
 
+	return $key;
+}
+
+sub unlock_server_list {
+	my ($key, $id_network) = @_;
+	my $released = eval { $dbh->selectrow_array("SELECT RELEASE_LOCK($key)", undef, $id_network) };
+	unless (defined($released) && $released eq '1') {
+		log_messageln("Cannot confirm IRC lock release. Check the server list before retrying.");
+		exit 10;
+	}
+}
+
+sub addIrcServer {
+	my ($id_network, $server_hostname) = @_;
+	my $key = lock_server_list($id_network);
 	my ($existing, $id_server, $insert_error, $rows);
 	my $ok = eval {
 		$existing = getIrcServerId($id_network, $server_hostname);
@@ -459,11 +473,7 @@ sub addIrcServer {
 			unless defined $existing;
 		1;
 	};
-	my $released = eval { $dbh->selectrow_array("SELECT RELEASE_LOCK($key)", undef, $id_network) };
-	unless (defined($released) && $released eq '1') {
-		log_messageln("Cannot confirm IRC lock release. Check the server list before retrying.");
-		exit 10;
-	}
+	unlock_server_list($key, $id_network);
 	unless ($ok) {
 		log_messageln("IRC server lookup failed. No server added. Check MariaDB and retry.");
 		exit 10;
@@ -562,6 +572,68 @@ sub server_input_error {
 	return;
 }
 
+sub remove_server {
+	my ($id_network, $id_server) = @_;
+	my $confirmed;
+	while (1) {
+		my $key = lock_server_list($id_network);
+		# A single read gives the network count and the selected server, if present.
+		my ($count, $host) = eval {
+			$dbh->selectrow_array('SELECT COUNT(*), MAX(CASE WHEN id_server=? THEN server_hostname END) '
+				. 'FROM SERVERS WHERE id_network=?', undef, $id_server, $id_network);
+		};
+		unless (defined $count) {
+			unlock_server_list($key, $id_network);
+			log_messageln("Cannot check server count. Nothing deleted. Check MariaDB and retry.");
+			exit 10;
+		}
+		if (defined($confirmed) && (!defined($host) || $host ne $confirmed)) {
+			unlock_server_list($key, $id_network);
+			log_messageln("Server changed during confirmation. Nothing deleted. Check the server list.");
+			exit 10;
+		}
+		if (!defined $host) {
+			unlock_server_list($key, $id_network);
+			verify_selected_network($id_network);
+			log_messageln("Server id $id_server not found on this network. Nothing deleted.");
+			return 0;
+		}
+		if ($count == 1 && !defined $confirmed) {
+			# Never hold the database lock across a prompt. Recheck on confirmation.
+			unlock_server_list($key, $id_network);
+			verify_selected_network($id_network);
+			log_messageln("Removing the last server $host from $CONN_SERVER_NETWORK prevents startup without a server override.");
+			log_message("Remove server $id_server anyway? [y/N] ");
+			my $answer = <STDIN>;
+			unless (defined($answer) && $answer =~ /\Ay\r?\n\z/i) {
+				log_messageln("Removal cancelled. Nothing deleted.");
+				return 1;
+			}
+			$confirmed = $host;
+			next;
+		}
+
+		my $rows = eval {
+			my $sth = $dbh->prepare('DELETE FROM SERVERS WHERE id_server=? AND id_network=? '
+				. 'AND EXISTS (SELECT 1 FROM NETWORK WHERE id_network=SERVERS.id_network AND BINARY network_name=?) '
+				. 'AND BINARY server_hostname=?') or die;
+			$sth->execute($id_server, $id_network, $CONN_SERVER_NETWORK, $host);
+		};
+		unlock_server_list($key, $id_network);
+		if (defined($rows) && $rows eq '1') {
+			log_messageln("Deleted server id : $id_server");
+			return 1;
+		}
+		if (defined($rows) && $rows eq '0E0') {
+			verify_selected_network($id_network);
+			log_messageln("Server changed before deletion. Nothing deleted. Check the server list.");
+			exit 10;
+		}
+		log_messageln("Could not confirm server deletion. Check the server list before retrying.");
+		exit 10;
+	}
+}
+
 sub menuServers {
 	my ($id_network) = @_;
 	my $sResponse;
@@ -596,21 +668,7 @@ sub menuServers {
 				next;
 			}
 
-			# Check membership at deletion time, including after a concurrent move.
-			my $sth = $dbh->prepare('DELETE FROM SERVERS WHERE id_server=? AND id_network=? '
-				. 'AND EXISTS (SELECT 1 FROM NETWORK WHERE id_network=SERVERS.id_network AND BINARY network_name=?)');
-			my $rows = $sth && $sth->execute($id_server, $id_network, $CONN_SERVER_NETWORK);
-			if (defined($rows) && $rows eq "1") {
-				log_messageln("Deleted server id : $id_server");
-				last;
-			}
-			if (defined($rows) && $rows eq "0E0") {
-				verify_selected_network($id_network);
-				log_messageln("Server id $id_server not found on this network. Nothing deleted.");
-				next;
-			}
-			log_messageln("Could not confirm server deletion. Check the server list before retrying.");
-			exit 10;
+			last if remove_server($id_network, $id_server);
 		}
 		return "r";
 	}

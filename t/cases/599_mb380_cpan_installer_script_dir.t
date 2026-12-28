@@ -625,6 +625,13 @@ sub connect {
 }
 sub selectrow_array {
     my ($db, $sql, $attr, $network) = @_;
+    if ($sql =~ /^SELECT COUNT\(\*\), MAX/) {
+        die "wrong removal scope" unless $db->{held} && $_[4] == 2;
+        return () if ($ENV{MB2132} // '') eq 'error';
+        return (2, undef) if $_[3] eq '42';
+        my $name = ($ENV{MB2132} // '') eq 'swap' && $db->{checked}++ ? 'other.test' : 'irc.test';
+        return ($ENV{MB2132} ? 1 : 2, $name);
+    }
     if ($sql =~ /^SELECT COUNT\(\*\) FROM NETWORK/) {
         return undef if ($ENV{MB2130} // '') eq 'error';
         return $ENV{MB2130} ? 0 : 1;
@@ -662,7 +669,7 @@ sub prepare {
         $_[0]{err} = 2013;
         return undef;
     }
-    return bless { sql => $_[1], table => $_[1] =~ /FROM NETWORK/ ? 'NETWORK' : 'SERVERS' }, 'DBI';
+    return bless { Database => $_[0], sql => $_[1], table => $_[1] =~ /FROM NETWORK/ ? 'NETWORK' : 'SERVERS' }, 'DBI';
 }
 sub execute {
     my ($sth, $value) = @_;
@@ -725,7 +732,7 @@ sub execute {
     }
     if ($ENV{MB2114} && $sth->{sql} =~ /^DELETE/) {
         die "unscoped delete" unless $sth->{sql} =~ /WHERE id_server=\? AND id_network=\?/
-            && @_ == 4 && $_[2] == 2 && $_[3] eq 'Undernet'
+            && @_ == 5 && $_[2] == 2 && $_[3] eq 'Undernet' && $_[4] eq 'irc.test' && $sth->{Database}{held}
             && $sth->{sql} =~ /id_network=SERVERS\.id_network AND BINARY network_name=\?/;
         return '0E0' if $ENV{MB2130};
         warn "delete request $value on network $_[2]\n";
@@ -886,12 +893,28 @@ DRIVER
             my $out = qx{cd "\$MB51_DIR/legacy" && printf 'y\\nr\\n42\\n7x\\n7\\nq\\n' | bash ../configure -s remove.conf 2>&1};
             is($?, 0, 'retry removal on selected network') or diag $out;
             my @requests = $out =~ /delete request (\S+) on network 2/g;
-            is_deeply(\@requests, [42, 7], 'bind network and skip malformed server ID');
+            is_deeply(\@requests, [7], 'skip absent and malformed server IDs before deletion');
             like($out, qr/42 not found on this network.*Deleted server id : 7/s, 'retry succeeds for a local server');
             unlike($out, qr/Deleted server id : 42/, 'no success for a zero-row deletion');
             my $cancel = qx{cd "\$MB51_DIR/legacy" && printf 'y\\nr\\nq\\nq\\n' | bash ../configure -s remove.conf 2>&1};
             is($?, 0, 'cancel removal');
             unlike($cancel, qr/delete request|Deleted server/, 'cancel before SQL deletion');
+            for my $case (['last', ''], ['last', "n\n"], ['last', "\n"], ['last', 'y'],
+                          ['last', "yes\n"], ['last', "y\n"], ['swap', "y\n"], ['error', "y\n"]) {
+                my ($mode, $answer) = @$case;
+                local $ENV{MB2132} = $mode;
+                local $ENV{MB2126} = 'trace';
+                local $ENV{MB2132_INPUT} = "y\nr\n7\n$answer";
+                my $text = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2132_INPUT" | bash ../configure -s remove.conf 2>&1};
+                is($?, $mode eq 'last' ? 0 : 10 << 8, "last server removal ($mode)") or diag $text;
+                my $confirmed = $mode eq 'last' && $answer eq "y\n";
+                is(scalar(() = $text =~ /delete request/g), $confirmed ? 1 : 0, 'only confirmed, unchanged target deleted');
+                like($text, qr/guard release.*last server.*irc\.test.*Undernet.*\[y\/N\]/s, 'release lock and warn before confirmation')
+                    unless $mode eq 'error';
+                unlike($text, qr/Deleted server id/, 'no false success') unless $confirmed;
+                like($text, qr/guard acquire.*guard release.*guard acquire.*guard release/s, 'reacquire and release on confirmation')
+                    if $answer eq "y\n" && $mode ne 'error';
+            }
             local $ENV{MB2114} = 'error';
             my $failed = qx{cd "\$MB51_DIR/legacy" && printf 'y\\nr\\n7\\nq\\n' | bash ../configure -s remove.conf 2>&1};
             is($?, 10 << 8, 'fail on rejected deletion');

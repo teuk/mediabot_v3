@@ -85,11 +85,12 @@ lock when the process exits. Do not remove the file to unlock it. This
 coordinates writers using the same configuration, and does not serialize
 different configurations that share a database.
 
-When adding a server, interactive helpers sharing the same MariaDB instance,
-database and network use a named lock around the duplicate check and insert.
+Interactive helpers sharing the same MariaDB instance, database and network
+use one named lock for additions and removals. This protects the duplicate
+check and insert as well as the server count and deletion.
 The helper waits up to five seconds for the lock and releases it before
 asking for more input. If acquisition fails, the helper exits with status
-`10` without attempting the server insert. If release cannot be confirmed,
+`10` without attempting the server change. If release cannot be confirmed,
 check the server list with `-s FILE -l` before retrying. This coordination
 does not remove existing duplicates or cover writers that bypass the lock.
 
@@ -157,6 +158,14 @@ To remove a server, enter its numeric ID from the selected network.
 The wizard checks both IDs in the deletion query. If the server is absent
 or belongs to another network, it leaves the row untouched and prompts
 again. Enter `q` to cancel. Only one affected row confirms deletion.
+
+Removing the last server prevents normal startup unless you specify a
+server override. The helper releases the database lock and prompts for
+confirmation. Only `y` or `Y` followed by Enter confirms. An empty answer,
+a negative answer or closed input cancels removal. After confirmation the
+helper reacquires the lock, checks the server ID and hostname again and
+requires the same network name. A changed target stops the edit (status
+`10`).
 
 The wizard rejects `-s` with `--skip-db`, `--sync-only` or
 `--drift-only` before connecting. Use `-c` to select the configuration for
