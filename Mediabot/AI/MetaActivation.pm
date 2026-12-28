@@ -63,7 +63,7 @@ sub channel_policy {
     # Compatibility ends when this database registers MetaAI. It preserves
     # only the previous explicit enabled + listed + chatGPT route meanwhile.
     my $key=channel_key($bot,$channel);
-    my $listed=index($key,"\0")<0 ? $cfg->{channels}{$key}
+    my $listed=index($key,"\0")<0 ? $cfg->{channels}{lc($key)}
         : scalar grep { channel_key($bot,$_) eq $key } @{$cfg->{channel_names}||[]};
     return {enabled=>0,mode=>'legacy'} unless $cfg->{legacy_enabled} && $listed;
     my $legacy=eval {Mediabot::Helpers::chanset_enabled($bot,$channel,'chatGPT',default=>0)};
