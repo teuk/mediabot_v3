@@ -4177,6 +4177,7 @@ sub _on_message_PRIVMSG_body {
                 $mediabot->{wit_dryrun}->handle_public_line(
                     enabled                 => 1,
                     style                   => $conversation_style,
+                    addressed               => $mention,
                     context_blocked         => $quip_enabled ? _conversation_busy($mediabot, $where) : 0,
                     room_generation         => eval { $mediabot->{wit_runtime_state}->capture_generation($where) },
                     channel                 => $where,
