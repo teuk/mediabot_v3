@@ -153,7 +153,7 @@ die "Unexpected server spelling or count\n"
     unless @$endpoints == 2 && $endpoints->[0] eq $host && $endpoints->[1] eq "$host:6697";
 $db->do('DELETE FROM SERVERS WHERE id_network=? AND server_hostname=?', undef, $id, "$host:6697");
 
-my $other = finish_helper(start_helper('other', "N\r\n$winner\r\na\r\n$host:06667\r\na\r\n$host\r\n"), 0);
+my $other = finish_helper(start_helper('other', "N\r\n$winner\r\n A\t\r\n$host:06667\r\na\r\n$host\r\n"), 0);
 die "Expected an independent insert then a duplicate on the second network\n"
     unless $other =~ /added in SERVERS table.*?Server already exists /s;
 my $saved_hosts = $db->selectcol_arrayref('SELECT server_hostname FROM SERVERS WHERE id_network=?', undef, $winner_id);
@@ -172,6 +172,17 @@ print "MB2131 verified implicit, explicit and padded default ports, distinct por
 $db->do('INSERT INTO SERVERS (id_network,server_hostname) VALUES (?,?)', undef, $winner_id, 'second.example.test');
 my $ids = $db->selectcol_arrayref('SELECT id_server FROM SERVERS WHERE id_network=?', undef, $winner_id);
 die "Expected two removal targets\n" unless @$ids == 2;
+# Queued lines after quit must never delete either of the two test servers.
+for my $case (['quit', "Q\nr\n$ids->[0]\n"], ['cancel', " R \n\tQ \n$ids->[1]\nq\n"]) {
+    my ($action, $input) = @$case;
+    my $text = finish_helper(start_helper("menu-$action", "n\n$winner\n$input"), 0);
+    die "Unexpected removal prompt count ($action)\n"
+        unless scalar(() = $text =~ /Enter server id/g) == ($action eq 'quit' ? 0 : 1);
+    die "Server removed after $action\n" unless $db->selectrow_array(
+        'SELECT COUNT(*) FROM SERVERS WHERE id_network=?', undef, $winner_id) == 2;
+}
+print "MB2135 verified menu quit and removal cancellation with queued input\n";
+
 my $remove_key = "mediabot.servers.mediabot.$winner_id";
 die "Cannot queue removals\n" unless $db->selectrow_array('SELECT GET_LOCK(?, 0)', undef, $remove_key);
 my @removers = map { start_helper("remove-$_", "n\n$winner\nr\n$_\n") } @$ids;

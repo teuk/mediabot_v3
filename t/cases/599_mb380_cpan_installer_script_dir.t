@@ -905,6 +905,28 @@ DRIVER
             my $cancel = qx{cd "\$MB51_DIR/legacy" && printf 'y\\nr\\nq\\nq\\n' | bash ../configure -s remove.conf 2>&1};
             is($?, 0, 'cancel removal');
             unlike($cancel, qr/delete request|Deleted server/, 'cancel before SQL deletion');
+            {
+                local $ENV{MB2115} = 'add';
+                my $run_menu = sub {
+                    local $ENV{MB2135_INPUT} = "y\n" . shift;
+                    my $text = qx{cd "\$MB51_DIR/legacy" && printf '%s' "\$MB2135_INPUT" | bash ../configure -s remove.conf 2>&1};
+                    is($?, 0, 'server menu completes') or diag $text;
+                    return $text;
+                };
+                for my $input ("Q\nr\n7\n", " q\t\na\nirc.new.test\n") {
+                    my $text = $run_menu->($input);
+                    unlike($text, qr/Enter server|insert server|delete request/, 'quit ignores queued actions');
+                }
+                my $back = $run_menu->("r\n Q \n7\nq\n");
+                unlike($back, qr/delete request|positive numeric/, 'Q cancels removal before queued ID');
+                is(scalar(() = $back =~ /Enter server id/g), 1, 'leave the ID prompt immediately');
+                like($run_menu->(" R \r\n7\r\nQ\r\n"), qr/delete request 7 on network 2/, 'uppercase remove with padding');
+                like($run_menu->("\tA \r\nIrc.New.Test\r\nQ\r\n"), qr/insert server Irc\.New\.Test on network 2/,
+                    'uppercase add preserves hostname case');
+                unlike($run_menu->("   \nq\n"), qr/Enter server hostname|insert server/, 'spaces alone do not select add');
+                like($run_menu->("\nirc.new.test\nq\n"), qr/insert server irc\.new\.test/, 'empty line still selects add');
+                unlike($run_menu->("r\n 7 \nq\nq\n"), qr/delete request/, 'do not trim numeric IDs');
+            }
             for my $case (['last', ''], ['last', "n\n"], ['last', "\n"], ['last', 'y'],
                           ['last', "yes\n"], ['last', "y\n"], ['swap', "y\n"], ['error', "y\n"]) {
                 my ($mode, $answer) = @$case;
