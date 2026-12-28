@@ -686,4 +686,39 @@ is(Mediabot::AI::MetaPolicy::intent_route(prompt=>'calcule 2+2',mode=>'auto',
 is(Mediabot::AI::MetaPolicy::intent_route(prompt=>'comment vas-tu ?',mode=>'always',drafts=>$social,minimum=>2),
     'research','explicit always-web operator setting remains authoritative');
 
+{
+    require Mediabot::AI::MetaKnowledge;
+    { package MB2175IRC; sub nick {'TestBot'} }
+    my $bot={irc=>bless({},'MB2175IRC')};
+    my $plan=sub {Mediabot::AI::MetaKnowledge::plan($bot,shift)};
+    for my $q ('expliqe moi MetaAI','Explique-moi MetaAI TestBot','Comment fonctionne ton MetaAI ?') {
+        is($plan->($q)->{kind},'identity','local ensemble explained from configuration');
+    }
+    ok(!$plan->('Explique Meta AI de Facebook'),'external assistant remains distinct');
+    my $pr=$plan->('Bah regarde la dernière PR TestBot');
+    is($pr->{kind},'pr_reference','unidentified PR is a local clarification');
+    like(Mediabot::AI::MetaKnowledge::answer(plan=>$pr,bot=>$bot,language=>'fr')->{text},qr/lien/,'ask for PR reference');
+    ok(!$plan->('Regarde la dernière PR #42'),'specific PR is not intercepted');
+    my $votes=[map {+{task_type=>'conversation',speech_act=>'reaction',needs_web=>0,external_fact=>''}} 1..3];
+    my $route=sub {Mediabot::AI::MetaPolicy::intent_route(prompt=>shift,drafts=>$votes,recent_chat=>1,@_)};
+    for my $q ('Tu te trompes, cherche dans le roman','Tu te trompes, elle parle de cet auteur',
+        'Tu te trompes, c’était en 1972','Et qui ne venait jamais au bal ?',
+        'Qui joue du piano par rapport à ce qu’on a déjà dit ?') {
+        is($route->($q),'research','factual follow-up survives unanimous social votes');
+    }
+    is($route->('Tu te trompes, je plaisante'),'chat','feedback alone remains social');
+    is($route->('Et qui venait pas ici ?'),'chat','room question stays local');
+    my $client=MB818ChatClient->new;
+    my $engine=Mediabot::AI::MetaChat->new(client=>$client,conf=>$conf,settings=>$cfg,
+        web_start=>sub {fail('unresolved fragment must not reach public search');0});
+    my $q='Et qui ne venait jamais au bal ?';
+    my @done;
+    $engine->submit(prompt=>$q,messages=>[{role=>'user',content=>$q}],language=>'fr',on_done=>sub {push @done,shift});
+    for my $i (0..2) {
+        $client->{calls}[$i]{done}->({ok=>1,answer=>encode_json({%{$votes->[$i]},answer=>'Guess',query=>''})});
+    }
+    is(scalar @done,1,'one clarification sent');
+    like($done[0]{answer},qr/quel titre/,'request the missing referent instead of guessing');
+    ok(!$done[0]{web_attempted},'no generic web search');
+}
 1;

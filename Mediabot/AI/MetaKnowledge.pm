@@ -52,6 +52,16 @@ sub plan {
         return {kind=>'flag',flag=>$flags[0],target=>$channels[0],private=>1,
             manual=>$text =~ /(?:\b(?:active|désactive|desactive|enable|disable|set|change|ajoute|retire|mets)\b)/?1:0};
     }
+    my $local=$text;
+    my $nick=eval {$bot->{irc}->nick};
+    $local =~ s/[\s,]+\@?\Q$nick\E(?=[.!?…]*\z)//i if defined($nick) && length($nick);
+    return {kind=>'identity'} if $local =~ /\A(?:
+        expliq(?:u)?e(?:[-\s]+moi)?|c['’]est\s+quoi|comment\s+fonctionne|explain|what\s+is
+    )\s+(?:(?:ton|le|your)\s+)?metaai\s*[.!?…]*\z/x;
+    return {kind=>'pr_reference'} if $local =~ /\A(?:bah\s+)?(?:
+        (?:regarde|analyse|r[eé]sume)\s+la\s+derni[eè]re
+        |(?:check|review|summarize)\s+the\s+latest
+    )\s+(?:pr|pull\s+request)\s*[.!?…]*\z/x;
     return {kind=>'identity'} if $text =~ /(?:\b(?:modèle|modele|model|provider|providers|claude|openai|gemini)\b.*(?:toi|ton|ta|tes|tu|your|you|appels|calls)|(?:ton|ta|tes|tu|your|you|basé|based|c.est|is it).*(?:modèle|modele|model|provider|claude|openai|gemini|gpt-[a-z0-9.-]+)|(?:quand|when).*(?:appels|calls|call).*claude)/;
     return {kind=>'cutoff'} if $text =~ /(?:apprentissage|training|knowledge|connaissances).*(?:date|quand|when|cutoff|jour|jusqu|up.to)|(?:de quand|jusqu|cutoff|when).*?(?:apprentiss|training|connaiss|knowledge)/;
     return undef;
@@ -165,6 +175,10 @@ sub answer {
             $text.=$fr?' Connexion au bot et Administrator+ requis. message = texte, action = /me ; catégorie existante, texte ≤244 caractères. Variables : %n, %nick%, %choose{a|b}, %rand{1,6}, %yesno% ; !cmdvars pour le détail.':' Bot login and Administrator+ required. message = text, action = /me; existing category, text ≤244 characters. Variables: %n, %nick%, %choose{a|b}, %rand{1,6}, %yesno%; !cmdvars for details.';
         }
         else {$text.=' '.clean($entry->{description},220)}
+    }
+    elsif ($kind eq 'pr_reference') {
+        $text=$fr?'Quelle PR ? Donne-moi son lien ou colle son titre et les changements à examiner.'
+            :'Which PR? Share the link or paste its title and the changes to review.';
     }
     elsif ($kind eq 'identity') {
         my @labels;
