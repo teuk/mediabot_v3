@@ -45,7 +45,7 @@ my $end=index($main,'if ((ord(substr($what,0,1))',$start);
 die 'native responder branch missing' unless $start>=0 && $end>$start;
 my $branch=eval 'sub {my ($mediabot,$loop,$message,$who,$where,$what,@tArgs)=@_;
     my $hailo_gate;
-    my ($sCurrentNick,$from_hailo_ignored)=("bot",0);'.substr($main,$start,$end-$start);
+    my ($mention,$from_hailo_ignored)=(0,0);'.substr($main,$start,$end-$start);
 die $@ unless $branch;
 
 sub fixture_1437 {

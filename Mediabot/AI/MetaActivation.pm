@@ -3,17 +3,26 @@ use strict;
 use warnings;
 use Exporter 'import';
 use Digest::SHA qw(sha256_hex);
-use Mediabot::AI::MetaPolicy qw(fold);
 use Mediabot::Helpers ();
-our @EXPORT_OK=qw(channel_policy activation_plan initialize_chanset policy_epoch note_policy_change);
+use Mediabot::IRC::CaseMapping qw(fold_irc);
+our @EXPORT_OK=qw(channel_key channel_policy activation_plan initialize_chanset policy_epoch note_policy_change);
+
+sub channel_key {
+    my ($bot,$channel)=@_;
+    my $mapping=eval { $bot->{wit_runtime_state}->casemapping } // 'ascii';
+    my $key=fold_irc($channel,$mapping);
+    # Never inherit a potentially merged legacy room, even on the side
+    # whose spelling already matched the old RFC1459 key.
+    return $key =~ /[\[\]\\{}|^~]/ ? join("\0",$mapping,$key) : $key;
+}
 
 sub policy_epoch {
     my ($bot,$channel)=@_;
-    return $bot->{_meta_ai_policy_epoch}{fold($channel)}//0;
+    return $bot->{_meta_ai_policy_epoch}{channel_key($bot,$channel)}//0;
 }
 sub note_policy_change {
     my ($bot,$channel)=@_;
-    return ++$bot->{_meta_ai_policy_epoch}{fold($channel)};
+    return ++$bot->{_meta_ai_policy_epoch}{channel_key($bot,$channel)};
 }
 sub _dbh {
     my ($bot)=@_;
@@ -53,8 +62,10 @@ sub channel_policy {
     }
     # Compatibility ends when this database registers MetaAI. It preserves
     # only the previous explicit enabled + listed + chatGPT route meanwhile.
-    return {enabled=>0,mode=>'legacy'} unless $cfg->{legacy_enabled}
-        && $cfg->{channels}{fold($channel)};
+    my $key=channel_key($bot,$channel);
+    my $listed=index($key,"\0")<0 ? $cfg->{channels}{$key}
+        : scalar grep { channel_key($bot,$_) eq $key } @{$cfg->{channel_names}||[]};
+    return {enabled=>0,mode=>'legacy'} unless $cfg->{legacy_enabled} && $listed;
     my $legacy=eval {Mediabot::Helpers::chanset_enabled($bot,$channel,'chatGPT',default=>0)};
     return {enabled=>$legacy?1:0,mode=>'legacy'};
 }

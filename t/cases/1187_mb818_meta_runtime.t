@@ -98,6 +98,23 @@ for my $phase (qw(drafts synthesis disconnected)) {
     is_deeply(\@sent,[['#test','Fresh answer']],"$phase: replacement answers exactly once");
     is(scalar @{history($dir)},1,"$phase: only the delivered turn enters history");
 }
+{
+    my ($probe,undef,$rt,$dir)=fixture();
+    my $memory=Mediabot::AI::MetaMemory->new(path=>"$dir/rooms.json");
+    for my $case (['ascii','#[test]','#{test}',0],
+                  ['strict-rfc1459','#a^','#a~',0],
+                  ['rfc1459','#[test]','#{test}',1]) {
+        my ($mapping,$a,$b,$shared)=@$case;
+        $probe->{wit_runtime_state}{casemapping}=$mapping;
+        my $ticket=$memory->begin_turn($rt->_scope($a),'Alice!u@host','hello',100,'Alice');
+        $memory->commit_turn($ticket,"marker $mapping",[],'chat');
+        my $next=$memory->begin_turn($rt->_scope($b),'Bob!v@host','hi',100,'Bob');
+        is(scalar(grep {$_->{content} eq "marker $mapping"} @{$next->{messages}}),
+            $shared,"$mapping keeps memory aligned with IRC membership");
+        Mediabot::AI::MetaActivation::note_policy_change($probe,$a);
+        is(Mediabot::AI::MetaActivation::policy_epoch($probe,$b),$shared,"$mapping policy isolation");
+    }
+}
 # MB1746: replay admission without exposing user data in diagnostics.
 {
     my ($probe,$client,$rt)=fixture();
@@ -195,7 +212,7 @@ ask($bot,'Bob','#test','second');like($notices[-1][1],qr/limite/,'channel rate b
 is(scalar(@{$client->{calls}}),4,'rate refusal does not call providers');
 like(join(' ',@{$bot->{logger}{lines}}),qr/\bdecision=channel_rate\b/,'records channel_rate');
 open my $source,'<','mediabot.pl' or die $!;local $/;my $main=<$source>;close $source;
-like($main,qr/MetaRuntime::handle\(\$mediabot,\$message,\$who,\$where/,'actual addressed IRC route calls the collective runtime');
+like($main,qr/MetaRuntime::handle_punctuated\(\s*\$mediabot,\$message,\$who,\$where/,'actual addressed IRC route calls the collective runtime');
 like($main,qr/MetaRuntime::note_rename/,'actual IRC nick event preserves observed identity changes');
 
 ($bot,$client,$runtime,$dir)=fixture();ask($bot,'Alice','#test','latest update?');drafts($client,0,1);

@@ -441,11 +441,23 @@ for my $entry ('Mediabot::Karma') {
     }
     is_deeply(\@meta,[map {['Reader','#test','Bonjour','Toi','?']} 1..3],
         'all three addresses pass the same original words exactly once');
-    for my $text ('mediabot','mediabot,','mediabot:','mediabotX Bonjour','salut mediabot Bonjour') {
+    {
+        my @initial=splice @meta;
+        for my $text ('mediabot','mediabot,','mediabot:','salut mediabot Bonjour',
+                      'toi, MEDIABOT ?','@mediabot et mediabot','mediabot,Bonjour','mediabot:Bonjour') {
+            $say->('Reader','#test',$text);
+        }
+        is_deeply(\@meta,[map {['Reader','#test',split(/\s+/,$_)]}
+            ('mediabot','mediabot,','mediabot:','salut mediabot Bonjour',
+             'toi, MEDIABOT ?','@mediabot et mediabot','Bonjour','Bonjour')],
+            'one turn for a summons, inline, final, repeated and compact mentions');
+        @meta=@initial;
+    }
+    for my $text ('mediabotX Bonjour','un mediabot_v3','le canal #mediabot') {
         $say->('Reader','#test',$text);
     }
-    $say->('Relay','#test','mediabot Bonjour');
-    is(scalar @meta,3,'no empty, partial, mid-line or automated turn');
+    $say->('Relay','#test','salut mediabot');
+    is(scalar @meta,3,'no partial, channel or automated turn');
 
     local $MB1126::Ingress::bNickTriggerCommand=1;
     local *MB1126::Bot::mbCommandPublic=\&Mediabot::mbCommandPublic;
