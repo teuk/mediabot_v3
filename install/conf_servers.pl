@@ -184,8 +184,13 @@ my $CONN_SERVER_NETWORK_OLD = $CONN_SERVER_NETWORK;
 if (defined($CONN_SERVER_NETWORK) && ($CONN_SERVER_NETWORK ne "")) {
 	my $display = valid_network_name($CONN_SERVER_NETWORK) ? $CONN_SERVER_NETWORK : '[invalid name]';
 	log_messageln("Current defined network : $display");
-	my $answer = read_network_answer("Do you want to keep that network (y/n) [y] : ");
-	if ($answer eq "n") {
+	my $answer;
+	while (1) {
+		$answer = lc read_network_answer("Do you want to keep that network (y/n) [y] : ");
+		last if $answer =~ /\A(?:y|yes|n|no)?\z/;
+		log_messageln("Please answer y/yes or n/no. Press Enter to keep this network.");
+	}
+	if ($answer eq "n" || $answer eq "no") {
 		($id_network,$CONN_SERVER_NETWORK) = addIrcNetwork();
 	}
 	else {
@@ -378,11 +383,18 @@ sub getNetworkInfos {
 	exit 10;
 }
 
+# Accept LF and CRLF, but never treat a partial line at EOF as a reply.
+sub read_server_line {
+	my $line = <STDIN>;
+	return undef unless defined($line) && $line =~ s/\r?\n\z//;
+	return $line;
+}
+
 sub read_network_answer {
 	my ($prompt) = @_;
 	log_message($prompt);
-	my $answer = <STDIN>;
-	unless (defined($answer) && chomp($answer)) {
+	my $answer = read_server_line();
+	unless (defined $answer) {
 		log_messageln("Input closed before network selection. No changes made.");
 		exit 2;
 	}
@@ -629,8 +641,8 @@ sub remove_server {
 			verify_selected_network($id_network);
 			log_messageln("Removing the last server $host from $CONN_SERVER_NETWORK prevents startup without a server override.");
 			log_message("Remove server $id_server anyway? [y/N] ");
-			my $answer = <STDIN>;
-			unless (defined($answer) && $answer =~ /\Ay\r?\n\z/i) {
+			my $answer = read_server_line();
+			unless (defined($answer) && $answer =~ /\Ay\z/i) {
 				log_messageln("Removal cancelled. Nothing deleted.");
 				return 1;
 			}
@@ -664,15 +676,15 @@ sub menuServers {
 	my $sResponse;
 	do {
 		log_message("Choose what to do (a)dd, (r)emove or (q)uit [a] : ");
-		$sResponse = <STDIN>;
-		return "q" unless defined($sResponse) && chomp($sResponse);
+		$sResponse = read_server_line();
+		return "q" unless defined $sResponse;
 		$sResponse = "a" if $sResponse eq "";
 	} until ($sResponse eq "a" || $sResponse eq "r" || $sResponse eq "q");
 	if ( $sResponse eq "a" ) {
 		while (1) {
 			log_message("Enter server hostname (or hostname:port) : ");
-			my $hostname = <STDIN>;
-			return "q" unless defined($hostname) && chomp($hostname);
+			my $hostname = read_server_line();
+			return "q" unless defined $hostname;
 			my $error = server_input_error($hostname);
 			if ($error) {
 				log_messageln($error);
@@ -685,8 +697,8 @@ sub menuServers {
 	elsif ( $sResponse eq "r" ) {
 		while (1) {
 			log_message("Enter server id or (q)uit : ");
-			my $id_server = <STDIN>;
-			return "q" unless defined($id_server) && chomp($id_server);
+			my $id_server = read_server_line();
+			return "q" unless defined $id_server;
 			last if $id_server eq "q";
 			unless ($id_server =~ /\A[1-9][0-9]*\z/) {
 				log_messageln("Enter a positive numeric server ID.");

@@ -153,7 +153,7 @@ die "Unexpected server spelling or count\n"
     unless @$endpoints == 2 && $endpoints->[0] eq $host && $endpoints->[1] eq "$host:6697";
 $db->do('DELETE FROM SERVERS WHERE id_network=? AND server_hostname=?', undef, $id, "$host:6697");
 
-my $other = finish_helper(start_helper('other', "n\n$winner\na\n$host:06667\na\n$host\n"), 0);
+my $other = finish_helper(start_helper('other', "N\r\n$winner\r\na\r\n$host:06667\r\na\r\n$host\r\n"), 0);
 die "Expected an independent insert then a duplicate on the second network\n"
     unless $other =~ /added in SERVERS table.*?Server already exists /s;
 my $saved_hosts = $db->selectcol_arrayref('SELECT server_hostname FROM SERVERS WHERE id_network=?', undef, $winner_id);
@@ -161,6 +161,9 @@ die "Padded port was changed or duplicated\n" unless @$saved_hosts == 1 && $save
 my $switched = $fixture;
 $switched =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=$winner/m;
 check_config('other', $switched);
+die "Original network changed during CRLF selection\n"
+    unless $count->() == 1 && $db->selectrow_array('SELECT COUNT(*) FROM SERVERS WHERE id_network=?', undef, $id) == 1;
+print "MB2134 verified uppercase N and CRLF add on the selected network\n";
 print "MB2133 verified original file on quit and EOF, then switch after adding a server\n";
 print "MB2131 verified implicit, explicit and padded default ports, distinct port and network isolation\n";
 

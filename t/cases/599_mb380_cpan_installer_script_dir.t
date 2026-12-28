@@ -1008,6 +1008,22 @@ DRIVER
             local $ENV{MB2113} = 'Undernet';
             $stub->('legacy/eof.conf', $sample);
             my $edit = 'cd "$MB51_DIR/legacy" && printf "%s" "$MB2116_INPUT" | timeout 5 bash ../configure -s eof.conf 2>&1';
+            for my $reply ('N', 'no', 'No', "n\r", '?', 'yes please', "n\r\r") {
+                local $ENV{MB2116_INPUT} = "$reply\n";
+                my $out = qx{$edit};
+                is($?, 2 << 8, 'no implicit acceptance before EOF') or diag $out;
+                unlike($out, qr/Keeping |Going on with|Set CONN_SERVER_NETWORK/, 'avoid editing the wrong network');
+                like($out, $reply =~ /\An(?:o|\r)?\z/i ? qr/Enter network name/ : qr/Please answer/,
+                    'ask for a network or repeat malformed answer');
+            }
+            {
+                local $ENV{MB2113} = 'OtherNet';
+                local $ENV{MB2116_INPUT} = "?\r\nNO\r\nOtherNet\r\nq\r\n";
+                my $out = qx{$edit};
+                is($?, 0, 'retry invalid answer and accept CRLF selection') or diag $out;
+                like($out, qr/Please answer.*Configuration written for network OtherNet/s, 'switch after explicit no');
+                $stub->('legacy/eof.conf', $sample);
+            }
             for my $input ('', 'y', "n\n", "n\n\n", "n\nPartial") {
                 local $ENV{MB2116_INPUT} = $input;
                 my $out = qx{$edit};
@@ -1021,7 +1037,7 @@ DRIVER
             close $saved;
             local $ENV{MB2114} = 'remove';
             local $ENV{MB2115} = 'add';
-            for my $input ("\n", "y\nx\n", "y\na\npartial", "y\nr\n7") {
+            for my $input ("\n", "YeS\r\nq\r\n", "y\nx\n", "y\na\npartial", "y\nr\n7") {
                 local $ENV{MB2116_INPUT} = $input;
                 my $out = qx{$edit};
                 is($?, 0, 'closed input exits menu after network selection');
