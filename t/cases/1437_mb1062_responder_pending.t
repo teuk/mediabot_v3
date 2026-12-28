@@ -653,5 +653,42 @@ for my $stage (qw(add start callback)) {
     }
     is_deeply(\@seen, [qw(Bob Carol)], 'next batch runs without replay');
 }
+{
+    no warnings qw(once redefine);
+    my $b = fixture_1437();
+    $b->{db} = {};
+    my (@timers, @jobs, @seen);
+    local *MB2146::Loop::watch_time = sub {
+        my ($loop, %args) = @_;
+        push @timers, $args{code};
+        die "timer setup failed\n" if @timers == 1;
+        return scalar @timers;
+    };
+    $b->{loop} = bless {}, 'MB2146::Loop';
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        push @jobs, \%args;
+        return 1;
+    };
+    my $request = sub {
+        my ($nick) = @_;
+        my $gate = Mediabot::Hailo::ExclusionQueue::request($b, '#test', $nick);
+        Mediabot::Hailo::ExclusionQueue::when_allowed($b, $gate, sub { push @seen, $nick });
+    };
+    $request->('Alice');
+    ok(!$b->{_hailo_excl_queue}, 'failed registration releases its queue');
+    $request->('Bob');
+    $timers[0]->();
+    is(scalar @jobs, 0, 'late callback from failed registration cannot start a new batch');
+    $timers[1]->() for 1..2;
+    is(scalar @jobs, 1, 'repeated expiry starts only one worker');
+    $request->('Carol');
+    $_->{on_done}->({ok=>1,value=>[0]}) for @jobs;
+    is_deeply(\@seen, ['Bob'], 'only the current batch delivers');
+    is(scalar @{$b->{_hailo_excl_queue} || []}, 1, 'arrival during the lookup survives');
+    $timers[2]->() if $timers[2];
+    $jobs[-1]{on_done}->({ok=>1,value=>[0]});
+    is_deeply(\@seen, [qw(Bob Carol)], 'next batch delivers once in order');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
