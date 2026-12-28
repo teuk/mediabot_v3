@@ -671,7 +671,8 @@ sub prepare {
         warn "INSERT attempted\n";
         return undef;
     }
-    if ($_[1] =~ /FROM NETWORK ORDER BY id_network/) {
+    warn "choice query\n" if $ENV{MB2139};
+    if ($_[1] =~ /FROM NETWORK\b.*ORDER BY (?:n\.)?id_network/s) {
         return undef if ($ENV{MB2138} // '') eq 'prepare';
         return bless { choices => 1, sql => $_[1], table => 'NETWORK' }, 'DBI';
     }
@@ -775,8 +776,15 @@ sub execute {
 sub fetchrow_hashref {
     my ($sth) = @_;
     if ($sth->{choices}) {
+        if ($ENV{MB2139}) {
+            my $i = $sth->{seen}++;
+            my @names = ('Undernet', 'undernet', 'Undernet-Test', "R\x{e9}seau");
+            return if $i >= @names;
+            utf8::upgrade($names[3]);
+            return {id_network => $i+1, network_name => $names[$i], server_count => $i};
+        }
         return unless $ENV{MB2138};
-        return {id_network => 2, network_name => 'Other Net'} unless $sth->{seen}++;
+        return {id_network => 2, network_name => 'Other Net', server_count => 1} unless $sth->{seen}++;
         $sth->{err} = 2013 if $ENV{MB2138} eq 'partial';
         return;
     }
@@ -1087,6 +1095,23 @@ DRIVER
                     is($?, 0, 'resume selection or use a literal name') or diag $out;
                     is(scalar(() = $out =~ /network lookup/g), 1, 'one lookup for confirmed name only');
                     like($out, qr/Configuration written for network \Q$case->[1]\E\./, 'selected expected name');
+                }
+                $stub->('legacy/eof.conf', $sample);
+            }
+            {
+                local $ENV{MB2139} = 1;
+                local $ENV{MB2116_INPUT} = "n\n/cancel\n";
+                for my $name ('Undernet', "R\xc3\xa9seau", 'Unknown') {
+                    my $conf = $sample;
+                    $conf =~ s/^CONN_SERVER_NETWORK=.*$/CONN_SERVER_NETWORK=$name/m;
+                    $stub->('legacy/eof.conf', $conf);
+                    my $out = qx{$edit};
+                    is($?, 2 << 8, 'exit after listing and cancelling');
+                    is(scalar(() = $out =~ /choice query/g), 1, 'one statement for all network counts');
+                    like($out, qr/1 - Undernet \(0 servers\)(?: \[current\])? \[incomplete\]/, 'empty network stays visible');
+                    like($out, qr/2 - undernet \(1 server\)\n.*3 - Undernet-Test \(2 servers\)\n/s, 'singular and plural, no false markers');
+                    my @marked = $out =~ /(\d+) - [^\n]* \[current\]/g;
+                    is_deeply(\@marked, $name eq 'Undernet' ? [1] : $name eq 'Unknown' ? [] : [4], 'exact current name including UTF-8');
                 }
                 $stub->('legacy/eof.conf', $sample);
             }
