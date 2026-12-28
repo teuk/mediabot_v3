@@ -502,7 +502,7 @@ sub settings {
         return join(' ', @$v) if ref($v) eq 'ARRAY'; return ref($v) ? $_[1] : "$v" };
     my $int = sub { my ($k,$d,$lo,$hi)=@_; my $v=$get->($k,$d);
         return $d unless $v =~ /\A[0-9]+\z/ && $v >= $lo && $v <= $hi; return int $v };
-    my %channels = map { fold($_) => 1 } grep { /^#[^\s,:\x00-\x1f]{1,79}$/ }
+    my @channel_names = grep { /^#[^\s,:\x00-\x1f]{1,79}$/ }
         split /[\s,]+/, $get->('CHANNELS','');
     my (%seen, @providers);
     for my $raw (split /[\s,]+/, $get->('PROVIDERS','openai anthropic gemini')) {
@@ -514,7 +514,7 @@ sub settings {
         'nist.gov cve.org nvd.nist.gov cisa.gov cert.ssi.gouv.fr cern.ch nasa.gov esa.int insee.fr service-public.gouv.fr legifrance.gouv.fr cyber.gouv.fr cybermalveillance.gouv.fr who.int reuters.com bbc.com franceinfo.fr developers.openai.com platform.claude.com ai.google.dev');
     splice @domains, 32 if @domains > 32;
     return {
-        enabled => $int->('ENABLED',1,0,1), legacy_enabled => $int->('ENABLED',0,0,1), channels => \%channels,
+        enabled => $int->('ENABLED',1,0,1), legacy_enabled => $int->('ENABLED',0,0,1), channels => {map {fold($_)=>1} @channel_names}, channel_names => \@channel_names,
         providers => \@providers, min_providers => $int->('MIN_PROVIDERS',2,1,3),
         gemini_fallback => $get->('GEMINI_FALLBACK_MODEL',''),
         models => { openai=>$get->('OPENAI_MODEL','gpt-6.1-sol'),

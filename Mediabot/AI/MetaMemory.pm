@@ -18,7 +18,11 @@ sub new {
     return bless { path=>File::Spec->rel2abs($args{path}),
         ttl=>$args{ttl}//86400, turns=>$args{turns}//12, clock=>$args{clock}||sub {time} },$class;
 }
-sub actor { sha256_hex(encode('UTF-8', fold($_[1]))) }
+sub actor {
+    my ($self,$id)=@_;
+    # Runtime nick!ident!host identities already use the negotiated mapping.
+    return sha256_hex(encode('UTF-8', index($id//'','!') >= 0 ? lc($id) : fold($id)));
+}
 sub _key { sha256_hex(encode('UTF-8', $_[1] // '')) }
 sub _new_incarnation {
     # Epoch counters restart when an expired room is recreated. A separate

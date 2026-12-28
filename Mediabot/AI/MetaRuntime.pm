@@ -14,13 +14,13 @@ use Mediabot::AI qw(provider_configured);
 use Mediabot::AI::Client;
 use Mediabot::AI::IRCOutput qw(format_ai_reply);
 use Mediabot::AI::Transport ();
-use Mediabot::AI::MetaPolicy qw(settings fold clean safe_url intent_route is_acknowledgement);
+use Mediabot::AI::MetaPolicy qw(settings clean safe_url intent_route is_acknowledgement);
 use Mediabot::AI::MetaMemory;
 use Mediabot::AI::MetaWeb;
 use Mediabot::AI::MetaChat;
 use Mediabot::AI::MetaReply qw(clean_answer format_meta_reply shorten_sources display_urls shorturl_ready source_label source_requires_shortening);
 use Mediabot::AI::MetaKnowledge ();
-use Mediabot::AI::MetaActivation qw(channel_policy policy_epoch);
+use Mediabot::AI::MetaActivation qw(channel_key channel_policy policy_epoch);
 use Mediabot::External::YouTube qw(_is_youtube_url youtube_preview_message);
 
 sub new {
@@ -42,7 +42,13 @@ sub _identity {
     my (undef,$ident,$host)=eval {$bot->getMessageNickIdentHost($message)};
     return undef unless defined($ident) && !ref($ident) && length($ident)
         && defined($host) && !ref($host) && length($host);
-    return join('!',fold($nick),$ident,$host);
+    return _actor_id($bot,$nick,$ident,$host);
+}
+
+sub _actor_id {
+    my ($bot,$nick,$ident,$host)=@_;
+    my $mapping=eval { $bot->{wit_runtime_state}->casemapping } // 'ascii';
+    return join('!',fold_irc($nick,$mapping),$ident//'',$host//'');
 }
 
 my $NICK_TOKEN=qr/[\p{L}\p{N}_\-\[\]\\\x60^{}|~]+/;
@@ -123,7 +129,7 @@ sub _scope {
     my ($self,$channel)=@_;
     my $bot=$self->{bot};
     return join("\0",File::Spec->rel2abs($bot->{config_file}//'mediabot.conf'),
-        eval {$bot->{conf}->get('connection.CONN_SERVER_NETWORK')} // 'unknown',fold($channel));
+        eval {$bot->{conf}->get('connection.CONN_SERVER_NETWORK')} // 'unknown',channel_key($bot,$channel));
 }
 # Only fixed diagnostic codes cross the logging boundary. Never pass the
 # address, prompt, actor, query, URL or a raw exception to the logger.
@@ -356,7 +362,7 @@ sub _cancel_preview {
 }
 sub _send_previews {
     my ($self,$channel,$displayed,$cfg,$current)=@_;
-    my $key=fold($channel);
+    my $key=channel_key($self->{bot},$channel);
     my $owner={};
     $self->{previews}{$key}=$owner;
     my $owns=sub {($self->{previews}{$key}//0)==$owner};
@@ -429,7 +435,7 @@ sub _log_event {
 sub _ask {
     my ($self,$message,$nick,$channel,$prompt,$cfg)=@_;
     my $bot=$self->{bot};my $lang=Mediabot::Helpers::channel_lang($bot,$channel);
-    my $scope=$self->_scope($channel);my $key=fold($channel);
+    my $scope=$self->_scope($channel);my $key=channel_key($bot,$channel);
     my $memory=eval {$self->_memory($cfg)};
     unless ($memory) {$self->_notice($nick,$lang,'memory');return 1}
     my $actor=_identity($bot,$message,$nick);
@@ -590,7 +596,7 @@ sub _ask {
 }
 sub _local {
     my ($self,$message,$nick,$channel,$prompt,$cfg,$plan)=@_;
-    my $bot=$self->{bot};my $key=fold($channel);
+    my $bot=$self->{bot};my $key=channel_key($bot,$channel);
     my $lang=Mediabot::Helpers::channel_lang($bot,$channel);
     if (exists($self->{jobs}{$key}) || keys(%{$self->{jobs}})>=$cfg->{max_jobs}) {
         $self->_decision(exists($self->{jobs}{$key})?'channel_busy':'global_busy');
@@ -636,6 +642,20 @@ sub _local {
 }
 sub handle { return _handle_address(0,@_) }
 
+# Only an explicitly disabled channel can hand a punctuated address to
+# the normal responder/Hailo path. Never retry a failed or accepted request.
+sub handle_punctuated {
+    my ($bot,$message,$nick,$channel,@words)=@_;
+    my $handled=eval { handle(@_) };
+    if ($@) {
+        $bot->{logger}->log(1,'META_AI request rejected safely') if $bot->{logger};
+        return 1;
+    }
+    return 0 if ($handled//'') eq 'channel_fallback';
+    $bot->chatGPT($message,$nick,$channel,@words) unless $handled;
+    return 1;
+}
+
 # Bare addresses must leave ordinary channel/Hailo behaviour intact when
 # MetaAI is off. Never promote them to the historical chatGPT fallback.
 sub handle_bare {
@@ -660,6 +680,7 @@ sub _handle_address {
             : $policy->{mode} eq 'unavailable' ? 'unavailable' : 'disabled');
         # Bare addresses keep their ordinary fallback. A registered MetaAI
         # policy must never promote a blocked request to legacy chatGPT.
+        return 'channel_fallback' if !$bare && $policy->{mode} eq 'chanset';
         return $bare || $legacy ? 0:1;
     }
     unless (length($prompt) && length($prompt)<=4000) {
@@ -673,8 +694,8 @@ sub _handle_address {
 }
 sub note_rename {
     my ($bot,$old,$new,$ident,$host)=@_;my $runtime=$bot->{_meta_ai_runtime};return unless $runtime;
-    my $from=join('!',fold($old),$ident//'',$host//'');
-    my $to=join('!',fold($new),$ident//'',$host//'');
+    my $from=_actor_id($bot,$old,$ident,$host);
+    my $to=_actor_id($bot,$new,$ident,$host);
     eval {$_->rename_actor($from,$to) for values %{$runtime->{memories}}};
 }
 1;

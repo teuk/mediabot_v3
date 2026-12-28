@@ -91,8 +91,14 @@ return sub {
 
     # --- 5. Scan de source : détection sûre et retrait centralisé --------
     my $main = _slurp_592(File::Spec->catfile('.', 'mediabot.pl'));
-    $assert->like($main, qr/\$what =~ \/\\Q\$sCurrentNick\\E\/i/,
-                  'détection: match littéral \Q$sCurrentNick\E');
+    $assert->like($main, qr/Mediabot::IRC::CaseMapping::mentions_nick\(/,
+                  'whole nick decision at ingress');
+    require Mediabot::IRC::CaseMapping;
+    for my $pair (['hello bot|x!',1],['hello x',0],['bot|xtra',0],['#bot|x',0],
+                  ['https://example.org/bot|x',0],['hi @BOT|X',1],['bot|x@example.org',0]) {
+        $assert->is(Mediabot::IRC::CaseMapping::mentions_nick($pair->[0],'bot|x','ascii'),
+                    $pair->[1],$pair->[0]);
+    }
     $assert->like($main, qr/->hailo_process_turn\(/,
                   'retrait confié au tour Hailo normalisé partagé');
     # plus aucun usage NON échappé du pseudo comme motif.

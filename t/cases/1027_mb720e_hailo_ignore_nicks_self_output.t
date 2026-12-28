@@ -465,6 +465,7 @@ return sub {
     my ($source) = $main =~ /(my \$decide = sub \{\s+my \(\$mediabot, \$chance\).*?^            \};)/ms;
     die 'missing public responder callback' unless defined $source;
     my ($luckyShot, $message, $who, $where, @tArgs) = (1, undef, 'guest', '#test');
+    my $mention;
     my ($original, $sCurrentNick, $from_hailo_ignored) = ('hello everyone', 'fixture', 1);
     my $decision = eval $source . ' $decide;';
     die $@ unless $decision;
@@ -482,6 +483,7 @@ return sub {
     ) {
         my ($text, $chatter, $expected) = @$case;
         $original = $text;
+        $mention = Mediabot::IRC::CaseMapping::mentions_nick($text, $sCurrentNick, 'ascii');
         $probe->{chatter} = $chatter;
         $probe->{trace} = [];
         $from_hailo_ignored = 1;

@@ -33,6 +33,7 @@ use Mediabot::AI::ConversationEmission ();
 use Mediabot::AI::ConversationSender ();
 use Mediabot::AI::MetaRuntime ();
 use Mediabot::AI ();
+use Mediabot::IRC::CaseMapping ();
 use Mediabot::Spark::State ();
 use Mediabot::Spark::Observer ();
 use Mediabot::Spark::Orchestrator ();
@@ -4126,10 +4127,14 @@ sub _on_message_PRIVMSG_body {
 
         # Snapshot now. A delayed exclusion callback must not change Spark.
         my $spark_reads = { stop_on_chanset_timeout => 1, %$hailo_timeouts };
+        my $mention = !$from_conversation_bot && Mediabot::IRC::CaseMapping::mentions_nick(
+            $line, $self->nick, lc(eval { $self->isupport('CASEMAPPING') }
+                // eval { $mediabot->{wit_runtime_state}->casemapping } // 'ascii')
+        );
         eval {
             _spark_observe_public_line(
                 $mediabot, $self->nick, $where, $who, $line,
-                $from_conversation_bot, $spark_reads,
+                ($from_conversation_bot || $mention), $spark_reads,
             );
         };
         if ($@) {
@@ -4152,7 +4157,7 @@ sub _on_message_PRIVMSG_body {
             };
             $wit_ignore_nicks = 'Coin'
                 unless defined($wit_ignore_nicks) && !ref($wit_ignore_nicks);
-            my $from_wit_ignored = $from_conversation_bot
+            my $from_wit_ignored = $from_conversation_bot || $mention
                 || Mediabot::Spark::Identity::is_known_bot_nick(
                     nick => $who,
                     casemapping => $mediabot->{wit_runtime_state}
@@ -4367,9 +4372,19 @@ sub _on_message_PRIVMSG_body {
         }
 
         my ($sCommand,@tArgs) = split(/\s+/,$line);
+        # Accept compact addresses without rewriting the original IRC line.
+        if ($mention && $sCommand =~ /\A([^,:]+[,:])(.+)\z/) {
+            my ($prefix,$word)=($1,$2);
+            if ($self->casefold_name(substr($prefix,0,-1)) eq $self->nick_folded) {
+                $sCommand=$prefix;
+                unshift @tArgs,$word;
+            }
+        }
         # Compare addressed nicknames with the same CASEMAPPING as nick_folded.
         # Keep the original token and message intact for command args/AI input.
         my $sFoldedCommand = $self->casefold_name($sCommand // '');
+        my $punctuated = @tArgs && (($sFoldedCommand eq $self->nick_folded . ":")
+            || ($sFoldedCommand eq $self->nick_folded . ","));
         if (defined($sCommand) && substr($sCommand, 0, 1) eq $mediabot->{conf}->get('main.MAIN_PROG_CMD_CHAR')){
             $sCommand = substr($sCommand,1);
             $sCommand =~ tr/A-Z/a-z/;
@@ -4390,7 +4405,7 @@ sub _on_message_PRIVMSG_body {
                && Mediabot::AI::MetaRuntime::handle_bare($mediabot,$message,$who,$where,@tArgs)) {
             return undef;
         }
-        elsif ((($sFoldedCommand eq $self->nick_folded) && $bNickTriggerCommand) || (($sFoldedCommand eq substr($self->nick_folded, 0, 1)) && (defined($mediabot->{conf}->get('main.MAIN_PROG_INITIAL_TRIGGER')) && $mediabot->{conf}->get('main.MAIN_PROG_INITIAL_TRIGGER')))) {
+        elsif ((($sFoldedCommand eq $self->nick_folded) && @tArgs && $bNickTriggerCommand) || (($sFoldedCommand eq substr($self->nick_folded, 0, 1)) && (defined($mediabot->{conf}->get('main.MAIN_PROG_INITIAL_TRIGGER')) && $mediabot->{conf}->get('main.MAIN_PROG_INITIAL_TRIGGER')))) {
             my $botNickTriggered = (($sFoldedCommand eq $self->nick_folded) ? 1 : 0);
             return undef if $botNickTriggered && $from_conversation_bot;
             $sCommand = shift @tArgs;
@@ -4402,18 +4417,16 @@ sub _on_message_PRIVMSG_body {
                 $mediabot->mbCommandPublic($message,$where,$who,$botNickTriggered,$sCommand,@tArgs);
             }
         }
-        elsif (($sFoldedCommand eq $self->nick_folded . ":") || ($sFoldedCommand eq $self->nick_folded . ",")) {
-            if (@tArgs) {
-                return undef if $from_conversation_bot;
-                my $meta_handled = eval {
-                    Mediabot::AI::MetaRuntime::handle($mediabot,$message,$who,$where,@tArgs)
-                };
-                if ($@) {
-                    $mediabot->{logger}->log(1, 'META_AI request rejected safely');
-                    return undef;
-                }
-                $mediabot->chatGPT($message,$who,$where,@tArgs) unless $meta_handled;
-            }
+        elsif ($punctuated
+               && ($from_conversation_bot || Mediabot::AI::MetaRuntime::handle_punctuated(
+                   $mediabot,$message,$who,$where,@tArgs))) {
+            return undef if $from_conversation_bot;
+        }
+        # The bare prefix has already had its turn. For a mention elsewhere
+        # keep the complete sentence, including names and punctuation.
+        elsif ($mention && !$punctuated && (!@tArgs || $sFoldedCommand ne $self->nick_folded)
+               && Mediabot::AI::MetaRuntime::handle_bare($mediabot,$message,$who,$where,split(/\s+/,$line))) {
+            return undef;
         }
         elsif ( $what =~ /https?:\/\//i ) {
             # Single entry point for all URL types.
@@ -4434,7 +4447,6 @@ sub _on_message_PRIVMSG_body {
                 };
                 $mediabot->{logger}->log(1, 'Karma shorthand processing failed') unless $ok;
             }
-            my $sCurrentNick = $self->nick_folded;
             # mb370-B1: enregistre le débit de conversation du canal (en mémoire)
             # pour piloter le taux de chatter HailoChatter adaptatif.
             Mediabot::Hailo::ExclusionQueue::when_allowed($mediabot, $hailo_gate, sub {
@@ -4462,11 +4474,8 @@ sub _on_message_PRIVMSG_body {
                 elsif (!eval { Mediabot::Helpers::chanset_enabled($mediabot, $where, 'Hailo', default => 0) }) {
                     return;
                 }
-                # mb373-B1: match du pseudo LITTÉRAL (\Q..\E) — un pseudo IRC peut
-                # contenir des métacaractères regex ([ ] \ ` ^ { } |), qui faussaient
-                # la détection (ex. "bot|x" => match de "x" partout) ou la faisaient
-                # planter (ex. "Med[bot" => regex invalide).
-                elsif ($what =~ /\Q$sCurrentNick\E/i) {
+                # Reuse the ingress decision after asynchronous exclusions.
+                elsif ($mention) {
                     my $id_chanset_list = $mediabot->getIdChansetList("Hailo");
                     if (defined($id_chanset_list)) {
                         my $id_channel_set = $mediabot->getIdChannelSet($where,$id_chanset_list);
