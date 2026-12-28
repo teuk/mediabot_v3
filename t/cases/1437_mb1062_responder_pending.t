@@ -789,5 +789,40 @@ for my $stage (qw(add start callback)) {
         is_deeply(\@seen, [100,100,100], "$mode preserves one fallback per message");
     }
 }
+{
+    no warnings qw(once redefine);
+    require Hash::Util;
+    local *Mediabot::ResponderQueue::now = sub { 5 };
+    local *Mediabot::ResponderQueue::_arm = sub { $_[1]{busy} = 1 };
+    for my $stage (qw(enqueue drain)) {
+        my $b = fixture_1437();
+        my (@seen, $runs, $released);
+        local *Mediabot::ResponderQueue::run = sub {
+            ++$runs;
+            $_[3]->({queries=>2, values=>[37, undef]});
+        };
+        my $enqueue = sub {
+            Mediabot::ResponderQueue::enqueue($b, '#test', $_[0], sub { push @seen, $_[1] });
+        };
+        my $expire = sub {
+            my %keys = (old=>3);
+            Hash::Util::lock_hashref(\%keys);
+            $b->{_responder_misses} = {seen=>\%keys, order=>['old']};
+        };
+        ok(eval {
+            $expire->() if $stage eq 'enqueue';
+            $enqueue->($_) for qw(match miss);
+            $expire->() if $stage eq 'drain';
+            Mediabot::ResponderQueue::_drain($b, $b->{_responder_queue});
+            $released = !$b->{_responder_queue};
+            $enqueue->('miss');
+            1;
+        }, "$stage contains a cache expiry failure");
+        is_deeply(\@seen, [37,100,100], "$stage preserves order and rebuilds the miss cache");
+        ok($runs && $runs == 1 && $released, "$stage releases the queue after one lookup");
+        is_deeply([grep { $_->[0] == 1 } @{$b->{logger}{lines}}],
+            [[1,'Responder: cache read failed']], "$stage logs one generic warning");
+    }
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
