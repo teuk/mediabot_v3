@@ -172,6 +172,12 @@ In the server menu, `a` adds a server, `r` starts removal and `q` exits.
 These commands accept either case and surrounding spaces or tabs. Enter
 alone selects add. A line containing only spaces or tabs repeats the menu.
 
+At the hostname prompt, enter `/cancel` to return to the menu without
+adding a server. This also works after an invalid entry or a duplicate.
+The command accepts either case and surrounding spaces or tabs. Here
+`q` is a literal hostname. To leave the wizard, enter `/cancel`, then
+`q` at the menu. Earlier changes remain saved in MariaDB.
+
 To remove a server, enter its numeric ID from the selected network.
 The wizard checks both IDs in the deletion query. If the server is absent
 or belongs to another network, it leaves the row untouched and prompts
