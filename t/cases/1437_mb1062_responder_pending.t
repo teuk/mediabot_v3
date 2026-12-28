@@ -991,5 +991,40 @@ for my $stage (qw(add start callback)) {
     ok($enqueue->('inline'), 'expiry before registration throws is still accepted');
     is_deeply(\@seen, ['inline'], 'inline turn delivered once');
 }
+{
+    no warnings qw(once redefine);
+    my $b = fixture_1437();
+    my $clock = 5;
+    my (@jobs, @seen);
+    local *Mediabot::ResponderQueue::now = sub { $clock };
+    local *Mediabot::ResponderQueue::_arm = sub { $_[1]{busy} = 1 };
+    local *Mediabot::ResponderQueue::run = sub { push @jobs, $_[3] };
+    local *MB2156::Metrics::add = sub { $_[0]{$_[1]} += $_[2] };
+    local *MB2156::Metrics::set = sub { $_[0]{$_[1]} = $_[2] };
+    my $metrics = $b->{metrics} = bless {}, 'MB2156::Metrics';
+    my $enqueue = sub {
+        my ($id) = @_;
+        Mediabot::ResponderQueue::enqueue($b, '#test', "msg$id", sub { push @seen, $id });
+    };
+    $enqueue->($_) for 1..127;
+    $clock = 6;
+    $enqueue->(128);
+    my $q = $b->{_responder_queue};
+    $clock = 7;
+    Mediabot::ResponderQueue::_drain($b, $q);
+    ok(!$enqueue->('full'), 'live backlog still enforces capacity');
+    $clock = 8;
+    ok($enqueue->(129), 'expired waiting turn makes room during lookup');
+    is(scalar @{$q->{rows}}, 128, 'active batch counts toward capacity');
+    is($q->{rows}[0]{text}, 'msg1', 'in-flight prefix stays in place');
+    is($metrics->{mediabot_responder_expirations_total}, 1, 'one waiting turn reclaimed');
+    $jobs[0]->({queries=>16, values=>[(37)x16]});
+    Mediabot::ResponderQueue::_drain($b, $q);
+    $jobs[1]->({queries=>2, values=>[37,37]});
+    is_deeply(\@seen, [128,129], 'live turns run once in order');
+    is($metrics->{mediabot_responder_expirations_total}, 127, 'each expiration counted once');
+    is($metrics->{mediabot_responder_rejections_total}, 1, 'only live saturation rejects');
+    is($metrics->{mediabot_responder_queue_depth}, 0, 'queue drains completely');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
