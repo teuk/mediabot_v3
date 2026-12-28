@@ -13,6 +13,20 @@ development version line. Record the base and result SHAs. Push only the
 reviewed files with a non-forced update against the expected head. If the
 branch has moved, inspect the new changes before proceeding.
 
+For each development PR to master, include a newer timestamp in VERSION in
+the same commit as the change. Use UTC and keep the current development line.
+Run this once when preparing the commit, never at installation or restart:
+
+```bash
+python3 tools/dev/dev_version.py --stamp
+git show origin/master:VERSION | python3 tools/dev/dev_version.py --check
+```
+
+For direct GitHub delivery include the resulting VERSION blob in the same
+tree. If master advances, recheck the timestamp against the new base. Stable
+releases retain their explicit X.Y version. The local maintainer workflow
+below still delegates stamping to commit.sh.
+
 Monitor the complete CI suite and Debian 13 workflow for that commit.
 Report their results separately from live acceptance. Keep the development
 server out of the test and commit process. Synchronization and service
