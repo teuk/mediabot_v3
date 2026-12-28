@@ -215,11 +215,19 @@ sub _drain {
             my $queries = $report->{queries};
             _count($bot, 'queries', $queries);
             _count($bot, 'cache_hits', @reads - $queries) if @reads > $queries;
+            my $cache_failed;
             for my $index (@indices) {
                 my $row = $batch[$index];
                 my $value = $answers[$index] = shift @$values;
-                remember($bot, $row->{key}, $start)
-                    if !defined($value) && now() - $start < 1 && _current($bot, $row);
+                next if defined($value) || $cache_failed;
+                next unless now() - $start < 1 && _current($bot, $row);
+                eval { remember($bot, $row->{key}, $start); 1 } or do {
+                    # The FIFO and lookup table may be out of sync. Keep the
+                    # SQL results and let the next batch rebuild the cache.
+                    delete $bot->{_responder_misses};
+                    $cache_failed = 1;
+                    _warn($bot, 'cache update failed');
+                };
             }
         }
         splice @$rows, 0, scalar @batch;

@@ -724,5 +724,44 @@ for my $stage (qw(add start callback)) {
     is_deeply(\@seen, [qw(first second)], 'arrival during the lookup runs once in order');
     ok(!$b->{_responder_queue}, 'responder queue released');
 }
+{
+    no warnings qw(once redefine);
+    my $b = fixture_1437();
+    my (@jobs, @seen, $arms);
+    local *Mediabot::ResponderQueue::now = sub { 5 };
+    local *Mediabot::ResponderQueue::_arm = sub { $_[1]{busy} = 1; ++$arms };
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        push @jobs, \%args;
+        return 1;
+    };
+    my $enqueue = sub {
+        my ($text) = @_;
+        Mediabot::ResponderQueue::enqueue($b, '#test', $text, sub { push @seen, [$text, $_[1]] });
+    };
+    $enqueue->($_) for qw(miss match miss);
+    Mediabot::ResponderQueue::_drain($b, $b->{_responder_queue});
+    $enqueue->('later');
+    {
+        # Fail the real remember() after its FIFO append.
+        require Hash::Util;
+        my %seen_keys;
+        Hash::Util::lock_ref_keys(\%seen_keys);
+        $b->{_responder_misses} = {seen=>\%seen_keys, order=>[]};
+        $jobs[0]{on_done}->({ok=>1, value=>{queries=>2, values=>[undef, 37, undef]}});
+    }
+    is_deeply(\@seen, [['miss',100], ['match',37], ['miss',100]], 'cache failure preserves lookup results and order');
+    ok(!$b->{_responder_misses}, 'partially written miss cache is discarded');
+    is_deeply([grep { $_->[0] == 1 } @{$b->{logger}{lines}}],
+        [[1,'Responder: cache update failed']], 'one generic warning per failed batch');
+    is($arms, 2, 'arrival during the failed cache update gets its own timer');
+    if ($arms == 2) {
+        Mediabot::ResponderQueue::_drain($b, $b->{_responder_queue});
+        $jobs[1]{on_done}->({ok=>1, value=>{queries=>1, values=>[undef]}});
+        $enqueue->('later');
+    }
+    is_deeply([@seen[3,4]], [['later',100], ['later',100]], 'next batch and its cache hit both run');
+    is(scalar @jobs, 2, 'no replay or extra lookup');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
