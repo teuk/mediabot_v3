@@ -107,15 +107,15 @@ sub request {
         # Inspect only the oldest waiting turn, even during a burst.
         my $first = $queue->[0]{batch_size} // 0;
         my $waiting = $queue->[$first];
-        if (!$waiting || $turn->{start} - $waiting->{start} < MAX_AGE) {
+        if (!$waiting || _current($bot, $waiting)) {
             _count($bot, 'rejections');
             _warn($bot, 'queue full');
             return {};
         }
         splice @$queue, $first, 1;
         delete $waiting->{waiting};
-        _settled($bot, $waiting);
-        _count($bot, 'expirations');
+        my $age = _settled($bot, $waiting);
+        _count($bot, $age >= MAX_AGE ? 'expirations' : 'invalidations');
     }
     $turn->{waiting} = [];
     if ($queue) {
