@@ -68,6 +68,14 @@ At the prompt to keep the current network, enter `y` or `yes` to keep it
 does not matter. Other answers repeat the question. The last-server
 removal confirmation still requires a single `y` or `Y`.
 
+At the network name prompt, `/cancel` returns to the question about
+keeping the current network. If no network is configured, it exits with
+status `2`. Cancellation does not look up or create a network or write the
+file. The command accepts either case and surrounding spaces or tabs.
+To enter the literal name `/cancel`, type `//cancel`. Add one extra slash
+for names made of more slashes followed by `cancel`. Other names such as
+`/cancel.net` are unchanged. Keeping an existing name requires no escaping.
+
 Closing input before completing the network selection exits with status `2`
 and leaves the configuration and database unchanged. After selection,
 closing input exits the server menu. An unfinished hostname or server ID
