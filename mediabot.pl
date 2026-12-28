@@ -3937,7 +3937,7 @@ sub _on_message_PRIVMSG_body {
     );
 
     my $followup_window = $is_channel && $mediabot->{_meta_ai_runtime}
-        ? eval { Mediabot::AI::MetaRuntime::take_followup($mediabot,$who,$where) } : undef;
+        ? eval { Mediabot::AI::MetaRuntime::take_followup($mediabot,$who,$where,$what) } : undef;
     if ( $mediabot->isIgnored($message,$where,$who,$what)) {
         return undef;
     }

@@ -401,11 +401,33 @@ sub brief_edit_cue {
     )(?:[,\s]+(?:stp|s['’]il\s+te\s+pla[iî]t|please))?\s*[.!?]*\z/x ? 1:0;
 }
 
+# Whole utterances only. Keep an attached topic or source request on
+# the normal intent path. These cues never start an unsolicited exchange.
+sub elaboration_cue {
+    my ($s)=@_;
+    return $s =~ /\A(?:et\s+)?(?:
+        dis[-\s]m['’]en\s+(?:un\s+peu\s+)?plus
+        |(?:tu\s+(?:sais|peux\s+me\s+dire)|sais[-\s]tu)\s+pourquoi
+        |(?:je\s+(?:voudrais|veux)|j['’]aimerais)\s+(?:bien\s+)?le\s+savoir
+        |tell\s+me\s+more|do\s+you\s+know\s+why
+    )(?:\s+(?:stp|please))?\s*[.!?…]*\z/ix ? 1:0;
+}
+
+sub answer_cue {
+    my ($s)=@_;
+    return $s =~ /\A(?:je\s+(?:ne\s+)?sais\s+pas|j['’]en\s+sais\s+rien
+        |aucune\s+id[eé]e|[aà]\s+toi\s+de\s+me\s+(?:le\s+)?dire
+        |c['’]est\s+(?:bien\s+)?[çc]a|pas\s+vraiment|oui\s+vas[-\s]y
+        |(?:tu\s+(?:ne\s+)?(?:r[eé]ponds|fonctionnes)|[çc]a\s+(?:ne\s+)?(?:marche|fonctionne))\s+(?:pas|plus)
+        |i\s+don['’]t\s+know|you\s+tell\s+me)\s*[.!?…]*\z/ix ? 1:0;
+}
+
 sub _chat_followup {
     my ($args)=@_;
     return 0 unless $args->{recent_chat};
     my $s=lc clean($args->{prompt});
     $s =~ tr/’/'/;
+    return 1 if elaboration_cue($s) || answer_cue($s);
     # A complete reaction only. Extra words, URLs or a second question
     # must keep the normal factual and explicit-source checks.
     return $s =~ /\A(?:

@@ -444,7 +444,7 @@ sub _log_event {
 # A delivered turn offers only the next public line a chance to continue.
 # Do not retain channel text, raw masks, clients or delivery callbacks.
 sub _offer_followup {
-    my ($self,$key,$channel,$ticket,$signature,$depth)=@_;
+    my ($self,$key,$channel,$ticket,$signature,$depth,$asked)=@_;
     return if $depth>=2;
     my $now=$self->{clock}->();
     my $windows=$self->{followups}||={};
@@ -456,14 +456,14 @@ sub _offer_followup {
     return unless $binding->{irc} && $binding->{runtime} && defined $binding->{generation};
     weaken($binding->{irc});
     weaken($binding->{runtime});
-    $windows->{$key}={at=>$now,depth=>$depth,signature=>$signature,binding=>$binding,
+    $windows->{$key}={at=>$now,depth=>$depth,asked=>$asked,signature=>$signature,binding=>$binding,
         map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch author_only)};
 }
 
 # Consume before command/exclusion returns. An intervening line can silence
 # speculative work, but must never cancel an explicit request.
 sub take_followup {
-    my ($bot,$nick,$channel)=@_;
+    my ($bot,$nick,$channel,$line)=@_;
     my $self=$bot->{_meta_ai_runtime} or return;
     my $key=channel_key($bot,$channel);
     my $job=$self->{jobs}{$key};
@@ -472,6 +472,12 @@ sub take_followup {
     my $own=eval {$bot->{irc}->nick};
     return if defined($own) && fold_irc($nick,$mapping) eq fold_irc($own,$mapping);
     if ($job) {
+        # Detach first. Only the normal, non-excluded public path can
+        # restore this job after checking the sender and room roster.
+        if ($job->{followup_actor} && defined($line) && length($line)<=120
+            && Mediabot::AI::MetaPolicy::elaboration_cue($line)) {
+            return {pending=>delete $self->{jobs}{$key}};
+        }
         $job->{interrupted}=1;
         delete $self->{jobs}{$key} if $job->{implicit};
     }
@@ -479,10 +485,12 @@ sub take_followup {
 }
 
 sub _continuation {
-    my ($line)=@_;
+    my ($line,$asked)=@_;
     return 0 unless defined($line) && length($line)<=120;
     return 1 if $line !~ /[\x00-\x1f]/ && Mediabot::AI::MetaPolicy::brief_edit_cue($line);
     return 0 if $line =~ m{[\x00-\x1f@#:/,;]|\bwww\.}i;
+    return 1 if Mediabot::AI::MetaPolicy::elaboration_cue($line)
+        || ($asked && Mediabot::AI::MetaPolicy::answer_cue($line));
     return $line =~ /\A(?:
         (?:et\s+)?(?:pourquoi|comment\s+[çc]a\s+(?:marche|fonctionne)|qu['’]est-ce\s+que\s+[çc]a\s+veut\s+dire
             |(?:tu\s+es|t['’]es)\s+s[uû]r(?:\s+de\s+[çc]a)?|qui\s+l['’]a\s+(?:r[eé]alis[eé]|[eé]crit|compos[eé]|chant[eé])e?)\s*\?
@@ -544,15 +552,36 @@ sub handle_unaddressed {
     return $self->_ask($message,$nick,$channel,$line,$cfg,0);
 }
 
+sub _same_speaker {
+    my ($bot,$message,$nick,$channel,$line,$actor)=@_;
+    my $id=_identity($bot,$message,$nick);
+    return 0 unless defined($id) && Mediabot::AI::MetaMemory->actor($id) eq $actor;
+    my $mapping=$bot->{wit_runtime_state}->casemapping;
+    my %members=map {fold_irc($_,$mapping)=>1} $bot->gethChannelsNicksOnChan($channel);
+    while ($line =~ /($NICK_TOKEN)/g) {
+        return 0 if $members{fold_irc($1,$mapping)};
+    }
+    return 1;
+}
+
 sub handle_followup {
     my ($bot,$window,$message,$nick,$channel,$line)=@_;
     return 0 unless $window;
+    if (my $pending=$window->{pending}) {
+        my $self=$bot->{_meta_ai_runtime} or return 0;
+        my $key=channel_key($bot,$channel);
+        return 0 if $self->{jobs}{$key} || $key ne $pending->{room};
+        return 0 unless Mediabot::AI::MetaPolicy::elaboration_cue($line)
+            && _same_speaker($bot,$message,$nick,$channel,$line,$pending->{followup_actor});
+        $self->{jobs}{$key}=$pending;
+        return 1;
+    }
     my $intent=Mediabot::AI::MetaKnowledge::author_intent($line);
     if ($window->{author_only} && $line =~ /\A(?:(?:et\s+)?(?:comment\s+(?:tu\s+le\s+sais|le\s+sais-tu|tu\s+sais\s+[çc]a)|d['’]o[uù]\s+tu\s+sais\s+[çc]a)|(?:and\s+)?how\s+do\s+you\s+know(?:\s+that)?)\s*\?\s*\z/i) {
         $intent=$window->{author_only} =~ /^(?:room|nick)$/ ? 'irc_source'
             : $window->{author_only} eq 'author' ? 'credit_source' : 'recognition_source';
     }
-    my $candidate=($intent && $line =~ /\?\s*\z/) || (!$window->{author_only} && _continuation($line));
+    my $candidate=($intent && $line =~ /\?\s*\z/) || (!$window->{author_only} && _continuation($line,$window->{asked}));
     # A short aside by this same speaker may intervene after a local
     # identity answer. Never promote it, retain its text or reset the clock.
     return 0 unless $candidate || ($window->{author_only} && !$window->{aside}
@@ -563,13 +592,7 @@ sub handle_followup {
     my $binding=$window->{binding};
     return 0 unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
     return 0 unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
-    my $id=_identity($bot,$message,$nick);
-    return 0 unless defined($id) && Mediabot::AI::MetaMemory->actor($id) eq $window->{actor};
-    my $mapping=$bot->{wit_runtime_state}->casemapping;
-    my %members=map {fold_irc($_,$mapping)=>1} $bot->gethChannelsNicksOnChan($channel);
-    while ($line =~ /($NICK_TOKEN)/g) {
-        return 0 if $members{fold_irc($1,$mapping)};
-    }
+    return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$window->{actor});
     unless ($candidate) {
         $window->{aside}=1;
         $self->{followups}{channel_key($bot,$channel)}=$window;
@@ -642,7 +665,9 @@ sub _ask {
     $ticket->{metaai_policy_epoch}=policy_epoch($bot,$channel);
     push @{$self->{rate}{$key}},$now;push @{$self->{rate}{__global__}},$now;
     my $signature=$self->_signature($cfg);
-    my $owner={kind=>'conversation',implicit=>$implicit};$self->{jobs}{$key}=$owner;
+    my $owner={kind=>'conversation',implicit=>$implicit,room=>$key};
+    $owner->{followup_actor}=$ticket->{actor} if $depth && !$recall;
+    $self->{jobs}{$key}=$owner;
     $self->_cancel_preview($key);
     my $owns=sub {
         my $current=$self->{jobs}{$key};
@@ -692,7 +717,7 @@ sub _ask {
                 if (defined($sent) && !$recall) {
                     eval {
                         my $saved=$memory->commit_turn($ticket,$sent,\@displayed,$result->{intent_route});
-                        $self->_offer_followup($key,$channel,$ticket,$signature,$depth)
+                        $self->_offer_followup($key,$channel,$ticket,$signature,$depth,scalar($sent =~ /\?[^\p{L}\p{N}]*\z/))
                             if $saved && $owns->() && !$owner->{interrupted};
                     };
                 }

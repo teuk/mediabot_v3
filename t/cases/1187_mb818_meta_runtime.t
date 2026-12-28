@@ -967,7 +967,7 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
     my $question='Et qui jouait avec elle ?';
     my $turn=sub {
         my ($bot,$nick,$line,$host)=@_;
-        my $window=Mediabot::AI::MetaRuntime::take_followup($bot,$nick,'#TEST');
+        my $window=Mediabot::AI::MetaRuntime::take_followup($bot,$nick,'#TEST',$line);
         return 0 unless $window;
         return Mediabot::AI::MetaRuntime::handle_followup($bot,$window,
             [$nick,'ident',$host//'public.example.org'],$nick,'#TEST',$line);
@@ -1030,6 +1030,62 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         }
         ok(!$turn->($bot,'Reader','Et ensuite ?'),'third turn needs an explicit address');
         is(scalar @{$client->{calls}},12,'no provider work beyond the cap');
+    }
+    # Simulate both orderings of a two-line reply and the provider callback.
+    my $social=sub {
+        my ($ai,$base,$reply)=@_;
+        for my $i ($base..$base+2) {
+            $ai->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
+                answer=>'Hello',task_type=>'conversation',speech_act=>'reaction',
+                needs_web=>0,external_fact=>'',query=>''})});
+        }
+        $ai->{calls}[$base+3]{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({
+            answer=>$reply,source_ids=>[],basis=>'supported',support=>[]})});
+    };
+    my $open=sub {
+        my ($room,$ai,$rt)=fixture();
+        $room->{irc}=bless({up=>1},'MB1797Transport');
+        $room->{nicks}{'#test'}=['Reader','Bob'];
+        ask($room,'Reader','#test','Bonjour !');
+        $social->($ai,0,'Salut ! Quel est le problème ? 🙂');
+        return ($room,$ai,$rt);
+    };
+    for my $timing (qw(before after)) {
+        my ($room,$ai,$rt)=$open->();
+        ok($turn->($room,'Reader','Je voudrais bien le savoir'),'answer to the bot');
+        $social->($ai,4,'On peut regarder ensemble.') if $timing eq 'after';
+        ok($turn->($room,'Reader','Dis m’en plus'),"elaboration $timing delivery");
+        ok($rt->channel_inflight('#test'),'reply still reserved');
+        my $offset=$timing eq 'before'?4:8;
+        is(scalar @{$ai->{calls}},$offset+3,'no duplicate drafts');
+        $social->($ai,$offset,'Voici une piste.');
+        is(scalar @sent,$offset/4+1,'exactly one delivery per request');
+        is(scalar @queries,0,'social follow-up stays off the web');
+    }
+    for my $line ('Tu sais pourquoi ?', 'Aucune idée', 'Je ne sais pas', 'À toi de me le dire', 'Tu ne réponds pas') {
+        my ($room,$ai)=$open->();
+        ok($turn->($room,'Reader',$line),'answer to a delivered question accepted');
+        like($ai->{calls}[4]{request}{messages}[-2]{content},qr/Quel est le problème/,'question in context');
+    }
+    for my $case (qw(peer host addressed unrelated)) {
+        my ($room,$ai,$rt)=$open->();
+        $turn->($room,'Reader','Tu sais pourquoi ?');
+        $room->{nicks}{'#test'}=['Reader','Plus'] if $case eq 'addressed';
+        ok(!$turn->($room,$case eq 'peer'?'Bob':'Reader',$case eq 'unrelated'?'bonne nuit':"Dis-m'en plus",
+            $case eq 'host'?'changed.example.org':undef),'no resumption by unrelated text or speaker');
+        ok(!$rt->channel_inflight('#test'),'pending reply cancelled');
+        drafts($ai,4,0);
+        is(scalar @sent,1,'late completion stays silent');
+    }
+    {
+        my ($room,$ai)=$start->();
+        ok(!$turn->($room,'Reader','Aucune idée'),'simple statement does not invite a response');
+        for my $line ('Tu sais pourquoi ?', "Dis m'en plus", 'Je voudrais bien le savoir') {
+            ok(!Mediabot::AI::MetaRuntime::standalone_request($line),'no unsolicited start');
+            is(Mediabot::AI::MetaPolicy::intent_route(prompt=>$line,recent_chat=>1,
+                drafts=>[map {+{task_type=>'factual',needs_web=>1,external_fact=>'test'}} 1..3]),
+                'chat','recent exchange beats spurious research votes');
+        }
     }
     for my $case (qw(interruption refusal)) {
         my ($bot,$client,$runtime)=fixture();
