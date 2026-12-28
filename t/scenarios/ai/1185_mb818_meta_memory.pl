@@ -84,4 +84,28 @@ close $held;
     $mem->commit_turn($begin->('#a','alice','merci'),'De rien.',[],'chat');
     ok(!$begin->('#a','alice')->{recent_chat},'a courtesy after research cannot override factual context');
 }
+{
+    my $time=100;
+    my $mem=Mediabot::AI::MetaMemory->new(path=>"$dir/disputes.json",clock=>sub {$time});
+    my $begin=sub {$mem->begin_turn('#test',$_[0],$_[1],40,undef,1)};
+    $mem->commit_turn($begin->('a','Who wrote this?'),'Mistaken attribution',['https://example.org/a']);
+    for my $check (['b','You are wrong'],['a','Tu te trompes ?'],['a','Tu te trompes pas'],['a','Si tu te trompes…']) {
+        is($begin->(@$check)->{messages}[1]{content},'Mistaken attribution','unrelated turn cannot dispute the answer');
+    }
+    $time+=300;
+    my $ticket=$begin->('a','Tu te trompes, vérifie le titre');
+    is_deeply([map {$_->{role}} @{$ticket->{messages}}],[qw(user assistant user)],'complete provider pairs');
+    like($ticket->{messages}[0]{content},qr/Who wrote/,'original question kept');
+    like($ticket->{messages}[1]{content},qr/disputed/,'challenge masks previous reply immediately');
+    is_deeply($ticket->{source_urls},[],'disputed citations are unavailable');
+    ok(!$ticket->{recent_reply},'no editing a disputed answer');
+    my $retry=$begin->('a','Can you check again?');
+    unlike($retry->{messages}[1]{content},qr/Mistaken/,'failed delivery cannot revive old claim');
+    $mem->commit_turn($retry,'Replacement',[],'chat');
+    my $later=$begin->('a','Thanks');
+    is($later->{messages}[3]{content},'Replacement','new answer remains available');
+    unlike($later->{messages}[1]{content},qr/Mistaken/,'older mistake remains hidden');
+    $time+=301;
+    is($begin->('a','You are wrong')->{messages}[3]{content},'Replacement','expired dispute cannot mask another topic');
+}
 1;

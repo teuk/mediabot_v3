@@ -10,7 +10,7 @@ use File::Temp qw(tempfile);
 use Digest::SHA qw(sha256_hex);
 use Encode qw(encode);
 use JSON::PP ();
-use Mediabot::AI::MetaPolicy qw(clean fold is_acknowledgement safe_url);
+use Mediabot::AI::MetaPolicy qw(disputes_answer clean fold is_acknowledgement safe_url);
 
 sub new {
     my ($class,%args)=@_;
@@ -173,32 +173,37 @@ sub begin_turn {
         }
         $room->{names}||={};
         $room->{names}{$actor}=clean($display,40) if defined($display);
-        my @messages;
-        for my $turn (@{$room->{turns}}) {
-            croak 'memory turn invalid' unless ref($turn) eq 'HASH'
-                && ($turn->{actor}//'') =~ /^[a-f0-9]{64}$/
-                && ($turn->{speaker}//'') =~ /^speaker\d+$/;
-            push @messages, {role=>'user',content=>$turn->{speaker}.(length($turn->{name}//'')?' ('.$turn->{name}.')':'').': '.clean($turn->{prompt},4000)},
-                {role=>'assistant',content=>clean($turn->{answer},1600)};
-        }
-        my $speaker=$room->{actors}{$actor};
-        my $name=$room->{names}{$actor}//'';
-        push @messages,{role=>'user',content=>$speaker.(length($name)?" ($name)":'').': '.clean($prompt,4000)};
         my %recall;
         # Only the last delivered turn in this room can establish continuity.
         # Old records carry no chat marker and keep normal intent routing.
         my $last=$room->{turns}[-1];
         if ($last && $last->{actor} eq $actor && defined($last->{at})
             && $last->{at}<=$now && $now-$last->{at}<=300) {
+            # Keep complete pairs for providers. Withhold the challenged
+            # answer even if the replacement never reaches IRC.
+            $last->{disputed}=1 if disputes_answer($prompt);
             # A delivered factual answer can be edited without turning the
             # next challenge into banter. Never persist these ticket flags.
-            $recall{recent_reply}=1;
-            $recall{recent_chat}=1 if $last->{chat};
+            $recall{recent_reply}=1 unless $last->{disputed};
+            $recall{recent_chat}=1 if $last->{chat} && !$last->{disputed};
         }
+        my @messages;
+        for my $turn (@{$room->{turns}}) {
+            croak 'memory turn invalid' unless ref($turn) eq 'HASH'
+                && ($turn->{actor}//'') =~ /^[a-f0-9]{64}$/
+                && ($turn->{speaker}//'') =~ /^speaker\d+$/;
+            push @messages, {role=>'user',content=>$turn->{speaker}.(length($turn->{name}//'')?' ('.$turn->{name}.')':'').': '.clean($turn->{prompt},4000)},
+                {role=>'assistant',content=>$turn->{disputed}
+                    ? '[Previous answer disputed by the speaker. Recheck independently.]'
+                    : clean($turn->{answer},1600)};
+        }
+        my $speaker=$room->{actors}{$actor};
+        my $name=$room->{names}{$actor}//'';
+        push @messages,{role=>'user',content=>$speaker.(length($name)?" ($name)":'').': '.clean($prompt,4000)};
         if ($recall_sources) {
             # A new substantive reply ends the topic, even if it had no sources.
             my ($previous)=grep {!is_acknowledgement($_->{prompt})} reverse @{$room->{turns}};
-            $recall{source_urls}=$previous ? _source_urls($previous->{source_urls}) : [];
+            $recall{source_urls}=$previous && !$previous->{disputed} ? _source_urls($previous->{source_urls}) : [];
         }
         $room->{at}=$now; $state->{usage}{$day}++;
         return ({messages=>\@messages,scope=>$key,epoch=>$room->{epoch},incarnation=>$room->{incarnation},actor=>$actor,

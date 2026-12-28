@@ -5,7 +5,7 @@ use Mediabot::IRC::CaseMapping qw(fold_irc);
 use utf8;
 use Exporter 'import';
 use Mediabot::AI qw(normalize_provider);
-our @EXPORT_OK = qw(social_cue settings fold clean safe_url wants_web research_kind research_needed intent_route is_followup is_acknowledgement parse_object);
+our @EXPORT_OK = qw(contextual_who disputes_answer social_cue settings fold clean safe_url wants_web research_kind research_needed intent_route is_followup is_acknowledgement parse_object);
 use JSON::PP ();
 
 sub fold { return fold_irc($_[0]); }
@@ -500,9 +500,44 @@ sub _semantic_route {
     return 'chat';
 }
 
+# Only an explicit rejection, never a quote, conditional or tentative question.
+sub disputes_answer {
+    my $s=lc clean(shift);
+    return 0 if $s =~ /\?\s*\z/;
+    return $s =~ /\A(?:(?:non|no|mais)[,!\s]+)?
+        (?:tu\s+(?:te\s+trompes|t['’]es\s+tromp[eé]e?)|c['’]est\s+faux
+          |you(?:['’]re|\s+are)\s+wrong|you\s+got\s+that\s+wrong)\b
+        (?!\s+(?:pas|peut-[eê]tre|si|if|about\s+me)\b)/x ? 1:0;
+}
+
+sub contextual_who {
+    my $s=lc clean(shift);
+    return $s =~ /\A(?:et\s+)?qui\s+(?:
+        (?:ne\s+)?[a-zéèêàç]+ait\s+(?:pas|jamais)\b
+        |.{1,100}\bpar\s+rapport\s+[aà]\s+ce\s+qu['’]on\s+a\s+d[eé]j[aà]\s+dit\b
+    )/x ? 1:0;
+}
+
+sub _fact_followup {
+    my ($args)=@_;
+    my $s=lc clean($args->{prompt});
+    return 0 unless contextual_who($s) || disputes_answer($s);
+    return 0 if _personal_context($s) || _room_chat($s,$args->{room_nicks})
+        || $s =~ /\b(?:ici|nous|salon|canal|chat|mon|ma|mes|ta|tes|my|our|here)\b/;
+    return 1 if contextual_who($s);
+    # A disagreement alone is feedback. A concrete attribution, date or
+    # instruction to check a work still needs verification after banter.
+    return 1 if $s =~ /\b(?:
+        cherche\s+(?:dans|sur)|v[eé]rifie|check\s+(?:in|on)|look\s+up
+        |(?:il|elle)\s+parle\s+de|c['’][eé]tait\s+(?:en|[aà])|(?:19|20)\d\d
+    )\b/x;
+    return 0;
+}
+
 sub research_needed {
     my (%args)=@_;my $prompt=$args{prompt};
     return 1 if ($args{mode}//'auto') eq 'always';
+    return 1 if _fact_followup(\%args);
     return 0 if social_cue(\%args) || _brief_edit(\%args) || _chat_followup(\%args) || _addressed_chat($prompt);
     # An explicit request for an explanation survives even unanimous social votes.
     return 1 if !_personal_context(lc clean($prompt)) && clean($prompt) =~ /\A(?:
