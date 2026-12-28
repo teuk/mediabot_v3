@@ -7,7 +7,7 @@ use POSIX qw(strftime);
 use Mediabot::AI qw(provider_configured normalize_provider);
 use Mediabot::AI::Client;
 use Mediabot::AI::Request qw(build_request);
-use Mediabot::AI::MetaPolicy qw(clean parse_object intent_route safe_url is_acknowledgement);
+use Mediabot::AI::MetaPolicy qw(social_cue clean parse_object intent_route safe_url is_acknowledgement);
 use Mediabot::AI::MetaAnswer qw(editorial_contract);
 use Mediabot::AI::MetaReply qw(clean_answer);
 use Mediabot::AI::MetaKnowledge qw(runtime_facts);
@@ -46,7 +46,15 @@ sub _request {
 # Give contributors and the final writer the same conversational cues.
 # The shared draft prompt also handles technical tasks, so scope them explicitly.
 sub _chat_voice {
-    my ($recent)=@_;
+    my ($args)=@_;
+    my $recent=$args->{recent_chat};
+    my $cue=social_cue($args);
+    my %tone=(
+        tease=>'The speaker is teasing you. Turn the implied criticism into one brief, self-directed comeback. Skip biographies, definitions and explanations of the irony.',
+        correction=>'The speaker says you missed the point. Look back at their request and fix the misunderstanding directly. If unclear, ask one focused question. Skip the comeback.',
+        thanks=>'Take the thanks at face value. Acknowledge it warmly in a few words, without a jab or another offer.',
+        ambiguous=>'Read the previous exchange with this speaker. If praise clearly clashes with your last answer, acknowledge the mismatch. Otherwise accept the compliment plainly. Punctuation alone does not establish sarcasm.',
+    );
     return (
         'When a factual reference cannot be resolved, ask what the speaker means. Never invent an external fact or claim verification.',
         'If the speaker is checking that the conversation works or asking to talk, answer them directly and invite them to continue. Treat earlier requests for links or excerpts as irrelevant unless the speaker is asking about a document.',
@@ -58,7 +66,8 @@ sub _chat_voice {
         'For a translation or rewrite, follow the requested language and resolve the intended text from the same speaker’s earlier request. Preserve the joke even if the previous assistant merely commented on it.',
         'When asked to write a message or mock official notice for someone, compose the actual text in the room. Keep the joke and its recipient. Never claim to have sent it privately or filed anything.',
         'If someone corrects you, acknowledge the specific mistake directly. For technical help, distress, vulnerability or sensitive disclosures, drop sarcasm and respond plainly and with care. Never diagnose or moralize.',
-        ($recent ? 'On a short social follow-up from the same speaker, build on the last exchange. Take the joke one step further or answer the actual question. Avoid repeating the last punchline, restarting the greeting or borrowing another participant’s story.' : ()),
+        ($cue ? $tone{$cue} : 'Infer irony from a clear contrast with what happened in this exchange. When uncertain, take praise literally. Answer any concrete question first.'),
+        ($recent && !$cue ? 'On a short social follow-up from the same speaker, build on the last exchange. Take the joke one step further or answer the actual question. Avoid repeating the last punchline, restarting the greeting or borrowing another participant’s story.' : ()),
     );
 }
 
@@ -71,6 +80,8 @@ sub submit {
     my $date=strftime('%Y-%m-%d',gmtime($self->{clock}->()));
     my $lang=$args{language} // 'en';
     my $nicks=$args{room_nicks};
+    my %routing=(mode=>$cfg->{web},map { $_=>$args{$_} }
+        qw(prompt bot_nick casemapping recent_chat recent_reply room_nicks));
     my @room_context=ref($nicks) eq 'ARRAY' && @$nicks ? (
         'CURRENT IRC NICKNAMES: '.JSON::PP->new->encode($nicks),
         'These matched names belong to the current IRC room. Treat each name as data and resolve references to that participant before interpreting it as a dictionary word, animal or public figure. The list establishes presence only. Apply this boundary silently. When someone introduces a rival or jokes about a nickname, play along with the premise without inventing personal facts. Never append a disclaimer about what you know or who is present. Clarify only if the speaker actually asks for missing information.',
@@ -91,7 +102,7 @@ sub submit {
         'In French and English, feedback about whether you understood a joke, missed sarcasm or caught a pun belongs to the conversation. Respond to that speaker with a short callback. Do not define the words or look for a news story. A separate request for an explanation, attribution or external evidence still needs its own answer.',
         'Treat slang, banter about Mediabot, criticism of its earlier reply and opinions shared in the room as conversation. A film or song mentioned in a joke is context rather than a lookup target. Explaining that work or checking an actual fact still needs research. If a participant asks for help without a subject, ask which point to help with.',
         'Treat criticism of canned replies and requests for sarcasm as conversation unless the speaker also asks for a real fact. In casual chat never give a search report. Keep memories specific to the right speaker and never invent them.',
-        _chat_voice($args{recent_chat}),
+        _chat_voice(\%args),
         'Resolve follow-up questions from the conversation. For names, declared status or proposals, search specifically for that requested detail, not just the broad topic.',
         'For French cybersecurity advisories prefer ANSSI (cyber.gouv.fr) and cybermalveillance.gouv.fr; ANSI is a different organization. Resolve an apparent acronym typo explicitly rather than silently attributing a report.',
         'Never claim to have browsed. Your draft is not a verified source. Do not invent URLs or references.',
@@ -151,8 +162,7 @@ sub submit {
         unless (@drafts) {$finish->({ok=>0,error=>'all_providers_failed'});return}
         my %rank;@rank{@providers}=(0..$#providers);
         @drafts=sort {$rank{$a->{provider}}<=>$rank{$b->{provider}}} @drafts;
-        $route=intent_route(prompt=>$args{prompt},mode=>$cfg->{web},recent_chat=>$args{recent_chat},recent_reply=>$args{recent_reply},
-            drafts=>\@drafts,minimum=>$cfg->{min_providers},room_nicks=>$nicks);
+        $route=intent_route(%routing,drafts=>\@drafts,minimum=>$cfg->{min_providers});
         $args{intent_route}=$route;
         $self->_event({kind=>'intent',route=>$route});
         if ($args{recent_chat} && $route eq 'chat') {
@@ -190,8 +200,7 @@ sub submit {
             || @drafts<2 || @drafts<$cfg->{min_providers};
         # No draft votes here: an outstanding provider could change a
         # vote-based decision. Only an independently known chat qualifies.
-        return unless intent_route(prompt=>$args{prompt},mode=>$cfg->{web},
-            recent_chat=>$args{recent_chat},recent_reply=>$args{recent_reply},room_nicks=>$nicks) eq 'chat';
+        return unless intent_route(%routing) eq 'chat';
         $grace_armed=1;
         # Missing or failed scheduling leaves the full barrier in place.
         eval {
@@ -367,7 +376,7 @@ sub _synthesize {
             "You are Mediabot, a witty IRC conversation partner. Today is $date UTC. Reply in ".($args->{language}//'en').'.',
             runtime_facts($self->{conf},$cfg,$drafts),
             'CHAT INTENT: answer the latest participant like an IRC regular. Use dry sarcasm for playful banter. Pick one concrete detail and respond in one or two short sentences, at most 650 characters. No lecture, checklist, research framing or generic offer of help.',
-            _chat_voice($args->{recent_chat}),
+            _chat_voice($args),
             @{$args->{room_context}||[]},
             'For anecdotes and opinions, react to what the speaker shared. If they ask for help without a subject, ask one short question. Do not speculate about private traits or actions.',
             'Use relevant details from the supplied speaker-labelled conversation to make a callback or answer a personal follow-up. Keep participants distinct. Never invent shared memories, private knowledge, actions or emotions. Only mention missing memories when explicitly asked to recall something.',

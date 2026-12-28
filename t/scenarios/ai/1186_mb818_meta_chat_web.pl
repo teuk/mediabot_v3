@@ -304,6 +304,58 @@ unlike(join(' ',map {$_->{text}} @{$research->{sources}}),qr/Unrequested/,'extra
     }
 }
 
+# MB2171: protect complete social turns, never an attached request.
+{
+    my @web=map {+{task_type=>'factual',needs_web=>1,external_fact=>'topic'}} 1..2;
+    my %room=(bot_nick=>'[Bot]',casemapping=>'rfc1459');
+    for my $pair (
+        ['Bravo Sherlock !','tease'],['Merci Captain Obvious, {BOT} !','tease'],
+        ['Merci pour cette réponse très utile /s','tease'],
+        ['Quelle rapidité, j’ai eu le temps de faire un café','tease'],
+        ["T'as mangé un clown ?",'tease'],['Très utile comme réponse…','ambiguous'],
+        ['Bravo, t’as encore tout compris de travers','correction'],
+        ['Merci, ça m’aide vraiment','thanks'],['Merci pour ton aide !','thanks'],
+        ['Very helpful...','ambiguous'],['Thanks, Sherlock!','tease']) {
+        my ($prompt,$cue)=@$pair;
+        my %turn=(%room,prompt=>$prompt);
+        is(Mediabot::AI::MetaPolicy::social_cue(\%turn),$cue,'distinguish tone');
+        for my $drafts ([],\@web) {
+            is(Mediabot::AI::MetaPolicy::intent_route(%turn,drafts=>$drafts),'chat','complete reaction stays conversational');
+        }
+        is(Mediabot::AI::MetaPolicy::intent_route(%turn,mode=>'always'),'research','forced research preserved');
+    }
+    is(Mediabot::AI::MetaPolicy::social_cue({%room,casemapping=>'ascii',prompt=>'Merci Sherlock, {Bot}'}),
+        '','ASCII preserves distinct nicks');
+    for my $prompt ('Bravo, quelle est la dernière version de Debian ?','C’est quoi le sarcasme ?',
+        'Bravo, encore une panne. Comment réparer nginx ?', 'Merci Sherlock, vérifie tes sources',
+        'Très utile /s https://example.org','Qui est Sherlock Holmes ?') {
+        is(Mediabot::AI::MetaPolicy::intent_route(%room,prompt=>$prompt,drafts=>\@web),'research',
+            'facts and troubleshooting survive an ironic introduction');
+    }
+    for my $case (['Bravo Sherlock, {Bot} !',qr/self-directed comeback/],
+                  ['Merci pour ton aide !',qr/thanks at face value/],
+                  ['Très utile…',qr/Punctuation alone/],
+                  ['Tu as répondu à côté',qr/fix the misunderstanding/]) {
+        my ($prompt,$signal)=@$case;
+        my $client=MB818ChatClient->new;
+        my (@done,$web);
+        my $engine=Mediabot::AI::MetaChat->new(client=>$client,conf=>$conf,settings=>$cfg,
+            web_start=>sub {++$web; die 'unexpected lookup'});
+        $engine->submit(%room,prompt=>$prompt,messages=>[{role=>'user',content=>$prompt}],
+            language=>'fr',on_done=>sub {push @done,shift});
+        for my $i (0..2) {
+            like($client->{calls}[$i]{request}{system},$signal,'draft sees the selected tone');
+            $client->{calls}[$i]{done}->({ok=>1,answer=>encode_json({%{$web[0]},answer=>'Draft',query=>'topic'})});
+        }
+        ok(!$web,'no lookup');
+        my $writer=$client->{calls}[3];
+        like($writer->{request}{system},$signal,'writer sees the same tone');
+        is($writer->{request}{messages}[-1]{content},$prompt,'retain the original wording');
+        $writer->{done}->({ok=>1,answer=>encode_json({answer=>'Test reply.',source_ids=>[]})});
+        is($done[0]{intent_route},'chat','conversation reaches completion');
+    }
+}
+
 # MB1754: classify the speaker's intent before contributor voting.
 {
     my @web=map {{task_type=>'factual',needs_web=>1}} 1..2;

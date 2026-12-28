@@ -5,7 +5,7 @@ use Mediabot::IRC::CaseMapping qw(fold_irc);
 use utf8;
 use Exporter 'import';
 use Mediabot::AI qw(normalize_provider);
-our @EXPORT_OK = qw(settings fold clean safe_url wants_web research_kind research_needed intent_route is_followup is_acknowledgement parse_object);
+our @EXPORT_OK = qw(social_cue settings fold clean safe_url wants_web research_kind research_needed intent_route is_followup is_acknowledgement parse_object);
 use JSON::PP ();
 
 sub fold { return fold_irc($_[0]); }
@@ -269,6 +269,42 @@ sub _conversation_feedback {
         )\s*[.!?…]*\z/x ? 1:0;
 }
 
+# Only complete conversational turns can override contributor research votes.
+# A trailing vocative may be the live IRC nick. Keep the original text for
+# the writer and never strip an arbitrary person's name or a quoted payload.
+sub social_cue {
+    my ($args)=@_;
+    my $s=lc clean($args->{prompt});
+    return '' if length($s)>180;
+    my $nick=$args->{bot_nick};
+    if (defined($nick) && !ref($nick) && length($nick) && $s =~ /(?:,\s*|\s+\@)([^\s,!?\.]+)\s*[.!?…]*\z/) {
+        my ($name,$offset)=($1,$-[0]);
+        my $map=$args->{casemapping}//'ascii';
+        $s=substr($s,0,$offset) if fold_irc($name,$map) eq fold_irc($nick,$map);
+    }
+    $s =~ tr/’/'/;
+    $s =~ s/[\s.!?…]+\z//;
+    my $ironic=$s =~ s/\s+\/s\z//;
+    $s =~ s/[\s.!?…]+\z// if $ironic;
+    return 'correction' if $s =~ /\A(?:(?:bravo|super|g[eé]nial),?\s+)?
+        (?:t'as|tu\s+as)\s+(?:encore\s+)?(?:tout\s+compris\s+de\s+travers|r[eé]pondu\s+[aà]\s+c[oô]t[eé])\z/x;
+    return 'tease' if $s =~ /\A(?:
+        (?:bravo|merci|bien\s+jou[eé]|thanks|well\s+done),?\s+(?:sherlock|captain\s+obvious|capitaine\s+[eé]vidence)
+        |(?:t'as|tu\s+as)\s+mang[eé]\s+un\s+clown(?:\s+ce\s+matin)?
+        |(?:quelle\s+rapidit[eé]|merci\s+pour\s+ta\s+rapidit[eé])[,!… ]+j'ai\s+eu\s+le\s+temps\s+de\s+(?:me\s+)?(?:faire|prendre|boire)\s+un\s+caf[eé]
+    )\z/x;
+    return $ironic ? 'tease' : 'thanks' if $s =~ /\A(?:
+        merci(?:\s+beaucoup)?(?:\s+pour\s+(?:ton\s+aide|tes\s+explications|le\s+coup\s+de\s+main)|,?\s+[çc]a\s+m'aide(?:\s+vraiment)?)?
+        |thanks\s+for\s+your\s+help
+    )\z/x;
+    return $ironic ? 'tease' : 'ambiguous' if $s =~ /\A(?:
+        (?:tr[eè]s|super|vraiment)\s+utile(?:\s+comme\s+r[eé]ponse)?
+        |merci\s+pour\s+(?:ta|cette)\s+r[eé]ponse\s+(?:tr[eè]s|super|vraiment)\s+utile
+        |quelle\s+rapidit[eé]|(?:t'es|tu\s+es)\s+un\s+g[eé]nie|very\s+helpful
+    )\z/x;
+    return '';
+}
+
 sub _addressed_chat {
     my ($prompt)=@_;
     my $s=_instruction($prompt);
@@ -467,7 +503,7 @@ sub _semantic_route {
 sub research_needed {
     my (%args)=@_;my $prompt=$args{prompt};
     return 1 if ($args{mode}//'auto') eq 'always';
-    return 0 if _brief_edit(\%args) || _chat_followup(\%args) || _addressed_chat($prompt);
+    return 0 if social_cue(\%args) || _brief_edit(\%args) || _chat_followup(\%args) || _addressed_chat($prompt);
     # An explicit request for an explanation survives even unanimous social votes.
     return 1 if !_personal_context(lc clean($prompt)) && clean($prompt) =~ /\A(?:
         (?:tu\s+(?:peux|pourrais|vas)|(?:peux|pourrais|vas)-tu)\s+(?:me\s+dire|m['’]expliquer|nous\s+(?:dire|expliquer))
@@ -501,7 +537,7 @@ sub intent_route {
     return 'research' if research_needed(%args);
     my $prompt=lc clean($args{prompt},2000);
     return 'task' if _brief_edit(\%args) || _rewrite_followup($prompt);
-    return 'chat' if _chat_followup(\%args) || _addressed_chat($prompt) || _room_chat($args{prompt},$args{room_nicks});
+    return 'chat' if social_cue(\%args) || _chat_followup(\%args) || _addressed_chat($prompt) || _room_chat($args{prompt},$args{room_nicks});
     my $semantic=_semantic_route(\%args);
     return $semantic if defined $semantic;
     return 'chat' if _statement_without_request($prompt) || _reaction_votes(\%args) || is_acknowledgement($prompt) || _personal_context($prompt);
