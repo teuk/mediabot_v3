@@ -1054,5 +1054,48 @@ for my $stage (qw(add start callback)) {
     is($metrics->{mediabot_responder_invalidations_total}, 128, 'each stale turn counted once');
     ok(!$metrics->{mediabot_responder_rejections_total}, 'no spurious rejection after edit');
 }
+{
+    no warnings qw(once redefine);
+    my $b = fixture_1437();
+    $b->{db} = {};
+    my (@jobs, @seen);
+    local *Mediabot::Hailo::ExclusionQueue::_arm = sub {};
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        push @jobs, $args{on_done};
+        return 1;
+    };
+    local *MB2158::Metrics::add = sub { $_[0]{$_[1]} += $_[2] };
+    local *MB2158::Metrics::set = sub { $_[0]{$_[1]} = $_[2] };
+    local *MB2158::Metrics::observe = sub { ++$_[0]{observed} };
+    my $metrics = $b->{metrics} = bless {}, 'MB2158::Metrics';
+    my $request = sub {
+        my ($id) = @_;
+        my $turn = Mediabot::Hailo::ExclusionQueue::request($b, '#test', "Nick$id");
+        Mediabot::Hailo::ExclusionQueue::when_allowed($b, $turn, sub { push @seen, $id });
+        return $turn;
+    };
+    $request->($_) for 1..128;
+    my $q = $b->{_hailo_excl_queue};
+    Mediabot::Hailo::ExclusionQueue::_drain($b);
+    ok(!$request->(129)->{waiting}, 'live Hailo backlog rejects overflow');
+    $_->{start} -= 4 for @$q[0..126];
+    my $old = $q->[16];
+    ok($request->(130)->{waiting}, 'expired waiting turn makes room during Hailo lookup');
+    ok(!exists $old->{waiting}, 'reclaimed turn releases its callbacks');
+    is($q->[0]{nick}, 'Nick1', 'active Hailo prefix stays in place');
+    is(scalar @$q, 128, 'Hailo capacity remains bounded');
+    is($metrics->{mediabot_hailo_exclusion_expirations_total}, 1, 'one expiration at admission');
+    $jobs[0]->({ok=>1, value=>[(0)x16]});
+    for (1..6) {
+        Mediabot::Hailo::ExclusionQueue::_drain($b);
+    }
+    my $live = grep { $_->{nick} eq 'Nick128' || $_->{nick} eq 'Nick130' } @$q;
+    Mediabot::Hailo::ExclusionQueue::_drain($b);
+    $jobs[1]->({ok=>1, value=>[(0)x$live]}) if $jobs[1];
+    is_deeply(\@seen, [128,130], 'live Hailo callbacks run once in order');
+    is($metrics->{mediabot_hailo_exclusion_rejections_total}, 1, 'only live saturation rejects');
+    is($metrics->{observed}, 129, 'each accepted turn contributes one duration');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
