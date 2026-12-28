@@ -3869,7 +3869,9 @@ sub on_message_PART {
 sub on_message_PRIVMSG {
     my ($self, $message, $hints) = @_;
 
-    # One confirmed guest miss per synchronous dispatch, including reentry.
+    # Scope failed reconnects and confirmed guest misses to this dispatch,
+    # including when a nested PRIVMSG interrupts the current one.
+    local $mediabot->{_privmsg_db} = {};
     local $mediabot->{_unresolved_achievement};
     local $mediabot->{_hostmask_event} = { message => $message };
     my $want_547 = wantarray;

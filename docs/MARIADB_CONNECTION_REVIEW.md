@@ -1,5 +1,18 @@
 # MariaDB connection review • MB1767
 
+## MB2163 • Failed reconnects during PRIVMSG dispatch
+
+A failed foreground reconnect leaves the owner without a handle. Further
+synchronous hooks in that PRIVMSG return unavailable without repeating the
+same connection attempt. Only real attempts increment the reconnect counter.
+A nested message has its own scope. If it restores a handle, the outer
+message validates that handle normally. The scope ends on return or exception.
+
+The next independent foreground call can reconnect immediately. Periodic
+probe delays, isolated workers and healthy pings are unchanged. This limits
+repeated waits within one message. It does not shorten the first connection
+timeout or throttle separate messages during an outage.
+
 ## MB1933 • Recovery after failed session initialization
 
 The [Debian probe](../t/lib/MB1814WriteRecovery.pl) runs on the disposable
