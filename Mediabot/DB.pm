@@ -354,6 +354,11 @@ sub _bounded_timeout {
 sub ensure_connected {
     my ($self) = @_;
     my $dbh = $self->{dbh};
+    # A failed reconnect leaves no handle. Do not repeat that wait in
+    # later hooks of this message. Always validate a restored handle.
+    my $bot = $self->{legacy_bot};
+    my $scope = $bot && $bot->{_privmsg_db};
+    return undef if !$dbh && $scope && ($scope->{failed_owner} // 0) == $self;
 
     my $t0 = _monotonic();
     my $alive = $dbh && eval { $dbh->ping };
@@ -383,6 +388,7 @@ sub ensure_connected {
     };
     my $reconnect_ok = $connect_eval_ok && $new_dbh ? 1 : 0;
     $self->{dbh} = undef unless $reconnect_ok;
+    $scope->{failed_owner} = $self if $scope && !$reconnect_ok;
     $self->_refresh_legacy_handles if $reconnect_ok;
 
     my $reconnect_s = _monotonic() - $t1;

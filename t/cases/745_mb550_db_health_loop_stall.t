@@ -178,8 +178,44 @@ return sub {
             $assert->like($metrics->render_prometheus,qr/^mediabot_db_keepalive_skips_total 6$/m,
                 'Prometheus counts skipped timer probes');
         }
+        {
+            no warnings qw(once redefine);
+            my $owner = bless {dbh=>DBH745->new(alive=>0)}, 'Mediabot::DB';
+            my $bot = {db=>$owner, auth=>{}};
+            $owner->bind_legacy_bot($bot);
+            my $metrics = M745->new;
+            $owner->set_metrics($metrics);
+            my ($attempts, $next) = (0, undef);
+            local *Mediabot::DB::_connect = sub {
+                ++$attempts;
+                die "connection refused\n" if $attempts == 1;
+                return $_[0]{dbh} = $next;
+            };
+            {
+                local $bot->{_privmsg_db} = {};
+                my @results = map { scalar $owner->ensure_connected } 1..3;
+                $assert->ok($attempts == 1 && !grep({ defined } @results),
+                    'one failed reconnect per PRIVMSG, no stale handle');
+                {
+                    local $bot->{_privmsg_db} = {};
+                    $owner->ensure_connected;
+                }
+                $owner->ensure_connected;
+                $assert->ok($attempts == 2 && !$owner->dbh,
+                    'nested message retries independently and restores outer failure');
+            }
+            $assert->ok($metrics->{counts}{mediabot_db_reconnects_total}{'result=failed'} == 2
+                && !$metrics->{sets}{mediabot_db_up}, 'only actual attempts affect health');
+            $next = DBH745->new(alive=>1);
+            local $bot->{_privmsg_db} = {};
+            $assert->ok($owner->ensure_connected == $next && $attempts == 3
+                && $bot->{dbh} == $next && $bot->{auth}{dbh} == $next,
+                'next message recovers immediately and refreshes legacy handles');
+        }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');
+        $assert->like($main_src, qr/sub on_message_PRIVMSG \{[^}]*?local \$mediabot->\{_privmsg_db\} = \{\};/s,
+            'PRIVMSG scopes reconnect failures to synchronous dispatch');
         $assert->like($main_src, qr/\$mediabot->\{db\}->set_metrics\(\$mediabot->\{metrics\}\)/,
             'mediabot.pl: injection metrics -> DB apres creation');
         my ($health) = $main_src =~ /name\s*=>\s*'health_check'(.*?)autostart/s;
