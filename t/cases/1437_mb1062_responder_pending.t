@@ -1026,5 +1026,33 @@ for my $stage (qw(add start callback)) {
     is($metrics->{mediabot_responder_rejections_total}, 1, 'only live saturation rejects');
     is($metrics->{mediabot_responder_queue_depth}, 0, 'queue drains completely');
 }
+{
+    no warnings qw(once redefine);
+    my $b = fixture_1437();
+    my (@jobs, @seen);
+    local *Mediabot::ResponderQueue::now = sub { 5 };
+    local *Mediabot::ResponderQueue::_arm = sub { $_[1]{busy} = 1 };
+    local *Mediabot::ResponderQueue::run = sub { push @jobs, $_[3] };
+    local *MB2157::Metrics::add = sub { $_[0]{$_[1]} += $_[2] };
+    local *MB2157::Metrics::set = sub { $_[0]{$_[1]} = $_[2] };
+    my $metrics = $b->{metrics} = bless {}, 'MB2157::Metrics';
+    my $enqueue = sub {
+        my ($id) = @_;
+        Mediabot::ResponderQueue::enqueue($b, '#test', "msg$id", sub { push @seen, $id });
+    };
+    $enqueue->($_) for 1..128;
+    my $q = $b->{_responder_queue};
+    Mediabot::ResponderQueue::_drain($b, $q);
+    ++$b->{_responder_epoch};
+    ok($enqueue->(129), 'edit frees a waiting slot before the active lookup returns');
+    is($q->{rows}[16]{text}, 'msg18', 'oldest waiting turn removed after the active prefix');
+    is($metrics->{mediabot_responder_invalidations_total}, 1, 'reclaimed turn counted as invalidated');
+    $jobs[0]->({queries=>16, values=>[(37)x16]});
+    Mediabot::ResponderQueue::_drain($b, $q);
+    $jobs[1]->({queries=>1, values=>[37]}) if $jobs[1];
+    is_deeply(\@seen, [129], 'only the post-edit turn runs');
+    is($metrics->{mediabot_responder_invalidations_total}, 128, 'each stale turn counted once');
+    ok(!$metrics->{mediabot_responder_rejections_total}, 'no spurious rejection after edit');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
