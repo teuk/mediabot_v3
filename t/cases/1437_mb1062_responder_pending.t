@@ -690,5 +690,39 @@ for my $stage (qw(add start callback)) {
     $jobs[-1]{on_done}->({ok=>1,value=>[0]});
     is_deeply(\@seen, [qw(Bob Carol)], 'next batch delivers once in order');
 }
+{
+    no warnings qw(once redefine);
+    my $b = fixture_1437();
+    my (@timers, @jobs, @seen);
+    local *MB2147::Loop::watch_time = sub {
+        my ($loop, %args) = @_;
+        return push @timers, $args{code};
+    };
+    $b->{loop} = bless {}, 'MB2147::Loop';
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class, %args) = @_;
+        push @jobs, \%args;
+        return 1;
+    };
+    my $enqueue = sub {
+        my ($text) = @_;
+        Mediabot::ResponderQueue::enqueue($b, '#test', $text, sub { push @seen, $text });
+    };
+    my $complete = sub {
+        $_[0]{on_done}->({ok=>1, value=>{queries=>1, values=>[50]}});
+    };
+    $enqueue->('first');
+    $timers[0]->() for 1..2;
+    is(scalar @jobs, 1, 'repeated responder expiry starts one lookup');
+    $enqueue->('second');
+    $complete->($_) for @jobs;
+    is_deeply(\@seen, ['first'], 'first turn runs once');
+    $timers[0]->();
+    is(scalar @jobs, 1, 'old expiry cannot start the next batch on the same queue');
+    $timers[1]->();
+    $complete->($jobs[-1]);
+    is_deeply(\@seen, [qw(first second)], 'arrival during the lookup runs once in order');
+    ok(!$b->{_responder_queue}, 'responder queue released');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
