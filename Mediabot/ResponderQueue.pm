@@ -139,9 +139,17 @@ sub enqueue {
     return unless delivery_context_current($bot, $binding);
     my $q = $bot->{_responder_queue} ||= {rows => []};
     if (@{$q->{rows}} >= CAPACITY) {
-        _count($bot, 'rejections');
-        _warn($bot, 'queue full, dropping new turns') unless $q->{full}++;
-        return;
+        # FIFO timestamps are monotonic. Only inspect the oldest waiting
+        # turn, leaving the prefix owned by the active lookup untouched.
+        my $first = $q->{in_flight} // 0;
+        my $waiting = $q->{rows}[$first];
+        if (!$waiting || now() - $waiting->{start} < MAX_AGE) {
+            _count($bot, 'rejections');
+            _warn($bot, 'queue full, dropping new turns') unless $q->{full}++;
+            return;
+        }
+        splice @{$q->{rows}}, $first, 1;
+        _count($bot, 'expirations');
     }
     _count($bot, 'lookups');
     my $key = key($channel, $text);
@@ -219,6 +227,7 @@ sub _drain {
     }
     _depth($bot, $rows);
     return delete $bot->{_responder_queue} unless @batch;
+    $q->{in_flight} = scalar @batch;
     my $start = now();
     my @indices = grep { !cached($bot, $batch[$_]{key}, $start) } 0 .. $#batch;
     my @reads = @batch[@indices];
@@ -250,6 +259,7 @@ sub _drain {
             }
         }
         splice @$rows, 0, scalar @batch;
+        delete $q->{in_flight};
         _depth($bot, $rows);
         delete $q->{full};
         for my $index (0 .. $#batch) {
