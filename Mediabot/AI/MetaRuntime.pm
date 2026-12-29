@@ -146,7 +146,7 @@ sub _decision {
     my ($self,$code)=@_;
     my %allowed=map {$_=>1} qw(
         accepted_bare accepted_punctuated held_acknowledgement accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
-        held_fragment turn_listen turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report
+        held_fragment turn_reopened turn_rate_limited turn_listen turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
@@ -638,7 +638,7 @@ sub handle_followup {
     my $binding=$window->{binding};
     return 0 unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
     return 0 unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
-    my $pilot=$probe || $ack || $window->{acknowledged} || defined($window->{fragment});
+    my $pilot=$window->{reopened} || $probe || $ack || $window->{acknowledged} || defined($window->{fragment});
     return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$window->{actor},$pilot);
     return 0 if $probe && Mediabot::AI::MetaKnowledge::plan($bot,$line,$self->{clock}->());
     return 0 if $pilot && !Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
@@ -677,11 +677,24 @@ sub handle_followup {
             {kind=>'project_author',intent=>$intent},$window->{depth}+1);
     }
     $self->_decision('accepted_followup');
-    return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1,$probe,$window->{context_pairs},$window->{acknowledged});
+    my $acknowledged=delete $window->{acknowledged};
+    delete $window->{fragment};
+    return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1,
+        $probe,$window->{context_pairs},$acknowledged,$window);
+}
+
+# Only turn classification changes priority. Keep the ensemble intact.
+sub _turn_health {
+    my ($self,$name,$outcome,$status)=@_;
+    if ($outcome eq 'usable') {
+        delete $self->{limited_at}{$name};
+    } elsif ($outcome eq 'api_failure' && ($status//'') eq '429') {
+        $self->{limited_at}{$name}=$self->{clock}->();
+    }
 }
 
 sub _ask {
-    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe,$context_pairs,$acknowledged)=@_;
+    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe,$context_pairs,$acknowledged,$window)=@_;
     # Explicit addresses omit depth. A standalone implicit turn starts at zero.
     my $implicit=defined $depth;
     $depth//=0;
@@ -854,6 +867,7 @@ sub _ask {
             my ($event)=@_;
             if (($event->{kind}//'') eq 'provider') {
                 my $name=$event->{provider};
+                $self->_turn_health($name,$event->{outcome},$event->{status});
                 if (($event->{outcome}//'') eq 'usable') {
                     $self->{last_usable}{$name}=[$key,$self->{clock}->()];
                 } else {
@@ -890,12 +904,22 @@ sub _ask {
             $release->();return 1;
         }
     }
+    my %retryable=map {$_=>1} qw(api_failure launch_failed invalid_json invalid_decision);
     my $settled=0;
     my $decide=sub {
-        my ($action,$reaction)=@_;
+        my ($action,$reaction,$reason)=@_;
         return if $settled++;
         unless ($alive->()) {$release->();return}
         $self->_decision('turn_'.lc($action));
+        # A technical failure may leave one opportunity for a *new* line.
+        # Never replay a fragment, extend the deadline or bypass admission.
+        if ($probe && $action eq 'FAILED' && $retryable{$reason} && $window && !$window->{reopened}) {
+            my $age=$self->{clock}->()-$window->{at};
+            if ($age>=0 && $age<=60 && keys(%{$self->{followups}})<128) {
+                $self->{followups}{$key}={%$window,reopened=>1};
+                $self->_decision('turn_reopened');
+            }
+        }
         # Keep the selected context through deterministic continuations too.
         # HISTORY retains normal recall. No extra text is kept in the window.
         if ($action ne 'HISTORY') {
@@ -925,12 +949,22 @@ sub _ask {
     };
     # Keep configured priority. For a single retry prefer a recent usable
     # contributor in this room. No prompts or credentials enter this cache.
-    my ($primary,@others)=@providers;
+    my (@ready,@limited);
+    for my $name (@providers) {
+        my $at=$self->{limited_at}{$name};
+        if (defined($at) && $now>=$at && $now-$at<60) {
+            push @limited,$name;
+        } else {
+            push @ready,$name;
+        }
+    }
+    $self->_decision('turn_rate_limited') if @limited;
+    my $primary=@ready ? shift @ready : shift @limited;
     my ($backup)=grep {
         my $seen=$self->{last_usable}{$_};
         $seen && $seen->[0] eq $key && $now>=$seen->[1] && $now-$seen->[1]<=60
-    } @others;
-    $backup//=$others[0];
+    } @ready;
+    $backup//=$ready[0]//$limited[0];
     my $attempt=sub {
         my ($provider,$fallback,$complete)=@_;
         my $called=0;
@@ -939,6 +973,7 @@ sub _ask {
             return if $called++ || $settled;
             unless ($alive->()) {$release->();return}
             $result={} unless ref($result) eq 'HASH';
+            $self->_turn_health($provider,$outcome,$result->{status});
             $self->_log_event({kind=>'turn_provider',provider=>$provider,outcome=>$outcome,
                 fallback=>$fallback,map {$_=>$result->{$_}} qw(status error failure_category)});
             $complete->($action,$reaction,$outcome);
@@ -948,12 +983,11 @@ sub _ask {
     };
     $attempt->($primary,0,sub {
         my ($action,$reaction,$reason)=@_;
-        my %retryable=map {$_=>1} qw(api_failure launch_failed invalid_json invalid_decision);
         if ($backup && $action eq 'FAILED' && $retryable{$reason}) {
             $attempt->($backup,1,$decide);
             return;
         }
-        $decide->($action,$reaction);
+        $decide->($action,$reaction,$reason);
     });
     return 1;
 }

@@ -1055,6 +1055,59 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         my $account=bless {registered=>'Teuk',authenticated=>1},'MB2177Account';
         local *MB818RuntimeBot::get_user_from_message=sub {$account};
         my $answer='Le dernier changement dans ton moteur de dialogue';
+        for my $mode (qw(recover expired interrupted ignore unsafe repeated elapsed changed_account)) {
+            my ($room,$ai,$rt)=$open->();
+            my $start_time=$now;
+            my $failed={ok=>0,status=>429,error=>'http_error',failure_category=>'quota'};
+            $turn->($room,'Reader',$answer);
+            $ai->{calls}[4]{done}->($failed);
+            $now+=61 if $mode eq 'expired';
+            Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
+            $ai->{calls}[5]{done}->($mode eq 'ignore' ? {ok=>1,answer=>'{"decision":"IGNORE"}'}
+                : $mode eq 'unsafe' ? {ok=>1,answer=>'{"decision":"REACT","reaction":"#room"}'}
+                : {ok=>0,status=>503});
+            is(scalar @sent,1,"$mode never sends on failed or declined admission");
+            is(scalar @{$ai->{calls}},6,"$mode no automatic third request");
+            $now+=61 if $mode eq 'elapsed';
+            local $account->{authenticated}=$mode eq 'changed_account'?0:1;
+            my $again=$turn->($room,'Reader','Je voulais encore te demander quelque chose');
+            my $expected=$mode eq 'recover' || $mode eq 'repeated';
+            is(!!$again,!!$expected,"$mode next line admission");
+            if ($again && $expected) {
+                my $logs=join(' ',@{$room->{logger}{lines}});
+                like($logs,qr/decision=turn_reopened.*decision=turn_rate_limited/,'recovery diagnostics');
+                my $request=$ai->{calls}[6]{request};
+                is($request->{provider},'anthropic','skip recently quota-limited classifier');
+                unlike(encode_json($request->{messages}),qr/\Q$answer\E/,'failed line not replayed');
+                if ($mode eq 'recover') {
+                    $ai->{calls}[6]{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+                    is(scalar @sent,2,'next message gets one answer');
+                } else {
+                    $ai->{calls}[6]{done}->($failed);
+                    $ai->{calls}[7]{done}->($failed);
+                    ok(!$turn->($room,'Reader',$answer),'no indefinite reopening');
+                }
+            }
+            $now=$start_time;
+        }
+        for my $delay (0,59,60) {
+            my ($room,$ai,$rt)=fixture();
+            $room->{irc}=bless({up=>1},'MB1797Transport');
+            $room->{nicks}{'#test'}=['Reader','Bob'];
+            ask($room,'Reader','#test','Bonjour !');
+            $ai->{calls}[0]{done}->({ok=>0,status=>429,error=>'http_error'});
+            drafts($ai,0,0); # duplicate completion for the failed provider is ignored
+            final($ai,3,'Quel est le problème ?');
+            $now+=$delay;
+            $turn->($room,'Reader',$answer);
+            is($ai->{calls}[4]{request}{provider},$delay<60?'anthropic':'openai',
+                "ensemble rate limit and expiry at $delay seconds");
+            $ai->{calls}[4]{done}->({ok=>0,status=>503});
+            is($ai->{calls}[5]{request}{provider},$delay<60?'gemini':'anthropic',
+                'backup respects rate limit too');
+            $ai->{calls}[5]{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'});
+            $now-=$delay;
+        }
         for my $mode (qw(quota interrupted both_failed launch missing)) {
             my ($room,$ai,$rt)=$open->();
             my $failed={ok=>0,status=>429,error=>'http_error',failure_category=>'quota',
