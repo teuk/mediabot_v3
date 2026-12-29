@@ -1093,13 +1093,51 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
             is($sent[-1][1],'On creuse ?','reaction delivered directly');
             ok(!$turn->($room,'Reader',$answer),'question does not extend two-turn limit');
         }
-        for my $case (qw(logout other peer host expired roster nick url sensitive closing)) {
+        {
+            my ($room,$ai)=fixture();
+            $room->{irc}=bless({up=>1},'MB1797Transport');
+            $room->{nicks}{'#test'}=['Reader','Bob'];
+            ask($room,'Reader','#test','Sacré farceur');
+            $social->($ai,0,'Le farceur ici, ce serait moi !');
+            ok($turn->($room,'Reader','oui'),'brief acknowledgement handled silently');
+            is(scalar @sent,1,'no response to acknowledgement');
+            is(scalar @{$ai->{calls}},4,'no acknowledgement request');
+            ok($turn->($room,'Reader','C’est toi le farceur'),'second line reaches classifier');
+            my $call=$ai->{calls}[4];
+            is_deeply([map {$_->{content}} @{$call->{request}{messages}}],
+                ['Sacré farceur','Le farceur ici, ce serait moi !','C’est toi le farceur'],
+                'original exchange retained without the intervening text');
+            like($call->{request}{system},qr/briefly acknowledged/,'classifier receives the acknowledgement flag');
+            $call->{done}->({ok=>1,answer=>encode_json({decision=>'REACT',reaction=>'Mon alibi vient de se connecter.'})});
+            is(scalar @sent,2,'one comeback');
+            ok($turn->($room,'Reader','Et pourquoi ?'),'second follow-up slot remains available');
+        }
+        for my $line ('Bonjour','non','oui ?','oui Bob') {
+            my ($room,$ai)=$start->();
+            ok(!$turn->($room,'Reader',$line),'greeting, refusal, question or peer stays outside split turns');
+            ok(!$turn->($room,'Reader','Et pourquoi ?'),'original window consumed');
+            is(scalar @{$ai->{calls}},4,'no split-turn request');
+        }
+        for my $case (qw(timeout peer repeated host logout nick policy)) {
+            my ($room,$ai)=$start->();
+            $now+=55;
+            ok($turn->($room,'Reader','ok'),'no ambient response to an acknowledgement');
+            $now+=6 if $case eq 'timeout';
+            $turn->($room,'Reader','oui') if $case eq 'repeated';
+            $turn->($room,'Bob','oui') if $case eq 'peer';
+            local $account->{authenticated}=$case ne 'logout';
+            Mediabot::AI::MetaActivation::note_policy_change($room,'#test') if $case eq 'policy';
+            ok(!$turn->($room,'Reader',$case eq 'nick'?'Je parle avec Bob':'Et pourquoi ?',
+                $case eq 'host'?'changed.example.org':undef),"$case closes split turn");
+            is(scalar @{$ai->{calls}},4,'no provider work after interruption');
+        }
+        for my $case (qw(logout other peer host expired roster nick url sensitive)) {
             my ($room,$ai)=$open->();
             local $account->{authenticated}=$case ne 'logout';
             local $account->{registered}=$case eq 'other'?'Else':'Teuk';
             $now+=61 if $case eq 'expired';
             $room->{nicks}={} if $case eq 'roster';
-            my %line=(nick=>'Je regarde avec Bob',url=>'Voir https://example.org',sensitive=>'Mon mot de passe est perdu',closing=>'ok');
+            my %line=(nick=>'Je regarde avec Bob',url=>'Voir https://example.org',sensitive=>'Mon mot de passe est perdu');
             ok(!$turn->($room,$case eq 'peer'?'Bob':'Reader',$line{$case}//$answer,
                 $case eq 'host'?'changed.example.org':undef),"blocked $case");
             is(scalar @{$ai->{calls}},4,'no classification');

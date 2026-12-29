@@ -37,10 +37,17 @@ sub is_followup {
     my $s=lc clean($_[0],500);
     return $s =~ /(?:\A(?:et\b|and\b|what about\b|qu.en est|pour (?:celui|celle|eux)|under\b)|\b(?:celui|celle|ceux|celles|leurs|those|these|its|them|ça|cela)\b)/ ? 1:0;
 }
+# Share the affirmative subset without treating greetings or refusals
+# as agreement with the previous turn.
+my $assent=qr/(?:ok(?:ay)?|oui|yes|parfait|super|très bien|tres bien|bien reçu|bien recu|d.accord|got it|great|nice|c.est (?:parfait|clair|bien)|ça (?:marche|roule))/;
+sub brief_assent {
+    my ($line)=@_;
+    return length($line)<=24 && $line =~ /\A$assent\s*[!.,)]*\z/i ? 1:0;
+}
 sub is_acknowledgement {
     my $s=lc clean($_[0],2000);
     $s =~ s/\A[¿¡]+//;
-    my $social=qr/(?:salut|bonjour|bonsoir|hello|hi|hey|coucou|merci(?: beaucoup| pour (?:ta|votre|la) réponse)?|thanks(?: a lot| for (?:your|the) answer)?|thank you|ça va|comment vas.tu|tu vas bien|how are you|how.s it going|tu es là|are you there|ok(?:ay)?|oui|non|yes|no|parfait|super|très bien|tres bien|bien reçu|bien recu|d.accord|got it|great|nice|c.est (?:parfait|clair|bien)|ça (?:marche|roule)|je te remercie|j.ai compris|hallo|guten (?:tag|morgen|abend)|wie geht(?:[’']?s| es (?:dir|euch|ihnen))|gut(?: und (?:du|dir))?|danke|hola|buenos días|buenas noches|qu[eé] tal|c[oó]mo est[aá]s|ciao|buongiorno|come stai)/;
+    my $social=qr/(?:salut|bonjour|bonsoir|hello|hi|hey|coucou|merci(?: beaucoup| pour (?:ta|votre|la) réponse)?|thanks(?: a lot| for (?:your|the) answer)?|thank you|ça va|comment vas.tu|tu vas bien|how are you|how.s it going|tu es là|are you there|$assent|non|no|je te remercie|j.ai compris|hallo|guten (?:tag|morgen|abend)|wie geht(?:[’']?s| es (?:dir|euch|ihnen))|gut(?: und (?:du|dir))?|danke|hola|buenos días|buenas noches|qu[eé] tal|c[oó]mo est[aá]s|ciao|buongiorno|come stai)/;
     return $s =~ /\A$social(?:[\s!?.,:;]+$social)*\s*[!?.,:;)]*\z/ ? 1:0;
 }
 # A polite lead-in changes neither the task nor which words are its payload.
