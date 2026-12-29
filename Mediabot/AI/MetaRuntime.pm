@@ -399,11 +399,16 @@ sub _log_event {
             && $reason =~ /\A(?:provider_error|invalid_object|empty_answer)\z/;
         $line='META_AI draft_fallback='.$reason;
     }
-    elsif (($event->{kind}//'') eq 'provider') {
+    elsif (($event->{kind}//'') eq 'provider' || ($event->{kind}//'') eq 'turn_provider') {
         my $provider=defined($event->{provider}) && !ref($event->{provider})
             && $event->{provider}=~/\A(?:openai|anthropic|gemini)\z/?$event->{provider}:'unknown';
         my $outcome=defined($event->{outcome}) && !ref($event->{outcome})
             && $event->{outcome}=~/\A(?:usable|empty_draft|api_failure)\z/?$event->{outcome}:'unknown';
+        my $turn=$event->{kind} eq 'turn_provider';
+        if ($turn) {
+            my %reason=map {$_=>1} qw(invalid_json invalid_decision direct_ignore unsafe_reaction launch_failed);
+            $outcome=$event->{outcome} if !ref($event->{outcome}) && $reason{$event->{outcome}//''};
+        }
         my $status=defined($event->{status}) && !ref($event->{status})
             && $event->{status}=~/\A[0-5]?\d{1,2}\z/?0+$event->{status}:0;
         my %errors=map {$_=>1} qw(http_error parse_error not_configured invalid_config invalid_request
@@ -423,9 +428,11 @@ sub _log_event {
             && $event->{model_fallback} eq '1'?1:0;
         my $first=!ref($event->{first_failure_category})
             && $categories{$event->{first_failure_category}//''}?$event->{first_failure_category}:'none';
-        $line='META_AI provider='.$provider.' outcome='.$outcome.' status='.$status
-            .' error='.$error.' category='.$category.' retries='.$retries
-            .' model='.$model.' model_fallback='.$fallback.' recovery_from='.$first;
+        my $prefix=$turn ? 'META_AI turn_provider=' : 'META_AI provider=';
+        $line=$prefix.$provider.' outcome='.$outcome.' status='.$status
+            .' error='.$error.' category='.$category;
+        $line.=$turn ? ' attempt='.($event->{fallback}?2:1)
+            : ' retries='.$retries.' model='.$model.' model_fallback='.$fallback.' recovery_from='.$first;
     }
     elsif (($event->{kind}//'') eq 'intent') {
         my $route=defined($event->{route}) && !ref($event->{route})
@@ -843,7 +850,18 @@ sub _ask {
             $loop->watch_time(after=>$delay,code=>$advance);
         },
         web_start=>sub {$self->_decision('web_attempt');return $web_start->(@_)},
-        on_event=>sub {$self->_log_event($_[0])},evidence_mode=>'passage_ids');
+        on_event=>sub {
+            my ($event)=@_;
+            if (($event->{kind}//'') eq 'provider') {
+                my $name=$event->{provider};
+                if (($event->{outcome}//'') eq 'usable') {
+                    $self->{last_usable}{$name}=[$key,$self->{clock}->()];
+                } else {
+                    delete $self->{last_usable}{$name};
+                }
+            }
+            $self->_log_event($event);
+        },evidence_mode=>'passage_ids');
     # Explicit messages already have permission to receive an answer. Scope
     # their history separately from admission of unaddressed messages.
     my $messages=$ticket->{messages};
@@ -905,8 +923,38 @@ sub _ask {
             $release->();
         }
     };
-    my $started=eval {$engine->classify_turn($providers[0],\@exchange,$lang,$decide,$direct,$acknowledged)};
-    $decide->('FAILED') unless $started;
+    # Keep configured priority. For a single retry prefer a recent usable
+    # contributor in this room. No prompts or credentials enter this cache.
+    my ($primary,@others)=@providers;
+    my ($backup)=grep {
+        my $seen=$self->{last_usable}{$_};
+        $seen && $seen->[0] eq $key && $now>=$seen->[1] && $now-$seen->[1]<=60
+    } @others;
+    $backup//=$others[0];
+    my $attempt=sub {
+        my ($provider,$fallback,$complete)=@_;
+        my $called=0;
+        my $receive=sub {
+            my ($action,$reaction,$outcome,$result)=@_;
+            return if $called++ || $settled;
+            unless ($alive->()) {$release->();return}
+            $result={} unless ref($result) eq 'HASH';
+            $self->_log_event({kind=>'turn_provider',provider=>$provider,outcome=>$outcome,
+                fallback=>$fallback,map {$_=>$result->{$_}} qw(status error failure_category)});
+            $complete->($action,$reaction,$outcome);
+        };
+        my $started=eval {$engine->classify_turn($provider,\@exchange,$lang,$receive,$direct,$acknowledged)};
+        $receive->('FAILED',undef,'launch_failed') unless $started;
+    };
+    $attempt->($primary,0,sub {
+        my ($action,$reaction,$reason)=@_;
+        my %retryable=map {$_=>1} qw(api_failure launch_failed invalid_json invalid_decision);
+        if ($backup && $action eq 'FAILED' && $retryable{$reason}) {
+            $attempt->($backup,1,$decide);
+            return;
+        }
+        $decide->($action,$reaction);
+    });
     return 1;
 }
 # Only metadata from the configured search service can supply a video ID.
