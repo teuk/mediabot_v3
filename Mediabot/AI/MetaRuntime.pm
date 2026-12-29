@@ -153,6 +153,9 @@ sub _decision {
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
+        turn_cancel_interrupted turn_cancel_detached turn_cancel_stale
+        answer_cancel_interrupted answer_cancel_detached answer_cancel_stale
+        sources_cancel_interrupted sources_cancel_detached sources_cancel_stale
         empty_answer source_format_failed web_attempt chat_quorum chat_continuation uncited_ack fact_scope
     );
     return unless defined($code) && !ref($code) && $allowed{$code};
@@ -810,10 +813,19 @@ sub _ask {
             && $self->_alive($channel,$generation,$signature,$memory,$ticket)
     };
     my $alive=sub {$owns->() && $current->()};
+    # A detached request may already have a successor. Only an implicit
+    # job removed by an intervening line counts as interrupted.
+    my $cancel=sub {
+        my ($stage)=@_;
+        my $reason=$owns->() ? 'stale'
+            : $owner->{implicit} && $owner->{interrupted} ? 'interrupted' : 'detached';
+        $self->_decision($stage.'_cancel_'.$reason);
+        $release->();
+    };
     my $completed=0;
     my $done=sub {
         my ($result)=@_;return if $completed++;
-        unless ($alive->()) {$self->_decision('stale_context');$release->();return}
+        unless ($alive->()) {$cancel->('answer');return}
         unless (ref($result) eq 'HASH' && $result->{ok}) {
             $release->();my $error=ref($result) eq 'HASH'?$result->{error}//'failed':'failed';
             my %known=map {$_=>1} qw(failed all_providers_failed web_disabled_for_current_question
@@ -832,7 +844,7 @@ sub _ask {
         my $sources=ref($result->{sources}) eq 'ARRAY'?$result->{sources}:[];
         my $deliver=sub {
             my ($presentation)=@_;
-            unless ($alive->()) {$self->_decision('stale_context');$release->();return}
+            unless ($alive->()) {$cancel->('sources');return}
             my $base=eval {$bot->{conf}->get('shorturl.PUBLIC_BASE_URL')}//'';
             my $urls=display_urls($sources,$presentation,$base);
             my @displayed;
@@ -973,7 +985,7 @@ sub _ask {
     my $decide=sub {
         my ($action,$reaction,$reason)=@_;
         return if $settled++;
-        unless ($alive->()) {$release->();return}
+        unless ($alive->()) {$cancel->('turn');return}
         if ($challenge && $action eq 'VERIFY'
             && (!$public->($exchange[0]{content}) || !$public->($prompt))) {
             $action='UNCLEAR';
@@ -1060,7 +1072,7 @@ sub _ask {
         my $receive=sub {
             my ($action,$reaction,$outcome,$result)=@_;
             return if $called++ || $settled;
-            unless ($alive->()) {$release->();return}
+            unless ($alive->()) {$cancel->('turn');return}
             $result={} unless ref($result) eq 'HASH';
             $self->_turn_health($provider,$outcome,$result->{status});
             $self->_log_event({kind=>'turn_provider',provider=>$provider,outcome=>$outcome,
