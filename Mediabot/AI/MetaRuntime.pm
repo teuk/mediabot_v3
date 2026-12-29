@@ -146,7 +146,7 @@ sub _decision {
     my ($self,$code)=@_;
     my %allowed=map {$_=>1} qw(
         accepted_bare accepted_punctuated held_acknowledgement accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
-        turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report
+        held_fragment turn_listen turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
@@ -443,7 +443,8 @@ sub _log_event {
     eval {$self->{bot}{logger}->log(0,$line)} if defined $line;
 }
 # A delivered turn offers only the next public line a chance to continue.
-# Do not retain channel text, raw masks, clients or delivery callbacks.
+# No raw masks, clients or delivery callbacks. An incomplete fragment
+# is held only until the next line or the original deadline.
 sub _offer_followup {
     my ($self,$key,$channel,$ticket,$signature,$depth,$asked)=@_;
     return if $depth>=2;
@@ -577,6 +578,25 @@ sub _probe_candidate {
     return 1;
 }
 
+# Permit one tiny free-form prefix without inferring intent from its
+# spelling. The timer may only erase data, never submit a message.
+sub _hold_fragment {
+    my ($self,$window,$line,$remaining)=@_;
+    my $weak=$window;
+    weaken($weak);
+    my $expire=sub {delete $weak->{fragment} if $weak};
+    $window->{fragment}=$line;
+    my $armed=eval {
+        if ($self->{schedule_cb}) {
+            $self->{schedule_cb}->($remaining,$expire);
+        } else {
+            my $loop=Mediabot::AI::Transport::usable_loop($self->{bot});
+            $loop->watch_time(after=>$remaining,code=>$expire);
+        }
+    };
+    delete $window->{fragment} unless $armed;
+}
+
 sub handle_followup {
     my ($bot,$window,$message,$nick,$channel,$line)=@_;
     return 0 unless $window;
@@ -597,10 +617,9 @@ sub handle_followup {
     my $candidate=($intent && $line =~ /\?\s*\z/) || (!$window->{author_only} && _continuation($line,$window->{asked}));
     my $probe=!$candidate && !$window->{author_only} && !$intent
         && _probe_candidate($line);
-    # A speaker can split a reply across two IRC lines. Keep only a flag,
-    # never the first line. No new window, quota, depth or deadline.
+    # Recognized assent only needs a flag. Keep the existing deadline.
     my $ack=!$candidate && !$probe && !$intent && !$window->{author_only}
-        && !$window->{acknowledged} && $line !~ /\p{C}/
+        && !$window->{acknowledged} && !defined($window->{fragment}) && $line !~ /\p{C}/
         && Mediabot::AI::MetaPolicy::brief_assent($line);
     # A short aside by this same speaker may intervene after a local
     # identity answer. Never promote it, retain its text or reset the clock.
@@ -612,7 +631,7 @@ sub handle_followup {
     my $binding=$window->{binding};
     return 0 unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
     return 0 unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
-    my $pilot=$probe || $ack || $window->{acknowledged};
+    my $pilot=$probe || $ack || $window->{acknowledged} || defined($window->{fragment});
     return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$window->{actor},$pilot);
     return 0 if $probe && Mediabot::AI::MetaKnowledge::plan($bot,$line,$self->{clock}->());
     return 0 if $pilot && !Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
@@ -627,6 +646,19 @@ sub handle_followup {
         && policy_epoch($bot,$channel)==$window->{metaai_policy_epoch}
         && $self->_enabled($cfg,$channel);
     return 0 unless $window->{author_only} || $self->_memory($cfg)->current($window);
+    if ($probe && defined($window->{fragment})) {
+        my $joined=$window->{fragment}.' '.$line;
+        return 0 unless _probe_candidate($joined)
+            && !Mediabot::AI::MetaKnowledge::plan($bot,$joined,$self->{clock}->());
+        $line=$joined;
+    } elsif ($probe && !$window->{acknowledged} && $age<60 && length($line)<=4
+        && index($line,' ')==-1 && index($line,'?')==-1 && index($line,'!')==-1
+    ) {
+        $self->_hold_fragment($window,$line,60-$age);
+        $self->{followups}{channel_key($bot,$channel)}=$window;
+        $self->_decision('held_fragment');
+        return 1;
+    }
     if ($ack) {
         $window->{acknowledged}=1;
         $self->{followups}{channel_key($bot,$channel)}=$window;
@@ -851,7 +883,10 @@ sub _ask {
         if ($action ne 'HISTORY') {
             $ticket->{context_pairs}=1+($recent && $action =~ /\A(?:LAST|EXPLAIN|REPLY|REACT)\z/ ? 1:0);
         }
-        if ($direct && $action eq 'REPORT') {
+        if ($action eq 'LISTEN') {
+            my $reply=$reaction // ($lang eq 'fr' ? 'Je t’écoute.' : 'I’m listening.');
+            $done->({ok=>1,answer=>$reply,intent_route=>'chat'});
+        } elsif ($direct && $action eq 'REPORT') {
             my $reply=$lang eq 'fr' ? 'Ah, tu me racontais juste la scène. Compris !' : 'Got it, you were telling me what happened.';
             $done->({ok=>1,answer=>$reply,intent_route=>'chat'});
         } elsif ($direct || $action eq 'REPLY' || $action eq 'EXPLAIN') {

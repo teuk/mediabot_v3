@@ -1112,6 +1112,53 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
             is(scalar @sent,2,'one comeback');
             ok($turn->($room,'Reader','Et pourquoi ?'),'second follow-up slot remains available');
         }
+        for my $prefix ('si','bon','mais') {
+            my ($room,$ai)=fixture();
+            $room->{irc}=bless({up=>1},'MB1797Transport');
+            $room->{nicks}{'#test'}=['Reader','Bob'];
+            ask($room,'Reader','#test','tu ne fatigues');
+            like($ai->{calls}[0]{request}{system},qr/Preserve genuine negation/,'drafts check ambiguous polarity');
+            $social->($ai,0,'Tu veux dire que je te fatigue ?');
+            like($ai->{calls}[3]{request}{system},qr/typo could reverse the sentiment/,'synthesis checks polarity too');
+            $now+=10;
+            ok($turn->($room,'Reader',$prefix),'hold first fragment');
+            is(scalar @{$ai->{calls}},4,'no inference for a fragment');
+            is(scalar @sent,1,'no reply to fragment');
+            is($timers[-1][0],50,'original deadline retained');
+            my $line='je voudrais te parler un instant';
+            ok($turn->($room,'Reader',$line),'following line admitted');
+            my $call=$ai->{calls}[4];
+            is($call->{request}{messages}[-1]{content},"$prefix $line",'one complete thought');
+            like($call->{request}{system},qr/LISTEN/,'semantic listening decision available');
+            $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+            like($sent[-1][1],qr/Je t’écoute/,'give the speaker the floor');
+            is(scalar @{$ai->{calls}},5,'one decision, no ensemble');
+            is_deeply(\@queries,[],'no external lookup');
+            $timers[-1][1]->();
+            ok($turn->($room,'Reader','Et pourquoi ?'),'old timer cannot close the next window');
+        }
+        {
+            my ($room,$ai)=$start->();
+            $turn->($room,'Reader','Je cherche une oreille attentive');
+            $ai->{calls}[4]{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({
+                decision=>'LISTEN',reaction=>'Prends ton temps, je suis tout ouïe.'})});
+            like($sent[-1][1],qr/Prends ton temps, je suis tout ouïe/,'preserve the chosen invitation');
+        }
+        for my $case (qw(expired peer logout sensitive nick)) {
+            my ($room,$ai)=$start->();
+            $turn->($room,'Reader','bon');
+            $now+=61 if $case eq 'expired';
+            local $account->{authenticated}=$case ne 'logout';
+            my $line=$case eq 'sensitive'?'mon mot de passe est perdu':$case eq 'nick'?'je parle à Bob':'il faut discuter';
+            ok(!$turn->($room,$case eq 'peer'?'Bob':'Reader',$line),"split turn blocked after $case");
+            is(scalar @{$ai->{calls}},4,'no payload sent');
+        }
+        {
+            my ($room,$ai)=$start->();
+            $turn->($room,'Reader','mot');
+            ok(!$turn->($room,'Reader','de passe confidentiel'),'recheck sensitive data across the join');
+            is(scalar @{$ai->{calls}},4,'no split secret sent');
+        }
         for my $line ('Bonjour','non','oui ?','oui Bob') {
             my ($room,$ai)=$start->();
             ok(!$turn->($room,'Reader',$line),'greeting, refusal, question or peer stays outside split turns');
