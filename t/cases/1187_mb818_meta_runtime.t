@@ -2086,6 +2086,25 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
         my $music={artist=>$artist,track=>$track};
         return Mediabot::AI::MetaRuntime::_video_match("$artist $track",{ok=>1,entries=>\@entries},$music);
     };
+    my $ambiguous={id=>'BAD01234567',title=>'Killer Queen',channel_title=>'Other'};
+    for my $case (['Queen','Killer Queen','Killer Queen'],['Nova','Nova','Nova'],
+        ['Blue Moon','Moon Rising','Blue Moon Rising'],['Moon Rising','Blue Moon','Blue Moon Rising'],
+        ['Blue Moon','Moon','Blue Moon']) {
+        my ($artist,$track,$title)=@$case;
+        is_deeply($pick->($artist,$track,{%$ambiguous,title=>$title}),{},
+            'shared title words alone cannot supply an artist or preview');
+    }
+    for my $title ('Queen – Killer Queen','Killer Queen – Queen') {
+        my $valid={%$ambiguous,id=>'YES01234567',title=>$title};
+        is($pick->('Queen','Killer Queen',$ambiguous,$valid)->{id},$valid->{id},
+            'independent credit in either position beats earlier ambiguous result');
+    }
+    is($pick->('Nova','Nova',{%$ambiguous,title=>'Nova - Nova'})->{id},$ambiguous->{id},
+        'distinct occurrences allow a self-titled recording');
+    is($pick->('Queen','Killer Queen',{%$ambiguous,channel_title=>'Queen - Topic'})->{id},
+        $ambiguous->{id},'artist channel can supply missing credit');
+    is(Mediabot::AI::MetaRuntime::_video_match('Killer Queen',{ok=>1,entries=>[$ambiguous]})->{id},
+        $ambiguous->{id},'direct title search requires no artist');
     my $fan={id=>'FANS1234567',title=>'Nora Blanc - Orage bleu (Official Video)',channel_title=>'Nora Blanc Fans'};
     my $live={id=>'LIVE1234567',title=>'Orage bleu Live',channel_title=>'Nora Blanc'};
     my $audio={id=>'SONG1234567',title=>'Orage bleu',channel_title=>'Nora Blanc - Topic'};

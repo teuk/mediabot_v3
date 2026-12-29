@@ -1127,8 +1127,16 @@ sub _video_match {
         next if grep {$terms{$_} && !$requested{$_}} qw(cover karaoke remix reaction);
         my $rank=0;
         if ($music) {
-            next unless index(" $name "," $track ")>=0;
-            next unless index(" $name "," $artist ")>=0 || index(" $channel "," $artist ")>=0
+            my $padded=" $name ";
+            my $song_at=index($padded," $track ");
+            next if $song_at<0;
+            my $artist_at=index($padded," $artist ");
+            # The same words cannot identify both the track and its artist.
+            # Check both orders, including repeated names and adjacent spans.
+            my $separate=$artist_at>=0 && (
+                $artist_at+length($artist)<rindex($padded," $track ")
+                || $song_at+length($track)<rindex($padded," $artist "));
+            next unless $separate || index(" $channel "," $artist ")>=0
                 || $channel eq $compact.'vevo';
             # Prefer an artist channel spelling, then the requested version,
             # then a clip. A title claiming "official" cannot establish ownership.
