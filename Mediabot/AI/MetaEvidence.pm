@@ -5,7 +5,7 @@ use utf8;
 use Exporter 'import';
 use POSIX qw(strftime);
 use Time::Local qw(timegm);
-use Unicode::Normalize qw(NFC);
+use Unicode::Normalize qw(NFC NFD);
 use Date::Parse qw(str2time);
 use Mediabot::AI::MetaPolicy qw(clean safe_url research_kind is_followup is_acknowledgement);
 our @EXPORT_OK=qw(research_plan select_sources select_passages validate_support split_values);
@@ -106,6 +106,29 @@ sub song_source_matches {
     return _hits($text,$terms)==@$terms;
 }
 
+# Match whole words in order, independently of accents and typography.
+sub _phrase_key {
+    my $s=NFD(lc($_[0]//''));
+    $s =~ s/\p{M}+//g;
+    return join ' ', $s =~ /[\p{L}\p{N}]+/g;
+}
+sub _contains_phrase {
+    my ($text,$key)=@_;
+    return index(' '._phrase_key($text).' '," $key ")>=0;
+}
+sub _quoted_target {
+    my ($prompt,@queries)=@_;
+    # Neither a provider invention nor one side of a comparison should
+    # become a mandatory constraint on every result.
+    $prompt =~ tr/«»“”/""""/;
+    my @quotes=$prompt =~ /"([^"]+)"/g;
+    return unless @quotes==1 && length($quotes[0])<=120;
+    my $key=_phrase_key($quotes[0]);
+    return unless @{_terms($key)}>=2;
+    return $key if grep {_contains_phrase($_,$key)} @queries;
+    return;
+}
+
 sub research_plan {
     my (%args)=@_;my $prompt=clean($args{prompt},500);
     my $date=_date($args{date})//strftime('%Y-%m-%d',gmtime(time));
@@ -184,8 +207,11 @@ sub research_plan {
     my %configured=map {$_=>1} @domains;
     @specific=grep {$configured{$_}} @specific;
     @specific=grep {$configured{$_}} qw(cve.org nvd.nist.gov cisa.gov cert.ssi.gouv.fr) if $kind eq 'cve';
+    my $phrase=!@ids && @queries
+        ? _quoted_target($prompt,$query,(@queries>1?($alternate):())) : undef;
     return {query=>$query,alternate_query=>$alternate,as_of=>$date,end_date=>$end,
         kind=>$kind,identifiers=>\@ids,domain_mode=>'prefer',
+        ($phrase ? (quoted_target=>$phrase) : ()),
         # Only resolved queries are comparable to search excerpts. A raw
         # fallback may be a short IRC fragment or in another language.
         (@queries ? (resolved_queries=>@queries>1?2:1) : ()),
@@ -214,12 +240,19 @@ sub select_sources {
             my $identity="$title $text $url";
             next unless grep {$identity =~ /(?<![A-Za-z0-9])\Q$_\E(?![A-Za-z0-9])/i} @{$plan->{identifiers}};
         }
+        my $phrase=$plan->{quoted_target};
+        if ($phrase && !_contains_phrase($title,$phrase) && !_contains_phrase($text,$phrase)) {
+            $$off_topic=1 if $off_topic;
+            next;
+        }
         $host=lc($host//'');$host =~ s/^www\.//;
         my $primary=grep {$host eq $_ || $host =~ /\.\Q$_\E\z/} @{$plan->{domains}||[]};
         my ($hits,$matched)=(0,$plan->{query});
         for my $lookup (@lookups) {
             my ($query,$words)=@$lookup;
             my $count=_hits("$title $text",$words);
+            # Count a normalized phrase match even if both words lost accents.
+            $count=2 if $phrase && $count<2 && _contains_phrase($query,$phrase);
             next unless $count>$hits;
             # A URL can corroborate a project or organisation but never
             # establish relevance by itself. Score each query independently.
@@ -253,7 +286,7 @@ sub select_sources {
     return \@selected;
 }
 sub select_passages {
-    my ($raw,$query,$search_excerpt)=@_;return '' unless defined($raw) && !ref($raw);
+    my ($raw,$query,$search_excerpt,$phrase)=@_;return '' unless defined($raw) && !ref($raw);
     # Preserve complete relevant sentence/paragraph fragments instead of
     # feeding only a site's navigation and first 5000 characters.
     $raw=substr($raw,0,40_000);my $terms=_terms($query);my @parts;my $index=0;
@@ -263,7 +296,11 @@ sub select_passages {
         $part=clean($part,900);next unless length $part;
         push @parts,{text=>$part,index=>$index++};
     }
-    $_->{hits}=_hits($_->{text},$terms) for @parts;
+    if ($phrase) {
+        @parts=grep {_contains_phrase($_->{text},$phrase)} @parts;
+        return '' unless @parts;
+    }
+    $_->{hits}=_hits($_->{text},$terms)+($phrase?1:0) for @parts;
     unless (grep {$_->{hits}} @parts) {
         return '' if defined($search_excerpt) && @$terms;
         return clean($raw,5000);
