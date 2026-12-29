@@ -1114,6 +1114,7 @@ sub _video_match {
         $compact=$artist;
         $compact =~ s/ //g;
     }
+    my ($best,$best_rank);
     for my $item (@{$data->{entries}}) {
         next unless ref($item) eq 'HASH' && !ref($item->{id})
             && ($item->{id}//'') =~ /\A[A-Za-z0-9_-]{11}\z/;
@@ -1124,21 +1125,35 @@ sub _video_match {
         next unless length($name);
         my %terms=map {$_=>1} split / /,"$name $channel";
         next if grep {$terms{$_} && !$requested{$_}} qw(cover karaoke remix reaction);
+        my $rank=0;
         if ($music) {
             next unless index(" $name "," $track ")>=0;
             next unless index(" $name "," $artist ")>=0 || index(" $channel "," $artist ")>=0
                 || $channel eq $compact.'vevo';
+            # Prefer an artist channel spelling, then the requested version,
+            # then a clip. A title claiming "official" cannot establish ownership.
+            my $artist_channel=$channel eq $artist || $channel eq $compact.'vevo'
+                || $channel eq "$artist topic" || $channel eq "$artist official";
+            my %labels=map {$_=>1} split / /,$name;
+            my $variant=grep {$labels{$_} && !$requested{$_}}
+                qw(live acoustic acoustique instrumental slowed lyrics paroles);
+            $rank+=4 if $artist_channel;
+            $rank+=2 unless $variant;
+            $rank++ if $artist_channel && $name =~ /\b(?:clip|official (?:music )?video|video officielle)\b/;
         } else {
             next if grep {!$terms{$_}} @words;
             next unless grep {index(" $name "," $_ ")>=0} @words;
         }
-        my $match={id=>$item->{id}};
-        my $preview=eval {Mediabot::External::YouTube::_youtube_search_format_entry($item,preview=>1)};
-        $match->{preview}=$preview if defined($preview) && length($preview)
-            && _utf8_text_bytes($preview)<=400 && $preview !~ m{https?://}i;
-        return $match;
+        next if defined($best_rank) && $rank<=$best_rank;
+        ($best,$best_rank)=($item,$rank);
+        last unless $music;
     }
-    return {};
+    return {} unless $best;
+    my $match={id=>$best->{id}};
+    my $preview=eval {Mediabot::External::YouTube::_youtube_search_format_entry($best,preview=>1)};
+    $match->{preview}=$preview if defined($preview) && length($preview)
+        && _utf8_text_bytes($preview)<=400 && $preview !~ m{https?://}i;
+    return $match;
 }
 
 sub _youtube_link {
