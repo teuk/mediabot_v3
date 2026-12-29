@@ -473,7 +473,7 @@ sub _log_event {
 # No raw masks, clients or delivery callbacks. An incomplete fragment
 # is held only until the next line or the original deadline.
 sub _offer_followup {
-    my ($self,$key,$channel,$ticket,$signature,$depth,$asked)=@_;
+    my ($self,$key,$channel,$ticket,$signature,$depth,$asked,$choice)=@_;
     # Beyond the normal pair, only a delivered question invites a
     # final answer. Authentication is checked on the incoming message.
     return if $depth>=3 || ($depth==2 && (!$asked || $ticket->{author_only}));
@@ -488,6 +488,7 @@ sub _offer_followup {
     weaken($binding->{irc});
     weaken($binding->{runtime});
     $windows->{$key}={at=>$now,depth=>$depth,asked=>$asked,signature=>$signature,binding=>$binding,
+        ($asked && $choice ? (expects_choice=>1) : ()),
         map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch author_only context_pairs)};
 }
 
@@ -717,7 +718,7 @@ sub handle_followup {
         return 0 unless _probe_candidate($joined)
             && !Mediabot::AI::MetaKnowledge::plan($bot,$joined,$self->{clock}->());
         $line=$joined;
-    } elsif ($probe && !$window->{acknowledged} && $age<60 && length($line)<=4
+    } elsif ($probe && !$window->{expects_choice} && !$window->{acknowledged} && $age<60 && length($line)<=4
         && index($line,' ')==-1 && index($line,'?')==-1 && index($line,'!')==-1
     ) {
         $self->_hold_fragment($window,$line,60-$age);
@@ -872,7 +873,8 @@ sub _ask {
                 if (defined($sent) && !$recall) {
                     eval {
                         my $saved=$memory->commit_turn($ticket,$sent,\@displayed,$result->{intent_route});
-                        $self->_offer_followup($key,$channel,$ticket,$signature,$depth,scalar($sent =~ /\?[^\p{L}\p{N}]*\z/))
+                        $self->_offer_followup($key,$channel,$ticket,$signature,$depth,
+                            scalar($sent =~ /\?[^\p{L}\p{N}]*\z/),$result->{expects_choice})
                             if $saved && $owns->() && !$owner->{interrupted};
                     };
                 }
