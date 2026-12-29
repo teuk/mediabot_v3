@@ -1055,6 +1055,55 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         my $account=bless {registered=>'Teuk',authenticated=>1},'MB2177Account';
         local *MB818RuntimeBot::get_user_from_message=sub {$account};
         my $answer='Le dernier changement dans ton moteur de dialogue';
+        for my $mode (qw(quota interrupted both_failed launch missing)) {
+            my ($room,$ai,$rt)=$open->();
+            my $failed={ok=>0,status=>429,error=>'http_error',failure_category=>'quota',
+                answer=>'private-text',error_message=>'private-detail'};
+            if ($mode eq 'launch') {
+                my $submit=\&MB818RuntimeClient::submit;
+                local *MB818RuntimeClient::submit=sub {
+                    return 0 if $_[1]{provider} eq 'openai';
+                    return $submit->(@_);
+                };
+                ok($turn->($room,'Reader',$answer),'synchronous rejection handled');
+            } else {
+                ok($turn->($room,'Reader',$answer),'admit before simulated failure');
+                Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
+                $ai->{calls}[4]{done}->($mode eq 'missing'?{ok=>1,answer=>'{}'}:$failed);
+                $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+            }
+            if ($mode eq 'interrupted') {
+                is(scalar @{$ai->{calls}},5,'no retry after another speaker');
+                next;
+            }
+            my $index=$mode eq 'launch'?4:5;
+            my $backup=$ai->{calls}[$index];
+            is($backup->{request}{provider},'anthropic','use different configured provider');
+            is_deeply($backup->{request}{messages},$ai->{calls}[4]{request}{messages},'same limited exchange');
+            my $fence=chr(96)x3;
+            $backup->{done}->($mode eq 'both_failed' ? $failed :
+                {ok=>1,status=>200,answer=>$fence."json\n".'{"decision":"LISTEN"}'."\n".$fence});
+            $backup->{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
+            is(scalar @sent,$mode eq 'both_failed'?1:2,'at most one reply');
+            is(scalar @{$ai->{calls}},$index+1,'no third attempt');
+            ok(!$rt->channel_inflight('#test'),'release channel');
+            my $logs=join("\n",@{$room->{logger}{lines}});
+            like($logs,qr/turn_provider=openai outcome=api_failure status=429 error=http_error category=quota.*attempt=1/,
+                'diagnose provider quota') if $mode eq 'quota';
+            like($logs,qr/turn_provider=anthropic .*attempt=2/,'diagnose backup');
+            unlike($logs,qr/private-text|private-detail|\Q$answer\E/,'no raw content in logs');
+        }
+        {
+            my ($room,$ai,$rt)=$open->();
+            # Simulate a recently unavailable second contributor.
+            delete $rt->{last_usable}{anthropic};
+            $turn->($room,'Reader',$answer);
+            $ai->{calls}[4]{done}->({ok=>0,status=>503});
+            is($ai->{calls}[5]{request}{provider},'gemini','prefer working contributor');
+            $ai->{calls}[5]{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'});
+            is(scalar @sent,1,'honour backup silence');
+            is(scalar @{$ai->{calls}},6,'one backup only');
+        }
         for my $mode (qw(REACT REPLY IGNORE invalid unsafe interrupted changed)) {
             my ($room,$ai,$rt)=$open->();
             my $dir=File::Basename::dirname($room->{config_file});
@@ -1070,6 +1119,9 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
                 encode_json({decision=>$mode =~ /^(changed|interrupted)$/?'REPLY':$mode,reaction=>'Un petit tour sous le capot !'});
             $call->{done}->({ok=>1,answer=>$raw});
             $call->{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
+            if ($mode eq 'invalid') {
+                $ai->{calls}[5]{done}->({ok=>1,answer=>'still malformed'});
+            }
             if ($mode eq 'REPLY') {
                 is(scalar @{$ai->{calls}},8,'ensemble requested once');
                 $social->($ai,5,'On regarde ensemble.');
@@ -1077,7 +1129,7 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
             my $count=$mode =~ /^(REPLY|REACT)$/ ? 2:1;
             is(scalar @sent,$count,"$mode delivery count");
             is(scalar @{history($dir)},$count,'only delivered turns stored');
-            is(scalar @{$ai->{calls}},$mode eq 'REPLY'?9:5,'no extra calls');
+            is(scalar @{$ai->{calls}},$mode eq 'REPLY'?9:$mode eq 'invalid'?6:5,'no extra calls');
             ok(!$rt->channel_inflight('#test'),'reservation released');
             is_deeply(\@queries,[],'no decision web search');
         }

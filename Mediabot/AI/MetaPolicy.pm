@@ -27,10 +27,14 @@ sub safe_url {
     return "$url";
 }
 sub parse_object {
-    my ($text) = @_;
+    my ($text,$depth) = @_;
     return undef unless defined($text) && !ref($text) && length($text) <= 30_000;
     $text =~ s/^\s*\x60{3}(?:json)?\s*\n?//; $text =~ s/\n?\x60{3}\s*$//;
-    my $obj = eval { JSON::PP->new->decode($text) };
+    my $obj = eval {
+        my $json=JSON::PP->new;
+        $json->max_depth($depth) if defined $depth;
+        $json->decode($text);
+    };
     return ref($obj) eq 'HASH' ? $obj : undef;
 }
 sub is_followup {

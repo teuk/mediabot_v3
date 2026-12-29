@@ -43,7 +43,7 @@ sub _request {
         timeout_seconds=>$self->{settings}{timeout},
         (defined($passage_ids)?(passage_ids=>$passage_ids):()));
 }
-# A single provider sees one exchange, without IRC labels or a roster.
+# Each attempt sees one exchange, without IRC labels or a roster.
 # A reaction is a complete, bounded social answer, never a factual shortcut.
 sub classify_turn {
     my ($self,$provider,$messages,$lang,$finish,$direct,$acknowledged)=@_;
@@ -69,23 +69,33 @@ sub classify_turn {
         messages=>$messages,max_output_tokens=>120,timeout_seconds=>6);
     return $self->{client}->submit($request,on_done=>sub {
         my ($result)=@_;
-        my $raw=ref($result) eq 'HASH' && $result->{ok} ? $result->{answer}:undef;
-        return $finish->('FAILED') unless defined($raw) && !ref($raw) && length($raw)<=1024;
-        my $data=eval {JSON::PP->new->max_depth(3)->decode($raw)};
-        return $finish->('FAILED') unless ref($data) eq 'HASH';
-        my $action=$data->{decision}//'';
-        return $finish->('FAILED') if ref $action;
-        return $finish->($action) if $action eq 'EXPLAIN';
-        if ($direct && $action ne 'LISTEN') {
-            return $finish->($action =~ /\A(?:NEW|LAST|HISTORY|REPORT)\z/ ? $action:'FAILED');
-        }
-        return $finish->($action) if $action eq 'IGNORE' || $action eq 'REPLY';
-        my $text=$data->{reaction};
-        return $finish->('FAILED') unless $action eq 'REACT' || $action eq 'LISTEN';
-        return $finish->($action eq 'LISTEN' ? 'LISTEN':'FAILED') unless defined($text) && !ref($text)
-            && length($text)<=140 && $text =~ /\A\p{L}/ && $text !~ m{[\p{C}@#:/\\]|\w\.\w};
-        $finish->($action,$text);
+        return $finish->('FAILED',undef,'api_failure',$result)
+            unless ref($result) eq 'HASH' && $result->{ok};
+        my ($action,$text,$reason)=_turn_result($result->{answer},$direct);
+        $finish->($action,$text,$reason//'usable',$result);
     });
+}
+
+sub _turn_result {
+    my ($raw,$direct)=@_;
+    return ('FAILED',undef,'invalid_json') unless defined($raw) && !ref($raw) && length($raw)<=1024;
+    my $data=parse_object($raw,3);
+    return ('FAILED',undef,'invalid_json') unless ref($data) eq 'HASH';
+    my $action=$data->{decision}//'';
+    return ('FAILED',undef,'invalid_decision') if ref $action;
+    return ($action) if $action eq 'EXPLAIN';
+    if ($direct && $action ne 'LISTEN') {
+        return ('FAILED',undef,'direct_ignore') if $action eq 'IGNORE';
+        return ($action) if $action =~ /\A(?:NEW|LAST|HISTORY|REPORT)\z/;
+        return ('FAILED',undef,'invalid_decision');
+    }
+    return ($action) if $action eq 'IGNORE' || $action eq 'REPLY';
+    return ('FAILED',undef,'invalid_decision') unless $action eq 'REACT' || $action eq 'LISTEN';
+    my $text=$data->{reaction};
+    return ($action,$text) if defined($text) && !ref($text)
+        && length($text)<=140 && $text =~ /\A\p{L}/ && $text !~ m{[\p{C}@#:/\\]|\w\.\w};
+    return ('LISTEN') if $action eq 'LISTEN';
+    return ('FAILED',undef,'unsafe_reaction');
 }
 
 # Give contributors and the final writer the same conversational cues.
