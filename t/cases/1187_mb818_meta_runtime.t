@@ -1565,6 +1565,41 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             is(scalar @sent,2,'one comeback');
             ok($turn->($room,'Reader','Et pourquoi ?'),'second follow-up slot remains available');
         }
+        for my $mode (qw(oui ok yes non merci ignore react changed peer logout expired ordinary statement)) {
+            my ($room,$ai,$rt)=fixture();
+            $room->{irc}=bless({up=>1},'MB1797Transport');
+            $room->{nicks}{'#test'}=['Reader','Bob'];
+            ask($room,'Reader','#test','Je voudrais découvrir un artiste');
+            my $reply=$mode eq 'statement'?'Je réfléchis.':'Tu veux une suggestion ?';
+            $social->($ai,0,$reply,$mode eq 'ordinary'?'other':'offer');
+            $now+=$mode eq 'expired'?61:5;
+            local $account->{authenticated}=$mode ne 'logout';
+            my $line=$mode =~ /^(ok|yes|non|merci)$/?$mode:'oui';
+            $turn->($room,$mode eq 'peer'?'Bob':'Reader',$line);
+            if ($mode =~ /^(non|merci|peer|logout|expired|ordinary|statement)$/) {
+                is(scalar @{$ai->{calls}},4,"$mode does not trigger classification");
+                is(scalar @sent,1,'no extra reply');
+                next;
+            }
+            is(scalar @{$ai->{calls}},5,"$mode classified once");
+            my $call=$ai->{calls}[4] or next;
+            like($call->{request}{system},qr/accepts a concrete offer/,'classify acceptance in context');
+            is_deeply([map {$_->{content}} @{$call->{request}{messages}}[-2,-1]],[$reply,$line],
+                'actual offer and assent supplied');
+            $room->{wit_runtime_state}{generation}++ if $mode eq 'changed';
+            my $action=$mode eq 'ignore'?'IGNORE':$mode eq 'react'?'REACT':'REPLY';
+            $call->{done}->({ok=>1,answer=>encode_json({decision=>$action,reaction=>'Generic reply'})});
+            if ($mode =~ /^(ignore|react|changed)$/) {
+                is(scalar @{$ai->{calls}},5,"$mode stops before generation");
+                is(scalar @sent,1,'no generic reaction');
+            } else {
+                like($ai->{calls}[5]{request}{system},qr/Fulfill it directly/,'contributor fulfills accepted offer');
+                $social->($ai,5,'Essaie ce morceau.');
+                like($ai->{calls}[8]{request}{system},qr/Fulfill it directly/,'writer fulfills accepted offer');
+                is(scalar @sent,2,'one answer to acceptance');
+            }
+            ok(!$rt->channel_inflight('#test'),'channel released');
+        }
         for my $mode (qw(rock jazz pop rap format ignore expired logout peer nick ordinary malformed statement)) {
             my ($room,$ai,$rt)=fixture();
             $room->{irc}=bless({up=>1},'MB1797Transport');
