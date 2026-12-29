@@ -34,7 +34,7 @@ sub search {
     return {ok=>0,error=>'empty_query'} unless length $query;
     my $plan=ref($args{plan}) eq 'HASH'?$args{plan}:research_plan(prompt=>$query,
         date=>strftime('%Y-%m-%d',gmtime($self->{clock}->())),domains=>$self->{domains});
-    my @rows;my $sources=[];
+    my @rows;my $sources=[];my $off_topic=0;
     for my $restricted (1,0) {
         my $search_query=$restricted?$query:clean($plan->{alternate_query}//$query,500);
         my %parameters=(query=>$search_query,topic=>'general',search_depth=>'advanced',max_results=>5,
@@ -53,25 +53,27 @@ sub search {
         next unless $data && ref($data->{results}) eq 'ARRAY';
         my @batch=@{$data->{results}};splice @batch,5 if @batch>5;
         push @rows,@batch;
-        $sources=select_sources(\@rows,$plan);
+        $sources=select_sources(\@rows,$plan,\$off_topic);
         my $useful=grep {$_->{_hits} && (!defined($plan->{start_date}) || $_->{date_status} eq 'dated')} @$sources;
         last if (@$sources>=2 && $useful>=2) || !$restricted;
     }
-    return {ok=>0,error=>'web_no_evidence'} unless @$sources;
+    return {ok=>0,error=>'web_no_evidence',($off_topic?(off_topic=>1):())} unless @$sources;
+    my $extract_query=$sources->[0]{_matched_query}//$query;
+    $extract_query=$query if grep {($_->{_matched_query}//$query) ne $extract_query} @$sources;
     my $extracted=$self->_post('extract',{urls=>[map {$_->{url}} @$sources],
-        extract_depth=>'basic',format=>'text',query=>$query,chunks_per_source=>3});
+        extract_depth=>'basic',format=>'text',query=>$extract_query,chunks_per_source=>3});
     if ($extracted && ref($extracted->{results}) eq 'ARRAY') {
         my %by_url=map {$_->{url}=>$_} @$sources;
         for my $row (@{$extracted->{results}}) {
             next unless ref($row) eq 'HASH';my $url=safe_url($row->{url});
             next unless $url && exists $by_url{$url};
             my $source=$by_url{$url};
-            my $text=select_passages($row->{raw_content},$query,$source->{text});
+            my $text=select_passages($row->{raw_content},$source->{_matched_query}//$query,$source->{text});
             next unless length($text)>=80;
             $source->{text}=$text;$source->{kind}='page_excerpt';
         }
     }
-    for my $source (@$sources) {delete $source->{$_} for qw(_score _host _index _hits)}
+    for my $source (@$sources) {delete $source->{$_} for qw(_score _host _index _hits _matched_query)}
     return {ok=>1,sources=>$sources};
 }
 1;
