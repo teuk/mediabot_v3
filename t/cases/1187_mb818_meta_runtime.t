@@ -1497,6 +1497,55 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             ok(!$rt->channel_inflight('#test'),'reservation released');
             is_deeply(\@queries,[],'no decision web search');
         }
+        {
+            my ($room,$ai,$rt)=$open->();
+            my $line='Je cherche une explication';
+            my $window=Mediabot::AI::MetaRuntime::take_followup($room,'Reader','#test',$line);
+            ask($room,'Bob','#test','Bonjour !');
+            Mediabot::AI::MetaRuntime::handle_followup($room,$window,
+                ['Reader','ident','public.example.org'],'Reader','#test',$line);
+            like($room->{logger}{lines}[-1],qr/decision=channel_busy/,'same channel stays busy');
+            ok(!$rt->{followups}{'#test'} && $rt->channel_inflight('#test'),'never reopen over a newer job');
+        }
+        for my $mode (qw(free cue outsider repeated quota expired peer)) {
+            my ($room,$ai,$rt)=fixture();
+            $room->{conf}{'meta_ai.MAX_JOBS'}=1;
+            $room->{irc}=bless({up=>1},'MB1797Transport');
+            $room->{nicks}{'#test'}=['Reader','Bob'];
+            ask($room,'Reader','#test','Bonjour !');
+            my $question='Salut ! Quel est le problème ?';
+            $social->($ai,0,$question);
+            ask($room,'Bob','#other','Une autre discussion');
+            local $account->{registered}=$mode eq 'outsider'?'Other':'Teuk';
+            $turn->($room,'Reader',$mode eq 'cue' || $mode eq 'outsider'?'Et pourquoi ?':'Je cherche une explication');
+            like($room->{logger}{lines}[-1],qr/decision=global_busy/,'keep global capacity refusal visible');
+            $account->{registered}='Teuk';
+            $turn->($room,'Reader','Je précise ma demande') if $mode eq 'repeated';
+            is(scalar @{$ai->{calls}},7,'leave the other channel alone while busy');
+            $social->($ai,4,'Bonjour Bob.');
+            is(scalar @{$ai->{calls}},8,'no replay on release');
+            if ($mode eq 'quota') {
+                push @{$rt->{rate}{'#test'}},($now-59)x3;
+                $turn->($room,'Reader','Je précise ma demande');
+                like($room->{logger}{lines}[-1],qr/decision=channel_rate/,'second refusal observes the quota');
+            }
+            Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'peer';
+            $now+=$mode eq 'expired'?61:2;
+            my $fresh='Je voudrais comprendre le problème';
+            $turn->($room,'Reader',$fresh);
+            if ($mode eq 'free' || $mode eq 'cue') {
+                is(scalar @{$ai->{calls}},9,"$mode resumes after another channel finishes");
+                if (my $call=$ai->{calls}[8]) {
+                    is_deeply([map {$_->{content}} @{$call->{request}{messages}}],
+                        ['Bonjour !',$question,$fresh],'exclude refused text and unrelated conversation');
+                    $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+                    is(scalar @sent,3,'reply once to the new line');
+                }
+            } else {
+                ok(@{$ai->{calls}}==8 && @sent==2,"$mode stops capacity recovery");
+            }
+            ok(!$rt->channel_inflight('#test') && !$rt->channel_inflight('#other'),'both channels released');
+        }
         for my $mode (qw(channel global cue repeated expired peer logout outsider failed)) {
             my ($room,$ai,$rt)=$open->();
             my $start=$now;
