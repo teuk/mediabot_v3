@@ -146,7 +146,7 @@ sub _decision {
     my ($self,$code)=@_;
     my %allowed=map {$_=>1} qw(
         accepted_bare accepted_punctuated held_acknowledgement accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
-        held_fragment turn_reopened turn_rate_limited turn_listen turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report
+        held_fragment turn_joined turn_reopened turn_rate_limited turn_listen turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
@@ -484,7 +484,7 @@ sub take_followup {
         # Detach first. Only the normal, non-excluded public path can
         # restore this job after checking the sender and room roster.
         if ($job->{followup_actor} && defined($line) && length($line)<=120
-            && Mediabot::AI::MetaPolicy::elaboration_cue($line)) {
+            && ($job->{joining} || Mediabot::AI::MetaPolicy::elaboration_cue($line))) {
             return {pending=>delete $self->{jobs}{$key}};
         }
         $job->{interrupted}=1;
@@ -611,8 +611,22 @@ sub handle_followup {
         my $self=$bot->{_meta_ai_runtime} or return 0;
         my $key=channel_key($bot,$channel);
         return 0 if $self->{jobs}{$key} || $key ne $pending->{room};
-        return 0 unless Mediabot::AI::MetaPolicy::elaboration_cue($line)
-            && _same_speaker($bot,$message,$nick,$channel,$line,$pending->{followup_actor});
+        if (Mediabot::AI::MetaPolicy::elaboration_cue($line)) {
+            return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$pending->{followup_actor});
+        } else {
+            my $join=delete $pending->{joining} or return 0;
+            my $now=$self->{clock}->();
+            return 0 if $now<$join->{start} || $now-$join->{start}>5 || $now>$join->{until};
+            my $full=$join->{prompt}.' '.$line;
+            return 0 unless _probe_candidate($line) && _probe_candidate($full)
+                && !_continuation($line,0)
+                && !Mediabot::AI::MetaKnowledge::author_intent($line)
+                && _same_speaker($bot,$message,$nick,$channel,$full,$pending->{followup_actor},1)
+                && Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message)
+                && !Mediabot::AI::MetaKnowledge::plan($bot,$line,$now)
+                && !Mediabot::AI::MetaKnowledge::plan($bot,$full,$now);
+            $pending->{detail}=clean($line,120);
+        }
         $self->{jobs}{$key}=$pending;
         return 1;
     }
@@ -981,9 +995,34 @@ sub _ask {
         my $started=eval {$engine->classify_turn($provider,\@exchange,$lang,$receive,$direct,$acknowledged)};
         $receive->('FAILED',undef,'launch_failed') unless $started;
     };
+    # Only the first in-flight probe may collect a detail. No timer or
+    # parallel request. A cancelled job cannot reach this completion.
+    $owner->{joining}={start=>$now,until=>$window->{at}+60,prompt=>$prompt}
+        if $probe && $window && $now<$window->{at}+60;
     $attempt->($primary,0,sub {
         my ($action,$reaction,$reason)=@_;
-        if ($backup && $action eq 'FAILED' && $retryable{$reason}) {
+        delete $owner->{joining};
+        my $detail=delete $owner->{detail};
+        my $retry=$action eq 'FAILED' && $retryable{$reason};
+        if (length($detail//'') && $action ne 'IGNORE' && ($action ne 'FAILED' || $retry)) {
+            if ($self->{clock}->()>$window->{at}+60) {
+                $self->_decision('stale_context');
+                $release->();
+                return;
+            }
+            # Update both views of this same ticket before reclassification.
+            # The classifier must never see the IRC speaker label.
+            $prompt=$ticket->{prompt}.' '.$detail;
+            $ticket->{prompt}=$prompt;
+            $exchange[-1]{content}=$prompt;
+            $messages->[-1]{content}.=' '.$detail;
+            $self->_decision('turn_joined');
+            if (!$retry) {
+                $attempt->($primary,1,$decide);
+                return;
+            }
+        }
+        if ($backup && $retry) {
             $attempt->($backup,1,$decide);
             return;
         }

@@ -1055,6 +1055,76 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         my $account=bless {registered=>'Teuk',authenticated=>1},'MB2177Account';
         local *MB818RuntimeBot::get_user_from_message=sub {$account};
         my $answer='Le dernier changement dans ton moteur de dialogue';
+        for my $mode (qw(reply listen failure ignore final_ignore interrupted)) {
+            my ($room,$ai,$rt)=$open->();
+            my $dir=File::Basename::dirname($room->{config_file});
+            my $first='Je voudrais te parler';
+            my $extra=$mode eq 'listen' ? 'avec toi' : 'sur le moteur de dialogue';
+            my $joined="$first $extra";
+            ok($turn->($room,'Reader',$first),'admit first line');
+            $now+=5;
+            ok($turn->($room,'Reader',$extra),"hold one detail for $mode");
+            is(scalar @{$ai->{calls}},5,'no concurrent calls');
+            Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
+            my $initial=$ai->{calls}[4]{done};
+            $initial->($mode eq 'failure'?{ok=>0,status=>429}:
+                {ok=>1,answer=>encode_json({decision=>$mode eq 'ignore'?'IGNORE':'LISTEN'})});
+            $initial->({ok=>1,answer=>'{"decision":"REPLY"}'});
+            is(scalar @sent,1,'no stale first answer');
+            if ($mode eq 'ignore' || $mode eq 'interrupted') {
+                is(scalar @{$ai->{calls}},5,'no submission after silence or interruption');
+            } elsif (my $next=$ai->{calls}[5]) {
+                is($next->{request}{messages}[-1]{content},$joined,'classifier sees one thought without IRC labels');
+                is($next->{request}{provider},$mode eq 'failure'?'anthropic':'openai','change provider only on failure');
+                my $choice=$mode eq 'reply'?'REPLY':$mode eq 'final_ignore'?'IGNORE':'LISTEN';
+                $next->{done}->({ok=>1,answer=>encode_json({decision=>$choice})});
+                $next->{done}->({ok=>0,status=>503});
+                if ($mode eq 'reply') {
+                    like($ai->{calls}[6]{request}{messages}[-1]{content},qr/\Q$joined\E\z/,'draft sees full question');
+                    $social->($ai,6,'On va regarder ensemble.');
+                }
+                is(scalar @{$ai->{calls}},$mode eq 'reply'?10:6,'two classifications at most');
+                is(scalar @sent,$mode eq 'final_ignore'?1:2,'at most one IRC answer');
+                my $history=history($dir);
+                is(scalar @$history,scalar @sent,'only delivered turns committed');
+                is($history->[-1]{prompt},$joined,'save combined prompt') unless $mode eq 'final_ignore';
+                unlike(join(' ',@{$room->{logger}{lines}}),qr/\Q$extra\E/,'no fragment in logs');
+            } else {fail('missing combined classification')}
+            ok(!$rt->channel_inflight('#test'),'release channel');
+        }
+        for my $mode (qw(peer host addressed auth expired late secret command third)) {
+            my ($room,$ai,$rt)=$open->();
+            $now+=59 if $mode eq 'expired';
+            $turn->($room,'Reader','Je voudrais te parler');
+            $now+=$mode eq 'late'?6:2;
+            local $account->{authenticated}=$mode eq 'auth'?0:1;
+            my %lines=(addressed=>'avec Bob',secret=>'mon mot de passe',command=>'!help');
+            $turn->($room,'Reader','avec toi') if $mode eq 'third';
+            ok(!$turn->($room,$mode eq 'peer'?'Bob':'Reader',$lines{$mode}//'sur le moteur',
+                $mode eq 'host'?'changed.example.org':undef),"reject $mode");
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+            is(scalar @{$ai->{calls}},5,'no additional data sent');
+            is(scalar @sent,1,'stale response suppressed');
+        }
+        for my $mode (qw(deadline disconnected after_join failed_join)) {
+            my ($room,$ai,$rt)=$open->();
+            $now+=58 if $mode eq 'deadline';
+            $turn->($room,'Reader','Je voudrais te parler');
+            ok($turn->($room,'Reader','surtout les silences'),'accept within deadline');
+            $now+=3 if $mode eq 'deadline';
+            $room->{irc}{up}=0 if $mode eq 'disconnected';
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
+            if ($mode eq 'after_join' || $mode eq 'failed_join') {
+                Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'after_join';
+                $ai->{calls}[5]{done}->($mode eq 'after_join'?
+                    {ok=>1,answer=>'{"decision":"LISTEN"}'}:{ok=>0,status=>503});
+                is(scalar @{$ai->{calls}},6,'no third classifier');
+            } else {
+                is(scalar @{$ai->{calls}},5,'do not forward stale detail');
+            }
+            is(scalar @sent,1,"$mode stays silent");
+            ok(!$rt->channel_inflight('#test'),'no abandoned reservation');
+        }
         for my $mode (qw(recover expired interrupted ignore unsafe repeated elapsed changed_account)) {
             my ($room,$ai,$rt)=$open->();
             my $start_time=$now;
