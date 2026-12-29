@@ -8,7 +8,7 @@ use Time::Local qw(timegm);
 use Unicode::Normalize qw(NFC);
 use Date::Parse qw(str2time);
 use Mediabot::AI::MetaPolicy qw(clean safe_url research_kind is_followup is_acknowledgement);
-our @EXPORT_OK=qw(research_plan select_sources select_passages validate_support);
+our @EXPORT_OK=qw(research_plan select_sources select_passages validate_support split_values);
 
 sub _date {
     my ($value)=@_;
@@ -267,12 +267,29 @@ sub _literal {
     $text =~ tr/‘’/''/;$text =~ tr/“”/""/;
     return $text;
 }
+# Candidate values are hints, never evidence. Require different rows to
+# mention different alternatives in isolation. Never match inside a word.
+sub split_values {
+    my ($values,$texts,$answer)=@_;
+    return 0 unless $values && @$values>1 && @$texts>1;
+    my %found;
+    my $reply=defined($answer) ? lc _literal($answer) : undef;
+    for my $text (@$texts) {
+        my $line=lc _literal($text);
+        my @hits=grep { $line =~ /(?<![\p{L}\p{N}])\Q$_\E(?![\p{L}\p{N}])/ } @$values;
+        next unless @hits==1;
+        my $value=$hits[0];
+        next if defined($reply) && $reply !~ /(?<![\p{L}\p{N}])\Q$value\E(?![\p{L}\p{N}])/;
+        $found{$value}=1;
+    }
+    return keys(%found)>1;
+}
 sub validate_support {
     my ($parsed,$cited)=@_;
     return 'missing' unless ref($parsed) eq 'HASH'
         && exists($parsed->{support}) && exists($parsed->{basis});
     return 'invalid' unless !ref($parsed->{basis}) && defined($parsed->{basis})
-        && $parsed->{basis} =~ /\A(?:supported|partial|insufficient)\z/
+        && $parsed->{basis} =~ /\A(?:supported|partial|insufficient|conflicting|distinct)\z/
         && ref($parsed->{support}) eq 'ARRAY' && @{$parsed->{support}}<=2;
     return 'missing' unless @{$parsed->{support}};
     my %source=map {$_->{id}=>$_} @$cited;my %seen;
