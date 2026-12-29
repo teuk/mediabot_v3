@@ -473,7 +473,7 @@ sub _log_event {
 # No raw masks, clients or delivery callbacks. An incomplete fragment
 # is held only until the next line or the original deadline.
 sub _offer_followup {
-    my ($self,$key,$channel,$ticket,$signature,$depth,$asked,$expected,$music)=@_;
+    my ($self,$key,$channel,$ticket,$signature,$depth,$asked,$expected,$music,$sent)=@_;
     # Beyond the normal pair, only a delivered question invites a
     # final answer. Authentication is checked on the incoming message.
     return if $depth>=3 || ($depth==2 && (!$asked || $ticket->{author_only}));
@@ -487,7 +487,13 @@ sub _offer_followup {
     return unless $binding->{irc} && $binding->{runtime} && defined $binding->{generation};
     weaken($binding->{irc});
     weaken($binding->{runtime});
+    # Keep only explicit option labels, never arbitrary numbers or the reply.
+    my %labels;
+    if ($asked && ($expected//'') eq 'choice') {
+        %labels=map {$_=>1} (($sent//'') =~ /(?:\A|\s)([0-9])[.)](?=\s+\S)/g);
+    }
     $windows->{$key}={at=>$now,depth=>$depth,asked=>$asked,signature=>$signature,binding=>$binding,
+        (keys(%labels)>=2 ? (choice_labels=>\%labels) : ()),
         ($music ? (music_pick=>1) : ()),
         ($asked && $expected ? (expected_reply=>$expected) : ()),
         map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch author_only context_pairs)};
@@ -691,6 +697,11 @@ sub handle_followup {
     # Only an explicit offer can promote a brief assent to a semantic probe.
     # The usual identity, privacy, roster and window checks still apply.
     my $expected=$window->{expected_reply}//'';
+    # A listed digit still needs authenticated, same-speaker semantic admission.
+    if ($window->{choice_labels} && $window->{choice_labels}{$line}
+        && $line ne ($bot->{conf}->get('main.MAIN_PROG_CMD_CHAR') // '')) {
+        $probe=1;
+    }
     my $offer=$ack && $expected eq 'offer' && _safe_line($line);
     if ($offer) {$probe=1;$ack=0}
     # A short aside by this same speaker may intervene after a local
@@ -886,7 +897,7 @@ sub _ask {
                     eval {
                         my $saved=$memory->commit_turn($ticket,$sent,\@displayed,$result->{intent_route});
                         $self->_offer_followup($key,$channel,$ticket,$signature,$depth,
-                            scalar($sent =~ /\?[^\p{L}\p{N}]*\z/),$result->{expected_reply},$result->{listening_query})
+                            scalar($sent =~ /\?[^\p{L}\p{N}]*\z/),$result->{expected_reply},$result->{listening_query},$sent)
                             if $saved && $owns->() && !$owner->{interrupted};
                     };
                 }
