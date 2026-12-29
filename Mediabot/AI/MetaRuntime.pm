@@ -787,7 +787,7 @@ sub _turn_health {
     }
 }
 
-# Rate refusal and classifier failure share one recovery opportunity.
+# Capacity, rate and classifier failures share one recovery opportunity.
 # The caller already discarded any held fragment before entering _ask.
 sub _reopen_followup {
     my ($self,$key,$window,$now)=@_;
@@ -829,15 +829,19 @@ sub _ask {
     }
     my $generation=eval {$bot->{wit_runtime_state}->capture_generation($channel)};
     unless (defined $generation) {$self->_decision('missing_generation');return 1}
-    if (exists($self->{jobs}{$key}) || keys(%{$self->{jobs}})>=$cfg->{max_jobs}) {
-        $self->_decision(exists($self->{jobs}{$key})?'channel_busy':'global_busy');
+    # A newer job in this channel takes precedence over the old exchange.
+    if (exists($self->{jobs}{$key})) {
+        $self->_decision('channel_busy');
         $self->_notice($nick,$lang,'busy') unless $implicit;return 1;
     }
     my $now=$self->{clock}->();
     for my $bucket ($key,'__global__') {
         $self->{rate}{$bucket}=[grep {$_<=$now && $now-$_<60} @{$self->{rate}{$bucket}||[]}];
     }
-    if (@{$self->{rate}{$key}}>=$cfg->{rate_max} || @{$self->{rate}{__global__}}>=$cfg->{global_rate_max}) {
+    my $refusal=keys(%{$self->{jobs}})>=$cfg->{max_jobs} ? 'global_busy'
+        : @{$self->{rate}{$key}}>=$cfg->{rate_max} ? 'channel_rate'
+        : @{$self->{rate}{__global__}}>=$cfg->{global_rate_max} ? 'global_rate' : undef;
+    if ($refusal) {
         # Probes already passed pilot checks. Ordinary cues also need
         # authenticated membership before preserving the window.
         if ($window && !$window->{reopened} && ($probe ||
@@ -845,8 +849,9 @@ sub _ask {
              && Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message)))) {
             $self->_reopen_followup($key,$window,$now);
         }
-        $self->_decision(@{$self->{rate}{$key}}>=$cfg->{rate_max}?'channel_rate':'global_rate');
-        $self->_notice($nick,$lang,'rate') unless $implicit;return 1;
+        $self->_decision($refusal);
+        $self->_notice($nick,$lang,$refusal eq 'global_busy'?'busy':'rate') unless $implicit;
+        return 1;
     }
     my $recall=clean($prompt) =~ /\A (?:(?:et|and)\s+)?
         (?:(?:quelles\s+sont\s+)?(?:tes|vos|les)\s+|(?:what\s+are\s+)?your\s+)? sources? \s*[?!.]* \z/ix;
