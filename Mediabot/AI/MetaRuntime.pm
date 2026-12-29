@@ -458,7 +458,7 @@ sub _offer_followup {
     weaken($binding->{irc});
     weaken($binding->{runtime});
     $windows->{$key}={at=>$now,depth=>$depth,asked=>$asked,signature=>$signature,binding=>$binding,
-        map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch author_only)};
+        map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch author_only context_pairs)};
 }
 
 # Consume before command/exclusion returns. An intervening line can silence
@@ -628,11 +628,11 @@ sub handle_followup {
             {kind=>'project_author',intent=>$intent},$window->{depth}+1);
     }
     $self->_decision('accepted_followup');
-    return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1,$probe);
+    return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1,$probe,$window->{context_pairs});
 }
 
 sub _ask {
-    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe)=@_;
+    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe,$context_pairs)=@_;
     # Explicit addresses omit depth. A standalone implicit turn starts at zero.
     my $implicit=defined $depth;
     $depth//=0;
@@ -679,10 +679,12 @@ sub _ask {
     return 0 if $probe && $recall;
     my @providers=grep {provider_configured($bot->{conf},$_)} @{$cfg->{providers}};
     if (!$recall && @providers<$cfg->{min_providers}) {$self->_notice($nick,$lang,'not_enough_providers') unless $implicit;return 1}
-    my $ticket=eval {$memory->begin_turn($scope,$actor,$prompt,$cfg->{daily_limit},$nick,$recall)};
+    my $ticket=eval {$memory->begin_turn($scope,$actor,$prompt,$cfg->{daily_limit},$nick,$recall,$context_pairs)};
     unless ($ticket) {$self->_notice($nick,$lang,'memory') unless $implicit;return 1}
     if ($ticket->{error}) {$self->_notice($nick,$lang,$ticket->{error}) unless $implicit;return 1}
     $ticket->{metaai_policy_epoch}=policy_epoch($bot,$channel);
+    # Advance only the transient window. A failed delivery never offers it.
+    $ticket->{context_pairs}=$context_pairs+1 if defined $context_pairs;
     push @{$self->{rate}{$key}},$now;push @{$self->{rate}{__global__}},$now;
     my $signature=$self->_signature($cfg);
     my $owner={kind=>'conversation',implicit=>$implicit,room=>$key};
@@ -834,6 +836,11 @@ sub _ask {
         return if $settled++;
         unless ($alive->()) {$release->();return}
         $self->_decision('turn_'.lc($action));
+        # Keep the selected context through deterministic continuations too.
+        # HISTORY retains normal recall. No extra text is kept in the window.
+        if ($action ne 'HISTORY') {
+            $ticket->{context_pairs}=1+($recent && $action =~ /\A(?:LAST|EXPLAIN|REPLY|REACT)\z/ ? 1:0);
+        }
         if ($direct && $action eq 'REPORT') {
             my $reply=$lang eq 'fr' ? 'Ah, tu me racontais juste la scène. Compris !' : 'Got it, you were telling me what happened.';
             $done->({ok=>1,answer=>$reply,intent_route=>'chat'});

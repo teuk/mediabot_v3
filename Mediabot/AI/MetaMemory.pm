@@ -155,7 +155,7 @@ sub _source_urls {
 }
 
 sub begin_turn {
-    my ($self,$scope,$nick,$prompt,$daily,$display,$recall_sources)=@_;
+    my ($self,$scope,$nick,$prompt,$daily,$display,$recall_sources,$context_pairs)=@_;
     my $key=$self->_key($scope); my $actor=$self->actor($nick);
     return $self->_locked(sub {
         my ($state,$now)=@_;
@@ -187,8 +187,12 @@ sub begin_turn {
             $recall{recent_reply}=1 unless $last->{disputed};
             $recall{recent_chat}=1 if $last->{chat} && !$last->{disputed};
         }
+        # Limit the view, not stored history. Apply the same boundary to
+        # source recall so an acknowledgement cannot revive an earlier URL.
+        my @turns=@{$room->{turns}};
+        splice @turns,0,@turns-$context_pairs if defined($context_pairs) && @turns>$context_pairs;
         my @messages;
-        for my $turn (@{$room->{turns}}) {
+        for my $turn (@turns) {
             croak 'memory turn invalid' unless ref($turn) eq 'HASH'
                 && ($turn->{actor}//'') =~ /^[a-f0-9]{64}$/
                 && ($turn->{speaker}//'') =~ /^speaker\d+$/;
@@ -202,7 +206,7 @@ sub begin_turn {
         push @messages,{role=>'user',content=>$speaker.(length($name)?" ($name)":'').': '.clean($prompt,4000)};
         if ($recall_sources) {
             # A new substantive reply ends the topic, even if it had no sources.
-            my ($previous)=grep {!is_acknowledgement($_->{prompt})} reverse @{$room->{turns}};
+            my ($previous)=grep {!is_acknowledgement($_->{prompt})} reverse @turns;
             $recall{source_urls}=$previous && !$previous->{disputed} ? _source_urls($previous->{source_urls}) : [];
         }
         $room->{at}=$now; $state->{usage}{$day}++;
