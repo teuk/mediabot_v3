@@ -1173,6 +1173,64 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
         no warnings 'once';
         my $account=bless {registered=>'Teuk',authenticated=>1},'MB2177Account';
         local *MB818RuntimeBot::get_user_from_message=sub {$account};
+        {
+            no warnings qw(once redefine);
+            my (@workers,@search);
+            local *Mediabot::AI::Transport::usable_loop=sub {bless {},'MB2180Loop'};
+            local *Mediabot::AsyncWorker::start=sub {my (undef,%args)=@_;push @workers,\%args;return 1};
+            local *Mediabot::External::YouTube::_youtube_search_fetch_sync=sub {
+                push @search,$_[1];
+                return {ok=>1,entries=>[{id=>'ABCdef12345',title=>'Orage bleu',channel_title=>'Studio',
+                    duration=>'PT3M14S',views=>'24500'}]};
+            };
+            for my $mode (qw(followup disabled mismatch unsafe interrupted failed)) {
+                @workers=();@search=();
+                my ($room,$ai,$rt)=fixture();
+                $room->{irc}=bless({up=>1},'MB1797Transport');
+                $room->{nicks}{'#test'}=['Reader','Bob'];
+                $room->{conf}{'main.YOUTUBE_APIKEY'}='fixture';
+                local *Mediabot::Helpers::chanset_enabled=sub {$_[2] eq 'Youtube' ? $mode ne 'disabled' : 1};
+                ask($room,'Reader','#test',"J'ai envie d'écouter un truc sympa");
+                my $base=0;
+                if ($mode eq 'followup') {
+                    $social->($ai,0,'Quel style te branche ?');
+                    ok($turn->($room,'Reader','je sais pas propose moi quelque chose'),'unnamed listening follow-up');
+                    $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'}) if @{$ai->{calls}}==5;
+                    $base=@{$ai->{calls}}-3;
+                }
+                for my $i ($base..$base+2) {
+                    $ai->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
+                        answer=>'Studio',task_type=>'conversation',needs_web=>0,external_fact=>'',query=>''})});
+                }
+                my $synthesis=$ai->{calls}[$base+3];
+                like($synthesis->{request}{system},qr/"music"/,'music metadata requested in synthesis');
+                my $track=$mode eq 'unsafe'?'https://example.org':$mode eq 'mismatch'?'Another song':'Orage bleu';
+                $synthesis->{done}->({ok=>1,answer=>encode_json({answer=>'Essaie Orage bleu de Studio !',
+                    source_ids=>[],music=>{artist=>'Studio',track=>$track}})});
+                is($sent[-1][1],'Essaie Orage bleu de Studio !','recommendation first');
+                ok(!$rt->channel_inflight('#test'),'channel available during optional search');
+                is(scalar @search,0,'no synchronous search');
+                if ($mode =~ /^(disabled|unsafe|mismatch)$/) {
+                    is(scalar @workers,0,'skip disabled or untrusted lookup');
+                    is(scalar @sent,1,'no extra message');
+                    next;
+                }
+                is(scalar @workers,1,'one async search');
+                my $worker=$workers[0] or next;
+                Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
+                my $record=$mode eq 'failed'?{ok=>0}:{ok=>1,value=>$worker->{child}->()};
+                $worker->{on_done}->($record);
+                $worker->{on_done}->($record);
+                if ($mode eq 'interrupted') {is(scalar @sent,1,'discard late suggestion');next}
+                if ($mode eq 'failed') {like($sent[-1][1],qr/results\?search_query=Studio%20Orage%20bleu/,'search fallback');next}
+                is($sent[-1][1],'https://www.youtube.com/watch?v=ABCdef12345','canonical link');
+                is(scalar @timers,1,'pace preview');
+                $_->[1]->() for splice @timers;
+                like($sent[-1][1],qr/Orage bleu.*3mn 14s.*24\.5k.*Studio/,'metadata from same result');
+                is_deeply(\@search,['Studio Orage bleu'],'only artist and title sent once');
+                is(scalar @sent,4,'question, recommendation, link, preview');
+            }
+        }
         my $answer='Le dernier changement dans ton moteur de dialogue';
         for my $mode (qw(reply listen failure ignore final_ignore interrupted)) {
             my ($room,$ai,$rt)=$open->();
