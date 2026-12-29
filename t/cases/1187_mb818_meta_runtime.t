@@ -1104,8 +1104,55 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
                 $case eq 'host'?'changed.example.org':undef),"blocked $case");
             is(scalar @{$ai->{calls}},4,'no classification');
         }
-        my ($room,$ai)=$start->();
-        ok(!$turn->($room,'Reader',$answer),'no probe when the bot did not ask a question');
+        my $decide=sub {
+            my ($ai,$index,$action)=@_;
+            my $call=$ai->{calls}[$index];
+            is($call->{request}{purpose},'meta_turn','one turn decision');
+            $call->{done}->({ok=>1,answer=>encode_json({decision=>$action})});
+        };
+        {
+            my ($room,$ai)=$start->();
+            ok($turn->($room,'Reader','Pourquoi cette remarque ?'),'follow-up after a statement');
+            $decide->($ai,4,'EXPLAIN');
+            like($ai->{calls}[5]{request}{messages}[-2]{content},qr/A translation/,'explain the delivered remark');
+            like($ai->{calls}[5]{request}{system},qr/Explain your preceding remark/,'contributors get explanation context');
+            drafts($ai,5,1);
+            like($ai->{calls}[8]{request}{system},qr/Explain your preceding remark/,'synthesis acknowledges a possible mismatch');
+            final($ai,8,'Je me suis égaré.');
+            is(scalar @sent,2,'one answer to the speaker');
+            is_deeply(\@queries,[],'no search to explain our own wording');
+        }
+        for my $mode (qw(NEW LAST HISTORY IGNORE)) {
+            my ($room,$ai)=$start->();
+            ask($room,'Reader','#test','Tu commences à me fatiguer');
+            $decide->($ai,4,$mode);
+            my $request=$ai->{calls}[5]{request};
+            my $keep=$mode eq 'LAST' || $mode eq 'HISTORY';
+            is(scalar @{$request->{messages}},$keep?3:1,'only selected context reaches drafts');
+            unless ($keep) {
+                unlike(join(' ',map {$_->{content}} @{$request->{messages}}),qr/A translation/,'old topic dropped even on invalid direct decision');
+            }
+            $social->($ai,5,'Je vais faire attention.');
+            is(scalar @sent,2,'an explicit address always gets a turn');
+        }
+        {
+            my ($room,$ai)=$start->();
+            ok(!$turn->($room,'Reader','Je parlais avec Bob'),'do not intercept human conversation');
+            ask($room,'Reader','#test','Je saluais Bob');
+            $decide->($ai,4,'REPORT');
+            is(scalar @{$ai->{calls}},5,'reported greeting needs no ensemble');
+            is(scalar @sent,2,'acknowledge the speaker');
+            unlike($sent[-1][1],qr/Bob|\?/,'no greeting or follow-up aimed at the other participant');
+            ask($room,'Reader','#test','Dis bonjour à Bob');
+            $decide->($ai,5,'NEW');
+            like($ai->{calls}[6]{request}{messages}[-1]{content},qr/Dis bonjour à Bob/,'explicit greeting still possible');
+        }
+        {
+            my ($room,$ai)=$start->();
+            ok($turn->($room,'Reader',$answer),'admit possible continuation after statement');
+            $decide->($ai,4,'IGNORE');
+            is(scalar @sent,1,'unrelated statement stays silent');
+        }
     }
     for my $timing (qw(before after)) {
         my ($room,$ai,$rt)=$open->();
