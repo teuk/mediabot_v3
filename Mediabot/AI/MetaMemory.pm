@@ -240,7 +240,7 @@ sub begin_turn {
             $recall{source_urls}=$previous && !$previous->{disputed} ? _source_urls($previous->{source_urls}) : [];
         }
         $room->{at}=$now; $state->{usage}{$day}++;
-        return ({messages=>\@messages,scope=>$key,epoch=>$room->{epoch},incarnation=>$room->{incarnation},actor=>$actor,
+        return ({daily_full=>($state->{usage}{$day}>=$daily),messages=>\@messages,scope=>$key,epoch=>$room->{epoch},incarnation=>$room->{incarnation},actor=>$actor,
             speaker=>$speaker,name=>$name,prompt=>clean($prompt,4000),%recall},1);
     });
 }

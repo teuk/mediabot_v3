@@ -1212,10 +1212,10 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
     }
     # Simulate both orderings of a two-line reply and the provider callback.
     my $social=sub {
-        my ($ai,$base,$reply,$expected,$music)=@_;
+        my ($ai,$base,$reply,$expected,$music,$draft)=@_;
         for my $i ($base..$base+2) {
             $ai->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
-                answer=>'Hello',task_type=>'conversation',speech_act=>'reaction',
+                answer=>($draft//'Hello'),task_type=>'conversation',speech_act=>'reaction',
                 needs_web=>0,external_fact=>'',query=>''})});
         }
         $ai->{calls}[$base+3]{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({
@@ -1497,6 +1497,43 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             ok(!$rt->channel_inflight('#test'),'reservation released');
             is_deeply(\@queries,[],'no decision web search');
         }
+        for my $mode (qw(open RATE_MAX GLOBAL_RATE_MAX DAILY_LIMIT fallback)) {
+            my ($room,$ai)=fixture();
+            $room->{irc}=bless({up=>1},'MB1797Transport');
+            $room->{nicks}{'#test'}=['Reader','Bob'];
+            my $limit=$mode eq 'fallback'?'RATE_MAX':$mode;
+            $room->{conf}{"meta_ai.$limit"}=1 unless $mode eq 'open';
+            ask($room,'Reader','#test','Donne un exemple de question');
+            my $text=$mode eq 'fallback'?"I don't have a reliable answer to that":'Qui a ouvert la porte ?';
+            $social->($ai,0,$text,undef,undef,$text);
+            is(scalar @{$ai->{calls}},4,"$mode keeps the same request count");
+            is(scalar(grep {$_->{request}{system}=~/SELF-CONTAINED TURN/} @{$ai->{calls}}),
+                $mode eq 'open'?0:4,"$mode signals the available budget to drafts and writer");
+            if ($mode eq 'fallback') {
+                like($sent[-1][1],qr/^Il me manque des éléments[^?]+\z/,'local recovery does not ask a question');
+            } else {
+                is($sent[-1][1],$text,'requested question stays intact');
+            }
+            if ($mode ne 'open') {
+                unlike($ai->{calls}[3]{request}{system},qr/Set expected_reply to "choice"/,'no invitation instructions');
+            }
+        }
+        {
+            my ($room,$ai)=fixture();
+            $room->{irc}=bless({up=>1},'MB1797Transport');
+            $room->{nicks}{'#test'}=['Reader','Bob'];
+            $room->{conf}{'meta_ai.RATE_MAX'}=2;
+            ask($room,'Reader','#test','Bonjour');
+            $social->($ai,0,'Salut !');
+            $now+=30;
+            $turn->($room,'Reader','Et pourquoi ?');
+            $social->($ai,4,'Voilà un exemple.');
+            like($ai->{calls}[7]{request}{system},qr/SELF-CONTAINED TURN/,'second turn fills quota');
+            $now+=60;
+            ok($turn->($room,'Reader','Et ensuite ?'),'still eligible when both slots reopen');
+            $social->($ai,8,'On continue ?');
+            unlike($ai->{calls}[11]{request}{system},qr/SELF-CONTAINED TURN/,'quota hint expires with the request');
+        }
         for my $mode (qw(offer choice digit ignored interrupted peer logout expired limited ordinary statement)) {
             my ($room,$ai,$rt)=$open->();
             $now+=20 unless $mode eq 'limited';
@@ -1533,6 +1570,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 ok(@sent==4 && @{$ai->{calls}}==15,"$mode stops before generation");
             } else {
                 $social->($ai,15,'Tu veux un autre exemple ?','offer');
+                is(scalar(grep {$_->{request}{system}=~/SELF-CONTAINED TURN/} @{$ai->{calls}}[14..18]),
+                    5,'final classifier, contributors and writer know the depth limit');
                 is(scalar @sent,5,'one extra answer');
                 $now+=20;
                 ok(!$turn->($room,'Reader','oui'),'a repeated invitation cannot open a fifth slot');

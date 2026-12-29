@@ -469,6 +469,9 @@ sub _log_event {
     }
     eval {$self->{bot}{logger}->log(0,$line)} if defined $line;
 }
+
+use constant MAX_FOLLOWUPS => 4;
+
 # Two ordinary follow-ups, then a direct question and finally only a
 # concrete invitation. Never keep extending a chain of offers.
 sub _allows_followup {
@@ -476,7 +479,7 @@ sub _allows_followup {
     return 1 if $depth<2;
     return 0 if $local || !$asked;
     return 1 if $depth==2;
-    return $depth==3 && defined($expected) && ($expected eq 'choice' || $expected eq 'offer');
+    return $depth<MAX_FOLLOWUPS && defined($expected) && ($expected eq 'choice' || $expected eq 'offer');
 }
 
 # A delivered turn offers only the next public line a chance to continue.
@@ -842,6 +845,11 @@ sub _ask {
         $ticket->{context_pairs}=$pairs>=3 ? 3 : $pairs+1;
     }
     push @{$self->{rate}{$key}},$now;push @{$self->{rate}{__global__}},$now;
+    # Snapshot after charging this turn. A quota may free up during
+    # generation, so this guides wording only and never blocks admission.
+    my $close_turn=$depth>=MAX_FOLLOWUPS || $ticket->{daily_full}
+        || @{$self->{rate}{$key}}>=$cfg->{rate_max}
+        || @{$self->{rate}{__global__}}>=$cfg->{global_rate_max};
     my $signature=$self->_signature($cfg);
     my $owner={kind=>'conversation',implicit=>$implicit,room=>$key};
     $owner->{followup_actor}=$ticket->{actor} if $depth && !$recall;
@@ -944,7 +952,10 @@ sub _ask {
     if ($clarify && $cfg->{web} ne 'always') {
         $self->_decision('clarification');
         $self->_log_event({kind=>'intent',route=>'chat'});
-        $done->({ok=>1,answer=>$lang eq 'fr' ? 'Tu parles de qui ?' : 'Who do you mean?'});
+        my $reply=$close_turn
+            ? ($lang eq 'fr' ? 'Je ne sais pas de qui il s’agit.' : 'I cannot tell who you mean.')
+            : ($lang eq 'fr' ? 'Tu parles de qui ?' : 'Who do you mean?');
+        $done->({ok=>1,answer=>$reply});
         return 1;
     }
     my %overrides=('openai.API_URL'=>'https://api.openai.com/v1/responses',
@@ -968,7 +979,7 @@ sub _ask {
         $done->({ok=>0}) unless $worker;
         return $worker?1:0;
     };
-    my $engine=Mediabot::AI::MetaChat->new(conf=>$bot->{conf},settings=>$cfg,
+    my $engine=Mediabot::AI::MetaChat->new(conf=>$bot->{conf},settings=>$cfg,close_turn=>$close_turn,
         client=>$client,web=>$web,clock=>$self->{clock},
         schedule_grace=>sub {
             my ($delay,$advance)=@_;
@@ -1057,9 +1068,12 @@ sub _ask {
             $ticket->{context_pairs}=1;
             # Never restore older history or an unverified draft on a failed check.
             if ($action ne 'VERIFY' && $action ne 'FEEDBACK') {
-                $done->({ok=>1,intent_route=>'chat',answer=>$lang eq 'fr'
-                    ? 'Quel point veux-tu que je vérifie ? Tu as une source ?'
-                    : 'Which point should I check? Do you have a source?'});
+                my $reply=$close_turn
+                    ? ($lang eq 'fr' ? 'Je ne sais pas quel point vérifier.' : 'I cannot tell which point to check.')
+                    : ($lang eq 'fr'
+                        ? 'Quel point veux-tu que je vérifie ? Tu as une source ?'
+                        : 'Which point should I check? Do you have a source?');
+                $done->({ok=>1,intent_route=>'chat',answer=>$reply});
                 return;
             }
             $correction=$action;
