@@ -1212,14 +1212,14 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
     }
     # Simulate both orderings of a two-line reply and the provider callback.
     my $social=sub {
-        my ($ai,$base,$reply,$expected)=@_;
+        my ($ai,$base,$reply,$expected,$music)=@_;
         for my $i ($base..$base+2) {
             $ai->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
                 answer=>'Hello',task_type=>'conversation',speech_act=>'reaction',
                 needs_web=>0,external_fact=>'',query=>''})});
         }
         $ai->{calls}[$base+3]{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({
-            answer=>$reply,(defined($expected)?(expected_reply=>$expected):()),source_ids=>[],basis=>'supported',support=>[]})});
+            answer=>$reply,($music?(music=>$music):()),(defined($expected)?(expected_reply=>$expected):()),source_ids=>[],basis=>'supported',support=>[]})});
     };
     my $open=sub {
         my ($room,$ai,$rt)=fixture();
@@ -1564,6 +1564,54 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $call->{done}->({ok=>1,answer=>encode_json({decision=>'REACT',reaction=>'Mon alibi vient de se connecter.'})});
             is(scalar @sent,2,'one comeback');
             ok($turn->($room,'Reader','Et pourquoi ?'),'second follow-up slot remains available');
+        }
+        is((Mediabot::AI::MetaChat::_turn_result('{"decision":"MUSIC"}',0,0,0))[0],
+            'FAILED','music decision unavailable without a prior recommendation');
+        for my $mode (qw(rock pop language same other translate ignore expired logout peer guest_edit)) {
+            my ($room,$ai,$rt)=fixture();
+            $room->{irc}=bless({up=>1},'MB1797Transport');
+            $room->{nicks}{'#test'}=['Reader','Bob'];
+            my @lookups;
+            no warnings 'redefine';
+            local *Mediabot::AI::MetaRuntime::_youtube_link=sub {push @lookups,$_[2];1};
+            ask($room,'Reader','#test','Je voudrais découvrir un artiste');
+            $social->($ai,0,'Essaie Orage bleu de Studio !',undef,{artist=>'Studio',track=>'Orage bleu'});
+            is(scalar @lookups,1,'first track delivered');
+            my $line=$mode =~ /^(language|translate|guest_edit)$/?'en français':$mode eq 'same'?'du même artiste'
+                :$mode eq 'other'?'autre chose':$mode eq 'pop'?'pop':'rock';
+            local $account->{authenticated}=$mode ne 'logout' && $mode ne 'guest_edit';
+            $now+=$mode eq 'expired'?61:5;
+            $turn->($room,$mode eq 'peer'?'Bob':'Reader',$line);
+            if ($mode eq 'guest_edit') {
+                is(scalar @{$ai->{calls}},7,'ordinary guest edit bypasses music classifier');
+                $social->($ai,4,'Une traduction.');
+                is(scalar @lookups,1,'ordinary edit performs no lookup');
+                next;
+            }
+            if ($mode =~ /^(expired|logout|peer)$/) {
+                is(scalar @{$ai->{calls}},4,"$mode blocks music probe");
+                next;
+            }
+            is(scalar @{$ai->{calls}},5,"$mode classified once");
+            my $call=$ai->{calls}[4] or next;
+            like($call->{request}{system},qr/MUSIC/,'classifier distinguishes preferences');
+            my $decision=$mode eq 'translate'?'REPLY':$mode eq 'ignore'?'IGNORE':'MUSIC';
+            $call->{done}->({ok=>1,answer=>encode_json({decision=>$decision})});
+            if ($mode eq 'ignore') {
+                is(scalar @sent,1,'ignore leaves no extra message');
+            } elsif ($mode eq 'translate') {
+                $social->($ai,5,'Une traduction.');
+                unlike($ai->{calls}[8]{request}{system},qr/CHAT INTENT/,'preserve editing route');
+            } else {
+                is(scalar @{$ai->{calls}},8,'one ensemble for a music preference');
+                next unless @{$ai->{calls}}==8;
+                like($ai->{calls}[5]{request}{messages}[-2]{content},qr/Orage bleu/,'previous track in context');
+                $social->($ai,5,'Essaie Nuit claire de Studio !',undef,{artist=>'Studio',track=>'Nuit claire'});
+                like($ai->{calls}[8]{request}{system},qr/Keep compatible preferences/,'retain compatible preferences');
+                is_deeply($lookups[1],{artist=>'Studio',track=>'Nuit claire'},'new track sent to existing YouTube path');
+            }
+            is(scalar @lookups,$mode =~ /^(translate|ignore)$/?1:2,'only recommendations use YouTube');
+            ok(!$rt->channel_inflight('#test'),'channel released');
         }
         for my $mode (qw(oui ok yes non merci ignore react changed peer logout expired ordinary statement)) {
             my ($room,$ai,$rt)=fixture();

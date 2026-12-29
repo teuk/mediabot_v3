@@ -149,7 +149,7 @@ sub _decision {
         accepted_bare accepted_punctuated held_acknowledgement accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
         followup_expired followup_speaker followup_mention followup_channel
         followup_connection followup_policy followup_memory
-        held_fragment turn_joined turn_reopened turn_rate_limited turn_listen turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report turn_verify turn_feedback turn_unclear
+        held_fragment turn_joined turn_reopened turn_rate_limited turn_listen turn_music turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report turn_verify turn_feedback turn_unclear
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
@@ -473,7 +473,7 @@ sub _log_event {
 # No raw masks, clients or delivery callbacks. An incomplete fragment
 # is held only until the next line or the original deadline.
 sub _offer_followup {
-    my ($self,$key,$channel,$ticket,$signature,$depth,$asked,$expected)=@_;
+    my ($self,$key,$channel,$ticket,$signature,$depth,$asked,$expected,$music)=@_;
     # Beyond the normal pair, only a delivered question invites a
     # final answer. Authentication is checked on the incoming message.
     return if $depth>=3 || ($depth==2 && (!$asked || $ticket->{author_only}));
@@ -488,6 +488,7 @@ sub _offer_followup {
     weaken($binding->{irc});
     weaken($binding->{runtime});
     $windows->{$key}={at=>$now,depth=>$depth,asked=>$asked,signature=>$signature,binding=>$binding,
+        ($music ? (music_pick=>1) : ()),
         ($asked && $expected ? (expected_reply=>$expected) : ()),
         map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch author_only context_pairs)};
 }
@@ -702,11 +703,17 @@ sub handle_followup {
     my $binding=$window->{binding};
     return $self->_reject_followup('followup_connection') unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
     return $self->_reject_followup('followup_channel') unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
+    # A short edit after a track may be a listening preference. Keep
+    # ordinary editing unchanged for speakers outside the pilot.
+    my $music_edit=$window->{music_pick} && $candidate && !$intent && _safe_line($line)
+        && Mediabot::AI::MetaPolicy::brief_edit_cue($line)
+        && Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
+    $probe=1 if $music_edit;
     my $pilot=$window->{reopened} || $probe || $ack || $window->{acknowledged} || defined($window->{fragment});
     my $reason=_speaker_rejection($bot,$message,$nick,$channel,$line,$window->{actor},$pilot);
     return $self->_reject_followup($reason) if $reason;
     return 0 if $probe && Mediabot::AI::MetaKnowledge::plan($bot,$line,$self->{clock}->());
-    return 0 if $pilot && !Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
+    return 0 if $pilot && !$music_edit && !Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
     unless ($candidate || $probe || $ack) {
         $window->{aside}=1;
         $self->{followups}{channel_key($bot,$channel)}=$window;
@@ -723,7 +730,7 @@ sub handle_followup {
         return 0 unless _probe_candidate($joined)
             && !Mediabot::AI::MetaKnowledge::plan($bot,$joined,$self->{clock}->());
         $line=$joined;
-    } elsif ($probe && !$offer && $expected ne 'choice' && !$window->{acknowledged} && $age<60 && length($line)<=4
+    } elsif ($probe && !$offer && !$window->{music_pick} && $expected ne 'choice' && !$window->{acknowledged} && $age<60 && length($line)<=4
         && index($line,' ')==-1 && index($line,'?')==-1 && index($line,'!')==-1
     ) {
         $self->_hold_fragment($window,$line,60-$age);
@@ -879,7 +886,7 @@ sub _ask {
                     eval {
                         my $saved=$memory->commit_turn($ticket,$sent,\@displayed,$result->{intent_route});
                         $self->_offer_followup($key,$channel,$ticket,$signature,$depth,
-                            scalar($sent =~ /\?[^\p{L}\p{N}]*\z/),$result->{expected_reply})
+                            scalar($sent =~ /\?[^\p{L}\p{N}]*\z/),$result->{expected_reply},$result->{listening_query})
                             if $saved && $owns->() && !$owner->{interrupted};
                     };
                 }
@@ -971,6 +978,8 @@ sub _ask {
     my $direct=!$implicit && (@$messages>1 || @$room_nicks)
         && Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
     my $challenge=$direct && $ticket->{challenge} && @$messages>=3;
+    my $music_context=$probe && !$offer && $window && $window->{music_pick};
+    my $music_change=0;
     my ($explain,$correction)=(0,'');
     my $public=sub {
         my ($text)=@_;
@@ -983,7 +992,7 @@ sub _ask {
             bot_nick=>scalar(eval {$bot->{irc}->nick}),
             casemapping=>scalar(eval {$bot->{wit_runtime_state}->casemapping}),
             recent_chat=>$ticket->{recent_chat},recent_reply=>$ticket->{recent_reply},
-            correction=>$correction,public_query=>$public,
+            correction=>$correction,public_query=>$public,music_change=>$music_change,
             language=>$lang,answering_bot=>$probe,accepted_offer=>$offer,explain_turn=>$explain,on_done=>$done,is_current=>$alive);1};
         $done->({ok=>0,error=>'failed'}) unless $ok;
     };
@@ -1012,6 +1021,10 @@ sub _ask {
             $action='UNCLEAR';
         }
         $self->_decision('turn_'.lc($action));
+        if ($music_context && $action eq 'MUSIC') {
+            $music_change=1;
+            $action='REPLY';
+        }
         # A technical failure may leave one opportunity for a *new* line.
         # Never replay a fragment, extend the deadline or bypass admission.
         if ($probe && $action eq 'FAILED' && $retryable{$reason} && $window && !$window->{reopened}) {
@@ -1101,7 +1114,7 @@ sub _ask {
             $complete->($action,$reaction,$outcome);
         };
         my $started=eval {$engine->classify_turn($provider,\@exchange,$lang,$receive,
-            $direct,$acknowledged,$probe && $depth==3,$challenge,$offer)};
+            $direct,$acknowledged,$probe && $depth==3,$challenge,$offer,$music_context)};
         $receive->('FAILED',undef,'launch_failed') unless $started;
     };
     # Only the first in-flight probe may collect a detail. No timer or
