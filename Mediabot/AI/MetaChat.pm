@@ -203,7 +203,8 @@ sub submit {
         'Always include external_fact. For factual requests, state the specific independently verifiable information the speaker wants in external_fact and use needs_web=true. Resolve genuine factual follow-ups from history. For all other turns use external_fact="", needs_web=false, query="". Never copy a vague phrase into external_fact or invent a subject.',
         'Classify the last speech act in French or English. A reaction evaluates this exchange, acknowledges a reply or continues a joke. For a reaction use speech_act=reaction, task_type=conversation, needs_web=false and an empty query. A shared phrase is never a reason to search. For information, identify the specific external fact needed before proposing a search. An independent factual request overrides earlier banter.',
         'For a factual request seeking a single name or date, put only the proposed name or ISO date (year if requested) in fact_value. Use an empty string for other tasks, uncertainty, multiple events or multiple answers.',
-        'Return only JSON: {"fact_value":"","external_fact":"","answer":"brief draft, at most 900 characters","speech_act":"reaction|request|other","task_type":"conversation|calculation|translation|transformation|factual","needs_web":true or false,"query":"standalone search query resolving references using the conversation"}.';
+        'For a factual lookup of one quoted work, copy the sole artist explicitly named outside the title in the last user message into artist and include both in query. Leave artist empty for comparisons, guesses, missing artists or any other task.',
+        'Return only JSON: {"artist":"","fact_value":"","external_fact":"","answer":"brief draft, at most 900 characters","speech_act":"reaction|request|other","task_type":"conversation|calculation|translation|transformation|factual","needs_web":true or false,"query":"standalone search query resolving references using the conversation"}.';
     my %pending=map {$_=>1} @providers;my @drafts;my @failures;my $launching=1;my $finished=0;
     my $web_attempted=0;my $repair_attempted=0;my $route='research';
     my $finish=sub {
@@ -284,6 +285,7 @@ sub submit {
         my $needs=$route eq 'research';
         my %values;
         for my $draft (@drafts) {
+            delete $draft->{artist} unless $needs;
             my $value=delete $draft->{fact_value};
             $values{$value}=1 if $needs && $draft->{task_type} eq 'factual' && defined($value) && length($value)>=3;
         }
@@ -313,6 +315,7 @@ sub submit {
             unless (@queries) {$finish->({ok=>0,error=>'web_unavailable'});return}
             my $plan=research_plan(song=>$song,prompt=>$args{prompt},messages=>$args{messages},
                 drafts=>\@queries,date=>$date,domains=>$cfg->{domains});
+            delete $_->{artist} for @drafts;
             # The normal alternate can include raw participant wording.
             # Use only the planned, screened lookup for a disputed claim.
             $plan->{alternate_query}=$plan->{query} if $verify;
@@ -374,7 +377,10 @@ sub submit {
                 if (length $draft) {
                     $outcome='usable';
                     my $value=$parsed && !ref($parsed->{fact_value}) ? $parsed->{fact_value}//'':'';
+                    my $artist=$parsed && !ref($parsed->{artist}) ? $parsed->{artist}//'' : '';
                     push @drafts,{provider=>$provider,answer=>$draft,
+                        (length($artist) && length($artist)<=100 && $parsed->{needs_web}
+                            && ($parsed->{task_type}//'') eq 'factual' ? (artist=>clean($artist,100)) : ()),
                         (length($value)>=3 && length($value)<=80
                             ? (fact_value=>lc Mediabot::AI::MetaEvidence::_literal($value)) : ()),
                         (!$parsed || exists $parsed->{external_fact} || exists $parsed->{speech_act} || exists $parsed->{task_type}
