@@ -1447,6 +1447,72 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
             is_deeply($full->{source_urls},[$url],'unrestricted recall still sees stored references');
             is(scalar @{$full->{messages}},5,'limiting a view preserves the stored turns');
         }
+        for my $mode (qw(LAST REPLY NEW EXPLAIN HISTORY expired)) {
+            my ($room,$ai)=$start->();
+            ask($room,'Reader','#test','Parlons de la chanson Orage bleu.');
+            $decide->($ai,4,'NEW');
+            $social->($ai,5,'C’est un duo.');
+            $now+=200 if $mode eq 'expired';
+            ask($room,'Reader','#test','Qui le chante ?');
+            $decide->($ai,9,'LAST');
+            $social->($ai,10,'Un pianiste.');
+            $now+=101 if $mode eq 'expired';
+            my $line=$mode eq 'NEW'?'Passons aux jardins.':'Et sa partenaire dans ce duo ?';
+            if ($mode eq 'REPLY') {ok($turn->($room,'Reader',$line),'implicit second continuation')}
+            else {ask($room,'Reader','#test',$line)}
+            my $classifier=$ai->{calls}[14]{request};
+            is_deeply([map {$_->{content}} @{$classifier->{messages}}],
+                ['Qui le chante ?','Un pianiste.',$line],'classifier keeps one anonymous exchange');
+            $decide->($ai,14,$mode eq 'expired'?'LAST':$mode);
+            my $view=$ai->{calls}[15]{request}{messages};
+            my $size=$mode eq 'NEW'?1:$mode eq 'HISTORY'?7:$mode eq 'expired'||$mode eq 'EXPLAIN'?3:5;
+            is(scalar @$view,$size,"$mode scope");
+            like($view->[0]{content},qr/Orage bleu/,'work retained across pronouns') if $size==5;
+            unlike(join(' ',map {$_->{content}} @$view),qr/A translation/,'previous topic excluded')
+                unless $mode eq 'HISTORY';
+            $social->($ai,15,'On peut approfondir.');
+            is_deeply($ai->{calls}[18]{request}{messages},$view,'same scope for synthesis');
+            if ($mode eq 'LAST' || $mode eq 'NEW') {
+                $now+=61;
+                ask($room,'Reader','#test','Et après ?');
+                $decide->($ai,19,'LAST');
+                my $next=$ai->{calls}[20]{request}{messages};
+                is(scalar @$next,$mode eq 'LAST'?7:3,'advance only the selected topic');
+                if ($mode eq 'LAST') {
+                    $social->($ai,20,'On continue.');
+                    ask($room,'Reader','#test','Dans quel ordre ?');
+                    $decide->($ai,24,'LAST');
+                    is(scalar @{$ai->{calls}[25]{request}{messages}},7,'at most three preceding pairs');
+                } else {
+                    unlike(join(' ',map {$_->{content}} @$next),qr/Orage bleu|pianiste/,'no revival after NEW');
+                }
+            }
+        }
+        for my $mode (qw(same peer disputed replaced expired forgotten)) {
+            my $dir=tempdir(CLEANUP=>1);
+            my $path="$dir/state.json";
+            my $time=$now;
+            my $make=sub {Mediabot::AI::MetaMemory->new(path=>$path,clock=>sub {$time})};
+            my $memory=$make->();
+            my $begin=sub {$_[0]->begin_turn('#test',$_[1],$_[2],100,'Reader',0,$_[3])};
+            my $first=$begin->($memory,$mode eq 'peer'?'peer':'reader','Old reference');
+            $memory->commit_turn($first,'Old answer',[],'chat');
+            $time+=240 if $mode eq 'expired';
+            my $second=$begin->($memory,'reader',$mode eq 'disputed'?'Tu te trompes':'More detail');
+            $second->{context_pairs}=2;
+            $memory->commit_turn($second,'New answer',[],'chat');
+            if ($mode eq 'replaced') {
+                my $other=$make->();
+                $other->commit_turn($begin->($other,'reader','Another subject'),'Updated',[],'chat');
+            }
+            $memory->forget_actor('#test','reader') if $mode eq 'forgotten';
+            $time+=61 if $mode eq 'expired';
+            my $next=$begin->($memory,'reader','Continue',3);
+            is(scalar @{$next->{messages}},$mode eq 'same'?5:$mode eq 'forgotten'?1:3,
+                "$mode limits automatic context");
+            unlike(encode_json($memory->{topics}),qr/Old reference|New answer/,'topic cache contains no dialogue');
+            ok(!exists(history($dir)->[-1]{topic_pairs}),'no topic marker stored in history') unless $mode eq 'forgotten';
+        }
         for my $selection (qw(LAST HISTORY)) {
             my ($room,$ai)=$start->();
             ask($room,'Reader','#test','Parlons du jardin.');
