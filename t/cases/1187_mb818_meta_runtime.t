@@ -1513,6 +1513,75 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
             unlike(encode_json($memory->{topics}),qr/Old reference|New answer/,'topic cache contains no dialogue');
             ok(!exists(history($dir)->[-1]{topic_pairs}),'no topic marker stored in history') unless $mode eq 'forgotten';
         }
+        for my $mode (qw(supported insufficient native_empty disabled no_query unsafe_query feedback unclear personal expired peer)) {
+            my ($room,$ai,$rt)=$start->();
+            my $question=$mode eq 'personal'?'Mon prénom est Camille':'Qui chante le duo Orage bleu ?';
+            ask($room,'Reader','#test',$question);
+            $decide->($ai,4,'NEW');
+            $social->($ai,5,'Rejected answer');
+            $now+=301 if $mode eq 'expired';
+            $room->{conf}{'meta_ai.WEB_MODE'}='off' if $mode eq 'disabled';
+            $rt->{web_start}=sub {
+                my ($query,$callback,$plan)=@_;
+                push @queries,$query;
+                is($plan->{alternate_query},$query,'no raw correction as fallback query');
+                $callback->($mode eq 'native_empty'?{ok=>0}:{ok=>1,sources=>[{
+                    id=>1,url=>'https://www.example.org/news',kind=>'page_excerpt',
+                    text=>'The credits for Orage bleu list a different singer as the duet partner.'}]});
+                return 1;
+            };
+            my $line=$mode eq 'feedback'?'Tu te trompes, on plaisantait':'Tu te trompes, c’est Léa.';
+            ask($room,$mode eq 'peer'?'Bob':'Reader','#test',$line);
+            my $request=$ai->{calls}[9]{request};
+            if ($mode eq 'peer' || $mode eq 'expired') {
+                is(scalar @{$request->{messages}},1,"$mode never borrows a question");
+                unlike($request->{system},qr/VERIFY/,'no special decision outside recent dispute');
+                next;
+            }
+            is(scalar @{$request->{messages}},3,'one disputed pair plus correction');
+            is($request->{messages}[0]{content},$question,'retain the original question');
+            unlike(encode_json($request->{messages}),qr/Rejected answer|A translation/,'withhold answer and older topic');
+            like($request->{system},qr/VERIFY/,'classify public factual disputes');
+            $decide->($ai,9,$mode eq 'feedback'?'FEEDBACK':$mode eq 'unclear'?'UNCLEAR':'VERIFY');
+            if ($mode eq 'unclear') {
+                is(scalar @queries,0,'ambiguity stays local');
+                is(scalar @sent,3,'ask for clarification');
+                next;
+            }
+            my $query='Orage bleu duo interprètes';
+            for my $i (10..12) {
+                my $draft=$ai->{calls}[$i];
+                last unless $draft;
+                like($draft->{request}{messages}[0]{content},qr/\Q$question\E/,'writer sees original question');
+                unlike(encode_json($draft->{request}{messages}),qr/Rejected answer/,'no disputed answer');
+                $draft->{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({
+                    answer=>'Tu as raison !',task_type=>'factual',needs_web=>1,
+                    external_fact=>'duet credits',query=>$mode eq 'no_query'?'':$mode eq 'unsafe_query'?'avec Bob':$query})});
+            }
+            if ($mode eq 'feedback') {
+                is(scalar @queries,0,'social feedback stays off search despite votes');
+                final($ai,13,'Je reprends la blague.');
+                next;
+            }
+            if ($mode eq 'disabled' || $mode eq 'no_query' || $mode eq 'unsafe_query' || $mode eq 'personal') {
+                is(scalar @queries,0,"$mode avoids unsafe search");
+            } else {
+                is_deeply(\@queries,[$query],'search a resolved public subject');
+                if ($mode eq 'supported') {
+                    final($ai,13,'Le crédit indique une autre artiste.',[1]);
+                    while (my $timer=shift @timers) {$timer->[1]->()}
+                    like($sent[-1][1],qr/example\.org/,'supported correction carries a source');
+                    next;
+                }
+                my $result=$mode eq 'native_empty'?{ok=>1,answer=>'Tu as raison !',sources=>[]}:
+                    {ok=>1,answer=>encode_json({basis=>'insufficient',answer=>'Tu as raison !',source_ids=>[],support=>[]})};
+                $ai->{calls}[13]{done}->($result);
+                is(scalar @{$ai->{calls}},14,'no ungrounded recovery');
+            }
+            is(scalar @sent,3,"$mode produces one reply");
+            like($sent[-1][1],qr/source/,'ask for evidence instead of endorsing a claim');
+            ok(!$rt->channel_inflight('#test'),'channel released');
+        }
         for my $selection (qw(LAST HISTORY)) {
             my ($room,$ai)=$start->();
             ask($room,'Reader','#test','Parlons du jardin.');

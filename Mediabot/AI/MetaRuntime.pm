@@ -146,7 +146,7 @@ sub _decision {
     my ($self,$code)=@_;
     my %allowed=map {$_=>1} qw(
         accepted_bare accepted_punctuated held_acknowledgement accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
-        held_fragment turn_joined turn_reopened turn_rate_limited turn_listen turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report
+        held_fragment turn_joined turn_reopened turn_rate_limited turn_listen turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report turn_verify turn_feedback turn_unclear
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
@@ -576,12 +576,18 @@ sub _same_speaker {
     return 1;
 }
 
-# Eligibility only. The model decides whether this answers the bot.
-sub _probe_candidate {
+sub _safe_line {
     my ($line)=@_;
     return 0 unless length($line)<=200 && $line =~ /\A\p{L}/;
     return 0 if $line =~ m{[\p{C}@#:/=\\]|\w\.\w|[\w-]{32,}|\d{7}|
         \b(?:password|passwd|secret|token|mot\s+de\s+passe|mdp|api[-_ ]?key|cl[eé]\s+api)\b}ix;
+    return 1;
+}
+
+# Eligibility only. The model decides whether this answers the bot.
+sub _probe_candidate {
+    my ($line)=@_;
+    return 0 unless _safe_line($line);
     return 0 if standalone_request($line) || is_acknowledgement($line)
         || Mediabot::AI::MetaPolicy::disputes_answer($line);
     return 1;
@@ -904,12 +910,20 @@ sub _ask {
     my $messages=$ticket->{messages};
     my $direct=!$implicit && (@$messages>1 || @$room_nicks)
         && Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
-    my $explain=0;
+    my $challenge=$direct && $ticket->{challenge} && @$messages>=3;
+    my ($explain,$correction)=(0,'');
+    my $public=sub {
+        my ($text)=@_;
+        return 0 unless _safe_line($text) && !Mediabot::AI::MetaPolicy::_personal_context(lc $text);
+        my ($matches)=_room_context($bot,$channel,$text,[]);
+        return !@$matches;
+    };
     my $submit=sub {
         my $ok=eval {$engine->submit(messages=>$ticket->{messages},prompt=>$prompt,room_nicks=>$room_nicks,
             bot_nick=>scalar(eval {$bot->{irc}->nick}),
             casemapping=>scalar(eval {$bot->{wit_runtime_state}->casemapping}),
             recent_chat=>$ticket->{recent_chat},recent_reply=>$ticket->{recent_reply},
+            correction=>$correction,public_query=>$public,
             language=>$lang,answering_bot=>$probe,explain_turn=>$explain,on_done=>$done,is_current=>$alive);1};
         $done->({ok=>0,error=>'failed'}) unless $ok;
     };
@@ -918,7 +932,7 @@ sub _ask {
     # eventual reply. A declined line consumes budget but never enters history.
     my $recent=$ticket->{recent_reply} && @$messages>=3;
     unless ($recent || $direct) {$release->();return 1}
-    my @context=$recent ? @$messages[-3..-1] : ($messages->[-1]);
+    my @context=($recent || $challenge) ? @$messages[-3..-1] : ($messages->[-1]);
     my @exchange=map {+{%$_}} @context;
     for my $item (@exchange) {
         next unless $item->{role} eq 'user';
@@ -933,6 +947,10 @@ sub _ask {
         my ($action,$reaction,$reason)=@_;
         return if $settled++;
         unless ($alive->()) {$release->();return}
+        if ($challenge && $action eq 'VERIFY'
+            && (!$public->($exchange[0]{content}) || !$public->($prompt))) {
+            $action='UNCLEAR';
+        }
         $self->_decision('turn_'.lc($action));
         # A technical failure may leave one opportunity for a *new* line.
         # Never replay a fragment, extend the deadline or bypass admission.
@@ -942,6 +960,17 @@ sub _ask {
                 $self->{followups}{$key}={%$window,reopened=>1};
                 $self->_decision('turn_reopened');
             }
+        }
+        if ($challenge) {
+            $ticket->{context_pairs}=1;
+            # Never restore older history or an unverified draft on a failed check.
+            if ($action ne 'VERIFY' && $action ne 'FEEDBACK') {
+                $done->({ok=>1,intent_route=>'chat',answer=>$lang eq 'fr'
+                    ? 'Quel point veux-tu que je vérifie ? Tu as une source ?'
+                    : 'Which point should I check? Do you have a source?'});
+                return;
+            }
+            $correction=$action;
         }
         # Keep the selected context through deterministic continuations too.
         # HISTORY retains normal recall. No extra text is kept in the window.
@@ -1012,7 +1041,7 @@ sub _ask {
             $complete->($action,$reaction,$outcome);
         };
         my $started=eval {$engine->classify_turn($provider,\@exchange,$lang,$receive,
-            $direct,$acknowledged,$probe && $depth==3)};
+            $direct,$acknowledged,$probe && $depth==3,$challenge)};
         $receive->('FAILED',undef,'launch_failed') unless $started;
     };
     # Only the first in-flight probe may collect a detail. No timer or
