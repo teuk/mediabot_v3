@@ -766,7 +766,10 @@ sub _ask {
     if ($ticket->{error}) {$self->_notice($nick,$lang,$ticket->{error}) unless $implicit;return 1}
     $ticket->{metaai_policy_epoch}=policy_epoch($bot,$channel);
     # Advance only the transient window. A failed delivery never offers it.
-    $ticket->{context_pairs}=$context_pairs+1 if defined $context_pairs;
+    if (defined $context_pairs) {
+        my $pairs=(@{$ticket->{messages}}-1)/2;
+        $ticket->{context_pairs}=$pairs>=3 ? 3 : $pairs+1;
+    }
     push @{$self->{rate}{$key}},$now;push @{$self->{rate}{__global__}},$now;
     my $signature=$self->_signature($cfg);
     my $owner={kind=>'conversation',implicit=>$implicit,room=>$key};
@@ -943,7 +946,17 @@ sub _ask {
         # Keep the selected context through deterministic continuations too.
         # HISTORY retains normal recall. No extra text is kept in the window.
         if ($action ne 'HISTORY') {
-            $ticket->{context_pairs}=1+($recent && $action =~ /\A(?:LAST|EXPLAIN|REPLY|REACT)\z/ ? 1:0);
+            # Classification always sees one pair. Only a selected continuation
+            # can expand the writer's view, never beyond the admitted messages.
+            my $pairs=0;
+            if ($recent && ($action eq 'LAST' || $action eq 'REPLY' || $action eq 'REACT')) {
+                $pairs=$ticket->{topic_pairs}//1;
+                $pairs=(@$messages-1)/2 if 2*$pairs+1>@$messages;
+                @context=@$messages[-(2*$pairs+1)..-1];
+            } elsif ($recent && $action eq 'EXPLAIN') {
+                $pairs=1;
+            }
+            $ticket->{context_pairs}=$pairs>=3 ? 3 : $pairs+1;
         }
         if ($action eq 'LISTEN') {
             my $reply=$reaction // ($lang eq 'fr' ? 'Je t’écoute.' : 'I’m listening.');

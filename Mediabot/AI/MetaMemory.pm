@@ -154,6 +154,29 @@ sub _source_urls {
     return \@valid;
 }
 
+# Track only the extent of the delivered topic in this process. Verify the
+# suffix against the locked room before reuse, including after external writes.
+sub _topic_id {
+    my ($room,$count)=@_;
+    my $turns=$room->{turns};
+    return '' if @$turns<$count;
+    return sha256_hex(JSON::PP->new->canonical->utf8->encode([
+        $room->{incarnation},$room->{epoch},@$turns[-$count..-1]
+    ]));
+}
+sub _topic_pairs {
+    my ($self,$key,$room,$actor,$now)=@_;
+    my $topic=$self->{topics}{$key} or return 1;
+    return 1 unless $topic->{id} eq _topic_id($room,$topic->{count});
+    my $count=0;
+    for my $turn (reverse @{$room->{turns}}) {
+        last if $count>=$topic->{count} || $turn->{actor} ne $actor || $turn->{disputed}
+            || !defined($turn->{at}) || $turn->{at}>$now || $now-$turn->{at}>300;
+        ++$count;
+    }
+    return $count || 1;
+}
+
 sub begin_turn {
     my ($self,$scope,$nick,$prompt,$daily,$display,$recall_sources,$context_pairs)=@_;
     my $key=$self->_key($scope); my $actor=$self->actor($nick);
@@ -185,10 +208,14 @@ sub begin_turn {
             # A delivered factual answer can be edited without turning the
             # next challenge into banter. Never persist these ticket flags.
             $recall{recent_reply}=1 unless $last->{disputed};
+            $recall{topic_pairs}=$self->_topic_pairs($key,$room,$actor,$now) unless $last->{disputed};
             $recall{recent_chat}=1 if $last->{chat} && !$last->{disputed};
         }
         # Limit the view, not stored history. Apply the same boundary to
         # source recall so an acknowledgement cannot revive an earlier URL.
+        if (defined $context_pairs && $context_pairs>($recall{topic_pairs}//1)) {
+            $context_pairs=$recall{topic_pairs}//1;
+        }
         my @turns=@{$room->{turns}};
         splice @turns,0,@turns-$context_pairs if defined($context_pairs) && @turns>$context_pairs;
         my @messages;
@@ -217,7 +244,8 @@ sub begin_turn {
 sub commit_turn {
     my ($self,$ticket,$answer,$source_urls,$route)=@_;
     my $urls=_source_urls($source_urls);
-    return $self->_locked(sub {
+    my $topic;
+    my $saved=$self->_locked(sub {
         my ($state,$now)=@_; my $room=_ticket_room($state,$ticket);
         return (0,0) unless $room;
         my ($current_actor)=grep {$room->{actors}{$_} eq $ticket->{speaker}} keys %{$room->{actors}};
@@ -230,8 +258,24 @@ sub commit_turn {
             (@$urls ? (source_urls=>$urls) : ())};
         splice @{$room->{turns}},0,@{$room->{turns}}-$self->{turns} if @{$room->{turns}}>$self->{turns};
         $room->{at}=$now;
+        my $count=$ticket->{context_pairs}//1;
+        $count=3 if $count>3;
+        $count=@{$room->{turns}} if $count>@{$room->{turns}};
+        if ($count>1) {
+            $topic={count=>$count,id=>_topic_id($room,$count)};
+            my $topics=$self->{topics}||={};
+            if (keys(%$topics)>=128) {
+                delete $topics->{$_} for grep {!exists $state->{rooms}{$_}} keys %$topics;
+            }
+        }
         return (1,1);
     });
+    if ($saved) {
+        my $topics=$self->{topics}||={};
+        delete $topics->{$ticket->{scope}};
+        $topics->{$ticket->{scope}}=$topic if $topic;
+    }
+    return $saved;
 }
 sub current {
     my ($self,$ticket)=@_;
