@@ -147,6 +147,8 @@ sub _decision {
     my ($self,$code)=@_;
     my %allowed=map {$_=>1} qw(
         accepted_bare accepted_punctuated held_acknowledgement accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
+        followup_expired followup_speaker followup_mention followup_channel
+        followup_connection followup_policy followup_memory
         held_fragment turn_joined turn_reopened turn_rate_limited turn_listen turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report turn_verify turn_feedback turn_unclear
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
@@ -565,16 +567,20 @@ sub handle_unaddressed {
 }
 
 sub _same_speaker {
+    return _speaker_rejection(@_) ? 0 : 1;
+}
+
+sub _speaker_rejection {
     my ($bot,$message,$nick,$channel,$line,$actor,$require_member)=@_;
     my $id=_identity($bot,$message,$nick);
-    return 0 unless defined($id) && Mediabot::AI::MetaMemory->actor($id) eq $actor;
+    return 'followup_speaker' unless defined($id) && Mediabot::AI::MetaMemory->actor($id) eq $actor;
     my $mapping=$bot->{wit_runtime_state}->casemapping;
     my %members=map {fold_irc($_,$mapping)=>1} $bot->gethChannelsNicksOnChan($channel);
-    return 0 if $require_member && !$members{fold_irc($nick,$mapping)};
+    return 'followup_speaker' if $require_member && !$members{fold_irc($nick,$mapping)};
     while ($line =~ /($NICK_TOKEN)/g) {
-        return 0 if $members{fold_irc($1,$mapping)};
+        return 'followup_mention' if $members{fold_irc($1,$mapping)};
     }
-    return 1;
+    return;
 }
 
 sub _safe_line {
@@ -611,6 +617,14 @@ sub _hold_fragment {
         }
     };
     delete $window->{fragment} unless $armed;
+}
+
+# Only report fixed admission outcomes for an existing candidate window.
+# Keep the false return so normal IRC routing continues unchanged.
+sub _reject_followup {
+    my ($self,$code)=@_;
+    $self->_decision($code);
+    return 0;
 }
 
 sub handle_followup {
@@ -661,12 +675,13 @@ sub handle_followup {
         && length($line)<=120 && $line =~ /\A\p{L}/ && $line !~ m{[\x00-\x1f@#:/]});
     my $self=$bot->{_meta_ai_runtime} or return 0;
     my $age=$self->{clock}->()-$window->{at};
-    return 0 if $age<0 || $age>($window->{author_only}?120:60);
+    return $self->_reject_followup('followup_expired') if $age<0 || $age>($window->{author_only}?120:60);
     my $binding=$window->{binding};
-    return 0 unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
-    return 0 unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
+    return $self->_reject_followup('followup_connection') unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
+    return $self->_reject_followup('followup_channel') unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
     my $pilot=$window->{reopened} || $probe || $ack || $window->{acknowledged} || defined($window->{fragment});
-    return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$window->{actor},$pilot);
+    my $reason=_speaker_rejection($bot,$message,$nick,$channel,$line,$window->{actor},$pilot);
+    return $self->_reject_followup($reason) if $reason;
     return 0 if $probe && Mediabot::AI::MetaKnowledge::plan($bot,$line,$self->{clock}->());
     return 0 if $pilot && !Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
     unless ($candidate || $probe || $ack) {
@@ -675,11 +690,11 @@ sub handle_followup {
         return 0;
     }
     my $cfg=settings($bot->{conf});
-    return 0 unless sha256_hex(encode('UTF-8',$self->_scope($channel))) eq $window->{scope}
+    return $self->_reject_followup('followup_policy') unless sha256_hex(encode('UTF-8',$self->_scope($channel))) eq $window->{scope}
         && $self->_signature($cfg) eq $window->{signature}
         && policy_epoch($bot,$channel)==$window->{metaai_policy_epoch}
         && $self->_enabled($cfg,$channel);
-    return 0 unless $window->{author_only} || $self->_memory($cfg)->current($window);
+    return $self->_reject_followup('followup_memory') unless $window->{author_only} || $self->_memory($cfg)->current($window);
     if ($probe && defined($window->{fragment})) {
         my $joined=$window->{fragment}.' '.$line;
         return 0 unless _probe_candidate($joined)
