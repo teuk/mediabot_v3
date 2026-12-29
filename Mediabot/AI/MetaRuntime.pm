@@ -146,7 +146,7 @@ sub _decision {
     my ($self,$code)=@_;
     my %allowed=map {$_=>1} qw(
         accepted_bare accepted_punctuated accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
-        turn_reply turn_react turn_ignore turn_failed
+        turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
@@ -595,7 +595,7 @@ sub handle_followup {
             : $window->{author_only} eq 'author' ? 'credit_source' : 'recognition_source';
     }
     my $candidate=($intent && $line =~ /\?\s*\z/) || (!$window->{author_only} && _continuation($line,$window->{asked}));
-    my $probe=!$candidate && !$window->{author_only} && $window->{asked} && !$intent
+    my $probe=!$candidate && !$window->{author_only} && !$intent
         && _probe_candidate($line);
     # A short aside by this same speaker may intervene after a local
     # identity answer. Never promote it, retain its text or reset the clock.
@@ -800,22 +800,31 @@ sub _ask {
         },
         web_start=>sub {$self->_decision('web_attempt');return $web_start->(@_)},
         on_event=>sub {$self->_log_event($_[0])},evidence_mode=>'passage_ids');
+    # Explicit messages already have permission to receive an answer. Scope
+    # their history separately from admission of unaddressed messages.
+    my $messages=$ticket->{messages};
+    my $direct=!$implicit && (@$messages>1 || @$room_nicks)
+        && Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
+    my $explain=0;
     my $submit=sub {
         my $ok=eval {$engine->submit(messages=>$ticket->{messages},prompt=>$prompt,room_nicks=>$room_nicks,
             bot_nick=>scalar(eval {$bot->{irc}->nick}),
             casemapping=>scalar(eval {$bot->{wit_runtime_state}->casemapping}),
             recent_chat=>$ticket->{recent_chat},recent_reply=>$ticket->{recent_reply},
-            language=>$lang,answering_bot=>$probe,on_done=>$done,is_current=>$alive);1};
+            language=>$lang,answering_bot=>$probe,explain_turn=>$explain,on_done=>$done,is_current=>$alive);1};
         $done->({ok=>0,error=>'failed'}) unless $ok;
     };
-    unless ($probe) {$submit->();return 1}
+    unless ($probe || $direct) {$submit->();return 1}
     # The admission call uses the same quota and cancellation owner as the
     # eventual reply. A declined line consumes budget but never enters history.
-    my $messages=$ticket->{messages};
-    unless ($ticket->{recent_reply} && @$messages>=3) {$release->();return 1}
-    my @exchange=map {+{%$_}} @$messages[-3..-1];
-    for my $item (@exchange[0,2]) {
+    my $recent=$ticket->{recent_reply} && @$messages>=3;
+    unless ($recent || $direct) {$release->();return 1}
+    my @context=$recent ? @$messages[-3..-1] : ($messages->[-1]);
+    my @exchange=map {+{%$_}} @context;
+    for my $item (@exchange) {
+        next unless $item->{role} eq 'user';
         unless ($item->{content} =~ s/\Aspeaker\d+(?: \([^)]*\))?:\s*//) {
+            if ($direct) {@exchange=({role=>'user',content=>$prompt});last}
             $release->();return 1;
         }
     }
@@ -825,9 +834,18 @@ sub _ask {
         return if $settled++;
         unless ($alive->()) {$release->();return}
         $self->_decision('turn_'.lc($action));
-        if ($action eq 'REPLY') {
-            # No unrelated room history even when the ensemble takes over.
-            $ticket->{messages}=[@$messages[-3..-1]];
+        if ($direct && $action eq 'REPORT') {
+            my $reply=$lang eq 'fr' ? 'Ah, tu me racontais juste la scène. Compris !' : 'Got it, you were telling me what happened.';
+            $done->({ok=>1,answer=>$reply,intent_route=>'chat'});
+        } elsif ($direct || $action eq 'REPLY' || $action eq 'EXPLAIN') {
+            $explain=$recent && $action eq 'EXPLAIN';
+            if ($direct && ($action eq 'NEW' || $action eq 'FAILED')) {
+                $ticket->{messages}=[$messages->[-1]];
+                delete @$ticket{qw(recent_reply recent_chat)};
+                ($room_nicks)=_room_context($bot,$channel,$prompt,[]);
+            } elsif ($action ne 'HISTORY') {
+                $ticket->{messages}=\@context;
+            }
             $submit->();
         } elsif ($action eq 'REACT') {
             $done->({ok=>1,answer=>$reaction,intent_route=>'chat'});
@@ -835,7 +853,7 @@ sub _ask {
             $release->();
         }
     };
-    my $started=eval {$engine->classify_turn($providers[0],\@exchange,$lang,$decide)};
+    my $started=eval {$engine->classify_turn($providers[0],\@exchange,$lang,$decide,$direct)};
     $decide->('FAILED') unless $started;
     return 1;
 }
