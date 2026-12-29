@@ -787,6 +787,17 @@ sub _turn_health {
     }
 }
 
+# Rate refusal and classifier failure share one recovery opportunity.
+# The caller already discarded any held fragment before entering _ask.
+sub _reopen_followup {
+    my ($self,$key,$window,$now)=@_;
+    return unless $window && !$window->{reopened};
+    my $age=$now-$window->{at};
+    return unless $age>=0 && $age<=60 && keys(%{$self->{followups}})<128;
+    $self->{followups}{$key}={%$window,reopened=>1};
+    $self->_decision('turn_reopened');
+}
+
 sub _ask {
     my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe,$context_pairs,$acknowledged,$window,$offer)=@_;
     # Explicit addresses omit depth. A standalone implicit turn starts at zero.
@@ -827,6 +838,13 @@ sub _ask {
         $self->{rate}{$bucket}=[grep {$_<=$now && $now-$_<60} @{$self->{rate}{$bucket}||[]}];
     }
     if (@{$self->{rate}{$key}}>=$cfg->{rate_max} || @{$self->{rate}{__global__}}>=$cfg->{global_rate_max}) {
+        # Probes already passed pilot checks. Ordinary cues also need
+        # authenticated membership before preserving the window.
+        if ($window && !$window->{reopened} && ($probe ||
+            (_same_speaker($bot,$message,$nick,$channel,$prompt,$window->{actor},1)
+             && Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message)))) {
+            $self->_reopen_followup($key,$window,$now);
+        }
         $self->_decision(@{$self->{rate}{$key}}>=$cfg->{rate_max}?'channel_rate':'global_rate');
         $self->_notice($nick,$lang,'rate') unless $implicit;return 1;
     }
@@ -1055,14 +1073,8 @@ sub _ask {
             $music_change=1;
             $action='REPLY';
         }
-        # A technical failure may leave one opportunity for a *new* line.
-        # Never replay a fragment, extend the deadline or bypass admission.
-        if ($probe && $action eq 'FAILED' && $retryable{$reason} && $window && !$window->{reopened}) {
-            my $age=$self->{clock}->()-$window->{at};
-            if ($age>=0 && $age<=60 && keys(%{$self->{followups}})<128) {
-                $self->{followups}{$key}={%$window,reopened=>1};
-                $self->_decision('turn_reopened');
-            }
+        if ($probe && $action eq 'FAILED' && $retryable{$reason}) {
+            $self->_reopen_followup($key,$window,$self->{clock}->());
         }
         if ($challenge) {
             $ticket->{context_pairs}=1;
