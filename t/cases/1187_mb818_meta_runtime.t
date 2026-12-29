@@ -1123,6 +1123,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
     ok(!$runtime->channel_inflight('#test'),'an intervening speaker cancels speculative work');
     drafts($client,4,0);
     is(scalar @sent,1,'no late implicit reply');
+    my %rejected=(timeout=>'expired',peer=>'speaker',host=>'speaker',nick=>'mention',
+        policy=>'policy',rejoin=>'connection',transport=>'connection');
     for my $case (qw(timeout peer host nick policy rejoin transport unrelated)) {
         my ($bot,$client)=$start->();
         $now+=61 if $case eq 'timeout';
@@ -1134,6 +1136,22 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             "$case closes the window");
         ok(!$turn->($bot,'Reader',$question),"$case cannot revive an earlier window");
         is(scalar @{$client->{calls}},4,"$case sends no text to providers");
+        if (exists $rejected{$case}) {
+            is($bot->{logger}{lines}[-1],"META_AI decision=followup_$rejected{$case}",
+                "$case has a fixed diagnostic without speaker or message data");
+        }
+    }
+    for my $case (qw(channel memory)) {
+        my ($room,$ai)=$start->();
+        my $window=Mediabot::AI::MetaRuntime::take_followup($room,'Reader','#test',$question);
+        $window->{epoch}++ if $case eq 'memory';
+        my $channel=$case eq 'channel'?'#other':'#test';
+        my $before=scalar @{$room->{logger}{lines}};
+        is(Mediabot::AI::MetaRuntime::handle_followup($room,$window,
+            ['Reader','ident','public.example.org'],'Reader',$channel,$question),0,"$case refused");
+        is(scalar @{$ai->{calls}},4,"$case sends no text to providers");
+        is(scalar @{$room->{logger}{lines}},$before+1,"$case logs once");
+        is($room->{logger}{lines}[-1],"META_AI decision=followup_$case","$case fixed code");
     }
     {
         my ($bot,$client)=$start->();
