@@ -469,14 +469,22 @@ sub _log_event {
     }
     eval {$self->{bot}{logger}->log(0,$line)} if defined $line;
 }
+# Two ordinary follow-ups, then a direct question and finally only a
+# concrete invitation. Never keep extending a chain of offers.
+sub _allows_followup {
+    my ($depth,$asked,$local,$expected)=@_;
+    return 1 if $depth<2;
+    return 0 if $local || !$asked;
+    return 1 if $depth==2;
+    return $depth==3 && defined($expected) && ($expected eq 'choice' || $expected eq 'offer');
+}
+
 # A delivered turn offers only the next public line a chance to continue.
 # No raw masks, clients or delivery callbacks. An incomplete fragment
 # is held only until the next line or the original deadline.
 sub _offer_followup {
     my ($self,$key,$channel,$ticket,$signature,$depth,$asked,$expected,$music,$sent)=@_;
-    # Beyond the normal pair, only a delivered question invites a
-    # final answer. Authentication is checked on the incoming message.
-    return if $depth>=3 || ($depth==2 && (!$asked || $ticket->{author_only}));
+    return unless _allows_followup($depth,$asked,$ticket->{author_only},$expected);
     my $now=$self->{clock}->();
     my $windows=$self->{followups}||={};
     for my $room (keys %$windows) {
@@ -678,14 +686,14 @@ sub handle_followup {
         $self->{jobs}{$key}=$pending;
         return 1;
     }
-    my $invited=$window->{depth}==2;
-    return 0 if $window->{depth}>2 || ($invited && (!$window->{asked} || $window->{author_only}));
+    return 0 unless _allows_followup(@$window{qw(depth asked author_only expected_reply)});
+    my $invited=$window->{depth}>=2;
     my $intent=Mediabot::AI::MetaKnowledge::author_intent($line);
     if ($window->{author_only} && $line =~ /\A(?:(?:et\s+)?(?:comment\s+(?:tu\s+le\s+sais|le\s+sais-tu|tu\s+sais\s+[çc]a)|d['’]o[uù]\s+tu\s+sais\s+[çc]a)|(?:and\s+)?how\s+do\s+you\s+know(?:\s+that)?)\s*\?\s*\z/i) {
         $intent=$window->{author_only} =~ /^(?:room|nick)$/ ? 'irc_source'
             : $window->{author_only} eq 'author' ? 'credit_source' : 'recognition_source';
     }
-    # Even familiar cues must pass the semantic gate on the last turn.
+    # Even familiar cues must pass the semantic gate on invited turns.
     my $candidate=!$invited && (($intent && $line =~ /\?\s*\z/)
         || (!$window->{author_only} && _continuation($line,$window->{asked})));
     my $probe=!$candidate && !$window->{author_only} && !$intent
@@ -1125,7 +1133,7 @@ sub _ask {
             $complete->($action,$reaction,$outcome);
         };
         my $started=eval {$engine->classify_turn($provider,\@exchange,$lang,$receive,
-            $direct,$acknowledged,$probe && $depth==3,$challenge,$offer,$music_context)};
+            $direct,$acknowledged,$probe && $depth>=3,$challenge,$offer,$music_context)};
         $receive->('FAILED',undef,'launch_failed') unless $started;
     };
     # Only the first in-flight probe may collect a detail. No timer or
