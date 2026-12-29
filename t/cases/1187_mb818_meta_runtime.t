@@ -2086,6 +2086,21 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
         my $music={artist=>$artist,track=>$track};
         return Mediabot::AI::MetaRuntime::_video_match("$artist $track",{ok=>1,entries=>\@entries},$music);
     };
+    my $fan={id=>'FANS1234567',title=>'Nora Blanc - Orage bleu (Official Video)',channel_title=>'Nora Blanc Fans'};
+    my $live={id=>'LIVE1234567',title=>'Orage bleu Live',channel_title=>'Nora Blanc'};
+    my $audio={id=>'SONG1234567',title=>'Orage bleu',channel_title=>'Nora Blanc - Topic'};
+    my $clip={id=>'CLIP1234567',title=>'Nora Blanc - Orage bleu (Clip officiel)',channel_title=>'NoraBlancVEVO'};
+    my $winner=$pick->('Nora Blanc','Orage bleu',$fan,$live,$clip);
+    is($winner->{id},$clip->{id},'artist clip beats fan upload and unsolicited live');
+    like($winner->{preview},qr/Clip officiel.*NoraBlancVEVO/,'preview belongs to the selected video');
+    is($pick->('Nora Blanc','Orage bleu',$audio,$clip)->{id},$clip->{id},'prefer clip to topic audio');
+    is($pick->('Nora Blanc','Orage bleu',$live,$audio)->{id},$audio->{id},'prefer topic audio to unsolicited live');
+    is($pick->('Nora Blanc','Orage bleu Live',$clip,$live)->{id},$live->{id},'explicit live request retained');
+    is($pick->('Nora Blanc','Orage bleu',$audio,{%$audio,id=>'NEXT1234567'})->{id},$audio->{id},
+        'retain search order on ties');
+    is($pick->('Nora Blanc','Orage bleu',$live)->{id},$live->{id},'sole live result remains available');
+    is(Mediabot::AI::MetaRuntime::_video_match('Orage bleu',{ok=>1,entries=>[$fan,$clip]})->{id},
+        $fan->{id},'direct YouTube requests retain first matching result');
     my $entry={id=>'ABCdef12345',title=>'Orage bleu',channel_title=>'EtoileDuNordVEVO'};
     is($pick->('Étoile du Nord','Orage bleu',$entry)->{id},$entry->{id},'compact artist channel with exact VEVO suffix');
     for my $bad ('EtoileDuNordVEVOFans','AutreEtoileDuNordVEVO','Étoile Nord du','Etoile du Nordique') {
