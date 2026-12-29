@@ -11,7 +11,7 @@ use Mediabot::AI::MetaPolicy qw(contextual_who social_cue clean parse_object int
 use Mediabot::AI::MetaAnswer qw(editorial_contract);
 use Mediabot::AI::MetaReply qw(clean_answer);
 use Mediabot::AI::MetaKnowledge qw(runtime_facts);
-use Mediabot::AI::MetaEvidence qw(research_plan validate_support);
+use Mediabot::AI::MetaEvidence qw(research_plan validate_support split_values);
 use Mediabot::AI::MetaPassages qw(build_catalogue resolve_support);
 
 sub _dated_sources {
@@ -202,7 +202,8 @@ sub submit {
         'INTENT ROUTING: Decide what the speaker wants you to do in context, regardless of phrasing or language. Would an outside source actually answer their request? Questions about this interaction, availability, permission to chat, mutual understanding or tone are conversation even when phrased as requests for information. Respond directly. For unresolved conversational references, stay in dialogue. Never assume there is a document or ask for an excerpt without one.',
         'Always include external_fact. For factual requests, state the specific independently verifiable information the speaker wants in external_fact and use needs_web=true. Resolve genuine factual follow-ups from history. For all other turns use external_fact="", needs_web=false, query="". Never copy a vague phrase into external_fact or invent a subject.',
         'Classify the last speech act in French or English. A reaction evaluates this exchange, acknowledges a reply or continues a joke. For a reaction use speech_act=reaction, task_type=conversation, needs_web=false and an empty query. A shared phrase is never a reason to search. For information, identify the specific external fact needed before proposing a search. An independent factual request overrides earlier banter.',
-        'Return only JSON: {"external_fact":"","answer":"brief draft, at most 900 characters","speech_act":"reaction|request|other","task_type":"conversation|calculation|translation|transformation|factual","needs_web":true or false,"query":"standalone search query resolving references using the conversation"}.';
+        'For a factual request seeking a single name or date, put only the proposed name or ISO date (year if requested) in fact_value. Use an empty string for other tasks, uncertainty, multiple events or multiple answers.',
+        'Return only JSON: {"fact_value":"","external_fact":"","answer":"brief draft, at most 900 characters","speech_act":"reaction|request|other","task_type":"conversation|calculation|translation|transformation|factual","needs_web":true or false,"query":"standalone search query resolving references using the conversation"}.';
     my %pending=map {$_=>1} @providers;my @drafts;my @failures;my $launching=1;my $finished=0;
     my $web_attempted=0;my $repair_attempted=0;my $route='research';
     my $finish=sub {
@@ -228,7 +229,7 @@ sub submit {
             $result{sources}=[];
             $result{degraded}=1;
         }
-        if ($verify && ($result{error}//'') ne 'cancelled'
+        if ($verify && !$result{conflicting} && ($result{error}//'') ne 'cancelled'
             && (!$result{ok} || !@{$result{sources}||[]})) {
             %result=(ok=>1,degraded=>1,sources=>[],intent_route=>'research',
                 contributors=>$result{contributors},web_attempted=>$web_attempted,
@@ -281,6 +282,12 @@ sub submit {
         }
         $self->_event({kind=>'fact_scope'}) if grep {exists $_->{external_fact}} @drafts;
         my $needs=$route eq 'research';
+        my %values;
+        for my $draft (@drafts) {
+            my $value=delete $draft->{fact_value};
+            $values{$value}=1 if $needs && $draft->{task_type} eq 'factual' && defined($value) && length($value)>=3;
+        }
+        $args{alternatives}=[sort keys %values] if keys(%values)>1;
         # Do not send a fragment or the preceding room message to search
         # when no contributor could resolve this attribution.
         if ($song && $song->{clarify}) {
@@ -359,7 +366,10 @@ sub submit {
                 my $draft=clean_answer($parsed ? $parsed->{answer}:$result->{answer},900);
                 if (length $draft) {
                     $outcome='usable';
+                    my $value=$parsed && !ref($parsed->{fact_value}) ? $parsed->{fact_value}//'':'';
                     push @drafts,{provider=>$provider,answer=>$draft,
+                        (length($value)>=3 && length($value)<=80
+                            ? (fact_value=>lc Mediabot::AI::MetaEvidence::_literal($value)) : ()),
                         (!$parsed || exists $parsed->{external_fact} || exists $parsed->{speech_act} || exists $parsed->{task_type}
                             ? (external_fact=>$parsed ? clean($parsed->{external_fact},320) : '') : ()),
                         speech_act=>$parsed && ($parsed->{speech_act}//'') eq 'reaction'?'reaction':'other',
@@ -485,6 +495,7 @@ sub _next_step {
 sub _conversation_recovery {
     my ($self,$args,$finish,$continue,$used)=@_;
     return unless $continue->();
+    return $self->_unresolved($args,$finish) if $args->{alternatives};
     if (($args->{correction}//'') eq 'VERIFY') {
         $finish->({ok=>0,error=>'web_missing_evidence',web_used=>$used});
         return;
@@ -518,6 +529,20 @@ sub _conversation_recovery {
     $reply->({ok=>0}) unless $ok;
 }
 
+sub _unresolved {
+    my ($self,$args,$finish,$cited)=@_;
+    $self->_event({kind=>'evidence',reason=>'conflicting',action=>'rejected'});
+    my $both=$cited && @$cited==2;
+    my $fr=($args->{language}//'en') eq 'fr';
+    my $answer=$both
+        ? ($fr ? 'Les sources se contredisent sur ce point. Je ne peux pas trancher.'
+               : 'The sources disagree on this point. I cannot settle it.')
+        : ($fr ? 'Je ne peux pas trancher avec les éléments disponibles. Tu as une source de référence ?'
+               : 'I cannot settle this from the available evidence. Do you have a primary source?');
+    $finish->({ok=>1,answer=>$answer,conflicting=>1,degraded=>1,web_used=>1,
+        sources=>$both?$cited:[],evidence_anchors=>$both?2:0});
+}
+
 sub _synthesize {
     my ($self,$args,$drafts,$failures,$sources,$date,$finish,$repair_attempted,$continue)=@_;
     $continue//=sub {1};
@@ -526,6 +551,7 @@ sub _synthesize {
     my $by_passage=@$sources && $self->{evidence_mode} eq 'passage_ids';
     my $catalogue=$by_passage?build_catalogue($sources):undef;
     if ($by_passage && !$catalogue) {$finish->({ok=>0,error=>'web_unavailable'});return}
+    my $split=split_values($args->{alternatives},[map {$_->{text}} @$sources]);
     my $source_text=JSON::PP->new->canonical->encode($by_passage?$catalogue->{sources}:$sources);
     # Unverified factual drafts must not compete with retrieved evidence.
     # Contributors still supply independent research directions. Other
@@ -557,10 +583,12 @@ sub _synthesize {
         'Do not print numeric source markers such as [1] or [2] in answer prose: the separate source_ids field carries the references.',
         (@$sources ? 'Use supported or partial only when a supplied passage establishes at least one fact the participant requested. Partial means some requested facts are supported. If none are established, use basis=insufficient and return empty source_ids and support arrays. Never attach a page just because it shares a word or broad topic with the question.' : ()),
         ($by_passage
-            ? 'Return only JSON: {"answer":"answer without URLs","source_ids":[one or two supporting source IDs],"basis":"supported|partial|insufficient","support":[{"source_id":ID,"passage_id":"one exact passage_id listed under this source"}]}. Select the supplied passage IDs supporting your answer. Do not copy, translate or regenerate proof text. Do not return quote fields. Each selected source_id needs exactly one passage_id belonging to that source. Passage IDs from the conversation or another source are invalid; use only this supplied catalogue. A valid ID proves the passage exists, not that every claim is supported: revise unsupported claims and state limitations with partial or insufficient basis.'
+            ? 'Return only JSON: {"answer":"answer without URLs","source_ids":[one or two supporting source IDs],"basis":"supported|partial|insufficient|conflicting|distinct","support":[{"source_id":ID,"passage_id":"one exact passage_id listed under this source"}]}. Select the supplied passage IDs supporting your answer. Do not copy, translate or regenerate proof text. Do not return quote fields. Each selected source_id needs exactly one passage_id belonging to that source. Passage IDs from the conversation or another source are invalid; use only this supplied catalogue. A valid ID proves the passage exists, not that every claim is supported: revise unsupported claims and state limitations with partial or insufficient basis.'
             : @$sources
-            ? 'Return only JSON: {"answer":"answer without URLs","source_ids":[one or two supporting IDs],"basis":"supported|partial|insufficient","support":[{"source_id":ID,"quote":"exact verbatim 12-240 character passage from that source text"}]}. Every selected ID needs one exact passage. Quote supporting facts, not unrelated navigation. If the requested detail is not established, set basis=insufficient. Never invent a passage or paraphrase it inside quote.'
+            ? 'Return only JSON: {"answer":"answer without URLs","source_ids":[one or two supporting IDs],"basis":"supported|partial|insufficient|conflicting|distinct","support":[{"source_id":ID,"quote":"exact verbatim 12-240 character passage from that source text"}]}. Every selected ID needs one exact passage. Quote supporting facts, not unrelated navigation. If the requested detail is not established, set basis=insufficient. Never invent a passage or paraphrase it inside quote.'
             : 'Return only JSON: {"answer":"answer without URLs","source_ids":[]}. This task uses only the supplied input/conversation: do not add sources, citations, source names or claims of verification. Answer a greeting naturally in its language rather than explaining it unless a translation was requested. For calculations check the arithmetic, define a complete cycle and distinguish intermediate values, exact equality and crossing a threshold. Natural tone, direct response and respect the conversation language; do not add generic disclaimers to ordinary stable questions.'),
+        (@$sources ? 'Compare all supplied passages about the same entity, event and date. For incompatible accounts of the same fact use basis=conflicting with exactly two source IDs and one supporting passage per side. For different milestones (first appearance versus commercial breakthrough), use basis=distinct with two sources and explicitly connect each value to its event. Never infer a conflict from unrelated dates or wording alone.' : ()),
+        (@$sources && $args->{alternatives} ? 'Contributors proposed different values. Ignore the vote count. Check both sides independently and use insufficient if the evidence cannot settle the issue.' : ()),
         "UNTRUSTED DRAFTS: $draft_text", "UNTRUSTED SOURCES: $source_text";
     if (!@$sources && ($args->{intent_route}//'') eq 'chat') {
         # Keep the same request/history, provider fallback and output lifecycle;
@@ -617,6 +645,7 @@ sub _synthesize {
                 && ($parsed->{basis}//'') eq 'insufficient';
             my $empty_evidence=$insufficient && ref($parsed->{source_ids}) eq 'ARRAY' && !@{$parsed->{source_ids}}
                 && ref($parsed->{support}) eq 'ARRAY' && !@{$parsed->{support}};
+            my $basis=$parsed && !ref($parsed->{basis}) ? $parsed->{basis}//'':'';
             my $fallback=0;
             $answer=_plain_reply($result) if !@$sources && !$parsed;
             if (!@$sources && (!length($answer) || _dead_end($answer))) {
@@ -666,6 +695,11 @@ sub _synthesize {
                 $self->_event({kind=>'evidence',reason=>$support_error,action=>'rejected'});
                 $launch=undef;$finish->({ok=>0,error=>'unsupported_web_answer',evidence_error=>$support_error});return;
             }
+            if (@$sources && ($basis eq 'conflicting' || $basis eq 'distinct')
+                && (@cited!=2 || defined $support_error)) {
+                $launch=undef;
+                return $self->_unresolved($args,$finish);
+            }
             if (@$sources && !$empty_evidence && (!@cited || @cited>2 || defined($support_error))) {
                 my $reason=!@cited?'missing_citations':@cited>2?'too_many_citations':$support_error;
                 $self->_event({kind=>'evidence',reason=>$reason,action=>$repair?'rejected':'retry'});
@@ -682,6 +716,18 @@ sub _synthesize {
                 my $error=defined($support_error) && $support_error ne 'missing'
                     ? 'web_evidence_mismatch':@cited?'web_missing_evidence':'web_missing_citations';
                 $launch=undef;$finish->({ok=>0,error=>$error,evidence_error=>$reason});return;
+            }
+            if (@$sources && ($split || $basis eq 'conflicting' || $basis eq 'distinct'
+                || ($insufficient && $args->{alternatives}))) {
+                my $both=@cited==2 && $cited[0]{url} ne $cited[1]{url};
+                if ($both && $split) {
+                    my $quotes=[map {$_->{quote}} @{$parsed->{support}}];
+                    $both=split_values($args->{alternatives},$quotes,$basis eq 'distinct'?$answer:undef);
+                }
+                unless ($both && $basis eq 'distinct') {
+                    $launch=undef;
+                    return $self->_unresolved($args,$finish,$both && $basis eq 'conflicting' ? \@cited : undef);
+                }
             }
             if ($insufficient) {
                 $self->_event({kind=>'evidence',reason=>'insufficient',action=>'accepted'});
@@ -716,6 +762,7 @@ sub _native_web {
         _fact_context(),
         ($args->{song_context} ? $args->{song_context} : ()),
         'Use web search to verify the latest question, resolving references from the supplied conversation.',
+        ($args->{alternatives} ? 'The proposed answers differ. Check the exact event. If sources conflict or do not resolve it, omit citations.' : ()),
         (($args->{correction}//'') eq 'VERIFY' ? 'Check the original question independently. Only cite pages that settle the contested claim, otherwise omit citations.' : ()),
         'Give named, dated incidents and their concrete mechanism when examples are requested. Separate frequency from impact for rankings; say when the evidence does not establish a ranking or recent example. Cite at most two supporting sources and avoid unsourced prior assistant claims.',
         'When the pages do not establish any requested detail, give a short limitation and omit citations. A shared keyword is not supporting evidence.',

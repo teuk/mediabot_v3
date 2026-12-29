@@ -63,7 +63,7 @@ sub resolve_support {
     return (undef,'missing') unless ref($parsed) eq 'HASH'
         && exists($parsed->{basis}) && exists($parsed->{support});
     return (undef,'invalid') unless defined($parsed->{basis}) && !ref($parsed->{basis})
-        && $parsed->{basis}=~/\A(?:supported|partial|insufficient)\z/
+        && $parsed->{basis}=~/\A(?:supported|partial|insufficient|conflicting|distinct)\z/
         && ref($parsed->{support}) eq 'ARRAY' && @{$parsed->{support}}<=2
         && ref($cited) eq 'ARRAY' && @$cited && @$cited<=2;
     return (undef,'missing') unless @{$parsed->{support}};

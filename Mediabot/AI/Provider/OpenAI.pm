@@ -72,7 +72,7 @@ sub build_payload {
                         answer=>{type=>'string'},
                         source_ids=>{type=>'array',maxItems=>2,
                             items=>{type=>'integer',enum=>[1,2,3]}},
-                        basis=>{type=>'string',enum=>[qw(supported partial insufficient)]},
+                        basis=>{type=>'string',enum=>[qw(supported partial insufficient conflicting distinct)]},
                         support=>{type=>'array',maxItems=>2,
                             items=>{type=>'object',additionalProperties=>JSON::PP::false,
                                 properties=>{source_id=>{type=>'integer',enum=>[1,2,3]},

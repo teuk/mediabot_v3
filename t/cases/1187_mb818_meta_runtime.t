@@ -963,6 +963,68 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         is(scalar keys %{$runtime->{jobs}},0,'channel is available immediately');
     }
 }
+# A majority of drafts cannot settle a disagreement between sources.
+for my $case (qw(split reverse explicit distinct incomplete confirmed insufficient legacy names wrong_pair missing)) {
+    my ($room,$ai,$rt)=fixture();
+    my ($left,$right)=$case eq 'names'?('Alma Nord','Jules Sud'):('1981','1987');
+    my @texts=("The premiere of Blue Moon was in $left.",
+        "The premiere of Blue Moon was in $right.");
+    @texts=("Blue Moon starred $left.","Blue Moon starred $right.") if $case eq 'names';
+    $texts[1]="The commercial release of Blue Moon was in $right." if $case eq 'distinct';
+    $texts[1]=$texts[0] if $case eq 'confirmed';
+    $rt->{web_start}=sub {
+        push @queries,$_[0];
+        $_[1]->({ok=>1,sources=>[map {+{id=>$_,url=>"https://example.org/$_",text=>$texts[$_-1]}} 1,2]});
+        return 1;
+    };
+    ask($room,'Reader','#test',$case eq 'names'?'Qui jouait dans Blue Moon ?':'Quand a eu lieu la première de Blue Moon ?');
+    for my $i ($case eq 'reverse'?(2,1,0):(0,1,2)) {
+        my $value=$i==1?$right:$left;
+        $ai->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
+            task_type=>'factual',answer=>"PRIVATE_DRAFT $value",external_fact=>'premiere',needs_web=>1,
+            query=>'Blue Moon premiere',($case eq 'legacy'||$case eq 'explicit'?():(fact_value=>$value))})});
+    }
+    my $call=$ai->{calls}[3];
+    my $system=$call->{request}{system};
+    if ($case eq 'split') {
+        like($ai->{calls}[0]{request}{system},qr/"fact_value":"","external_fact":""/,'request comparable candidate values');
+        my $payload=decode_json(Mediabot::AI::Provider::OpenAI::build_payload(
+            {%{$call->{request}},model=>'gpt-4o'},{api_style=>'responses'}));
+        my $choices=$payload->{text}{format}{schema}{properties}{basis}{enum};
+        ok((grep {$_ eq 'conflicting'} @$choices),'structured conflict supported');
+        ok((grep {$_ eq 'distinct'} @$choices),'structured distinction supported');
+    }
+    unlike($system,qr/PRIVATE_DRAFT/,'unverified answers withheld');
+    my ($json)=$system=~/^UNTRUSTED SOURCES: ([^\n]+)/m;
+    my $catalogue=decode_json($json);
+    my $basis=$case eq 'explicit'||$case eq 'missing'?'conflicting':
+        $case eq 'distinct'||$case eq 'incomplete'||$case eq 'wrong_pair'?'distinct':
+        $case eq 'insufficient'?'insufficient':'supported';
+    my @ids=$case eq 'insufficient'||$case eq 'missing'?():
+        $case eq 'distinct'||$case eq 'explicit'||$case eq 'wrong_pair'?(1,2):(1);
+    my $answer=$case eq 'distinct'?'Premiere in 1981, commercial release in 1987.':"Definitely $left.";
+    my $result={ok=>1,answer=>encode_json({basis=>$basis,answer=>$answer,source_ids=>\@ids,
+        support=>[map {+{source_id=>$_,passage_id=>$catalogue->[$_-1]{passages}[0]{passage_id}}} @ids]})};
+    $call->{done}->($result);
+    $call->{done}->($result);
+    while (my $timer=shift @timers) {$timer->[1]->()}
+    my $logs=join(' ',@{$room->{logger}{lines}});
+    if ($case eq 'distinct'||$case eq 'confirmed'||$case eq 'legacy') {
+        is($sent[0][1],$answer,"$case keeps supported answer");
+    } else {
+        like($sent[0][1]//'',qr/trancher/,"$case withholds a categorical answer");
+        unlike($sent[0][1]//'',qr/Definitely/,'no unsupported choice');
+    }
+    if ($case eq 'explicit'||$case eq 'distinct') {
+        like($sent[1][1]//'',qr/example\.org\/1.*example\.org\/2/,'both checked references');
+    }
+    is(scalar @sent,($case eq 'distinct'||$case eq 'confirmed'||$case eq 'legacy'||$case eq 'explicit')?2:1,
+        'no one-sided reference for unresolved conflict');
+    is(scalar @queries,1,'no repeat lookup');
+    is(scalar @{$ai->{calls}},4,'no extra model request');
+    unlike($logs,qr/PRIVATE_DRAFT|Blue Moon|1981|1987/,'no values in diagnostics');
+    ok(!$rt->channel_inflight('#test'),'release channel');
+}
 {
     my $question='Et qui jouait avec elle ?';
     my $turn=sub {
