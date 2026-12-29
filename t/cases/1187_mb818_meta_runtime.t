@@ -1546,6 +1546,44 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             }
             ok(!$rt->channel_inflight('#test') && !$rt->channel_inflight('#other'),'both channels released');
         }
+        for my $mode (qw(recover repeated interrupted elapsed stale logout)) {
+            my ($room,$ai,$rt)=$open->();
+            my $start=$now;
+            my $fail=sub {
+                my ($index)=@_;
+                $ai->{calls}[$index]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
+                $ai->{calls}[$_]{done}->({ok=>0,status=>503}) for $index+1..$index+2;
+                Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
+                $room->{wit_runtime_state}{generation}++ if $mode eq 'stale';
+                $ai->{calls}[$index+3]{done}->({ok=>0,status=>503});
+            };
+            $now+=10;
+            $turn->($room,'Reader','Je cherche une explication');
+            $fail->(4);
+            ok(@{$ai->{calls}}==8 && @sent==1 && !@notices,'total draft failure stays silent without retry');
+            $now=$start+($mode eq 'elapsed'?61:12);
+            local $account->{authenticated}=$mode ne 'logout';
+            my $fresh='Je voudrais comprendre le problème';
+            $turn->($room,'Reader',$fresh);
+            if ($mode eq 'recover' || $mode eq 'repeated') {
+                is(scalar @{$ai->{calls}},9,"$mode classifies a fresh follow-up");
+                if (my $call=$ai->{calls}[8]) {
+                    is_deeply([map {$_->{content}} @{$call->{request}{messages}}],
+                        ['Bonjour !','Salut ! Quel est le problème ? 🙂',$fresh],'no replay of the failed turn');
+                    if ($mode eq 'repeated') {
+                        $fail->(8);
+                        ok(!$turn->($room,'Reader',$fresh),'no second recovery after draft failure');
+                    } else {
+                        $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+                        is(scalar @sent,2,'one reply to the fresh line');
+                    }
+                }
+            } else {
+                is(scalar @{$ai->{calls}},8,"$mode prevents recovery");
+            }
+            ok(!$rt->channel_inflight('#test'),'release channel after draft failure');
+            $now=$start;
+        }
         for my $mode (qw(channel global cue repeated expired peer logout outsider failed)) {
             my ($room,$ai,$rt)=$open->();
             my $start=$now;

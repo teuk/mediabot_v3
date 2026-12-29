@@ -787,7 +787,7 @@ sub _turn_health {
     }
 }
 
-# Capacity, rate and classifier failures share one recovery opportunity.
+# Capacity, rate, classifier and draft failures share one recovery opportunity.
 # The caller already discarded any held fragment before entering _ask.
 sub _reopen_followup {
     my ($self,$key,$window,$now)=@_;
@@ -911,6 +911,11 @@ sub _ask {
             $error='failed' unless !ref($error) && $known{$error};
             my $contributors=ref($result) eq 'HASH' && ref($result->{contributors}) eq 'ARRAY'
                 ? scalar(grep {!ref($_) && /\A(?:openai|anthropic|gemini)\z/} @{$result->{contributors}}):0;
+            # Only a classified pilot follow-up with no usable draft can
+            # recover here. Evidence and delivery failures stay terminal.
+            if ($probe && $error eq 'all_providers_failed') {
+                $self->_reopen_followup($key,$window,$self->{clock}->());
+            }
             my $line='[WARN] META_AI failed code='.$error.' contributors='.$contributors
                 .' degraded='.(ref($result) eq 'HASH' && $result->{degraded}?1:0)
                 .' web_attempted='.(ref($result) eq 'HASH' && $result->{web_attempted}?1:0)
