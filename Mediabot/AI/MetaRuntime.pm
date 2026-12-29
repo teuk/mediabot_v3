@@ -835,6 +835,17 @@ sub _ask {
                     };
                 }
                 $release->();
+                # A recommendation must not hold the conversation slot while
+                # YouTube is running, or release a later request on completion.
+                if (defined($sent) && !$recall && !$owner->{interrupted}
+                    && $result->{listening_query} && !@$sources) {
+                    my $window=$self->{followups}{$key};
+                    my $fresh=sub {
+                        !$self->{jobs}{$key} && $current->()
+                            && (!$window || ($self->{followups}{$key}//0)==$window)
+                    };
+                    $self->_youtube_link($channel,$result->{listening_query},$lang,$fresh,undef,$key,$cfg);
+                }
                 my $shortened=grep {$urls->{$_} ne $_} keys %$urls;
                 my $anchors=defined($result->{evidence_anchors}) && !ref($result->{evidence_anchors})
                     && $result->{evidence_anchors}=~/^[0-2]$/?$result->{evidence_anchors}:0;
@@ -1110,16 +1121,17 @@ sub _youtube_link {
     my $binding=capture_delivery_context($bot,$channel);
     my $enabled=sub {Mediabot::Helpers::chanset_enabled($bot,$channel,'Youtube',default=>0)};
     my $allowed=eval {$enabled->()};
+    return unless $owner || $allowed;
     my $api=eval {$bot->{conf}->get('main.YOUTUBE_APIKEY')};
     my $loop=eval {Mediabot::AI::Transport::usable_loop($bot)};
-    my $release=sub {delete $self->{jobs}{$key} if ($self->{jobs}{$key}//0)==$owner};
+    my $release=sub {delete $self->{jobs}{$key} if $owner && ($self->{jobs}{$key}//0)==$owner};
     my $current=sub {
         delivery_context_current($bot,$binding) && $alive->() && (!$allowed || $enabled->())
     };
     my $finished=0;
     my $complete=sub {
         my ($record)=@_;
-        return if $finished++ || ($self->{jobs}{$key}//0)!=$owner;
+        return if $finished++ || ($owner && ($self->{jobs}{$key}//0)!=$owner);
         my $started=eval {
             my $value=ref($record) eq 'HASH' && $record->{ok} ? $record->{value} : undef;
             my $id=ref($value) eq 'HASH' ? $value->{id}:undef;
