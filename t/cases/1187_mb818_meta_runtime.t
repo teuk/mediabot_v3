@@ -480,6 +480,9 @@ my $sent_before_forget=@sent;
 ask($bot,'Alice','#test','/forget');
 $callback->({}) if $callback;
 is(scalar @sent,$sent_before_forget,'forget cancels pending source recall');
+$callback->({}) if $callback;
+is(scalar(grep {$_ eq 'META_AI decision=sources_cancel_detached'} @{$bot->{logger}{lines}}),
+    1,'forget during source presentation logs once even on duplicate completion');
 $runtime->{shorten_start}=undef;
 complete_addressed_turn($bot,$client,'Sources ?');
 like($sent[-1][1],qr/Quel point veux-tu que je vérifie/,'forgotten sources cannot be recalled');
@@ -1123,6 +1126,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
     ok(!$runtime->channel_inflight('#test'),'an intervening speaker cancels speculative work');
     drafts($client,4,0);
     is(scalar @sent,1,'no late implicit reply');
+    is_deeply([grep {/decision=.*_cancel_/} @{$owner->{logger}{lines}}],
+        ['META_AI decision=answer_cancel_interrupted'],'one interruption across all late contributors');
     my %rejected=(timeout=>'expired',peer=>'speaker',host=>'speaker',nick=>'mention',
         policy=>'policy',rejoin=>'connection',transport=>'connection');
     for my $case (qw(timeout peer host nick policy rejoin transport unrelated)) {
@@ -1444,6 +1449,10 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 is(scalar @{$ai->{calls}},8,'ensemble requested once');
                 $social->($ai,5,'On regarde ensemble.');
             }
+            my @cancel=grep {/decision=.*_cancel_/} @{$room->{logger}{lines}};
+            is_deeply(\@cancel,$mode eq 'interrupted'?['META_AI decision=turn_cancel_interrupted']
+                :$mode eq 'changed'?['META_AI decision=turn_cancel_stale']:[],
+                "$mode has one fixed cancellation reason only when cancelled");
             my $count=$mode =~ /^(REPLY|REACT)$/ ? 2:1;
             is(scalar @sent,$count,"$mode delivery count");
             is(scalar @{history($dir)},$count,'only delivered turns stored');
