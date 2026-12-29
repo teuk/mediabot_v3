@@ -145,7 +145,7 @@ sub _scope {
 sub _decision {
     my ($self,$code)=@_;
     my %allowed=map {$_=>1} qw(
-        accepted_bare accepted_punctuated accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
+        accepted_bare accepted_punctuated held_acknowledgement accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
         turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
@@ -597,9 +597,14 @@ sub handle_followup {
     my $candidate=($intent && $line =~ /\?\s*\z/) || (!$window->{author_only} && _continuation($line,$window->{asked}));
     my $probe=!$candidate && !$window->{author_only} && !$intent
         && _probe_candidate($line);
+    # A speaker can split a reply across two IRC lines. Keep only a flag,
+    # never the first line. No new window, quota, depth or deadline.
+    my $ack=!$candidate && !$probe && !$intent && !$window->{author_only}
+        && !$window->{acknowledged} && $line !~ /\p{C}/
+        && Mediabot::AI::MetaPolicy::brief_assent($line);
     # A short aside by this same speaker may intervene after a local
     # identity answer. Never promote it, retain its text or reset the clock.
-    return 0 unless $candidate || $probe || ($window->{author_only} && !$window->{aside}
+    return 0 unless $candidate || $probe || $ack || ($window->{author_only} && !$window->{aside}
         && length($line)<=120 && $line =~ /\A\p{L}/ && $line !~ m{[\x00-\x1f@#:/]});
     my $self=$bot->{_meta_ai_runtime} or return 0;
     my $age=$self->{clock}->()-$window->{at};
@@ -607,12 +612,11 @@ sub handle_followup {
     my $binding=$window->{binding};
     return 0 unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
     return 0 unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
-    return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$window->{actor},$probe);
-    if ($probe) {
-        return 0 if Mediabot::AI::MetaKnowledge::plan($bot,$line,$self->{clock}->());
-        return 0 unless Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
-    }
-    unless ($candidate || $probe) {
+    my $pilot=$probe || $ack || $window->{acknowledged};
+    return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$window->{actor},$pilot);
+    return 0 if $probe && Mediabot::AI::MetaKnowledge::plan($bot,$line,$self->{clock}->());
+    return 0 if $pilot && !Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
+    unless ($candidate || $probe || $ack) {
         $window->{aside}=1;
         $self->{followups}{channel_key($bot,$channel)}=$window;
         return 0;
@@ -623,16 +627,22 @@ sub handle_followup {
         && policy_epoch($bot,$channel)==$window->{metaai_policy_epoch}
         && $self->_enabled($cfg,$channel);
     return 0 unless $window->{author_only} || $self->_memory($cfg)->current($window);
+    if ($ack) {
+        $window->{acknowledged}=1;
+        $self->{followups}{channel_key($bot,$channel)}=$window;
+        $self->_decision('held_acknowledgement');
+        return 1; # handled silently, including ambient responders
+    }
     if ($intent) {
         return $self->_local($message,$nick,$channel,$line,$cfg,
             {kind=>'project_author',intent=>$intent},$window->{depth}+1);
     }
     $self->_decision('accepted_followup');
-    return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1,$probe,$window->{context_pairs});
+    return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1,$probe,$window->{context_pairs},$window->{acknowledged});
 }
 
 sub _ask {
-    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe,$context_pairs)=@_;
+    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe,$context_pairs,$acknowledged)=@_;
     # Explicit addresses omit depth. A standalone implicit turn starts at zero.
     my $implicit=defined $depth;
     $depth//=0;
@@ -860,7 +870,7 @@ sub _ask {
             $release->();
         }
     };
-    my $started=eval {$engine->classify_turn($providers[0],\@exchange,$lang,$decide,$direct)};
+    my $started=eval {$engine->classify_turn($providers[0],\@exchange,$lang,$decide,$direct,$acknowledged)};
     $decide->('FAILED') unless $started;
     return 1;
 }
