@@ -207,21 +207,35 @@ sub _emit_expiry {
     };
 }
 sub _emit {
-    my ($self,$channel,$chunks,$cfg,$alive,$complete,$sender)=@_;
+    my ($self,$channel,$chunks,$cfg,$alive,$complete,$sender,$kind)=@_;
     my ($index,$finished,$sequence,$pending)=(0,0,0,0);
     my (@sent,$pump);
     my $finish=sub {
         return if $finished++;
         $pending=0;
         $pump=undef;
+        if (!defined($_[0])) {
+            # Count local acceptances only. Never log text, targets or exceptions.
+            my $type=defined($kind) && !ref($kind) && $kind =~ /\A(?:local|youtube|preview)\z/
+                ? $kind : 'answer';
+            my $prefix=$type eq 'local' ? 'META_AI local' : 'META_AI';
+            my $reason=$_[1];
+            eval {$self->{bot}{logger}->log(0,"[WARN] $prefix delivery_aborted type=$type reason=$reason accepted=$index")};
+        }
         $complete->($_[0]);
     };
     $pump=sub {
         return if $finished;
-        unless (eval {$alive->()}) {$finish->(undef);return}
+        unless (eval {$alive->()}) {
+            $finish->(undef,ref($@) || length($@) ? 'context_error' : 'stale_context');
+            return;
+        }
         my $ok=eval {$sender ? $sender->($chunks->[$index])
             : Mediabot::Helpers::botPrivmsg($self->{bot},$channel,$chunks->[$index],{no_defer=>1})};
-        unless ($ok) {$finish->(undef);return}
+        unless ($ok) {
+            $finish->(undef,ref($@) || length($@) ? 'send_error' : 'send_refused');
+            return;
+        }
         push @sent,$chunks->[$index++];
         if ($index>=@$chunks) {$finish->(join(' ',@sent));return}
 
@@ -254,10 +268,10 @@ sub _emit {
             }
             # A scheduler may already have run this arm inline before failing.
             # Its successor, if any, owns the pending arm now.
-            $finish->(undef) if !$finished && $pending==$token;
+            $finish->(undef,'timer_failed') if !$finished && $pending==$token;
         }
     };
-    unless (@$chunks) {$finish->(undef);return}
+    unless (@$chunks) {$finish->(undef,'empty');return}
     $pump->();
 }
 sub _render_source_line {
@@ -389,7 +403,7 @@ sub _send_previews {
         return unless $owns->();
         delete $owner->{worker};
         return $finish->() unless @$previews;
-        $self->_emit($channel,$previews,$cfg,$alive,$finish);
+        $self->_emit($channel,$previews,$cfg,$alive,$finish,undef,'preview');
     });
     # Worker setup may already have called completion inline.
     $owner->{worker}=$worker if $worker && $owns->();
@@ -877,7 +891,7 @@ sub _ask {
                 my $shortened=grep {$urls->{$_} ne $_} keys %$urls;
                 my $anchors=defined($result->{evidence_anchors}) && !ref($result->{evidence_anchors})
                     && $result->{evidence_anchors}=~/^[0-2]$/?$result->{evidence_anchors}:0;
-                eval {$bot->{logger}->log(0,defined($sent)?'META_AI completed contributors='.scalar(@{$result->{contributors}||[]}).' web='.($result->{web_used}?1:0).' degraded='.($result->{degraded}?1:0).' citation_repair='.($result->{citation_repair}?1:0).' anchors='.$anchors.' shorturls='.$shortened:'[WARN] META_AI delivery_aborted')};
+                eval {$bot->{logger}->log(0,'META_AI completed contributors='.scalar(@{$result->{contributors}||[]}).' web='.($result->{web_used}?1:0).' degraded='.($result->{degraded}?1:0).' citation_repair='.($result->{citation_repair}?1:0).' anchors='.$anchors.' shorturls='.$shortened)} if defined $sent;
                 $self->_send_previews($channel,\@displayed,$cfg,$current) if defined($sent) && @displayed;
             });
         };
@@ -1228,7 +1242,7 @@ sub _youtube_link {
             my @lines=($text);
             push @lines,$preview if defined($preview) && !ref($preview) && length($preview)
                 && _utf8_text_bytes($preview)<=400 && $preview !~ /[\x00\x01\r\n]/;
-            $self->_emit($channel,\@lines,$cfg,$current,$release);
+            $self->_emit($channel,\@lines,$cfg,$current,$release,undef,'youtube');
             1;
         };
         $release->() unless $started;
@@ -1306,8 +1320,8 @@ sub _local {
                 scope=>sha256_hex(encode('UTF-8',$self->_scope($channel))),metaai_policy_epoch=>$epoch,
             },$signature,$depth) if defined($id);
         }
-        eval {$bot->{logger}->log(0,defined($sent)?'META_AI local completed private='.($result->{private}?1:0):'[WARN] META_AI local delivery_aborted')};
-    },$sender);
+        eval {$bot->{logger}->log(0,'META_AI local completed private='.($result->{private}?1:0))} if defined $sent;
+    },$sender,'local');
     return 1;
 }
 sub handle { return _handle_address(0,@_) }

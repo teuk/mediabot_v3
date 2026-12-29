@@ -180,12 +180,49 @@ is(scalar(keys %{$runtime->{jobs}}),0,'discarded response releases its job');
 ($bot,$client,$runtime,$dir)=fixture();ask($bot,'Alice','#test','traduis ce texte en anglais');drafts($client,0,0);final($client,3,'Long response. 'x70);
 $bot->{conf}{'meta_ai.ENABLED'}=0;$timers[0][1]->();
 is(scalar(@sent),1,'disabling the mode cancels the pending second line');
+is_deeply([grep {/delivery_aborted/} @{$bot->{logger}{lines}}],
+    ['[WARN] META_AI delivery_aborted type=answer reason=stale_context accepted=1'],
+    'partial answer reports the locally accepted count');
 is(scalar(@{history($dir)}),0,'partially delivered answer is not saved as a complete exchange');
 
 ($bot,$client,$runtime,$dir)=fixture();$accepted=0;ask($bot,'Alice','#test','traduis ce texte en anglais');drafts($client,0,0);final($client,3,'Rejected answer');
 is(scalar(@sent),0,'flood refusal sends no line');
 is(scalar(@{history($dir)}),0,'flood-refused answer never enters memory');
 is(scalar(keys %{$runtime->{jobs}}),0,'flood refusal releases the job');
+is_deeply([grep {/delivery_aborted/} @{$bot->{logger}{lines}}],
+    ['[WARN] META_AI delivery_aborted type=answer reason=send_refused accepted=0'],
+    'failed first line has a single diagnostic');
+
+for my $case (qw(send_refused send_error context_error stale_context timer_failed empty inline)) {
+    my ($room,$ai,$rt)=fixture();
+    my ($next,@done);
+    my $calls=0;
+    $rt->{schedule_cb}=sub {
+        $next=$_[1];
+        if ($case eq 'inline') {$next->();die 'PRIVATE_AFTER_INLINE'}
+        die 'PRIVATE_TIMER' if $case eq 'timer_failed';
+        return 1;
+    };
+    my $alive=sub {
+        die 'PRIVATE_CONTEXT' if $case eq 'context_error';
+        return $case ne 'stale_context' || !$calls;
+    };
+    my $sender=sub {
+        ++$calls;
+        die 'PRIVATE_SEND' if $case eq 'send_error';
+        return $case ne 'send_refused' || $calls==1;
+    };
+    my $lines=$case eq 'empty'?[]:['PRIVATE_ONE','PRIVATE_TWO'];
+    $rt->_emit('#private',$lines,{pacing_us=>200},$alive,sub {push @done,$_[0]},$sender,'preview');
+    if ($next) {$next->();$next->()}
+    my $inline=$case eq 'inline';
+    is_deeply(\@done,[$inline?'PRIVATE_ONE PRIVATE_TWO':undef],"$case completes exactly once");
+    my $n=$case =~ /^(?:send_refused|timer_failed|stale_context)$/ ? 1:0;
+    is_deeply($room->{logger}{lines},$inline?[]:[
+        "[WARN] META_AI delivery_aborted type=preview reason=$case accepted=$n"],
+        "$case exposes only bounded metadata, never a target, line or exception");
+}
+
 
 ($bot,$client,$runtime,$dir)=fixture();$runtime->{client_factory}=sub {die 'private exception'};
 ask($bot,'Alice','#test','traduis ce texte en anglais');
