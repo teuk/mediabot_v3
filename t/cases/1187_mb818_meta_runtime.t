@@ -1497,6 +1497,48 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             ok(!$rt->channel_inflight('#test'),'reservation released');
             is_deeply(\@queries,[],'no decision web search');
         }
+        for my $mode (qw(channel global cue repeated expired peer logout outsider failed)) {
+            my ($room,$ai,$rt)=$open->();
+            my $start=$now;
+            my $global=$mode eq 'global';
+            my $key=$global?'__global__':'#test';
+            # The bucket frees up at +20 s, well inside the original window.
+            push @{$rt->{rate}{$key}},($now-40)x($global?7:3);
+            $now+=19;
+            my $cue=$mode eq 'cue' || $mode eq 'outsider';
+            local $account->{registered}=$mode eq 'outsider'?'Other':'Teuk';
+            my $blocked=$cue?'Et pourquoi ?':'Je cherche une explication';
+            $turn->($room,'Reader',$blocked);
+            is(scalar @{$ai->{calls}},4,"$mode does not bypass the quota");
+            like($room->{logger}{lines}[-1],$global?qr/decision=global_rate/:qr/decision=channel_rate/,
+                'keep the rate diagnostic');
+            $account->{registered}='Teuk';
+            $turn->($room,'Reader','Je précise ma demande') if $mode eq 'repeated';
+            Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'peer';
+            $now=$start+($mode eq 'expired'?61:21);
+            local $account->{authenticated}=$mode ne 'logout';
+            my $fresh='Je voudrais comprendre le problème';
+            $turn->($room,'Reader',$fresh);
+            if ($mode =~ /^(repeated|expired|peer|logout|outsider)$/) {
+                ok(@{$ai->{calls}}==4 && @sent==1,"$mode stops recovery");
+            } else {
+                is(scalar @{$ai->{calls}},5,"$mode admits a new line once the bucket clears");
+                if (my $call=$ai->{calls}[4]) {
+                    is_deeply([map {$_->{content}} @{$call->{request}{messages}}],
+                        ['Bonjour !','Salut ! Quel est le problème ? 🙂',$fresh],'only the delivered exchange and new line');
+                    if ($mode eq 'failed') {
+                        $call->{done}->({ok=>0,status=>503});
+                        $ai->{calls}[5]{done}->({ok=>0,status=>503});
+                        ok(!$turn->($room,'Reader',$fresh),'classifier failure cannot reopen twice');
+                    } else {
+                        $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+                        is(scalar @sent,2,'one answer to the new message');
+                    }
+                }
+            }
+            ok(!$rt->channel_inflight('#test'),'no pending request');
+            $now=$start;
+        }
         for my $mode (qw(open RATE_MAX GLOBAL_RATE_MAX DAILY_LIMIT fallback)) {
             my ($room,$ai)=fixture();
             $room->{irc}=bless({up=>1},'MB1797Transport');
