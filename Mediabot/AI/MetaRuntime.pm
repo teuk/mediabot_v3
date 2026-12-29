@@ -473,7 +473,7 @@ sub _log_event {
 # No raw masks, clients or delivery callbacks. An incomplete fragment
 # is held only until the next line or the original deadline.
 sub _offer_followup {
-    my ($self,$key,$channel,$ticket,$signature,$depth,$asked,$choice)=@_;
+    my ($self,$key,$channel,$ticket,$signature,$depth,$asked,$expected)=@_;
     # Beyond the normal pair, only a delivered question invites a
     # final answer. Authentication is checked on the incoming message.
     return if $depth>=3 || ($depth==2 && (!$asked || $ticket->{author_only}));
@@ -488,7 +488,7 @@ sub _offer_followup {
     weaken($binding->{irc});
     weaken($binding->{runtime});
     $windows->{$key}={at=>$now,depth=>$depth,asked=>$asked,signature=>$signature,binding=>$binding,
-        ($asked && $choice ? (expects_choice=>1) : ()),
+        ($asked && $expected ? (expected_reply=>$expected) : ()),
         map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch author_only context_pairs)};
 }
 
@@ -687,6 +687,11 @@ sub handle_followup {
     my $ack=!$candidate && !$probe && !$intent && !$window->{author_only}
         && !$window->{acknowledged} && !defined($window->{fragment}) && $line !~ /\p{C}/
         && Mediabot::AI::MetaPolicy::brief_assent($line);
+    # Only an explicit offer can promote a brief assent to a semantic probe.
+    # The usual identity, privacy, roster and window checks still apply.
+    my $expected=$window->{expected_reply}//'';
+    my $offer=$ack && $expected eq 'offer' && _safe_line($line);
+    if ($offer) {$probe=1;$ack=0}
     # A short aside by this same speaker may intervene after a local
     # identity answer. Never promote it, retain its text or reset the clock.
     return 0 unless $candidate || $probe || $ack || ($window->{author_only} && !$window->{aside}
@@ -718,7 +723,7 @@ sub handle_followup {
         return 0 unless _probe_candidate($joined)
             && !Mediabot::AI::MetaKnowledge::plan($bot,$joined,$self->{clock}->());
         $line=$joined;
-    } elsif ($probe && !$window->{expects_choice} && !$window->{acknowledged} && $age<60 && length($line)<=4
+    } elsif ($probe && !$offer && $expected ne 'choice' && !$window->{acknowledged} && $age<60 && length($line)<=4
         && index($line,' ')==-1 && index($line,'?')==-1 && index($line,'!')==-1
     ) {
         $self->_hold_fragment($window,$line,60-$age);
@@ -740,7 +745,7 @@ sub handle_followup {
     my $acknowledged=delete $window->{acknowledged};
     delete $window->{fragment};
     return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1,
-        $probe,$window->{context_pairs},$acknowledged,$window);
+        $probe,$window->{context_pairs},$acknowledged,$window,$offer);
 }
 
 # Only turn classification changes priority. Keep the ensemble intact.
@@ -754,7 +759,7 @@ sub _turn_health {
 }
 
 sub _ask {
-    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe,$context_pairs,$acknowledged,$window)=@_;
+    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe,$context_pairs,$acknowledged,$window,$offer)=@_;
     # Explicit addresses omit depth. A standalone implicit turn starts at zero.
     my $implicit=defined $depth;
     $depth//=0;
@@ -874,7 +879,7 @@ sub _ask {
                     eval {
                         my $saved=$memory->commit_turn($ticket,$sent,\@displayed,$result->{intent_route});
                         $self->_offer_followup($key,$channel,$ticket,$signature,$depth,
-                            scalar($sent =~ /\?[^\p{L}\p{N}]*\z/),$result->{expects_choice})
+                            scalar($sent =~ /\?[^\p{L}\p{N}]*\z/),$result->{expected_reply})
                             if $saved && $owns->() && !$owner->{interrupted};
                     };
                 }
@@ -979,7 +984,7 @@ sub _ask {
             casemapping=>scalar(eval {$bot->{wit_runtime_state}->casemapping}),
             recent_chat=>$ticket->{recent_chat},recent_reply=>$ticket->{recent_reply},
             correction=>$correction,public_query=>$public,
-            language=>$lang,answering_bot=>$probe,explain_turn=>$explain,on_done=>$done,is_current=>$alive);1};
+            language=>$lang,answering_bot=>$probe,accepted_offer=>$offer,explain_turn=>$explain,on_done=>$done,is_current=>$alive);1};
         $done->({ok=>0,error=>'failed'}) unless $ok;
     };
     unless ($probe || $direct) {$submit->();return 1}
@@ -1096,7 +1101,7 @@ sub _ask {
             $complete->($action,$reaction,$outcome);
         };
         my $started=eval {$engine->classify_turn($provider,\@exchange,$lang,$receive,
-            $direct,$acknowledged,$probe && $depth==3,$challenge)};
+            $direct,$acknowledged,$probe && $depth==3,$challenge,$offer)};
         $receive->('FAILED',undef,'launch_failed') unless $started;
     };
     # Only the first in-flight probe may collect a detail. No timer or
