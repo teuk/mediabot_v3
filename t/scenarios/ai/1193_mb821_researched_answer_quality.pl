@@ -154,6 +154,39 @@ ok(!@{select_sources([{%{$rows[2]},published_date=>'Wed, 31 Dec 2025 12:30:00 GM
     is(select_passages('Blue River release date is 1987.','Blue Moon release date','Blue Moon',$release->{quoted_target}),
         '','do not replace the search excerpt with a different title');
 }
+{
+    my $prompt='Quand est sortie « Blue Moon » de Nora Blanc ?';
+    my $query='blue moon nora blanc release date';
+    my $plan=research_plan(prompt=>$prompt,drafts=>[{query=>'Blue Moon year'},{query=>$query}]);
+    my $i=0;
+    my @pages=map {+{title=>"Blue Moon — $_",url=>'https://music.example.org/nora-blanc/'.++$i,
+        content=>'The release date for this recording was announced by the label.'}}
+        ('Anna Blanc','Nora Noir','Nora Blanche','Nóra Blanc');
+    is_deeply([map {$_->{title}} @{select_sources(\@pages,$plan)}],['Blue Moon — Nóra Blanc'],
+        'keep full name across both lookups without relying on URL or accents');
+    my $other=research_plan(prompt=>$prompt,drafts=>[{query=>$query},{query=>'Blue Moon year'}]);
+    is($other->{quoted_name},'nora blanc','primary lookup can establish the same name');
+    for my $case (['« Blue Moon » de Nora Blanc ou Anna Blanc ?', $query],
+        ['« Blue Moon » ?', $query],[$prompt,'Blue Moon Anna Blanc']) {
+        my $open=research_plan(prompt=>$case->[0],drafts=>[{query=>$case->[1]}]);
+        ok(!$open->{quoted_name},'do not force an ambiguous or unconfirmed attribution');
+    }
+    my $mock=Mediabot::AI::MetaWeb->new(api_key=>'test');
+    my $calls=0;
+    no warnings 'redefine';
+    local *Mediabot::AI::MetaWeb::_post=sub {
+        my ($self,$action,$body)=@_;
+        return {results=>[@pages[0,1]]} if ++$calls==1;
+        return {results=>[@pages[2,3]]} if $action eq 'search';
+        is_deeply($body->{urls},[$pages[3]{url}],'extract only the requested recording');
+        return {results=>[{url=>$pages[3]{url},raw_content=>
+            "Blue Moon by Anna Blanc had a release date in 1987.\nThe label announced the release date for Blue Moon by Nora Blanc in 1981 in its annual catalogue."}]};
+    };
+    my $result=$mock->search($plan->{query},plan=>$plan);
+    is($calls,3,'second lookup then one extraction');
+    like($result->{sources}[0]{text},qr/1981/,'retain the requested recording');
+    unlike($result->{sources}[0]{text},qr/1987/,'exclude another recording from a mixed page');
+}
 my $body=('Navigation cookies privacy contact. 'x250)."\nOn 12 October 2026, ANSSI reported phishing through forged login pages targeting citizens.\n".('Unrelated site boilerplate. 'x200);
 my $passages=select_passages($body,'ANSSI phishing forged login citizens');
 like($passages,qr/ANSSI reported phishing through forged login pages/,'relevant late passage survives page selection instead of a navigation-only prefix');

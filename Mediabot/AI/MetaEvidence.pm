@@ -129,6 +129,31 @@ sub _quoted_target {
     return;
 }
 
+# Only constrain a quoted work when one unambiguous multiword name
+# outside the quote also occurs alongside that work in a resolved query.
+sub _quoted_name {
+    my ($prompt,$phrase,@queries)=@_;
+    $prompt =~ tr/«»“”/""""/;
+    my @names;
+    for my $side (split /"[^"]+"/,$prompt) {
+        my @run;
+        for my $word (split(/\s+/,NFC($side)), '') {
+            if ($word =~ /\A\p{Lu}[\p{L}\p{M}’'-]+[,.!?]?\z/) {
+                push @run,$word;
+                next;
+            }
+            push @names,_phrase_key(join ' ',@run) if @run>=2;
+            @run=();
+        }
+    }
+    return unless @names==1 && length($names[0])<=100;
+    return if _contains_phrase($phrase,$names[0]);
+    return $names[0] if grep {
+        _contains_phrase($_,$phrase) && _contains_phrase($_,$names[0])
+    } @queries;
+    return;
+}
+
 sub research_plan {
     my (%args)=@_;my $prompt=clean($args{prompt},500);
     my $date=_date($args{date})//strftime('%Y-%m-%d',gmtime(time));
@@ -207,10 +232,13 @@ sub research_plan {
     my %configured=map {$_=>1} @domains;
     @specific=grep {$configured{$_}} @specific;
     @specific=grep {$configured{$_}} qw(cve.org nvd.nist.gov cisa.gov cert.ssi.gouv.fr) if $kind eq 'cve';
-    my $phrase=!@ids && @queries
-        ? _quoted_target($prompt,$query,(@queries>1?($alternate):())) : undef;
+    my @resolved=@queries;
+    splice @resolved,2 if @resolved>2;
+    my $phrase=!@ids && @resolved ? _quoted_target($prompt,@resolved) : undef;
+    my $name=$phrase ? _quoted_name($prompt,$phrase,@resolved) : undef;
     return {query=>$query,alternate_query=>$alternate,as_of=>$date,end_date=>$end,
         kind=>$kind,identifiers=>\@ids,domain_mode=>'prefer',
+        ($name ? (quoted_name=>$name) : ()),
         ($phrase ? (quoted_target=>$phrase) : ()),
         # Only resolved queries are comparable to search excerpts. A raw
         # fallback may be a short IRC fragment or in another language.
@@ -241,7 +269,9 @@ sub select_sources {
             next unless grep {$identity =~ /(?<![A-Za-z0-9])\Q$_\E(?![A-Za-z0-9])/i} @{$plan->{identifiers}};
         }
         my $phrase=$plan->{quoted_target};
-        if ($phrase && !_contains_phrase($title,$phrase) && !_contains_phrase($text,$phrase)) {
+        my $name=$plan->{quoted_name};
+        if (($phrase && !_contains_phrase($title,$phrase) && !_contains_phrase($text,$phrase))
+            || ($name && !_contains_phrase($title,$name) && !_contains_phrase($text,$name))) {
             $$off_topic=1 if $off_topic;
             next;
         }
@@ -286,7 +316,7 @@ sub select_sources {
     return \@selected;
 }
 sub select_passages {
-    my ($raw,$query,$search_excerpt,$phrase)=@_;return '' unless defined($raw) && !ref($raw);
+    my ($raw,$query,$search_excerpt,$phrase,$name)=@_;return '' unless defined($raw) && !ref($raw);
     # Preserve complete relevant sentence/paragraph fragments instead of
     # feeding only a site's navigation and first 5000 characters.
     $raw=substr($raw,0,40_000);my $terms=_terms($query);my @parts;my $index=0;
@@ -297,7 +327,8 @@ sub select_passages {
         push @parts,{text=>$part,index=>$index++};
     }
     if ($phrase) {
-        @parts=grep {_contains_phrase($_->{text},$phrase)} @parts;
+        @parts=grep {_contains_phrase($_->{text},$phrase)
+            && (!$name || _contains_phrase($_->{text},$name))} @parts;
         return '' unless @parts;
     }
     $_->{hits}=_hits($_->{text},$terms)+($phrase?1:0) for @parts;

@@ -68,7 +68,7 @@ sub search {
             next unless ref($row) eq 'HASH';my $url=safe_url($row->{url});
             next unless $url && exists $by_url{$url};
             my $source=$by_url{$url};
-            my $text=select_passages($row->{raw_content},$source->{_matched_query}//$query,$source->{text},$plan->{quoted_target});
+            my $text=select_passages($row->{raw_content},$source->{_matched_query}//$query,$source->{text},$plan->{quoted_target},$plan->{quoted_name});
             next unless length($text)>=80;
             $source->{text}=$text;$source->{kind}='page_excerpt';
         }
