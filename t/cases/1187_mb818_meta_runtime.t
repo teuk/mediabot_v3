@@ -1180,7 +1180,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             local *Mediabot::AsyncWorker::start=sub {my (undef,%args)=@_;push @workers,\%args;return 1};
             local *Mediabot::External::YouTube::_youtube_search_fetch_sync=sub {
                 push @search,$_[1];
-                return {ok=>1,entries=>[{id=>'ABCdef12345',title=>'Orage bleu',channel_title=>'Studio',
+                return {ok=>1,entries=>[{id=>'ABCdef12345',title=>'Orage bleu',channel_title=>'StudioVEVO',
                     duration=>'PT3M14S',views=>'24500'}]};
             };
             for my $mode (qw(followup disabled mismatch unsafe interrupted failed)) {
@@ -2079,6 +2079,31 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
         ok(!$runtime->channel_inflight('#test'),'slot released');
         is(scalar @{$client->{calls}},0,'no AI request');
     }
+}
+{
+    my $pick=sub {
+        my ($artist,$track,@entries)=@_;
+        my $music={artist=>$artist,track=>$track};
+        return Mediabot::AI::MetaRuntime::_video_match("$artist $track",{ok=>1,entries=>\@entries},$music);
+    };
+    my $entry={id=>'ABCdef12345',title=>'Orage bleu',channel_title=>'EtoileDuNordVEVO'};
+    is($pick->('Étoile du Nord','Orage bleu',$entry)->{id},$entry->{id},'compact artist channel with exact VEVO suffix');
+    for my $bad ('EtoileDuNordVEVOFans','AutreEtoileDuNordVEVO','Étoile Nord du','Etoile du Nordique') {
+        ok(!$pick->('Étoile du Nord','Orage bleu',{%$entry,channel_title=>$bad})->{id},'reject near-match channel');
+    }
+    my $official={%$entry,title=>'Étoile du Nord — Orage bleu (Clip)',channel_title=>'Label'};
+    my $wrong={id=>'ZZZdef12345',title=>'Étoile du Nord — Orage',channel_title=>'Bleu'};
+    my $hit=$pick->('Etoile du Nord','Orage bleu',$wrong,
+        (map {+{%$wrong,title=>"Étoile du Nord — Orage bleu ($_)"}} ('Karaoké','remix','cover','reaction')),
+        $official);
+    is($hit->{id},$official->{id},'skip split track and unsolicited variants');
+    like($hit->{preview},qr/Étoile du Nord/,'keep original accent for IRC');
+    is($pick->("E\x{301}toile du Nord",'Orage bleu',{%$entry,channel_title=>'Etoile du Nord - Topic'})->{id},
+        $entry->{id},'decomposed accent matches unaccented channel');
+    my $data={ok=>1,entries=>[{%$official,title=>'Étoile du Nord — Orage bleu (Karaoké)'}]};
+    ok(!Mediabot::AI::MetaRuntime::_video_match('Orage bleu',$data)->{id},'direct original excludes accented karaoke');
+    is(Mediabot::AI::MetaRuntime::_video_match('Orage bleu karaoke',$data)->{id},$entry->{id},'explicit karaoke stays eligible');
+    isnt(Mediabot::AI::MetaRuntime::_video_key('か'),Mediabot::AI::MetaRuntime::_video_key('が'),'preserve non-Latin marks');
 }
 {
     my $info={id=>'ABCdef12345',title=>"Orage bleu\n\x01".('🎵' x 150),

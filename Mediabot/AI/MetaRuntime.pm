@@ -6,6 +6,7 @@ use Mediabot::IRC::TextBudget qw(_utf8_text_bytes);
 use Mediabot::IRC::CaseMapping qw(fold_irc);
 use utf8;
 use Scalar::Util qw(weaken);
+use Unicode::Normalize qw(NFC NFD);
 use Encode qw(encode);
 use Digest::SHA qw(sha256_hex);
 use File::Basename qw(dirname);
@@ -1091,21 +1092,46 @@ sub _ask {
     return 1;
 }
 # Only metadata from the configured search service can supply a video ID.
+# Fold Latin diacritics for matching only. Keep other scripts and the
+# original YouTube metadata intact for display.
+sub _video_key {
+    my $text=NFD(lc($_[0]//''));
+    $text =~ s/(\p{Latin})\p{M}+/$1/g;
+    return join ' ',NFC($text)=~/([\p{L}\p{N}][\p{L}\p{N}\p{M}]*)/g;
+}
+
 # Do not return error details, descriptions or unchecked URLs from the child.
 sub _video_match {
-    my ($query,$data)=@_;
+    my ($query,$data,$music)=@_;
     return {} unless ref($data) eq 'HASH' && $data->{ok} && ref($data->{entries}) eq 'ARRAY';
-    my @words=lc($query)=~/([\p{L}\p{N}]+)/g;
+    my @words=split / /,_video_key($query);
     return {} unless @words;
+    my %requested=map {$_=>1} @words;
+    my ($artist,$track,$compact);
+    if ($music) {
+        ($artist,$track)=map {_video_key($music->{$_})} qw(artist track);
+        return {} unless length($artist) && length($track);
+        $compact=$artist;
+        $compact =~ s/ //g;
+    }
     for my $item (@{$data->{entries}}) {
         next unless ref($item) eq 'HASH' && !ref($item->{id})
             && ($item->{id}//'') =~ /\A[A-Za-z0-9_-]{11}\z/;
         my $title=clean($item->{title},160);
         my $by=clean($item->{channel_title},80);
-        my %terms=map {$_=>1} lc("$title $by")=~/([\p{L}\p{N}]+)/g;
-        next unless length($title) && !grep {!$terms{$_}} @words;
-        next unless grep {$title =~ /(?<![\p{L}\p{N}])\Q$_\E(?![\p{L}\p{N}])/i} @words;
-        next if grep {$terms{$_} && $query !~ /\b\Q$_\E/i} qw(cover karaoke remix reaction);
+        my $name=_video_key($title);
+        my $channel=_video_key($by);
+        next unless length($name);
+        my %terms=map {$_=>1} split / /,"$name $channel";
+        next if grep {$terms{$_} && !$requested{$_}} qw(cover karaoke remix reaction);
+        if ($music) {
+            next unless index(" $name "," $track ")>=0;
+            next unless index(" $name "," $artist ")>=0 || index(" $channel "," $artist ")>=0
+                || $channel eq $compact.'vevo';
+        } else {
+            next if grep {!$terms{$_}} @words;
+            next unless grep {index(" $name "," $_ ")>=0} @words;
+        }
         my $match={id=>$item->{id}};
         my $preview=eval {Mediabot::External::YouTube::_youtube_search_format_entry($item,preview=>1)};
         $match->{preview}=$preview if defined($preview) && length($preview)
@@ -1117,6 +1143,8 @@ sub _video_match {
 
 sub _youtube_link {
     my ($self,$channel,$query,$lang,$alive,$owner,$key,$cfg)=@_;
+    my $music=ref($query) eq 'HASH' ? $query : undef;
+    $query=join(' ',@$music{qw(artist track)}) if $music;
     my $bot=$self->{bot};
     my $binding=capture_delivery_context($bot,$channel);
     my $enabled=sub {Mediabot::Helpers::chanset_enabled($bot,$channel,'Youtube',default=>0)};
@@ -1161,7 +1189,7 @@ sub _youtube_link {
         Mediabot::AsyncWorker->start(loop=>$loop,label=>'meta YouTube search',
             timeout=>23,max_output=>2048,child=>sub {
                 my $data=eval {Mediabot::External::YouTube::_youtube_search_fetch_sync($api,$query)};
-                return _video_match($query,$data);
+                return _video_match($query,$data,$music);
             },on_done=>$complete);
     };
     $complete->() unless $worker;

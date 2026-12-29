@@ -570,7 +570,7 @@ sub _listening_query {
         return unless $answer =~ /(?<![\p{L}\p{N}])\Q$part\E(?![\p{L}\p{N}])/i;
         push @parts,$part;
     }
-    return join ' ',@parts;
+    return {artist=>$parts[0],track=>$parts[1]};
 }
 
 sub _synthesize {
