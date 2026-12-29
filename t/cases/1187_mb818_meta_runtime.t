@@ -1256,17 +1256,54 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
             ok(!$rt->channel_inflight('#test'),'reservation released');
             is_deeply(\@queries,[],'no decision web search');
         }
-        {
-            my ($room,$ai)=$open->();
+        # Only an actual question can invite one final classified answer.
+        for my $mode (qw(reply react ignore interrupted timeout unauthenticated other_account peer host
+                         absent addressed statement secret local limited)) {
+            my ($room,$ai,$rt)=$open->();
+            my $dir=File::Basename::dirname($room->{config_file});
             $turn->($room,'Reader','Je ne sais pas');
             $social->($ai,4,'Quel détail te gêne ?');
             ok($turn->($room,'Reader',$answer),'second slot permits a free-form reply');
-            my $call=$ai->{calls}[8];
-            is_deeply([map {$_->{content}} @{$call->{request}{messages}}],
-                ['Je ne sais pas','Quel détail te gêne ?',$answer],'older exchange excluded');
-            $call->{done}->({ok=>1,answer=>'{"decision":"REACT","reaction":"On creuse ?"}'});
-            is($sent[-1][1],'On creuse ?','reaction delivered directly');
-            ok(!$turn->($room,'Reader',$answer),'question does not extend two-turn limit');
+            is_deeply([map {$_->{content}} @{$ai->{calls}[8]{request}{messages}}],
+                ['Je ne sais pas','Quel détail te gêne ?',$answer],'older exchange excluded') if $mode eq 'reply';
+            my $question=$mode eq 'statement'?'On creuse.':'On creuse ?';
+            $ai->{calls}[8]{done}->({ok=>1,answer=>encode_json({decision=>'REACT',reaction=>$question})});
+            is($sent[-1][1],$question,'second response delivered');
+            my %lines=(react=>'Je veux bien que tu développes',addressed=>'Parle-moi de Bob',
+                secret=>'Mon mot de passe',local=>'Quel est mon nick ?',ignore=>'Parle-moi plutôt des délais');
+            my $line=$lines{$mode}//'Et pourquoi ?';
+            local $account->{registered}=$mode eq 'other_account'?'Other':'Teuk';
+            $room->{nicks}{'#test'}=['Bob'] if $mode eq 'absent';
+            local $account->{authenticated}=$mode eq 'unauthenticated'?0:1;
+            my $initial_time=$now;
+            $now+=61 if $mode eq 'timeout';
+            $now+=60 if $mode eq 'react';
+            # Use the normal rate limiter even when invited to answer.
+            push @{$rt->{rate}{'#test'}},$now if $mode eq 'limited';
+            my $ok=$turn->($room,$mode eq 'peer'?'Bob':'Reader',$line,
+                $mode eq 'host'?'changed.example.org':undef);
+            if ($mode eq 'reply' || $mode eq 'react' || $mode eq 'ignore' || $mode eq 'interrupted') {
+                ok($ok,"$mode enters final classification");
+                is(scalar @{$ai->{calls}},10,'only classify before deciding to reply');
+                my $call=$ai->{calls}[9];
+                is_deeply([map {$_->{content}} @{$call->{request}{messages}}],
+                    [$answer,$question,$line],'only the latest pair and current answer');
+                like($call->{request}{system},qr/directly answers your preceding question/,'require a clear connection');
+                Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
+                my $action=$mode eq 'reply'?'REPLY':$mode eq 'ignore'?'IGNORE':'REACT';
+                $call->{done}->({ok=>1,answer=>encode_json({decision=>$action,reaction=>'Un exemple ?'})});
+                $social->($ai,10,'Un autre exemple ?') if $mode eq 'reply';
+                my $count=$mode eq 'react'||$mode eq 'reply'?4:3;
+                is(scalar @sent,$count,"$mode delivery");
+                is(scalar @{history($dir)},$count,'only delivered turns enter history');
+                $now+=1;
+                ok(!$turn->($room,'Reader','Et ensuite ?'),'no fourth opportunity even after a question');
+            } else {
+                is(scalar @{$ai->{calls}},9,"$mode sends nothing to providers");
+                is(scalar @sent,3,"$mode does not send local answers either");
+            }
+            $now=$initial_time;
+            ok(!$rt->channel_inflight('#test'),'no pending work');
         }
         {
             my ($room,$ai)=fixture();
