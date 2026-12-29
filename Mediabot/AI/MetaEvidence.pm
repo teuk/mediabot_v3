@@ -186,11 +186,18 @@ sub research_plan {
     @specific=grep {$configured{$_}} qw(cve.org nvd.nist.gov cisa.gov cert.ssi.gouv.fr) if $kind eq 'cve';
     return {query=>$query,alternate_query=>$alternate,as_of=>$date,end_date=>$end,
         kind=>$kind,identifiers=>\@ids,domain_mode=>'prefer',
+        # Only resolved queries are comparable to search excerpts. A raw
+        # fallback may be a short IRC fragment or in another language.
+        (@queries ? (resolved_queries=>@queries>1?2:1) : ()),
         (defined($start)?(start_date=>$start):()),domains=>@specific?\@specific:\@domains};
 }
 sub select_sources {
-    my ($rows,$plan)=@_;return [] unless ref($rows) eq 'ARRAY' && ref($plan) eq 'HASH';
+    my ($rows,$plan,$off_topic)=@_;return [] unless ref($rows) eq 'ARRAY' && ref($plan) eq 'HASH';
     my $terms=_terms($plan->{query});my @candidates;my %best;my $index=0;
+    my @lookups=([$plan->{query},$terms]);
+    if (($plan->{resolved_queries}//0)>1 && length($plan->{alternate_query}//'')) {
+        push @lookups,[$plan->{alternate_query},_terms($plan->{alternate_query})];
+    }
     for my $row (@$rows) {
         last if $index++>=20;
         next unless ref($row) eq 'HASH';my $url=safe_url($row->{url});
@@ -209,11 +216,26 @@ sub select_sources {
         }
         $host=lc($host//'');$host =~ s/^www\.//;
         my $primary=grep {$host eq $_ || $host =~ /\.\Q$_\E\z/} @{$plan->{domains}||[]};
-        my $hits=_hits("$title $text",$terms);
+        my ($hits,$matched)=(0,$plan->{query});
+        for my $lookup (@lookups) {
+            my ($query,$words)=@$lookup;
+            my $count=_hits("$title $text",$words);
+            next unless $count>$hits;
+            # A URL can corroborate a project or organisation but never
+            # establish relevance by itself. Score each query independently.
+            next if $plan->{resolved_queries} && @$words>=3 && $count<2
+                && _hits("$title $text $url",$words)<2;
+            ($hits,$matched)=($count,$query);
+        }
+        if (!$hits && $plan->{resolved_queries} && !@{$plan->{identifiers}||[]}
+            && grep {@{$_->[1]}} @lookups) {
+            $$off_topic=1 if $off_topic;
+            next;
+        }
         my $score=8*$hits+($primary?5:0)+(defined($date)?3:0);
         my $candidate={url=>$url,title=>$title,text=>$text,date=>$date//'',
             kind=>'search_excerpt',date_status=>defined($date)?'dated':'unknown',retrieved=>$plan->{as_of},
-            _score=>$score,_host=>$host,_index=>$index,_hits=>$hits};
+            _score=>$score,_host=>$host,_index=>$index,_hits=>$hits,_matched_query=>$matched};
         $best{$url}=$candidate if !exists($best{$url}) || $score>$best{$url}{_score}
             || ($score==$best{$url}{_score} && ($date//'') gt $best{$url}{date});
     }
@@ -249,6 +271,7 @@ sub select_passages {
     @parts=sort {$b->{hits}<=>$a->{hits} || $a->{index}<=>$b->{index}} @parts;
     my (@chosen,$length);
     for my $part (@parts) {
+        last unless $part->{hits};
         next if ($length//0)+length($part->{text})+3>5000;
         push @chosen,$part;$length+=length($part->{text})+3;
         last if @chosen>=6;

@@ -45,7 +45,10 @@ my @rows=(
  {url=>'https://cyber.gouv.fr/notice',title=>'ANSSI phishing France notice',content=>'On 12 October 2026, an ANSSI phishing advisory described forged login pages.',published_date=>'2026-10-12'},
  {url=>'https://other.example.org/incident',title=>'Phishing France incident',content=>'An independent phishing incident in France has concrete documented detail.',published_date=>'2026-10-11'},
  {url=>'https://unrelated.example.org/navigation',title=>'Home',content=>'Navigation cookies consent privacy contact disclaimer footer repeat text.'});
+push @rows,{url=>'https://example.org/undated',title=>'Phishing France',
+    content=>'An undated advisory on phishing in France covering forged login pages.'};
 my $selected=select_sources(\@rows,$plan);
+ok(!grep($_->{url} eq $rows[4]{url},@$selected),'unrelated navigation cannot fill a spare slot');
 is($selected->[0]{url},'https://cyber.gouv.fr/notice','relevant official dated evidence outranks navigation and older high-ranked rows');
 ok(!grep($_->{url}=~/old|future/,@$selected),'old and future dated pages cannot be selected as recent examples');
 is_deeply([map {$_->{id}} @$selected],[1,2,3],'selected IDs are stable and bounded');
@@ -60,6 +63,57 @@ is($datebad->[0]{date_status},'unknown','invalid calendar date is not fabricated
 my $rfc=select_sources([{%{$rows[2]},published_date=>'Mon, 12 Oct 2026 12:30:00 GMT'}],$plan);
 is($rfc->[0]{date},'2026-10-12','Tavily documented RFC publication dates normalize to the UTC day');
 ok(!@{select_sources([{%{$rows[2]},published_date=>'Wed, 31 Dec 2025 12:30:00 GMT'}],$plan)},'old RFC publication date cannot masquerade as an undated recent result');
+{
+    my $repo=research_plan(prompt=>'Regarde la dernière PR',date=>$today,
+        drafts=>[{query=>'GitHub mediabot pull request'},{query=>'mediabot changements proposés'}]);
+    my $grammar={url=>'https://grammar.example.org/regarder',title=>'Regarde',
+        content=>'Le verbe regarder est un verbe régulier. Regarde est une forme de ce verbe.'};
+    my $noise={url=>'https://example.org/navigation',title=>'GitHub',
+        content=>'Navigation, privacy information, cookies and contact information.'};
+    my $hit={url=>'https://github.com/example/mediabot/pull/42',title=>'Mediabot update',
+        content=>'Mediabot now validates links before sharing them on IRC.'};
+    my $alt={url=>'https://docs.example.org/update',title=>'Changements proposés',
+        content=>'Ces changements proposés améliorent la sélection des liens sur les salons.'};
+    my $chosen=select_sources([$noise,$grammar,$hit,$alt],$repo);
+    is_deeply([sort map {$_->{url}} @$chosen],[sort ($hit->{url},$alt->{url})],
+        'independent alternate query survives without generic or unrelated pages');
+    my $weak=research_plan(prompt=>'Regarde la dernière PR',date=>$today,
+        drafts=>[{query=>'regarde dernière PR GitHub mediabot'}]);
+    is_deeply(select_sources([$grammar],$weak),[],'one shared verb is insufficient');
+    my @sent;
+    my $mock=Mediabot::AI::MetaWeb->new(api_key=>'test');
+    no warnings 'redefine';
+    local *Mediabot::AI::MetaWeb::_post=sub {
+        my ($self,$action,$body)=@_;
+        push @sent,$action;
+        return {results=>[$grammar,$noise]} if $action eq 'search';
+        die 'must not extract unrelated results';
+    };
+    my $discarded=$mock->search($repo->{query},plan=>$repo);
+    ok($discarded->{off_topic},'off-topic results distinguished from outage');
+    is($discarded->{error},'web_no_evidence','no off-topic citation');
+    is_deeply(\@sent,[qw(search search)],'no extraction when neither search is relevant');
+    @sent=();
+    local *Mediabot::AI::MetaWeb::_post=sub {
+        my ($self,$action,$body)=@_;
+        push @sent,$action;
+        return {results=>[$grammar]} if @sent==1;
+        return {results=>[$alt]} if $action eq 'search';
+        is($body->{query},$repo->{alternate_query},'extract using matching alternative');
+        is_deeply($body->{urls},[$alt->{url}],'only matching page extracted');
+        return {results=>[{url=>$alt->{url},raw_content=>
+            "Les changements proposés apportent des vérifications supplémentaires avant le partage des liens sur les salons IRC.\nUnrelated newsletter signup."}]};
+    };
+    my $found=$mock->search($repo->{query},plan=>$repo);
+    is_deeply(\@sent,[qw(search search extract)],'one extraction after broader search');
+    is($found->{sources}[0]{kind},'page_excerpt','matched alternate drives passage selection');
+    unlike($found->{sources}[0]{text},qr/newsletter/,'adjacent boilerplate omitted');
+    ok(!exists($found->{sources}[0]{_matched_query}),'query metadata stays local');
+    my $excerpt=select_passages("Account options and legal information.\nGitHub mediabot pull request 42 changes how URLs are selected for IRC.\nUnrelated newsletter signup.",
+        $repo->{query},$hit->{content});
+    unlike($excerpt,qr/newsletter|legal information/,'discard unrelated fragments');
+    like($excerpt,qr/pull request 42/,'keep substantive evidence');
+}
 my $body=('Navigation cookies privacy contact. 'x250)."\nOn 12 October 2026, ANSSI reported phishing through forged login pages targeting citizens.\n".('Unrelated site boilerplate. 'x200);
 my $passages=select_passages($body,'ANSSI phishing forged login citizens');
 like($passages,qr/ANSSI reported phishing through forged login pages/,'relevant late passage survives page selection instead of a navigation-only prefix');
@@ -210,7 +264,7 @@ for my $model (qw(gpt-4o gpt-4o-mini gpt-6.1-sol)) {
     is($schema->{properties}{source_ids}{maxItems},2,'strict model contract cannot select an undisplayed third citation');
     ok(!exists($schema->{properties}{source_ids}{minItems}) && !exists($schema->{properties}{support}{minItems}),
         'provider schema permits empty citations and support for insufficient findings');
-    is_deeply($schema->{properties}{basis}{enum},[qw(supported partial insufficient)],'evidence status is closed and explicit');
+    is_deeply($schema->{properties}{basis}{enum},[qw(supported partial insufficient conflicting distinct)],'evidence status is closed and explicit');
     is_deeply($schema->{properties}{support}{items}{required},[qw(source_id quote)],'every schema anchor has an ID and exact passage');
 }
 

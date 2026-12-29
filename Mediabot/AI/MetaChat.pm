@@ -322,6 +322,13 @@ sub submit {
             my $started=eval {$self->{web_start}->($query,sub {
                 my ($web)=@_;return if $web_completed++;
                 return unless $continue->();
+                # An unrelated result set is not a transport outage.
+                if (ref($web) eq 'HASH' && ($web->{error}//'') eq 'web_no_evidence' && $web->{off_topic}) {
+                    $finish->({ok=>1,sources=>[],degraded=>1,answer=>$lang eq 'fr'
+                        ? 'Les résultats sont hors sujet. Tu peux préciser le nom ou partager un lien ?'
+                        : 'The results are off topic. Can you clarify the name or share a link?'});
+                    return;
+                }
                 if (ref($web) eq 'HASH' && $web->{ok} && ref($web->{sources}) eq 'ARRAY' && @{$web->{sources}}) {
                     my $sources=_dated_sources($web->{sources},$date);
                     if ($args{song_terms}) {

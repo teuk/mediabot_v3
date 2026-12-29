@@ -963,6 +963,22 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
         is(scalar keys %{$runtime->{jobs}},0,'channel is available immediately');
     }
 }
+{
+    my ($room,$ai,$rt)=fixture();
+    $rt->{web_start}=sub {
+        push @queries,$_[0];
+        $_[1]->({ok=>0,error=>'web_no_evidence',off_topic=>1});
+        return 1;
+    };
+    ask($room,'Reader','#test','Quand a eu lieu la première de Blue Moon ?');
+    drafts($ai,0,1);
+    is(scalar @queries,1,'search completed');
+    is(scalar @{$ai->{calls}},3,'unrelated results do not trigger native search or synthesis');
+    is(scalar @sent,1,'only one clarification sent');
+    like($sent[0][1],qr/hors sujet/,'asks the speaker to narrow the question');
+    ok(!$rt->channel_inflight('#test'),'clarification releases the channel');
+}
+
 # A majority of drafts cannot settle a disagreement between sources.
 for my $case (qw(split reverse explicit distinct incomplete confirmed insufficient legacy names wrong_pair missing)) {
     my ($room,$ai,$rt)=fixture();
