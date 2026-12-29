@@ -1122,6 +1122,47 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
             is(scalar @sent,2,'one answer to the speaker');
             is_deeply(\@queries,[],'no search to explain our own wording');
         }
+        {
+            my ($room,$ai)=$start->();
+            ask($room,'Reader','#test','Parlons du jardin.');
+            $decide->($ai,4,'NEW');
+            $social->($ai,5,'Les rosiers sont en fleurs.');
+            ok($turn->($room,'Reader','Et pourquoi ?'),'first continuation after topic switch');
+            my $first=$ai->{calls}[9]{request}{messages};
+            is(scalar @$first,3,'only new topic and current question');
+            unlike(join(' ',map {$_->{content}} @$first),qr/A translation/,'discarded subject stays out');
+            $social->($ai,9,'Le printemps est doux.');
+            ok($turn->($room,'Reader','Plus court stp'),'second continuation after topic switch');
+            my $second=$ai->{calls}[13]{request}{messages};
+            is(scalar @$second,5,'both in-topic pairs retained');
+            like($second->[0]{content},qr/jardin/,'new topic remains the anchor');
+        }
+        {
+            my $dir=tempdir(CLEANUP=>1);
+            my $memory=Mediabot::AI::MetaMemory->new(path=>"$dir/rooms.json");
+            my $url='https://www.example.org/previous';
+            my $begin=sub {$memory->begin_turn('#test','reader!u@host',$_[0],100,'Reader',$_[1],$_[2])};
+            $memory->commit_turn($begin->('Ancien sujet'),'Première réponse',[$url],'research');
+            $memory->commit_turn($begin->('Bonjour'),'Salut !',[],'chat');
+            my $limited=$begin->('Tes sources ?',1,1);
+            is_deeply($limited->{source_urls},[],'topic switch also bounds source recall');
+            my $full=$begin->('Tes sources ?',1);
+            is_deeply($full->{source_urls},[$url],'unrestricted recall still sees stored references');
+            is(scalar @{$full->{messages}},5,'limiting a view preserves the stored turns');
+        }
+        for my $selection (qw(LAST HISTORY)) {
+            my ($room,$ai)=$start->();
+            ask($room,'Reader','#test','Parlons du jardin.');
+            $decide->($ai,4,'NEW');
+            $social->($ai,5,'Les rosiers sont en fleurs.');
+            ask($room,'Reader','#test','Et les lilas ?');
+            $decide->($ai,9,$selection);
+            $social->($ai,10,'Ils fleurissent aussi.');
+            ok($turn->($room,'Reader','Et ensuite ?'),"continuation after $selection");
+            my $view=$ai->{calls}[14]{request}{messages};
+            is(scalar @$view,$selection eq 'LAST'?5:7,"$selection scope retained");
+            like($view->[-4]{content},qr/rosiers/,'selected pair stays available');
+        }
         for my $mode (qw(NEW LAST HISTORY IGNORE)) {
             my ($room,$ai)=$start->();
             ask($room,'Reader','#test','Tu commences à me fatiguer');
