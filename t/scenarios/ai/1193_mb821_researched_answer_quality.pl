@@ -114,6 +114,46 @@ ok(!@{select_sources([{%{$rows[2]},published_date=>'Wed, 31 Dec 2025 12:30:00 GM
     unlike($excerpt,qr/newsletter|legal information/,'discard unrelated fragments');
     like($excerpt,qr/pull request 42/,'keep substantive evidence');
 }
+{
+    my $prompt='Quand est sortie « Blue Moon » ?';
+    my $release=research_plan(prompt=>$prompt,date=>$today,
+        drafts=>[{query=>'"Blue Moon" release date'},{query=>'premiere release date'}]);
+    my $id=0;
+    my @pages=map {+{title=>$_,url=>'https://music.example.org/blue-moon/'.++$id,
+        content=>'The premiere release date for this song is listed as 1987.'}}
+        ('Blue River','Red Moon','Moon Blue','Blue Moonlight','Blue and Moon','Blue-Moon');
+    my $matches=select_sources(\@pages,$release);
+    is_deeply([map {$_->{title}} @$matches],['Blue-Moon'],
+        'alternate terms and URL cannot rescue partial, reversed or extended titles');
+    my $alt=research_plan(prompt=>'Date de “Été brûlant” ?',date=>$today,
+        drafts=>[{query=>'release date'},{query=>'été brûlant'}]);
+    is(scalar @{select_sources([{ %{$pages[0]},title=>'ETE BRULANT',content=>'A detailed overview of the recording sessions and band.'}],$alt)},1,
+        'alternate query supports a normalized exact match without accent marks');
+    for my $case (['Compare "Blue Moon" and "Red Moon"','Blue Moon'],
+        ['Date of the song','"Blue Moon"'],[$prompt,'release date'],[$prompt,undef]) {
+        my $plan=research_plan(prompt=>$case->[0],drafts=>[$case->[1]?{query=>$case->[1]}:()]);
+        ok(!$plan->{quoted_target},'comparisons, invented titles and raw fallback stay unrestricted');
+    }
+    my $mock=Mediabot::AI::MetaWeb->new(api_key=>'test');
+    my $raw="The release date for Red Moon was 1987.\nBlue Moon had its premiere release date in 1981 according to the original programme preserved in the city archives.";
+    my @calls;
+    no warnings 'redefine';
+    local *Mediabot::AI::MetaWeb::_post=sub {
+        my ($self,$action,$body)=@_;
+        push @calls,$action;
+        return {results=>[@pages[0,1]]} if @calls==1;
+        return {results=>[$pages[-1]]} if $action eq 'search';
+        is_deeply($body->{urls},[$pages[-1]{url}],'extract only the quoted work');
+        return {results=>[{url=>$pages[-1]{url},raw_content=>$raw}]};
+    };
+    my $result=$mock->search($release->{query},plan=>$release);
+    is_deeply(\@calls,[qw(search search extract)],'generic alternate lookup still constrained');
+    my $source=$result->{sources}[0];
+    like($source->{text},qr/1981/,'retain the correct work on a mixed page');
+    unlike($source->{text},qr/1987/,'exclude the other release');
+    is(select_passages('Blue River release date is 1987.','Blue Moon release date','Blue Moon',$release->{quoted_target}),
+        '','do not replace the search excerpt with a different title');
+}
 my $body=('Navigation cookies privacy contact. 'x250)."\nOn 12 October 2026, ANSSI reported phishing through forged login pages targeting citizens.\n".('Unrelated site boilerplate. 'x200);
 my $passages=select_passages($body,'ANSSI phishing forged login citizens');
 like($passages,qr/ANSSI reported phishing through forged login pages/,'relevant late passage survives page selection instead of a navigation-only prefix');
