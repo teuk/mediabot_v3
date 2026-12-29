@@ -204,7 +204,10 @@ sub begin_turn {
             && $last->{at}<=$now && $now-$last->{at}<=300) {
             # Keep complete pairs for providers. Withhold the challenged
             # answer even if the replacement never reaches IRC.
-            $last->{disputed}=1 if disputes_answer($prompt);
+            if (disputes_answer($prompt)) {
+                $last->{disputed}=1;
+                $recall{challenge}=1;
+            }
             # A delivered factual answer can be edited without turning the
             # next challenge into banter. Never persist these ticket flags.
             $recall{recent_reply}=1 unless $last->{disputed};
