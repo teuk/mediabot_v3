@@ -1497,7 +1497,49 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             ok(!$rt->channel_inflight('#test'),'reservation released');
             is_deeply(\@queries,[],'no decision web search');
         }
-        # Only an actual question can invite one final classified answer.
+        for my $mode (qw(offer choice digit ignored interrupted peer logout expired limited ordinary statement)) {
+            my ($room,$ai,$rt)=$open->();
+            $now+=20 unless $mode eq 'limited';
+            $turn->($room,'Reader','Je ne sais pas');
+            $social->($ai,4,'Quel détail te gêne ?');
+            $now+=20 unless $mode eq 'limited';
+            $turn->($room,'Reader',$answer);
+            $ai->{calls}[8]{done}->({ok=>1,answer=>encode_json({decision=>'REACT',reaction=>'On creuse ?'})});
+            $now+=20 unless $mode eq 'limited';
+            $turn->($room,'Reader','Et pourquoi ?');
+            $ai->{calls}[9]{done}->({ok=>1,answer=>encode_json({decision=>'REPLY'})});
+            my $offer=$mode eq 'offer';
+            my $question=$offer?'Tu veux un exemple ?':'Quel format, 1) texte ou 2) PDF ?';
+            $question='Voici les formats.' if $mode eq 'statement';
+            $social->($ai,10,$question,$mode eq 'ordinary'?'other':$offer?'offer':'choice');
+            $now+=$mode eq 'expired'?61:5;
+            local $account->{authenticated}=$mode ne 'logout';
+            my $line=$offer?'oui':$mode eq 'digit'?'2':'PDF';
+            $turn->($room,$mode eq 'peer'?'Bob':'Reader',$line);
+            if ($mode =~ /^(peer|logout|expired|limited|ordinary|statement)$/) {
+                is(scalar @{$ai->{calls}},14,"$mode blocks the extra classification");
+                like($room->{logger}{lines}[-1],qr/decision=channel_rate/,'no quota exemption') if $mode eq 'limited';
+                next;
+            }
+            is(scalar @{$ai->{calls}},15,"$mode enters semantic admission once");
+            my $call=$ai->{calls}[14] or next;
+            is_deeply([map {$_->{content}} @{$call->{request}{messages}}],['Et pourquoi ?',$question,$line],
+                'only the latest pair and selection are classified');
+            like($call->{request}{system},$offer?qr/accepts a concrete offer/:qr/directly answers your preceding question/,
+                'require a direct answer');
+            Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
+            $call->{done}->({ok=>1,answer=>encode_json({decision=>$mode eq 'ignored'?'IGNORE':'REPLY'})});
+            if ($mode eq 'ignored' || $mode eq 'interrupted') {
+                ok(@sent==4 && @{$ai->{calls}}==15,"$mode stops before generation");
+            } else {
+                $social->($ai,15,'Tu veux un autre exemple ?','offer');
+                is(scalar @sent,5,'one extra answer');
+                $now+=20;
+                ok(!$turn->($room,'Reader','oui'),'a repeated invitation cannot open a fifth slot');
+            }
+            ok(!$rt->channel_inflight('#test'),'no pending work after the extra turn');
+        }
+        # Only an actual question can invite a third classified answer.
         for my $mode (qw(reply react ignore interrupted timeout unauthenticated other_account peer host
                          absent addressed statement secret local limited)) {
             my ($room,$ai,$rt)=$open->();
@@ -1538,7 +1580,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 is(scalar @sent,$count,"$mode delivery");
                 is(scalar @{history($dir)},$count,'only delivered turns enter history');
                 $now+=1;
-                ok(!$turn->($room,'Reader','Et ensuite ?'),'no fourth opportunity even after a question');
+                ok(!$turn->($room,'Reader','Et ensuite ?'),'no fourth opportunity for an untagged question');
             } else {
                 is(scalar @{$ai->{calls}},9,"$mode sends nothing to providers");
                 is(scalar @sent,3,"$mode does not send local answers either");
