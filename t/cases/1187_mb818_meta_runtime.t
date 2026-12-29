@@ -1648,6 +1648,37 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             }
             ok(!$rt->channel_inflight('#test'),'channel released');
         }
+        for my $mode (qw(first second zero ignore outside multi expired logout peer ordinary statement incidental single)) {
+            my ($room,$ai,$rt)=fixture();
+            $room->{irc}=bless({up=>1},'MB1797Transport');
+            $room->{nicks}{'#test'}=['Reader','Bob'];
+            ask($room,'Reader','#test','Je voudrais un résumé');
+            my $reply=$mode eq 'statement'?'1) texte 2) PDF.'
+                :$mode eq 'incidental'?'Tu veux 1 ou 2 pages ?'
+                :$mode eq 'single'?'Version 12) texte ou 2) PDF ?'
+                :$mode eq 'zero'?'0. texte ou 1. PDF ?':'Tu préfères 1) texte ou 2) PDF ?';
+            $social->($ai,0,$reply,$mode eq 'ordinary'?'other':'choice');
+            $now+=$mode eq 'expired'?61:5;
+            local $account->{authenticated}=$mode ne 'logout';
+            my $line=$mode eq 'outside'?'3':$mode eq 'multi'?'12':$mode eq 'first'?'1':$mode eq 'zero'?'0':'2';
+            my $handled=$turn->($room,$mode eq 'peer'?'Bob':'Reader',$line);
+            unless ($mode =~ /^(first|second|zero|ignore)$/) {
+                ok(!$handled && @{$ai->{calls}}==4,"$mode does not send digits to a provider");
+                next;
+            }
+            ok($handled && @{$ai->{calls}}==5,"$mode selection classified once");
+            my $call=$ai->{calls}[4] or next;
+            is_deeply([map {$_->{content}} @{$call->{request}{messages}}[-2,-1]],[$reply,$line],
+                'classify the literal selection against the delivered options');
+            $call->{done}->({ok=>1,answer=>encode_json({decision=>$mode eq 'ignore'?'IGNORE':'REPLY'})});
+            if ($mode eq 'ignore') {
+                ok(@sent==1 && @{$ai->{calls}}==5,'ignored digit stays silent');
+            } else {
+                $social->($ai,5,'Je retiens ce format.');
+                is(scalar @sent,2,'one reply to a numbered selection');
+            }
+            ok(!$rt->channel_inflight('#test'),'selection releases channel');
+        }
         for my $mode (qw(rock jazz pop rap format ignore expired logout peer nick ordinary malformed statement)) {
             my ($room,$ai,$rt)=fixture();
             $room->{irc}=bless({up=>1},'MB1797Transport');
