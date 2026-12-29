@@ -454,7 +454,9 @@ sub _log_event {
 # is held only until the next line or the original deadline.
 sub _offer_followup {
     my ($self,$key,$channel,$ticket,$signature,$depth,$asked)=@_;
-    return if $depth>=2;
+    # Beyond the normal pair, only a delivered question invites a
+    # final answer. Authentication is checked on the incoming message.
+    return if $depth>=3 || ($depth==2 && (!$asked || $ticket->{author_only}));
     my $now=$self->{clock}->();
     my $windows=$self->{followups}||={};
     for my $room (keys %$windows) {
@@ -630,12 +632,16 @@ sub handle_followup {
         $self->{jobs}{$key}=$pending;
         return 1;
     }
+    my $invited=$window->{depth}==2;
+    return 0 if $window->{depth}>2 || ($invited && (!$window->{asked} || $window->{author_only}));
     my $intent=Mediabot::AI::MetaKnowledge::author_intent($line);
     if ($window->{author_only} && $line =~ /\A(?:(?:et\s+)?(?:comment\s+(?:tu\s+le\s+sais|le\s+sais-tu|tu\s+sais\s+[çc]a)|d['’]o[uù]\s+tu\s+sais\s+[çc]a)|(?:and\s+)?how\s+do\s+you\s+know(?:\s+that)?)\s*\?\s*\z/i) {
         $intent=$window->{author_only} =~ /^(?:room|nick)$/ ? 'irc_source'
             : $window->{author_only} eq 'author' ? 'credit_source' : 'recognition_source';
     }
-    my $candidate=($intent && $line =~ /\?\s*\z/) || (!$window->{author_only} && _continuation($line,$window->{asked}));
+    # Even familiar cues must pass the semantic gate on the last turn.
+    my $candidate=!$invited && (($intent && $line =~ /\?\s*\z/)
+        || (!$window->{author_only} && _continuation($line,$window->{asked})));
     my $probe=!$candidate && !$window->{author_only} && !$intent
         && _probe_candidate($line);
     # Recognized assent only needs a flag. Keep the existing deadline.
@@ -648,7 +654,7 @@ sub handle_followup {
         && length($line)<=120 && $line =~ /\A\p{L}/ && $line !~ m{[\x00-\x1f@#:/]});
     my $self=$bot->{_meta_ai_runtime} or return 0;
     my $age=$self->{clock}->()-$window->{at};
-    return 0 if $age<0 || $age>($window->{author_only}?120:60) || $window->{depth}>=2;
+    return 0 if $age<0 || $age>($window->{author_only}?120:60);
     my $binding=$window->{binding};
     return 0 unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
     return 0 unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
@@ -992,7 +998,8 @@ sub _ask {
                 fallback=>$fallback,map {$_=>$result->{$_}} qw(status error failure_category)});
             $complete->($action,$reaction,$outcome);
         };
-        my $started=eval {$engine->classify_turn($provider,\@exchange,$lang,$receive,$direct,$acknowledged)};
+        my $started=eval {$engine->classify_turn($provider,\@exchange,$lang,$receive,
+            $direct,$acknowledged,$probe && $depth==3)};
         $receive->('FAILED',undef,'launch_failed') unless $started;
     };
     # Only the first in-flight probe may collect a detail. No timer or
