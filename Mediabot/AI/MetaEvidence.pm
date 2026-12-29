@@ -154,6 +154,27 @@ sub _quoted_name {
     return;
 }
 
+# Recover mononyms and lowercase names from independent factual drafts.
+# A model vote alone cannot add an entity to the user's search.
+sub _agreed_artist {
+    my ($prompt,$phrase,$drafts,@queries)=@_;
+    $prompt =~ tr/«»“”/""""/;
+    my @outside=split /"[^"]+"/,$prompt;
+    my %votes;
+    for my $draft (@$drafts) {
+        next unless ref($draft) eq 'HASH';
+        my $provider=clean($draft->{provider},80);
+        my $name=_phrase_key(clean($draft->{artist},101));
+        next unless length($provider) && length($name)>=2 && length($name)<=100;
+        next if _contains_phrase($phrase,$name);
+        next unless grep {_contains_phrase($_,$name)} @outside;
+        next unless grep {_contains_phrase($_,$phrase) && _contains_phrase($_,$name)} @queries;
+        $votes{$name}{lc $provider}=1;
+    }
+    my @names=grep {keys(%{$votes{$_}})>=2} keys %votes;
+    return @names==1 ? $names[0] : undef;
+}
+
 sub research_plan {
     my (%args)=@_;my $prompt=clean($args{prompt},500);
     my $date=_date($args{date})//strftime('%Y-%m-%d',gmtime(time));
@@ -236,6 +257,7 @@ sub research_plan {
     splice @resolved,2 if @resolved>2;
     my $phrase=!@ids && @resolved ? _quoted_target($prompt,@resolved) : undef;
     my $name=$phrase ? _quoted_name($prompt,$phrase,@resolved) : undef;
+    $name=_agreed_artist($prompt,$phrase,$args{drafts},@resolved) if $phrase && !$name;
     return {query=>$query,alternate_query=>$alternate,as_of=>$date,end_date=>$end,
         kind=>$kind,identifiers=>\@ids,domain_mode=>'prefer',
         ($name ? (quoted_name=>$name) : ()),

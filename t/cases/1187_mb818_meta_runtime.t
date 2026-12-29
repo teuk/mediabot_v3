@@ -979,6 +979,47 @@ ok(!exists(history($dir)->[0]{source_urls}),'insufficient findings cannot be rec
     ok(!$rt->channel_inflight('#test'),'clarification releases the channel');
 }
 
+for my $name ('zelia','nora blanc') {
+    my ($room,$ai,$rt)=fixture();
+    my $plan;
+    $rt->{web_start}=sub {
+        $plan=$_[2];
+        $_[1]->({ok=>0,error=>'web_no_evidence',off_topic=>1});
+        return 1;
+    };
+    ask($room,'Reader','#test',"Quand est sortie « Blue Moon » de $name ?");
+    like($ai->{calls}[0]{request}{system},qr/"artist"/,'request artist in existing draft');
+    for my $i (2,1,0) {
+        $ai->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
+            task_type=>'factual',answer=>'A draft',needs_web=>1,external_fact=>'release year',
+            artist=>$i==2?'Other':$i?uc($name):$name,
+            query=>$i==2?'Blue Moon year':"Blue Moon $name year"})});
+    }
+    is($plan->{quoted_name},$name,'two providers agree regardless of completion order and case');
+    my $rows=Mediabot::AI::MetaEvidence::select_sources([map {+{
+        url=>"https://example.org/$_",title=>'Blue Moon — '.($_==1?$name:'Anna Blanc'),
+        content=>'The recording was released in the year shown in the official catalogue.'}} 1,2],$plan);
+    is_deeply([map {$_->{url}} @$rows],['https://example.org/1'],'only matching recording retained');
+    is(scalar @{$ai->{calls}},3,'no additional model request');
+}
+{
+    my $generic=Mediabot::AI::MetaEvidence::research_plan(prompt=>'Release year for “Blue Moon” ?',
+        drafts=>[{provider=>'one',query=>'Blue Moon release year',artist=>'year'},
+                 {provider=>'two',query=>'Blue Moon release year'}]);
+    ok(!$generic->{quoted_name},'shared ordinary word with one erroneous vote is not an artist');
+    my $p='Quand est sortie « Blue Moon » de zelia ?';
+    for my $case (['one','zelia','zelia','Blue Moon zelia'],
+        ['two','zelia','other','Blue Moon zelia'],
+        ['two','other','other','Blue Moon other'],
+        ['two','zelia','zelia','Blue Moon year'],
+        ['two','Moon','Moon','Blue Moon year'],
+        ['two',undef,undef,'Blue Moon year']) {
+        my ($provider,$a,$b,$q)=@$case;
+        my $plan=Mediabot::AI::MetaEvidence::research_plan(prompt=>$p,drafts=>[
+            {provider=>'one',artist=>$a,query=>$q},{provider=>$provider,artist=>$b,query=>$q}]);
+        ok(!$plan->{quoted_name},'ignore repeated providers, disagreement, missing names and title words');
+    }
+}
 # A majority of drafts cannot settle a disagreement between sources.
 for my $case (qw(split reverse explicit distinct incomplete confirmed insufficient legacy names wrong_pair missing)) {
     my ($room,$ai,$rt)=fixture();
