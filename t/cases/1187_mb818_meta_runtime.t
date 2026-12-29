@@ -1212,14 +1212,14 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
     }
     # Simulate both orderings of a two-line reply and the provider callback.
     my $social=sub {
-        my ($ai,$base,$reply)=@_;
+        my ($ai,$base,$reply,$expected)=@_;
         for my $i ($base..$base+2) {
             $ai->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
                 answer=>'Hello',task_type=>'conversation',speech_act=>'reaction',
                 needs_web=>0,external_fact=>'',query=>''})});
         }
         $ai->{calls}[$base+3]{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({
-            answer=>$reply,source_ids=>[],basis=>'supported',support=>[]})});
+            answer=>$reply,(defined($expected)?(expected_reply=>$expected):()),source_ids=>[],basis=>'supported',support=>[]})});
     };
     my $open=sub {
         my ($room,$ai,$rt)=fixture();
@@ -1564,6 +1564,44 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $call->{done}->({ok=>1,answer=>encode_json({decision=>'REACT',reaction=>'Mon alibi vient de se connecter.'})});
             is(scalar @sent,2,'one comeback');
             ok($turn->($room,'Reader','Et pourquoi ?'),'second follow-up slot remains available');
+        }
+        for my $mode (qw(rock jazz pop rap format ignore expired logout peer nick ordinary malformed statement)) {
+            my ($room,$ai,$rt)=fixture();
+            $room->{irc}=bless({up=>1},'MB1797Transport');
+            $room->{nicks}{'#test'}=['Reader','Bob'];
+            ask($room,'Reader','#test',$mode eq 'format'?'Je voudrais un résumé':'Je cherche une idée pour écouter de la musique');
+            my $reply=$mode eq 'statement'?'Je réfléchis.':$mode eq 'format'?'Quel format préfères-tu ?':'Tu préfères quel style ?';
+            my $signal=$mode eq 'ordinary'?undef:$mode eq 'malformed'?['choice']:'choice';
+            $social->($ai,0,$reply,$signal);
+            $now+=$mode eq 'expired'?61:5;
+            local $account->{authenticated}=$mode ne 'logout';
+            my $line=$mode eq 'nick'?'Bob':$mode eq 'format'?'PDF':$mode =~ /^(rock|jazz|pop|rap)$/?$mode:'jazz';
+            my $handled=$turn->($room,$mode eq 'peer'?'Bob':'Reader',$line);
+            if ($mode =~ /^(expired|logout|peer|nick)$/) {
+                ok(!$handled,"$mode blocks even a requested choice");
+                is(scalar @{$ai->{calls}},4,'nothing sent outside eligibility');
+                next;
+            }
+            ok($handled,"$mode handled");
+            if ($mode =~ /^(ordinary|malformed|statement)$/) {
+                is(scalar @{$ai->{calls}},4,'only a tagged question may bypass fragment holding');
+                is($timers[-1][0],55,'unchanged fragment deadline');
+                next;
+            }
+            is(scalar @{$ai->{calls}},5,"$mode goes to the existing semantic gate");
+            my $call=$ai->{calls}[4] or next;
+            is($call->{request}{purpose},'meta_turn','classify before responding');
+            is_deeply([map {$_->{content}} @{$call->{request}{messages}}[-2,-1]],[$reply,$line],
+                'only the actual question and short selection at the end of the context');
+            $call->{done}->({ok=>1,answer=>encode_json({decision=>$mode eq 'ignore'?'IGNORE':'REPLY'})});
+            if ($mode eq 'ignore') {
+                is(scalar @{$ai->{calls}},5,'ignore stops without generation');
+                is(scalar @sent,1,'no response to an unrelated choice');
+            } else {
+                $social->($ai,5,$mode eq 'format'?'Je retiens ce format.':'Je te propose un morceau.');
+                is(scalar @sent,2,'one answer to a short selection');
+            }
+            ok(!$rt->channel_inflight('#test'),'channel released');
         }
         for my $prefix ('si','bon','mais') {
             my ($room,$ai)=fixture();
