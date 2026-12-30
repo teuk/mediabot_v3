@@ -34,8 +34,9 @@ sub new {
 }
 # Keep only bounded decision summaries. No prompt, actor or provider text.
 use constant LASTMA_LIMIT => 10;
+my %turn_actions=map {$_=>1} qw(LISTEN NARRATE MUSIC REPLY REACT IGNORE FAILED EXPLAIN NEW LAST HISTORY REPORT VERIFY FEEDBACK UNCLEAR);
 sub _remember_route {
-    my ($self,$channel,$route,$status,$result)=@_;
+    my ($self,$channel,$route,$status,$result,$action)=@_;
     $channel='?' unless defined($channel) && $channel =~ /\A[#&!+][^\s\p{C},:]{1,63}\z/;
     $route='unknown' unless defined($route) && $route =~ /\A(?:chat|task|research|local|youtube|sources|turn|gate)\z/;
     $status='failed' unless defined($status) && $status =~ /\A(?:
@@ -50,6 +51,7 @@ sub _remember_route {
     my @utc=gmtime($self->{clock}->());
     my $line=sprintf('MetaAI %02d:%02d:%02d UTC %s | %s | web=%s | %s',
         @utc[2,1,0],$channel,$route,$web,$status);
+    $line.=" | turn=$action" if defined($action) && !ref($action) && $turn_actions{$action};
     my $history=$self->{lastma} ||= [];
     unshift @$history,$line;
     pop @$history if @$history>LASTMA_LIMIT;
@@ -187,7 +189,7 @@ sub _decision {
         accepted_bare accepted_punctuated held_acknowledgement accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
         followup_expired followup_speaker followup_mention followup_channel
         followup_connection followup_policy followup_memory
-        held_fragment turn_joined turn_reopened turn_rate_limited turn_listen turn_narrate turn_music turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report turn_verify turn_feedback turn_unclear
+        held_fragment turn_joined turn_reopened turn_rate_limited
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
@@ -196,7 +198,8 @@ sub _decision {
         sources_cancel_interrupted sources_cancel_detached sources_cancel_stale
         empty_answer source_format_failed web_attempt chat_quorum chat_continuation uncited_ack fact_scope
     );
-    return unless defined($code) && !ref($code) && $allowed{$code};
+    return unless defined($code) && !ref($code)
+        && ($allowed{$code} || ($code =~ /\Aturn_([a-z]+)\z/ && $turn_actions{uc $1}));
     eval {$self->{bot}{logger}->log(0,'META_AI decision='.$code)};
     return;
 }
@@ -949,11 +952,13 @@ sub _ask {
     my $alive=sub {$owns->() && $current->()};
     # A detached request may already have a successor. Only an implicit
     # job removed by an intervening line counts as interrupted.
+    # Keep the effective decision local to this job across async callbacks.
+    my $turn_action;
     my $cancel=sub {
         my ($stage)=@_;
         my $reason=$owns->() ? 'stale'
             : $owner->{implicit} && $owner->{interrupted} ? 'interrupted' : 'detached';
-        $self->_remember_route($channel,'turn','cancelled');
+        $self->_remember_route($channel,'turn','cancelled',undef,$turn_action);
         $self->_decision($stage.'_cancel_'.$reason);
         $release->();
     };
@@ -969,7 +974,7 @@ sub _ask {
                 web_missing_evidence web_evidence_mismatch);
             $error='failed' unless !ref($error) && $known{$error};
             my $details=ref($result) eq 'HASH' ? $result : {};
-            $self->_remember_route($channel,$details->{intent_route}//'turn',$error,$details);
+            $self->_remember_route($channel,$details->{intent_route}//'turn',$error,$details,$turn_action);
             my $contributors=ref($result) eq 'HASH' && ref($result->{contributors}) eq 'ARRAY'
                 ? scalar(grep {!ref($_) && /\A(?:openai|anthropic|gemini)\z/} @{$result->{contributors}}):0;
             # Only a classified pilot follow-up with no usable draft can
@@ -988,7 +993,7 @@ sub _ask {
         my $deliver=sub {
             my ($presentation)=@_;
             unless ($alive->()) {$cancel->('sources');return}
-            $self->_remember_route($channel,$route_override//$result->{intent_route},$result->{degraded}?'degraded':'ok',$result);
+            $self->_remember_route($channel,$route_override//$result->{intent_route},$result->{degraded}?'degraded':'ok',$result,$turn_action);
             my $base=eval {$bot->{conf}->get('shorturl.PUBLIC_BASE_URL')}//'';
             my $urls=display_urls($sources,$presentation,$base);
             my @displayed;
@@ -1164,6 +1169,7 @@ sub _ask {
                 $action='REPLY';
             }
         }
+        $turn_action=$action;
         $self->_decision('turn_'.lc($action));
         if ($action eq 'NARRATE') {
             $narrative=1;
@@ -1223,7 +1229,7 @@ sub _ask {
         } elsif ($action eq 'REACT') {
             $done->({ok=>1,answer=>$reaction,intent_route=>'chat',($story ? (expected_reply=>'story') : ())});
         } else {
-            $self->_remember_route($channel,'turn',$action eq 'IGNORE'?'ignored':'failed');
+            $self->_remember_route($channel,'turn',$action eq 'IGNORE'?'ignored':'failed',undef,$turn_action);
             $release->();
         }
     };
