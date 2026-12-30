@@ -562,6 +562,13 @@ sub _allows_followup {
     return defined($expected) && ($expected eq 'choice' || $expected eq 'offer');
 }
 
+sub _prune_followups {
+    my ($windows,$now)=@_;
+    for my $room (keys %$windows) {
+        delete $windows->{$room} if $now-$windows->{$room}{at}>($windows->{$room}{author_only}?120:60);
+    }
+}
+
 # A delivered turn offers only the next public line a chance to continue.
 # No raw masks, clients or delivery callbacks. An incomplete fragment
 # is held only until the next line or the original deadline.
@@ -572,9 +579,7 @@ sub _offer_followup {
     }
     my $now=$self->{clock}->();
     my $windows=$self->{followups}||={};
-    for my $room (keys %$windows) {
-        delete $windows->{$room} if $now-$windows->{$room}{at}>($windows->{$room}{author_only}?120:60);
-    }
+    _prune_followups($windows,$now);
     return 'capacity' if keys(%$windows)>=128;
     my $binding=capture_delivery_context($self->{bot},$channel);
     return 'connection' unless $binding->{irc} && $binding->{runtime} && defined $binding->{generation};
@@ -889,8 +894,14 @@ sub _reopen_followup {
     my ($self,$key,$window,$now)=@_;
     return unless $window && !$window->{reopened};
     my $age=$now-$window->{at};
-    return unless $age>=0 && $age<=60 && keys(%{$self->{followups}})<128;
-    $self->{followups}{$key}={%$window,reopened=>1};
+    return unless $age>=0 && $age<=60;
+    my $windows=$self->{followups}||={};
+    # Other rooms can expire while this request is in flight.
+    if (keys(%$windows)>=128) {
+        _prune_followups($windows,$now);
+        return if keys(%$windows)>=128;
+    }
+    $windows->{$key}={%$window,reopened=>1};
     $self->_decision('turn_reopened');
     return 'reopened';
 }

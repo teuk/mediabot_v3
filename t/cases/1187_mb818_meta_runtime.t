@@ -1580,6 +1580,18 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             like($room->{logger}{lines}[-1],qr/decision=channel_busy/,'same channel stays busy');
             ok(!$rt->{followups}{'#test'} && $rt->channel_inflight('#test'),'never reopen over a newer job');
         }
+        for my $ttl (60,120) {
+            my ($room,$ai,$rt)=$open->();
+            my $window=delete $rt->{followups}{'#test'};
+            my $at=$window->{at};
+            my $windows=$rt->{followups};
+            $windows->{"#active$_"}={at=>$at} for 1..127;
+            $windows->{'#edge'}={at=>$at+10-$ttl,author_only=>$ttl==120?'author':undef};
+            ok(!$rt->_reopen_followup('#test',$window,$at+10),"keep the last slot at exactly $ttl seconds");
+            is($rt->_reopen_followup('#test',$window,$at+11),'reopened',"reclaim an expired $ttl second slot");
+            ok(!exists($windows->{'#edge'}) && keys(%$windows)==128,'only the expired room was replaced');
+            is($windows->{'#test'}{at},$at,'recovery preserves the original deadline');
+        }
         for my $mode (qw(free cue outsider repeated quota expired peer)) {
             my ($room,$ai,$rt)=fixture();
             $room->{conf}{'meta_ai.MAX_JOBS'}=1;
