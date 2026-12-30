@@ -49,7 +49,7 @@ sub _ticket_room {
     return $room;
 }
 sub _locked {
-    my ($self,$code,$probe)=@_;
+    my ($self,$code,$probe,$expired)=@_;
     my $path=$self->{path}; my $dir=dirname($path);
     my $cursor=File::Spec->rootdir;
     for my $part (File::Spec->splitdir($dir)) {
@@ -88,7 +88,11 @@ sub _locked {
             my $last=$self->{current_snapshot};
             if ($last && $last->{digest} eq $digest) {
                 my $room=_ticket_room($last,$probe);
-                return $self->{clock}->()-$room->{at} <= $self->{ttl} ? 1:0 if $room;
+                if ($room) {
+                    my $valid=$self->{clock}->()-$room->{at} <= $self->{ttl};
+                    $$expired=1 if !$valid && $expired;
+                    return $valid ? 1:0;
+                }
             }
         }
         $state=eval {JSON::PP->new->utf8->decode($raw)};
@@ -117,7 +121,10 @@ sub _locked {
                 && ($turn->{speaker}//'') =~ /^speaker\d+$/
                 && length(clean($turn->{prompt},4000)) && length(clean($turn->{answer},1600));
         }
-        delete $state->{rooms}{$key} if $now-($room->{at}//0)>$self->{ttl};
+        if ($now-($room->{at}//0)>$self->{ttl}) {
+            $$expired=1 if $expired && $key eq $probe->{scope} && _ticket_room($state,$probe);
+            delete $state->{rooms}{$key};
+        }
     }
     # Keep one room's validity fields only. Never retain prompts or answers.
     if (defined $digest && (my $room=_ticket_room($state,$probe))) {
@@ -281,11 +288,13 @@ sub commit_turn {
     return $saved;
 }
 sub current {
-    my ($self,$ticket)=@_;
+    my ($self,$ticket,$expired)=@_;
+    # Report only an observed expiry of this exact ticket, under the same lock.
+    $$expired=0 if $expired;
     return $self->_locked(sub {
         my ($state)=@_;
         return (_ticket_room($state,$ticket) ? 1:0,0);
-    },$ticket);
+    },$ticket,$expired);
 }
 sub forget_actor {
     my ($self,$scope,$nick)=@_;my $key=$self->_key($scope);my $actor=$self->actor($nick);

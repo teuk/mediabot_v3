@@ -521,6 +521,7 @@ is(scalar @sent,$sent_before_forget,'forget cancels pending source recall');
 $callback->({}) if $callback;
 is(scalar(grep {$_ eq 'META_AI decision=sources_cancel_detached'} @{$bot->{logger}{lines}}),
     1,'forget during source presentation logs once even on duplicate completion');
+like($runtime->{lastma}[0],qr/cancelled \| stage=sources \| cause=detached/,'source recall lost its slot');
 $runtime->{shorten_start}=undef;
 complete_addressed_turn($bot,$client,'Sources ?');
 like($sent[-1][1],qr/Quel point veux-tu que je vérifie/,'forgotten sources cannot be recalled');
@@ -1166,6 +1167,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
     is(scalar @sent,1,'no late implicit reply');
     is_deeply([grep {/decision=.*_cancel_/} @{$owner->{logger}{lines}}],
         ['META_AI decision=answer_cancel_interrupted'],'one interruption across all late contributors');
+    like($runtime->{lastma}[0],qr/cancelled \| stage=answer \| cause=interrupted/,'implicit answer interrupted');
     my %rejected=(timeout=>'expired',peer=>'speaker',host=>'speaker',nick=>'mention',
         policy=>'policy',rejoin=>'connection',transport=>'connection');
     for my $case (qw(timeout peer host nick policy rejoin transport unrelated)) {
@@ -1524,7 +1526,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             is(scalar @sent,1,'honour backup silence');
             is(scalar @{$ai->{calls}},6,'one backup only');
         }
-        for my $mode (qw(REACT REPLY IGNORE invalid unsafe interrupted changed)) {
+        for my $mode (qw(REACT REPLY IGNORE invalid unsafe interrupted changed expired)) {
             my ($room,$ai,$rt)=$open->();
             my $dir=File::Basename::dirname($room->{config_file});
             ok($turn->($room,'Reader',$answer),'open question permits a semantic decision');
@@ -1535,9 +1537,11 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 ['Bonjour !','Salut ! Quel est le problème ? 🙂',$answer],'only the conversational pair and current text');
             Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
             $room->{wit_runtime_state}{generation}++ if $mode eq 'changed';
+            $now+=10000000 if $mode eq 'expired';
             my $raw=$mode eq 'invalid'?'probably reply':$mode eq 'unsafe'?'{"decision":"REACT","reaction":"Visit https://example.org"}':
-                encode_json({decision=>$mode =~ /^(changed|interrupted)$/?'REPLY':$mode,reaction=>'Un petit tour sous le capot !'});
+                encode_json({decision=>$mode =~ /^(changed|interrupted|expired)$/?'REPLY':$mode,reaction=>'Un petit tour sous le capot !'});
             $call->{done}->({ok=>1,answer=>$raw});
+            $now-=10000000 if $mode eq "expired";
             $call->{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
             if ($mode eq 'invalid') {
                 $ai->{calls}[5]{done}->({ok=>1,answer=>'still malformed'});
@@ -1548,8 +1552,12 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             }
             my @cancel=grep {/decision=.*_cancel_/} @{$room->{logger}{lines}};
             is_deeply(\@cancel,$mode eq 'interrupted'?['META_AI decision=turn_cancel_interrupted']
-                :$mode eq 'changed'?['META_AI decision=turn_cancel_stale']:[],
+                :$mode =~ /^(changed|expired)$/?['META_AI decision=turn_cancel_stale']:[],
                 "$mode has one fixed cancellation reason only when cancelled");
+            if (@cancel) {
+                my $cause=$mode eq 'changed'?'stale':$mode;
+                like($rt->{lastma}[0],qr/cancelled \| stage=turn \| cause=$cause\z/,'fixed classifier cancellation detail');
+            }
             unlike($rt->{lastma}[0],qr/turn=/,'no decision before classifier completion') if @cancel;
             like($rt->{lastma}[0],qr/failed .*turn=FAILED\z/,'invalid classification has a fixed label') if $mode eq 'invalid';
             my $count=$mode =~ /^(REPLY|REACT)$/ ? 2:1;
