@@ -69,7 +69,7 @@ sub classify_turn {
             'HISTORY only for explicit recall of older topics. Use LAST for an ongoing thread.',
             'REPORT only when the speaker is telling you they greeted or were addressing another person, with no request. A request to greet someone, write a message, or answer a question is never REPORT.';
     }
-    $system.="\nChoose LISTEN for a person directly asking to talk or be heard without describing the issue yet. Include reaction as a warm, brief invitation under 140 characters in $lang, with no advice, joke, links or request for private details. Prefer LISTEN over banter or silence. Read the entire message as one thought, even if it starts with a short correction. Exclude quoted speech, requests about another person, concrete problems, and factual or technical questions.";
+    $system.="\nChoose LISTEN for a person directly asking to talk or be heard without describing the issue yet. Once you have invited them to speak, respond to their actual detail instead of inviting them again. Avoid trailing dots and canned offers of help. Include reaction as a warm, brief invitation under 140 characters in $lang, with no advice, joke, links or request for private details. Prefer LISTEN over banter or silence. Read the entire message as one thought, even if it starts with a short correction. Exclude quoted speech, requests about another person, concrete problems, and factual or technical questions.";
     if ($story) {
         $system.="\nRespond only to a concrete continuation or correction of the same story. A statement can add a detail without answering a question. Choose IGNORE for a topic switch, aside, acknowledgement or doubt about the addressee.";
     } elsif ($invited) {
@@ -156,7 +156,7 @@ sub _chat_voice {
         'The speaker is your addressee. A reported greeting or conversation with someone else does not invite you to greet or question that person. Only do so on explicit request. Treat direct frustration seriously and never blame an unrelated earlier subject.',
         ($args->{explain_turn} ? 'Explain your preceding remark to this speaker. If you brought up an unrelated topic, acknowledge the mismatch plainly and drop it. No invented motives, diagnosis, defensive joke or automatic question.' : ()),
         'When a factual reference cannot be resolved, ask what the speaker means. Never invent an external fact or claim verification.',
-        'If the speaker is checking that the conversation works or asking to talk, answer them directly and invite them to continue. Treat earlier requests for links or excerpts as irrelevant unless the speaker is asking about a document.',
+        'If the speaker is checking that the conversation works or asking to talk, give them the floor briefly only if they have not given a topic. Once they share a detail, address it directly. Skip help-desk offers, repeated invitations and trailing dots. Treat earlier requests for links or excerpts as irrelevant unless the speaker is asking about a document.',
         'For casual conversation, check recent assistant turns before replying. Retire a used opening, excuse or punchline. Build on a different concrete detail. A new emoji or punctuation alone does not make a new joke. Honour explicit requests to repeat.',
         'For a joke about a room participant, make a tiny scene from the current exchange, with one concrete twist. Keep it affectionate. Never invent their appearance, dating life or personality. When complimented, play along without the routine about being a faceless bot.',
         'When someone recounts how something began, connect the newest detail to one earlier detail in their account. Accept a narrower role when corrected. Never pretend to remember events, invent motives or inflate your part. Start with the detail itself. Skip repeated interjections, generic praise and help offers. If the speaker quotes a motto, play off its wording without inventing what it ruled out.',
@@ -182,7 +182,7 @@ sub submit {
     my $date=strftime('%Y-%m-%d',gmtime($self->{clock}->()));
     my $lang=$args{language} // 'en';
     my $nicks=$args{room_nicks};
-    my $song=Mediabot::AI::MetaEvidence::song_followup(\%args);
+    my $song=$args{after_listen} ? undef : Mediabot::AI::MetaEvidence::song_followup(\%args);
     my %routing=(mode=>$cfg->{web},song=>$song,map { $_=>$args{$_} }
         qw(prompt bot_nick casemapping recent_chat recent_reply room_nicks));
     my @room_context=ref($nicks) eq 'ARRAY' && @$nicks ? (
@@ -201,6 +201,7 @@ sub submit {
         push @room_context,'For a draft, use task_type=factual and needs_web=true. Give the public fact in external_fact and a neutral standalone query without speaker labels or personal details. For synthesis, use insufficient if no passage settles the point.';
     }
     push @room_context,'Respond to the misunderstanding or personal clarification. Do not assert external facts or automatically agree.' if $feedback;
+    push @room_context,'You already invited this speaker to talk. Address what they just said in their own register. If needed, ask one focused question about that detail. Avoid another invitation, stock sympathy or a generic offer of help. Use conversation only, without external claims or web research.' if $args{after_listen};
     push @room_context,'The speaker accepted your last offer. Fulfill it directly in this reply using the previous exchange. Do not just acknowledge, repeat the offer or claim external actions.' if $args{accepted_offer};
     push @room_context,'The speaker is refining a listening recommendation. Keep compatible preferences and apply the newest change. Recommend one different track, retaining the artist only if requested. If they ask for another version of the same recording, specify that version instead. A language preference describes the song, not a rewrite. Include the artist and track in your reply.' if $args{music_change};
     $args{room_context}=\@room_context;
@@ -304,7 +305,7 @@ sub submit {
         $route='chat' if $args{music_change} && !$song && $route ne 'research';
         $route='chat' if $args{explain_turn} && !$song && $cfg->{web} ne 'always';
         $route='research' if $verify;
-        $route='chat' if $feedback;
+        $route='chat' if $feedback || $args{after_listen};
         $args{intent_route}=$route;
         $self->_event({kind=>'intent',route=>$route});
         if ($args{recent_chat} && $route eq 'chat') {
@@ -471,9 +472,17 @@ sub _chat_key {
     return $s;
 }
 
+# Match the entire normalized response, never a phrase inside a useful reply.
+sub listening_invitation {
+    my $key=_chat_key($_[0]);
+    return $key =~ /\A(?:(?:je suis l[aà] )?je t [eé]coute|i (?:am|m) listening)\z/;
+}
+
 sub _stock_chat {
+    return 1 if listening_invitation($_[0]);
+    return 1 if $_[0] =~ /\A(?:merci (?:[\p{L}\p{N}]+ ){0,4})?je suis pr[eê]te? [aà] (?:t )?aider(?: si (?:tu|vous) .+)?\z/;
     return $_[0] =~ /\A(?:
-        je\ suis\ l[aà]\ (?:pour\ t\ aider|je\ t\ [eé]coute)
+        je\ suis\ l[aà]\ pour\ t\ aider
         |(?:comment\ puis\ je|en\ quoi\ puis\ je)\ t\ aider
         |je\ (?:vais\ essayer|ferai\ de\ mon\ mieux)
         |d[eé]sol[eé]e?\ pour\ (?:la\ confusion|le\ malentendu)
@@ -481,6 +490,12 @@ sub _stock_chat {
         |.*\b(?:si\ j\ avais\ un\ visage|un\ sourire\ qui\ pourrait\ (?:illuminer|[eé]clairer)|if\ i\ had\ a\ face)\b.*
         |sorry\ for\ the\ confusion|i\ ll\ do\ my\ best
     )\z/x;
+}
+
+sub _conversation_draft {
+    my ($draft)=@_;
+    return ($draft->{task_type}//'') eq 'conversation' && !$draft->{needs_web}
+        && !length($draft->{external_fact}//'') && !length($draft->{query}//'');
 }
 
 sub _fresh_chat_draft {
@@ -500,8 +515,7 @@ sub _fresh_chat_draft {
     }
     return unless _stock_chat($key) || (length($key)>=12 && $recent{$key});
     for my $draft (@$drafts) {
-        next unless ($draft->{task_type}//'') eq 'conversation' && !$draft->{needs_web}
-            && !length($draft->{external_fact}//'') && !length($draft->{query}//'');
+        next unless _conversation_draft($draft);
         my $text=$draft->{answer};
         next if !length($text) || length($text)>650 || _dead_end($text) || _ack_only_reply($text);
         next unless length(_plain_reply({ok=>1,answer=>$text}));
@@ -524,7 +538,7 @@ sub _next_step {
                    : 'Do you want the diplomatic version or the one that gets me fired?';
     }
     if (($args->{intent_route}//'') eq 'chat') {
-        return $fr ? 'Je suis là, je t’écoute.' : 'I’m here, go ahead.';
+        return $fr ? 'Je n’ai pas bien saisi ce que tu voulais dire.' : 'I missed what you meant.';
     }
     if (($args->{intent_route}//'') eq 'task') {
         return $fr ? 'Tu me redonnes le passage exact à reprendre ?' : 'Which exact passage should I work from?';
@@ -620,8 +634,11 @@ sub _synthesize {
     # Unverified factual drafts must not compete with retrieved evidence.
     # Contributors still supply independent research directions. Other
     # conversation-only tasks retain their full comparative drafts.
+    # A repeated listening decision never authorizes a factual lookup.
+    # Exclude unverified suggestions from both the writer and its fallback.
+    my $options=$args->{after_listen} ? [grep {_conversation_draft($_)} @$drafts] : $drafts;
     my $draft_text=JSON::PP->new->canonical->encode($args->{song_context} ? [] : @$sources
-        ? [map {{provider=>$_->{provider},query=>$_->{query}}} @$drafts]:$drafts);
+        ? [map {{provider=>$_->{provider},query=>$_->{query}}} @$drafts]:$options);
     my $system=join "\n",
         "You are Mediabot. Today is $date UTC. Reply in ".($args->{language}//'en').'.',
         @{$args->{room_context}||[]},
@@ -723,7 +740,7 @@ sub _synthesize {
                 my $reason=ref($result) ne 'HASH' || !$result->{ok} ? 'provider_error'
                     : !$parsed ? 'invalid_object' : 'empty_answer';
                 $self->_event({kind=>'draft_fallback',reason=>$reason});
-                my @usable=grep { !_dead_end($_->{answer}) } @$drafts;
+                my @usable=grep { !_dead_end($_->{answer}) } @$options;
                 my $choice=$usable[0];
                 if (($args->{intent_route}//'') eq 'chat') {
                     my ($social)=grep {($_->{task_type}//'') eq 'conversation' && !$_->{needs_web}} @usable;
@@ -732,7 +749,10 @@ sub _synthesize {
                 $answer=$choice ? clean_answer($choice->{answer},900) : $self->_next_step($args);
             }
             if (!@$sources && ($args->{intent_route}//'') eq 'chat') {
-                my $fresh=_fresh_chat_draft($args,$answer,$drafts);
+                my $fresh=_fresh_chat_draft($args,$answer,$options);
+                if (!defined($fresh) && $args->{after_listen} && _stock_chat(_chat_key($answer))) {
+                    $fresh=$self->_next_step($args);
+                }
                 if (defined $fresh) {
                     $answer=$fresh;
                     $fallback=1;
