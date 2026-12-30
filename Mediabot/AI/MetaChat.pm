@@ -69,7 +69,7 @@ sub classify_turn {
             'HISTORY only for explicit recall of older topics. Use LAST for an ongoing thread.',
             'REPORT only when the speaker is telling you they greeted or were addressing another person, with no request. A request to greet someone, write a message, or answer a question is never REPORT.';
     }
-    $system.="\nChoose LISTEN for a person directly asking to talk or be heard without describing the issue yet. Once you have invited them to speak, respond to their actual detail instead of inviting them again. Avoid trailing dots and canned offers of help. Include reaction as a warm, brief invitation under 140 characters in $lang, with no advice, joke, links or request for private details. Prefer LISTEN over banter or silence. Read the entire message as one thought, even if it starts with a short correction. Exclude quoted speech, requests about another person, concrete problems, and factual or technical questions.";
+    $system.="\nChoose LISTEN for a person directly asking to talk or be heard without describing the issue yet. Once you have invited them to speak, respond to their actual detail instead of inviting them again. Avoid trailing dots and canned offers of help. Answer directly without a listening preamble like Je t’écoute. Include reaction as one focused question grounded in the exchange under 140 characters in $lang, with no advice, joke, links or request for private details. Prefer LISTEN over banter or silence. Read the entire message as one thought, even if it starts with a short correction. Exclude quoted speech, requests about another person, concrete problems, and factual or technical questions.";
     if ($story) {
         $system.="\nRespond only to a concrete continuation or correction of the same story. A statement can add a detail without answering a question. Choose IGNORE for a topic switch, aside, acknowledgement or doubt about the addressee.";
     } elsif ($invited) {
@@ -152,7 +152,7 @@ sub _chat_voice {
     );
     return (
         'Read informal spelling in context. In French an incomplete negation may be a mistyped object pronoun (ne versus me). If a typo could reverse the sentiment, ask one short question confirming the likely meaning. Preserve genuine negation. Never turn ambiguous criticism into praise or a customer-service offer.',
-        'When someone simply needs to talk, give them the floor. Acknowledge them warmly and plainly, without a joke, diagnosis, stock offer or unsolicited advice.',
+        'Answer directly without a listening preamble like Je t’écoute. When someone simply needs to talk, ask one short question grounded in the exchange, without a joke, diagnosis, stock offer or unsolicited advice.',
         'The speaker is your addressee. A reported greeting or conversation with someone else does not invite you to greet or question that person. Only do so on explicit request. Treat direct frustration seriously and never blame an unrelated earlier subject.',
         ($args->{explain_turn} ? 'Explain your preceding remark to this speaker. If you brought up an unrelated topic, acknowledge the mismatch plainly and drop it. No invented motives, diagnosis, defensive joke or automatic question.' : ()),
         'When a factual reference cannot be resolved, ask what the speaker means. Never invent an external fact or claim verification.',
@@ -201,7 +201,7 @@ sub submit {
         push @room_context,'For a draft, use task_type=factual and needs_web=true. Give the public fact in external_fact and a neutral standalone query without speaker labels or personal details. For synthesis, use insufficient if no passage settles the point.';
     }
     push @room_context,'Respond to the misunderstanding or personal clarification. Do not assert external facts or automatically agree.' if $feedback;
-    push @room_context,'You already invited this speaker to talk. Address what they just said in their own register. If needed, ask one focused question about that detail. Avoid another invitation, stock sympathy or a generic offer of help. Use conversation only, without external claims or web research.' if $args{after_listen};
+    push @room_context,'If you already invited this speaker to talk, do not repeat yourself. Address what they just said in their own register. If needed, ask one focused question about that detail. Avoid another invitation, stock sympathy or a generic offer of help. Use conversation only, without external claims or web research.' if $args{after_listen};
     push @room_context,'The speaker accepted your last offer. Fulfill it directly in this reply using the previous exchange. Do not just acknowledge, repeat the offer or claim external actions.' if $args{accepted_offer};
     push @room_context,'The speaker is refining a listening recommendation. Keep compatible preferences and apply the newest change. Recommend one different track, retaining the artist only if requested. If they ask for another version of the same recording, specify that version instead. A language preference describes the song, not a rewrite. Include the artist and track in your reply.' if $args{music_change};
     $args{room_context}=\@room_context;
@@ -266,6 +266,10 @@ sub submit {
                     ? $self->_next_step(\%args) : $lang eq 'fr'
                     ? 'Je ne peux pas trancher avec les éléments disponibles. Tu as une source ?'
                     : 'I cannot settle this from the available evidence. Do you have a source?');
+        }
+        if ($result{ok} && $route eq 'chat' && !_repeat_requested($args{prompt})) {
+            my $text=direct_chat_text($result{answer});
+            $result{answer}=length($text) ? $text : $self->_next_step(\%args);
         }
         $done->(\%result);
     };
@@ -478,6 +482,17 @@ sub listening_invitation {
     return $key =~ /\A(?:(?:je suis l[aà] )?je t [eé]coute|i (?:am|m) listening)\z/;
 }
 
+sub direct_chat_text {
+    my ($text)=@_;
+    return '' unless defined $text;
+    $text =~ s/\A(?:\s*(?:(?:je suis l[aà][,\s]+)?je t['’][eé]coute|i(?: am|['’]m) listening)\s*[.!?,…:;–—-]+\s*)+//i;
+    return listening_invitation($text) ? '' : $text;
+}
+
+sub _repeat_requested {
+    return ($_[0]//'') =~ /\b(?:r[eé]p[eè]te|r[eé]p[eé]ter|redis|redire|mot\s+pour\s+mot|encore\s+une\s+fois|repeat|verbatim|say\s+(?:it|that)\s+again)\b/i;
+}
+
 sub _stock_chat {
     return 1 if listening_invitation($_[0]);
     return 1 if $_[0] =~ /\A(?:merci (?:[\p{L}\p{N}]+ ){0,4})?je suis pr[eê]te? [aà] (?:t )?aider(?: si (?:tu|vous) .+)?\z/;
@@ -502,7 +517,7 @@ sub _fresh_chat_draft {
     my ($args,$answer,$drafts)=@_;
     my $prompt=$args->{prompt}//'';
     return if is_acknowledgement($prompt) || _ack_only_reply($answer);
-    return if $prompt =~ /\b(?:r[eé]p[eè]te|r[eé]p[eé]ter|redis|redire|mot\s+pour\s+mot|encore\s+une\s+fois|repeat|verbatim|say\s+(?:it|that)\s+again)\b/i;
+    return if _repeat_requested($prompt);
     my $cue=social_cue($args);
     return if $cue eq 'thanks' || $cue eq 'correction';
     my $key=_chat_key($answer);

@@ -1314,7 +1314,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 is($next->{request}{messages}[-1]{content},$joined,'classifier sees one thought without IRC labels');
                 is($next->{request}{provider},$mode eq 'failure'?'anthropic':'openai','change provider only on failure');
                 my $choice=$mode eq 'reply'?'REPLY':$mode eq 'final_ignore'?'IGNORE':'LISTEN';
-                $next->{done}->({ok=>1,answer=>encode_json({decision=>$choice})});
+                $next->{done}->({ok=>1,answer=>encode_json({decision=>$choice,reaction=>"Quel point veux-tu aborder ?"})});
                 $next->{done}->({ok=>0,status=>503});
                 if ($mode eq 'reply') {
                     like($ai->{calls}[6]{request}{messages}[-1]{content},qr/\Q$joined\E\z/,'draft sees full question');
@@ -1339,7 +1339,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $turn->($room,'Reader','avec toi') if $mode eq 'third';
             ok(!$turn->($room,$mode eq 'peer'?'Bob':'Reader',$lines{$mode}//'sur le moteur',
                 $mode eq 'host'?'changed.example.org':undef),"reject $mode");
-            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"LISTEN","reaction":"Quel point veux-tu aborder ?"}'});
             is(scalar @{$ai->{calls}},5,'no additional data sent');
             is(scalar @sent,1,'stale response suppressed');
         }
@@ -1354,7 +1354,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             if ($mode eq 'after_join' || $mode eq 'failed_join') {
                 Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'after_join';
                 $ai->{calls}[5]{done}->($mode eq 'after_join'?
-                    {ok=>1,answer=>'{"decision":"LISTEN"}'}:{ok=>0,status=>503});
+                    {ok=>1,answer=>'{"decision":"LISTEN","reaction":"Quel point veux-tu aborder ?"}'}:{ok=>0,status=>503});
                 is(scalar @{$ai->{calls}},6,'no third classifier');
             } else {
                 is(scalar @{$ai->{calls}},5,'do not forward stale detail');
@@ -1387,7 +1387,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 is($request->{provider},'anthropic','skip recently quota-limited classifier');
                 unlike(encode_json($request->{messages}),qr/\Q$answer\E/,'failed line not replayed');
                 if ($mode eq 'recover') {
-                    $ai->{calls}[6]{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+                    $ai->{calls}[6]{done}->({ok=>1,answer=>'{"decision":"LISTEN","reaction":"Quel point veux-tu aborder ?"}'});
                     is(scalar @sent,2,'next message gets one answer');
                 } else {
                     $ai->{calls}[6]{done}->($failed);
@@ -1430,7 +1430,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 ok($turn->($room,'Reader',$answer),'admit before simulated failure');
                 Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
                 $ai->{calls}[4]{done}->($mode eq 'missing'?{ok=>1,answer=>'{}'}:$failed);
-                $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+                $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"LISTEN","reaction":"Quel point veux-tu aborder ?"}'});
             }
             if ($mode eq 'interrupted') {
                 is(scalar @{$ai->{calls}},5,'no retry after another speaker');
@@ -1442,7 +1442,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             is_deeply($backup->{request}{messages},$ai->{calls}[4]{request}{messages},'same limited exchange');
             my $fence=chr(96)x3;
             $backup->{done}->($mode eq 'both_failed' ? $failed :
-                {ok=>1,status=>200,answer=>$fence."json\n".'{"decision":"LISTEN"}'."\n".$fence});
+                {ok=>1,status=>200,answer=>$fence."json\n".'{"decision":"LISTEN","reaction":"Quel point veux-tu aborder ?"}'."\n".$fence});
             $backup->{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
             is(scalar @sent,$mode eq 'both_failed'?1:2,'at most one reply');
             is(scalar @{$ai->{calls}},$index+1,'no third attempt');
@@ -1538,7 +1538,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 if (my $call=$ai->{calls}[8]) {
                     is_deeply([map {$_->{content}} @{$call->{request}{messages}}],
                         ['Bonjour !',$question,$fresh],'exclude refused text and unrelated conversation');
-                    $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+                    $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN","reaction":"Quel point veux-tu aborder ?"}'});
                     is(scalar @sent,3,'reply once to the new line');
                 }
             } else {
@@ -1574,7 +1574,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                         $fail->(8);
                         ok(!$turn->($room,'Reader',$fresh),'no second recovery after draft failure');
                     } else {
-                        $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+                        $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN","reaction":"Quel point veux-tu aborder ?"}'});
                         is(scalar @sent,2,'one reply to the fresh line');
                     }
                 }
@@ -1633,7 +1633,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                         $reject->(9);
                         ok(!$turn->($room,'Reader',$fresh),'no second recovery after refusal');
                     } else {
-                        $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+                        $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN","reaction":"Quel point veux-tu aborder ?"}'});
                         is(scalar @sent,2,'one reply to the fresh line');
                     }
                 }
@@ -1677,7 +1677,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                         $ai->{calls}[5]{done}->({ok=>0,status=>503});
                         ok(!$turn->($room,'Reader',$fresh),'classifier failure cannot reopen twice');
                     } else {
-                        $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+                        $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN","reaction":"Quel point veux-tu aborder ?"}'});
                         is(scalar @sent,2,'one answer to the new message');
                     }
                 }
@@ -2041,6 +2041,17 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             }
             ok(!$rt->channel_inflight('#test'),'channel released');
         }
+        is(Mediabot::AI::MetaChat::direct_chat_text("Je t'écoute... Je t’écoute ! Quel projet ?"),
+            'Quel projet ?','strip consecutive listening preambles');
+        is(Mediabot::AI::MetaChat::direct_chat_text('Je t’écoute jouer du piano.'),
+            'Je t’écoute jouer du piano.','keep meaningful uses of the verb');
+        {
+            my ($room,$ai)=fixture();
+            ask($room,'Reader','#test','Mon projet prend du retard');
+            $social->($ai,0,"Je t'écoute...",undef,undef,"Je t'ecoute.");
+            ok(@sent==1 && length($sent[0][1]) && $sent[0][1] !~ /[eé]coute/i,
+                'all-stock drafts cannot publish a listening invitation');
+        }
         for my $mode (qw(bare help repeat useful)) {
             my ($room,$ai)=fixture();
             my $prompt=$mode eq 'repeat'?'Répète mot pour mot ma phrase':'Mon projet prend du retard';
@@ -2049,15 +2060,15 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 :$mode eq 'useful'?'Je t’écoute. Quel délai as-tu annoncé ?':'Je t’écoute....';
             ask($room,'Reader','#test',$prompt);
             $social->($ai,0,$reply,undef,undef,$specific);
-            is($sent[-1][1],$mode =~ /^(repeat|useful)$/?$reply:$specific,"$mode selects a relevant answer");
+            is($sent[-1][1],$mode eq 'repeat'?$reply:$mode eq 'useful'?'Quel délai as-tu annoncé ?':$specific,"$mode selects a relevant answer");
             is(scalar @{$ai->{calls}},4,'draft selection costs no additional requests');
         }
         for my $mode (qw(short custom all_stock ignore)) {
             my ($room,$ai,$rt)=$open->();
             $turn->($room,'Reader','Je voudrais te parler');
-            my $first=$mode eq 'custom'?'Prends ton temps.':'Je t’écoute....';
+            my $first=$mode eq 'custom'?'Prends ton temps.':'Je t’écoute.... Quel point veux-tu aborder ?';
             $ai->{calls}[4]{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({decision=>'LISTEN',reaction=>$first})});
-            is($sent[-1][1],$mode eq 'custom'?$first:'Je t’écoute.','keep the first invitation brief');
+            is($sent[-1][1],$mode eq 'custom'?$first:'Quel point veux-tu aborder ?','send only the useful part');
             is(scalar @{$ai->{calls}},5,'no ensemble for the first invitation');
             $turn->($room,'Reader','Mon projet prend du retard');
             $ai->{calls}[5]{done}->({ok=>1,answer=>encode_json({decision=>$mode eq 'ignore'?'IGNORE':'LISTEN'})});
@@ -2106,9 +2117,13 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             my $call=$ai->{calls}[4];
             is($call->{request}{messages}[-1]{content},"$prefix $line",'one complete thought');
             like($call->{request}{system},qr/LISTEN/,'semantic listening decision available');
-            $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
-            like($sent[-1][1],qr/Je t’écoute/,'give the speaker the floor');
-            is(scalar @{$ai->{calls}},5,'one decision, no ensemble');
+            $call->{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({
+                decision=>$prefix eq 'bon'?'REACT':'LISTEN',
+                ($prefix eq 'si'?():(reaction=>'Je t’écoute....'))})});
+            is(scalar @sent,1,'no preliminary invitation');
+            $social->($ai,5,'Je t’écoute. Qu’est-ce qui se passe ?');
+            is($sent[-1][1],'Qu’est-ce qui se passe ?','answer directly on the first turn');
+            is(scalar @{$ai->{calls}},9,'one decision and one ensemble');
             is_deeply(\@queries,[],'no external lookup');
             $timers[-1][1]->();
             ok($turn->($room,'Reader','Et pourquoi ?'),'old timer cannot close the next window');
