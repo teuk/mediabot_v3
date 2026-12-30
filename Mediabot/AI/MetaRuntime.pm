@@ -66,7 +66,7 @@ sub _remember_route {
     # The scalar follows this decision across unshift. Once evicted, a late
     # completion can only update the detached scalar, never a newer entry.
     my $entry=\$history->[0];
-    my $success=$result->{degraded} ? 'degraded' : 'ok';
+    my $success=$result && $result->{degraded} ? 'degraded' : 'ok';
     return sub {
         my ($reason,$accepted)=@_;
         my $outcome=$success;
@@ -1424,7 +1424,7 @@ sub _video_match {
 }
 
 sub _youtube_link {
-    my ($self,$channel,$query,$lang,$alive,$owner,$key,$cfg)=@_;
+    my ($self,$channel,$query,$lang,$alive,$owner,$key,$cfg,$record_delivery)=@_;
     my $music=ref($query) eq 'HASH' ? $query : undef;
     $query=join(' ',@$music{qw(artist track)}) if $music;
     my $bot=$self->{bot};
@@ -1434,14 +1434,24 @@ sub _youtube_link {
     return unless $owner || $allowed;
     my $api=eval {$bot->{conf}->get('main.YOUTUBE_APIKEY')};
     my $loop=eval {Mediabot::AI::Transport::usable_loop($bot)};
-    my $release=sub {delete $self->{jobs}{$key} if $owner && ($self->{jobs}{$key}//0)==$owner};
+    # Only a direct lookup owns a history entry. A recommendation has
+    # already recorded its main reply before launching this optional link.
+    my $release=sub {
+        my (undef,$reason,$accepted)=@_;
+        $record_delivery->($reason,$accepted) if $record_delivery;
+        delete $self->{jobs}{$key} if $owner && ($self->{jobs}{$key}//0)==$owner;
+    };
     my $current=sub {
         delivery_context_current($bot,$binding) && $alive->() && (!$allowed || $enabled->())
     };
     my $finished=0;
     my $complete=sub {
         my ($record)=@_;
-        return if $finished++ || ($owner && ($self->{jobs}{$key}//0)!=$owner);
+        return if $finished++;
+        if ($owner && ($self->{jobs}{$key}//0)!=$owner) {
+            $release->(undef,'stale_context',0);
+            return;
+        }
         my $started=eval {
             my $value=ref($record) eq 'HASH' && $record->{ok} ? $record->{value} : undef;
             my $id=ref($value) eq 'HASH' ? $value->{id}:undef;
@@ -1463,7 +1473,7 @@ sub _youtube_link {
             $self->_emit($channel,\@lines,$cfg,$current,$release,undef,'youtube');
             1;
         };
-        $release->() unless $started;
+        $release->(undef,'failed',0) unless $started;
     };
     my $worker=$allowed && $loop && defined($api) && !ref($api) && length($api) && eval {
         require Mediabot::AsyncWorker;
@@ -1510,7 +1520,9 @@ sub _local {
     my $result=$video ? {} : eval {Mediabot::AI::MetaKnowledge::answer(bot=>$bot,plan=>$plan,channel=>$channel,
         message=>$message,nick=>$nick,language=>$lang,settings=>$cfg)};
     my $valid=$video || (ref($result) eq 'HASH' && length($result->{text}//''));
-    $self->_remember_route($channel,$video?'youtube':'local',$valid?'selected':'failed');
+    # Private notices do not provide the public transport's acceptance count.
+    my $status=!$valid ? 'failed' : $result->{private} ? 'selected' : 'pending';
+    my $record_delivery=$self->_remember_route($channel,$video?'youtube':'local',$status);
     unless ($valid) {$self->_decision('local_failed');$self->_notice($nick,$lang,'failed') unless $implicit;return 1}
     my $signature=$self->_signature($cfg);
     my $epoch=policy_epoch($bot,$channel);
@@ -1528,13 +1540,14 @@ sub _local {
     my $chunks=$video ? undef : format_ai_reply(clean_answer($result->{text}),max_lines=>2,wrap_bytes=>400,truncation_suffix=>' …');
     $self->{jobs}{$key}=$owner;
     $self->_cancel_preview($key);
-    return $self->_youtube_link($channel,$plan->{query},$lang,$alive,$owner,$key,$cfg) if $video;
+    return $self->_youtube_link($channel,$plan->{query},$lang,$alive,$owner,$key,$cfg,$record_delivery) if $video;
     my $sender=$result->{private} ? sub {Mediabot::Helpers::botNotice($bot,$nick,$_[0]);1}:undef;
     $self->_emit($channel,$chunks,$cfg,$alive,sub {
+        my ($sent,$reason,$accepted)=@_;
+        $record_delivery->($reason,$accepted) if $record_delivery;
         return unless ($self->{jobs}{$key}//0)==$owner;
         delete $self->{jobs}{$key};
         # Protected results never enter shared memory, provider payloads or logs.
-        my ($sent)=@_;
         # These local exchanges never create a conversation memory record.
         # Only another identity question may use this limited window.
         if (defined($sent) && !$owner->{interrupted} && $plan->{kind} eq 'project_author') {

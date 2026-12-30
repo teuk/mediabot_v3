@@ -1344,6 +1344,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 like($sent[-1][1],qr/Orage bleu.*3mn 14s.*24\.5k.*Studio/,'metadata from same result');
                 is_deeply(\@search,['Studio Orage bleu'],'only artist and title sent once');
                 is(scalar @sent,4,'question, recommendation, link, preview');
+                like($room->{_meta_ai_runtime}{lastma}[0],qr/\| chat .*accepted=1\b/,
+                    'optional lookup does not overwrite the main reply');
             }
         }
         my $answer='Le dernier changement dans ton moteur de dialogue';
@@ -2712,6 +2714,15 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
         ok(!$next->($room,'Reader','Et mon prénom ?'),'window closed');
         is(scalar @{$ai->{calls}},3,'local identity stays local');
     }
+    for my $mode (qw(ok send_refused private)) {
+        my ($room,$ai,$rt)=$fixture->();
+        $accepted=0 if $mode eq 'send_refused';
+        ask($room,'Reader','#test',$mode eq 'private'?'Quel est ton mot de passe ?':'Quel est mon nick ?');
+        my $expected=$mode eq 'private'?'selected':"$mode | accepted=".scalar(@sent);
+        like($rt->{lastma}[0],qr/\| local \| web=no \| \Q$expected\E\z/,
+            "$mode counts only public local replies");
+        is(scalar @{$ai->{calls}},0,'no model request for local delivery');
+    }
     my ($bot,$client,$runtime,$dir)=$fixture->();
     ok(ask($bot,'OtherNick','#test','Comment je m’appelle ?'),'recognized by account under another wire nick');
     like($sent[-1][1],qr/Christophe.*codé/,'credit tied to authenticated account');
@@ -2821,7 +2832,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             {id=>'yyyyyyyyyyy',title=>'Orage bleu cover'},
             {id=>'ABCdef12345',title=>'Orage Bleu (clip)',channel_title=>'Studio - Topic',duration=>'PT3M14S',views=>'24500'}]};
     };
-    for my $case (qw(direct missing failed stale disabled revoked refused rejoin disconnect optout)) {
+    for my $case (qw(direct missing failed stale disabled revoked refused partial detached rejoin disconnect optout)) {
         my ($bot,$client,$runtime)=fixture();
         $bot->{irc}=bless({up=>1},'MB1797Transport');
         $bot->{conf}{'main.YOUTUBE_APIKEY'}='fixture' unless $case eq 'missing';
@@ -2838,6 +2849,15 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             is(scalar @workers,1,'one worker per request');
             my $worker=$workers[0];
             my $record=$case eq 'failed'?{ok=>0}:{ok=>1,value=>$worker->{child}->()};
+            if ($case eq 'detached') {
+                my $next={kind=>'local'};
+                $runtime->{jobs}{'#test'}=$next;
+                $worker->{on_done}->($record);
+                is($runtime->{jobs}{'#test'},$next,'late result preserves successor reservation');
+                like($runtime->{lastma}[0],qr/stale_context \| accepted=0\z/,'retire detached lookup');
+                is(scalar @sent,0,'no stale link or preview');
+                next;
+            }
             $accepted=0 if $case eq 'refused';
             $enabled=0 if $case eq 'revoked';
             $bot->{wit_runtime_state}{generation}++ if $case eq 'stale';
@@ -2849,8 +2869,10 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
         like($sent[0][1],qr{results\?search_query=Caf%C3%A9%20bleu},'encoded search fallback') if $case eq 'missing';
         like($sent[0][1],qr{results\?search_query=Orage%20bleu},'failed worker gives search link') if $case eq 'failed';
         unlike($sent[0][1],qr{https?://},'disabled channel receives no link') if $case eq 'disabled';
-        if ($case =~ /^(?:direct|rejoin|disconnect|optout)$/) {
+        if ($case =~ /^(?:direct|partial|rejoin|disconnect|optout)$/) {
             is(scalar @timers,1,'preview paced after the link');
+            like($runtime->{lastma}[0],qr/\| pending\z/,'wait for preview completion');
+            $accepted=0 if $case eq 'partial';
             $enabled=0 if $case eq 'optout';
             $bot->{wit_runtime_state}{generation}++ if $case eq 'rejoin';
             $bot->{irc}{up}=0 if $case eq 'disconnect';
@@ -2866,6 +2888,12 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                     'compact preview uses the matched video fields without a second link');
             }
         }
+        my $status=$case =~ /^(?:partial|refused)$/ ? 'send_refused'
+            : $case =~ /^(?:rejoin|disconnect|optout|revoked|stale)$/ ? 'stale_context' : 'ok';
+        my $count=scalar @sent;
+        is(scalar @{$runtime->{lastma}},1,"$case updates one direct lookup");
+        like($runtime->{lastma}[0],qr/\| youtube \| web=no \| $status \| accepted=$count\z/,
+            "$case reports only accepted lines, even on duplicate callbacks");
         is(scalar @timers,0,"$case no stray timer");
         ok(!$runtime->channel_inflight('#test'),'slot released');
         is(scalar @{$client->{calls}},0,'no AI request');
