@@ -1265,7 +1265,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             local $room->{_meta_ai_runtime};
             like($read->()->[0],qr/no recent decisions/,'no runtime or history yet');
         }
-        $rt->_remember_route('#other','research','degraded',{web_attempted=>1,answer=>'SECRET'});
+        $rt->_remember_route('#other','research','degraded',{web_attempted=>1,answer=>'SECRET'},'SECRET');
+        unlike($read->()->[0],qr/turn=|SECRET/,'unknown decision labels never enter notices');
         is(scalar @{$read->(5)},2,'limit to available decisions');
         like($notices[0][1],qr/research .*web=attempted .*degraded/,'distinguish attempted and used web');
         for (1..11) {$rt->_remember_route("#room$_",'research','ok',{web_used=>1,query=>'SECRET'})}
@@ -1535,6 +1536,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             is_deeply(\@cancel,$mode eq 'interrupted'?['META_AI decision=turn_cancel_interrupted']
                 :$mode eq 'changed'?['META_AI decision=turn_cancel_stale']:[],
                 "$mode has one fixed cancellation reason only when cancelled");
+            unlike($rt->{lastma}[0],qr/turn=/,'no decision before classifier completion') if @cancel;
+            like($rt->{lastma}[0],qr/failed .*turn=FAILED\z/,'invalid classification has a fixed label') if $mode eq 'invalid';
             my $count=$mode =~ /^(REPLY|REACT)$/ ? 2:1;
             is(scalar @sent,$count,"$mode delivery count");
             is(scalar @{history($dir)},$count,'only delivered turns stored');
@@ -1605,6 +1608,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $now+=10;
             $turn->($room,'Reader','Je cherche une explication');
             $fail->(4);
+            like($rt->{lastma}[0],qr/(?:cancelled|all_providers_failed) .*turn=REPLY\z/,
+                'keep the classification across asynchronous failure or cancellation');
             ok(@{$ai->{calls}}==8 && @sent==1 && !@notices,'total draft failure stays silent without retry');
             $now=$start+($mode eq 'elapsed'?61:12);
             local $account->{authenticated}=$mode ne 'logout';
@@ -1812,6 +1817,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             like($writer->{request}{messages}[2]{content},qr/Radio404/,'writer sees the same station');
             final($ai,10,'Radio404 affichait la couleur avec ce slogan.');
             like($rt->{lastma}[0],qr/chat .*web=no/,'record conversation without Web');
+            is_deeply([map { /turn=([A-Z]+)\z/ ? $1 : '-' } @{$rt->{lastma}}],
+                [qw(NARRATE REACT REACT -)],'different decisions on the same chat route, newest first');
             is_deeply([scalar @sent,scalar @{$ai->{calls}}],[4,11],'one answer with normal writing cost');
         }
         for my $mode (qw(brief written quota finished unmarked logout peer expired ignore)) {
@@ -1844,6 +1851,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $call->{done}->({ok=>1,answer=>encode_json({decision=>$mode eq 'ignore'?'IGNORE':'REACT',
                 reaction=>'La devise colle au programme.',expected_reply=>$mode eq 'finished'?'other':'story'})});
             is(scalar @sent,$mode eq 'ignore'?3:4,'one reaction or silence');
+            like($rt->{lastma}[0],qr/ignored .*turn=IGNORE\z/,'silent decision stays visible') if $mode eq 'ignore';
+            like($rt->{lastma}[1],qr/turn=REPLY\z/,'writer decision belongs to previous turn') if $mode eq 'written';
             $now+=20 unless $mode eq 'quota';
             $turn->($room,'Reader','Tu affichais le titre en cours');
             like($rt->{lastma}[0],qr/channel_rate/,'story still consumes normal quota') if $mode eq 'quota';
