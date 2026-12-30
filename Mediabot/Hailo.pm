@@ -17,6 +17,7 @@ use strict;
 use warnings;
 
 use Exporter 'import';
+use Unicode::Normalize qw(NFC);
 use Mediabot::AI::ConversationExclusion;
 use Mediabot::Helpers;
 use Mediabot::Hailo::BrainRegistry;
@@ -522,6 +523,30 @@ sub hailo_submit_candidate {
     return ref($queued) eq 'HASH' && $queued->{accepted} ? 1 : 0;
 }
 
+# Compare words only. Keep the original text for both learning and delivery.
+sub _echo_words {
+    my ($text) = @_;
+    $text = lc NFC($text);
+    $text =~ tr/\x{2019}/'/;
+    return $text =~ /([\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*(?:'[\p{L}\p{M}\p{N}_]+)*)/gu;
+}
+
+sub _hailo_echo {
+    my ($input, $line) = @_;
+    return 1 if $line =~ /^\Q$input\E\s*[.]?\s*\z/i;
+    my @reply = _echo_words($line);
+    return 0 unless @reply;
+    my @source = _echo_words($input);
+    my $key = join ' ', @reply;
+    return 1 if $key eq join(' ', @source);
+
+    # Only a single missing edge word qualifies. Short fragments and
+    # responses that add words may be intentional conversational turns.
+    return 0 unless @reply >= 4 && @source == @reply + 1;
+    return $key eq join(' ', @source[1 .. $#source])
+        || $key eq join(' ', @source[0 .. $#source - 1]);
+}
+
 sub hailo_process_turn {
     my ($self, %args) = @_;
     my $channel = $args{channel};
@@ -608,8 +633,7 @@ sub hailo_process_turn {
             text             => $result->{candidate},
         );
         $output_reason = $output->{reason} || 'output_rejected';
-        if ($output->{ok}
-            && $output->{line} !~ /^\Q$decision->{text}\E\s*[.]?\s*\z/i) {
+        if ($output->{ok} && !_hailo_echo($decision->{text}, $output->{line})) {
             $candidate = $output->{line};
             $output_reason = 'accepted';
             $policy->record_reply(channel => $channel, speaker => $speaker);
