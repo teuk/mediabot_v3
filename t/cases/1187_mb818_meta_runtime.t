@@ -1437,6 +1437,9 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 : {ok=>0,status=>503});
             is(scalar @sent,1,"$mode never sends on failed or declined admission");
             is(scalar @{$ai->{calls}},6,"$mode no automatic third request");
+            is(($rt->{lastma}[0] =~ /next=reopened/ ? 1:0),
+                $mode =~ /^(recover|repeated|elapsed|changed_account)$/ ? 1:0,
+                "$mode classifier records recovery before the next line");
             $now+=61 if $mode eq 'elapsed';
             local $account->{authenticated}=$mode eq 'changed_account'?0:1;
             my $again=$turn->($room,'Reader','Je voulais encore te demander quelque chose');
@@ -1589,6 +1592,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             local $account->{registered}=$mode eq 'outsider'?'Other':'Teuk';
             $turn->($room,'Reader',$mode eq 'cue' || $mode eq 'outsider'?'Et pourquoi ?':'Je cherche une explication');
             like($room->{logger}{lines}[-1],qr/decision=global_busy/,'keep global capacity refusal visible');
+            is(($rt->{lastma}[0] =~ /global_busy \| next=reopened/ ? 1:0),$mode eq 'outsider'?0:1,
+                "$mode capacity recovery reflects pilot eligibility");
             $account->{registered}='Teuk';
             $turn->($room,'Reader','Je précise ma demande') if $mode eq 'repeated';
             is(scalar @{$ai->{calls}},7,'leave the other channel alone while busy');
@@ -1626,6 +1631,9 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
                 $room->{wit_runtime_state}{generation}++ if $mode eq 'stale';
                 $ai->{calls}[$index+3]{done}->({ok=>0,status=>503});
+                is(($rt->{lastma}[0] =~ /next=reopened/ ? 1:0),
+                    $index==4 && $mode !~ /^(interrupted|stale)$/ ? 1:0,
+                    "$mode report draft recovery only once");
             };
             $now+=10;
             $turn->($room,'Reader','Je cherche une explication');
@@ -1770,6 +1778,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             is(scalar @{$ai->{calls}},4,"$mode does not bypass the quota");
             like($room->{logger}{lines}[-1],$global?qr/decision=global_rate/:qr/decision=channel_rate/,
                 'keep the rate diagnostic');
+            is(($rt->{lastma}[0] =~ /_rate \| next=reopened/ ? 1:0),$mode eq 'outsider'?0:1,
+                "$mode rate recovery reflects pilot eligibility");
             $account->{registered}='Teuk';
             $turn->($room,'Reader','Je précise ma demande') if $mode eq 'repeated';
             Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'peer';

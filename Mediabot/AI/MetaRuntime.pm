@@ -46,7 +46,7 @@ sub _cancel_detail {
     return " | stage=$stage | cause=$cause";
 }
 sub _remember_route {
-    my ($self,$channel,$route,$status,$result,$action,$stage,$cause)=@_;
+    my ($self,$channel,$route,$status,$result,$action,%context)=@_;
     $channel='?' unless defined($channel) && $channel =~ /\A[#&!+][^\s\p{C},:]{1,63}\z/;
     $route='unknown' unless defined($route) && $route =~ /\A(?:chat|task|research|local|youtube|sources|turn|gate)\z/;
     my $refused=$route eq 'gate' && defined($status)
@@ -64,7 +64,8 @@ sub _remember_route {
     my $prefix=sprintf('MetaAI %02d:%02d:%02d UTC %s | %s | web=%s | ',
         @utc[2,1,0],$channel,$route,$web);
     my $suffix=defined($action) && !ref($action) && $turn_actions{$action} ? " | turn=$action" : '';
-    $suffix=_cancel_detail($stage,$cause).$suffix if $status eq 'cancelled';
+    $suffix=_cancel_detail(@context{qw(stage cause)}).$suffix if $status eq 'cancelled';
+    $suffix=' | next=reopened'.$suffix if ($context{next}//'') eq 'reopened';
     my $history=$self->{lastma} ||= [];
     unshift @$history,$prefix.$status.$suffix;
     pop @$history if @$history>LASTMA_LIMIT;
@@ -950,8 +951,8 @@ sub _ask {
         return;
     };
     if ($refusal) {
-        $recover_refusal->($now);
-        $self->_remember_route($channel,'gate',$refusal);
+        my $next=$recover_refusal->($now);
+        $self->_remember_route($channel,'gate',$refusal,undef,undef,next=>$next);
         $self->_decision($refusal);
         $self->_notice($nick,$lang,$refusal eq 'global_busy'?'busy':'rate') unless $implicit;
         return 1;
@@ -1012,7 +1013,7 @@ sub _ask {
     my $cancel=sub {
         my ($stage)=@_;
         my $cause=$cancel_cause->();
-        $self->_remember_route($channel,'turn','cancelled',undef,$turn_action,$stage,$cause);
+        $self->_remember_route($channel,'turn','cancelled',undef,$turn_action,stage=>$stage,cause=>$cause);
         my $reason=$cause eq 'expired' ? 'stale' : $cause;
         $self->_decision($stage.'_cancel_'.$reason);
         $release->();
@@ -1029,14 +1030,15 @@ sub _ask {
                 web_missing_evidence web_evidence_mismatch);
             $error='failed' unless !ref($error) && $known{$error};
             my $details=ref($result) eq 'HASH' ? $result : {};
-            $self->_remember_route($channel,$details->{intent_route}//'turn',$error,$details,$turn_action);
             my $contributors=ref($result) eq 'HASH' && ref($result->{contributors}) eq 'ARRAY'
                 ? scalar(grep {!ref($_) && /\A(?:openai|anthropic|gemini)\z/} @{$result->{contributors}}):0;
             # Only a classified pilot follow-up with no usable draft can
             # recover here. Evidence and delivery failures stay terminal.
+            my $next;
             if ($probe && $error eq 'all_providers_failed') {
-                $self->_reopen_followup($key,$window,$self->{clock}->());
+                $next=$self->_reopen_followup($key,$window,$self->{clock}->());
             }
+            $self->_remember_route($channel,$details->{intent_route}//'turn',$error,$details,$turn_action,next=>$next);
             my $line='[WARN] META_AI failed code='.$error.' contributors='.$contributors
                 .' degraded='.(ref($result) eq 'HASH' && $result->{degraded}?1:0)
                 .' web_attempted='.(ref($result) eq 'HASH' && $result->{web_attempted}?1:0)
@@ -1250,8 +1252,9 @@ sub _ask {
             $music_change=1;
             $action='REPLY';
         }
+        my $next;
         if ($probe && $action eq 'FAILED' && $retryable{$reason}) {
-            $self->_reopen_followup($key,$window,$self->{clock}->());
+            $next=$self->_reopen_followup($key,$window,$self->{clock}->());
         }
         if ($challenge) {
             $ticket->{context_pairs}=1;
@@ -1300,7 +1303,7 @@ sub _ask {
         } elsif ($action eq 'REACT') {
             $done->({ok=>1,answer=>$reaction,intent_route=>'chat',($story ? (expected_reply=>'story') : ())});
         } else {
-            $self->_remember_route($channel,'turn',$action eq 'IGNORE'?'ignored':'failed',undef,$turn_action);
+            $self->_remember_route($channel,'turn',$action eq 'IGNORE'?'ignored':'failed',undef,$turn_action,next=>$next);
             $release->();
         }
     };
