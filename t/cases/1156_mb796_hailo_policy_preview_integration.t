@@ -93,4 +93,39 @@ is($own_command->{reply_reason}, 'command',
     }
     is($draws, 0, 'unavailable turns leave the random stream intact');
 }
+{
+    package MB796::Brain;
+    sub reply { return $_[0]{reply} }
+    sub learn { ++$_[0]{learned} }
+}
+{
+    my $input = 'Alors la chouette connaît le chemin :>';
+    for my $case (
+        [$input, 'La chouette connaît le chemin :>', 1, 'leading word dropped'],
+        ['Donc les escaliers bougent encore', 'Les escaliers bougent encore !', 1, 'four retained words'],
+        [$input, 'Alors la chouette connaît le !', 1, 'trailing word dropped'],
+        [$input, 'ALORS, la chouette connaît le chemin !', 1, 'punctuation and case'],
+        ["L’école ouvre ses portes", "L'e\x{301}cole ouvre ses portes.", 1, 'Unicode equivalents'],
+        ['Les hiboux sont prêts', 'Les hiboux sont prêts.', 1, 'existing exact match'],
+        ['Les hiboux sont prêts', 'Hiboux sont prêts', 0, 'short fragment'],
+        [$input, 'La chouette connaît le chemin, le GPS aussi.', 0, 'new punchline'],
+        [$input, 'Alors la chouette connaît son chemin', 0, 'changed word'],
+        [$input, 'Alors la chouette connaît le chemin demain', 0, 'added word'],
+        [$input, 'Alors la chouette connaît chemin', 0, 'interior deletion'],
+    ) {
+        my ($text, $reply, $echo, $label) = @$case;
+        local $bot->{hailo_policy} = Mediabot::Hailo::Policy->new(now_cb => sub { 100 });
+        my $brain = bless { reply => $reply }, 'MB796::Brain';
+        my %turn = (%base, mode => 'chatter', text => $text, brain => $brain);
+        my $result = Mediabot::Hailo::hailo_process_turn($bot, %turn);
+        is($result->{reason}, $echo ? 'echo_rejected' : 'candidate', $label);
+        is($result->{candidate}, $echo ? undef : $reply, "$label preserves accepted wording");
+        is($brain->{learned}, 1, "$label learns once");
+        if ($echo) {
+            $brain->{reply} = 'Les escaliers ont encore changé de place.';
+            is(Mediabot::Hailo::hailo_process_turn($bot, %turn)->{candidate}, $brain->{reply},
+                "$label does not consume reply cooldown");
+        }
+    }
+}
 done_testing;
