@@ -1580,6 +1580,21 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             like($room->{logger}{lines}[-1],qr/decision=channel_busy/,'same channel stays busy');
             ok(!$rt->{followups}{'#test'} && $rt->channel_inflight('#test'),'never reopen over a newer job');
         }
+        for my $line ('ok','mais','Une seconde') {
+            my ($room,$ai,$rt)=$open->();
+            my $old=Mediabot::AI::MetaRuntime::take_followup($room,'Reader','#test',$line);
+            my $aside=$line eq 'Une seconde';
+            $old->{author_only}='author' if $aside;
+            ask($room,'Bob','#test','Bonjour !');
+            my $job=$rt->{jobs}{'#test'};
+            my $timers=scalar @timers;
+            is(Mediabot::AI::MetaRuntime::handle_followup($room,$old,
+                ['Reader','ident','public.example.org'],'Reader','#TEST',$line),$aside?0:1,
+                'keep the original ambient routing decision');
+            ok($job && $rt->{jobs}{'#test'}==$job && !$rt->{followups}{'#test'},
+                'late input cannot restore a window alongside a newer job');
+            is(scalar @timers,$timers,'no late fragment timer');
+        }
         for my $line ('ok','mais','Je cherche une explication') {
             my ($room,$ai,$rt)=$open->();
             my $old=Mediabot::AI::MetaRuntime::take_followup($room,'Reader','#test',$line);
