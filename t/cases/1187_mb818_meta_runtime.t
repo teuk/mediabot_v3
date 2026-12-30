@@ -1584,6 +1584,65 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             ok(!$rt->channel_inflight('#test'),'release channel after draft failure');
             $now=$start;
         }
+        for my $registered (qw(Teuk Other)) {
+            my ($room,$ai,$rt)=$open->();
+            local $account->{registered}=$registered;
+            $turn->($room,'Reader','Et pourquoi ?');
+            $accepted=0;
+            $social->($ai,4,'Voici une explication.');
+            $accepted=1;
+            $account->{registered}='Teuk';
+            $turn->($room,'Reader','Je voudrais comprendre le problème');
+            is(scalar @{$ai->{calls}},$registered eq 'Teuk'?9:8,"$registered ordinary cue checks pilot identity at refusal");
+            $ai->{calls}[8]{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'}) if $ai->{calls}[8];
+            ok(!$rt->channel_inflight('#test') && @sent==1,'no delivery retry for an ordinary cue');
+        }
+        for my $mode (qw(recover repeated partial exception stale interrupted expired logout)) {
+            my ($room,$ai,$rt)=$open->();
+            my $dir=File::Basename::dirname($room->{config_file});
+            my $start=$now;
+            my $reject=sub {
+                my ($index)=@_;
+                $ai->{calls}[$index]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
+                my $attempts=0;
+                local *Mediabot::Helpers::botPrivmsg=sub {
+                    ++$attempts;
+                    die 'transport exception' if $mode eq 'exception';
+                    $room->{wit_runtime_state}{generation}++ if $mode eq 'stale';
+                    Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
+                    return $mode eq 'partial' && $attempts==1;
+                };
+                $social->($ai,$index+1,$mode eq 'partial'?'Long response. 'x40:'Une piste pour commencer.');
+                $timers[-1][1]->() if $mode eq 'partial' && @timers;
+                is($attempts,$mode eq 'partial'?2:1,'never retry a refused send');
+            };
+            $now+=10;
+            $turn->($room,'Reader','Je cherche une explication');
+            $reject->(4);
+            is(scalar @{history($dir)},1,'no failed exchange in memory');
+            $now=$start+($mode eq 'expired'?61:12);
+            local $account->{authenticated}=$mode ne 'logout';
+            my $fresh='Je voudrais comprendre le problème';
+            $turn->($room,'Reader',$fresh);
+            if ($mode eq 'recover' || $mode eq 'repeated') {
+                is(scalar @{$ai->{calls}},10,"$mode classify the new line after initial refusal");
+                if (my $call=$ai->{calls}[9]) {
+                    is_deeply([map {$_->{content}} @{$call->{request}{messages}}],
+                        ['Bonjour !','Salut ! Quel est le problème ? 🙂',$fresh],'only the delivered exchange and fresh line');
+                    if ($mode eq 'repeated') {
+                        $reject->(9);
+                        ok(!$turn->($room,'Reader',$fresh),'no second recovery after refusal');
+                    } else {
+                        $call->{done}->({ok=>1,answer=>'{"decision":"LISTEN"}'});
+                        is(scalar @sent,2,'one reply to the fresh line');
+                    }
+                }
+            } else {
+                is(scalar @{$ai->{calls}},9,"$mode prevents delivery recovery");
+            }
+            ok(!$rt->channel_inflight('#test'),'release channel after delivery refusal');
+            $now=$start;
+        }
         for my $mode (qw(channel global cue repeated expired peer logout outsider failed)) {
             my ($room,$ai,$rt)=$open->();
             my $start=$now;

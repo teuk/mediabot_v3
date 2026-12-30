@@ -222,7 +222,7 @@ sub _emit {
             my $reason=$_[1];
             eval {$self->{bot}{logger}->log(0,"[WARN] $prefix delivery_aborted type=$type reason=$reason accepted=$index")};
         }
-        $complete->($_[0]);
+        $complete->($_[0],$_[1],$index);
     };
     $pump=sub {
         return if $finished;
@@ -787,7 +787,7 @@ sub _turn_health {
     }
 }
 
-# Capacity, rate, classifier and draft failures share one recovery opportunity.
+# Transient failures share one recovery opportunity.
 # The caller already discarded any held fragment before entering _ask.
 sub _reopen_followup {
     my ($self,$key,$window,$now)=@_;
@@ -841,14 +841,18 @@ sub _ask {
     my $refusal=keys(%{$self->{jobs}})>=$cfg->{max_jobs} ? 'global_busy'
         : @{$self->{rate}{$key}}>=$cfg->{rate_max} ? 'channel_rate'
         : @{$self->{rate}{__global__}}>=$cfg->{global_rate_max} ? 'global_rate' : undef;
-    if ($refusal) {
+    my $recover_refusal=sub {
+        my ($at)=@_;
         # Probes already passed pilot checks. Ordinary cues also need
         # authenticated membership before preserving the window.
         if ($window && !$window->{reopened} && ($probe ||
             (_same_speaker($bot,$message,$nick,$channel,$prompt,$window->{actor},1)
              && Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message)))) {
-            $self->_reopen_followup($key,$window,$now);
+            $self->_reopen_followup($key,$window,$at);
         }
+    };
+    if ($refusal) {
+        $recover_refusal->($now);
         $self->_decision($refusal);
         $self->_notice($nick,$lang,$refusal eq 'global_busy'?'busy':'rate') unless $implicit;
         return 1;
@@ -936,7 +940,13 @@ sub _ask {
             unless (@$chunks) {$self->_decision('empty_answer');$release->();$self->_notice($nick,$lang,'failed') unless $implicit;return}
             push @$chunks,$source_line if defined($source_line) && !$recall;
             $self->_emit($channel,$chunks,$cfg,$alive,sub {
-                my ($sent)=@_;
+                my ($sent,$reason,$accepted)=@_;
+                # A refusal is unambiguous only before the first accepted
+                # line. Recheck ownership after the transport returns.
+                if (!defined($sent) && ($reason//'') eq 'send_refused' && $accepted==0
+                    && $window && !$recall && !$owner->{interrupted}) {
+                    eval { $recover_refusal->($self->{clock}->()) if $alive->() };
+                }
                 if (defined($sent) && !$recall) {
                     eval {
                         my $saved=$memory->commit_turn($ticket,$sent,\@displayed,$result->{intent_route});
