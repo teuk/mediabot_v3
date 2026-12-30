@@ -1663,6 +1663,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $accepted=0;
             $social->($ai,4,'Voici une explication.');
             $accepted=1;
+            is(($rt->{lastma}[0] =~ /next=reopened/ ? 1:0),$registered eq 'Teuk'?1:0,
+                'ordinary cue reports only authenticated recovery');
             $account->{registered}='Teuk';
             $turn->($room,'Reader','Je voudrais comprendre le problème');
             is(scalar @{$ai->{calls}},$registered eq 'Teuk'?9:8,"$registered ordinary cue checks pilot identity at refusal");
@@ -1722,7 +1724,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 is($attempts,$mode eq 'partial'?2:1,'never retry a refused send');
                 my $failure=$mode eq 'exception'?'send_error':'send_refused';
                 my $n=$mode eq 'partial'?1:0;
-                like($rt->{lastma}[0],qr/\| \Q$failure\E \| accepted=$n \| turn=REPLY\z/,
+                my $next=$index==4 && $mode =~ /^(recover|repeated|expired|logout)$/ ? ' | next=reopened' : '';
+                like($rt->{lastma}[0],qr/\| \Q$failure\E \| accepted=$n\Q$next\E \| turn=REPLY\z/,
                     'one fixed failure reason and local count with original classification');
             };
             $now+=10;
