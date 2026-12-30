@@ -2052,11 +2052,35 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             ok(@sent==1 && length($sent[0][1]) && $sent[0][1] !~ /[eé]coute/i,
                 'all-stock drafts cannot publish a listening invitation');
         }
-        for my $mode (qw(bare help repeat useful)) {
+        for my $reaction ('Je suis prêt à aider si tu as une question ou un sujet en tête.',
+                'Comment puis-je t’aider ?', 'Salut ! Quel est le problème ? 🙂', 'Je t’écoute, Christophe.') {
+            my ($room,$ai)=$open->();
+            $turn->($room,'Reader','Au début je devais afficher le titre en cours sur la radio');
+            $ai->{calls}[4]{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({
+                decision=>'REACT',reaction=>$reaction})});
+            is_deeply([scalar @sent,scalar @{$ai->{calls}}],[1,8],
+                'one ensemble and no empty, stock or repeated reaction');
+            next unless $ai->{calls}[5];
+            my $reply='Comment récupérais-tu le titre ?';
+            $social->($ai,5,$reply);
+            is_deeply([scalar @sent,$sent[-1][1],scalar @queries],[2,$reply,0],
+                'one contextual reply without search');
+        }
+        for my $repeat (0,1) {
+            my ($room,$ai)=$open->();
+            my $reply=$repeat?'Salut ! Quel est le problème ? 🙂':'Tu affichais le titre en temps réel ?';
+            $turn->($room,'Reader',$repeat?'Tu peux le redire mot pour mot ?':'Au début je lisais le flux de la radio');
+            my $call=$ai->{calls}[4];
+            $call->{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({decision=>'REACT',reaction=>$reply})});
+            is_deeply([scalar @sent,$sent[-1][1],scalar @{$ai->{calls}}],[2,$reply,5],
+                'useful reactions and requested repeats bypass the writer');
+        }
+        for my $mode (qw(bare help repeat useful name)) {
             my ($room,$ai)=fixture();
             my $prompt=$mode eq 'repeat'?'Répète mot pour mot ma phrase':'Mon projet prend du retard';
             my $specific='Quelle partie du projet prend le plus de temps ?';
             my $reply=$mode eq 'help'?'Merci, Reader ! Je suis prêt à aider si tu as une question ou un sujet en tête.'
+                :$mode eq 'name'?'Je t’écoute, Christophe.'
                 :$mode eq 'useful'?'Je t’écoute. Quel délai as-tu annoncé ?':'Je t’écoute....';
             ask($room,'Reader','#test',$prompt);
             $social->($ai,0,$reply,undef,undef,$specific);
