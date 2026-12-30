@@ -68,7 +68,7 @@ sub _remember_route {
     my $entry=\$history->[0];
     my $success=$result && $result->{degraded} ? 'degraded' : 'ok';
     return sub {
-        my ($reason,$accepted)=@_;
+        my ($reason,$accepted,$next)=@_;
         my $outcome=$success;
         if (defined $reason) {
             $outcome=!ref($reason) && $reason =~ /\A(?:
@@ -77,7 +77,10 @@ sub _remember_route {
             )\z/x ? $reason : 'failed';
         }
         # Number of lines accepted locally, not server acknowledgements.
-        $$entry=$prefix.$outcome." | accepted=$accepted".$suffix;
+        # Snapshot at delivery. Later messages can consume the window.
+        my $window=!defined($reason) && ($next//'') =~ /\A(?:60s|120s|limit|no_invite|capacity|connection|memory|interrupted|identity|error)\z/
+            ? " | next=$next" : '';
+        $$entry=$prefix.$outcome." | accepted=$accepted".$window.$suffix;
     };
 }
 
@@ -552,15 +555,17 @@ sub _allows_followup {
 # is held only until the next line or the original deadline.
 sub _offer_followup {
     my ($self,$key,$channel,$ticket,$signature,$depth,$asked,$expected,$music,$sent)=@_;
-    return unless _allows_followup($depth,$asked,$ticket->{author_only},$expected);
+    unless (_allows_followup($depth,$asked,$ticket->{author_only},$expected)) {
+        return $ticket->{author_only} || $depth>=MAX_FOLLOWUPS ? 'limit' : 'no_invite';
+    }
     my $now=$self->{clock}->();
     my $windows=$self->{followups}||={};
     for my $room (keys %$windows) {
         delete $windows->{$room} if $now-$windows->{$room}{at}>($windows->{$room}{author_only}?120:60);
     }
-    return if keys(%$windows)>=128;
+    return 'capacity' if keys(%$windows)>=128;
     my $binding=capture_delivery_context($self->{bot},$channel);
-    return unless $binding->{irc} && $binding->{runtime} && defined $binding->{generation};
+    return 'connection' unless $binding->{irc} && $binding->{runtime} && defined $binding->{generation};
     weaken($binding->{irc});
     weaken($binding->{runtime});
     # Keep only explicit option labels, never arbitrary numbers or the reply.
@@ -573,6 +578,7 @@ sub _offer_followup {
         ($music ? (music_pick=>1) : ()),
         ($expected && ($asked || $expected eq 'story' || $expected eq 'listen') ? (expected_reply=>$expected) : ()),
         map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch author_only context_pairs)};
+    return $ticket->{author_only} ? '120s' : '60s';
 }
 
 # Consume before command/exclusion returns. An intervening line can silence
@@ -1047,7 +1053,7 @@ sub _ask {
             push @$chunks,$source_line if defined($source_line) && !$recall;
             $self->_emit($channel,$chunks,$cfg,$alive,sub {
                 my ($sent,$reason,$accepted)=@_;
-                $record->($reason,$accepted);
+                my $next;
                 # A refusal is unambiguous only before the first accepted
                 # line. Recheck ownership after the transport returns.
                 if (!defined($sent) && ($reason//'') eq 'send_refused' && $accepted==0
@@ -1055,13 +1061,14 @@ sub _ask {
                     eval { $recover_refusal->($self->{clock}->()) if $alive->() };
                 }
                 if (defined($sent) && !$recall) {
-                    eval {
+                    $next=eval {
                         my $saved=$memory->commit_turn($ticket,$sent,\@displayed,$result->{intent_route});
-                        $self->_offer_followup($key,$channel,$ticket,$signature,$depth,
-                            scalar($sent =~ /\?[^\p{L}\p{N}]*\z/),$result->{expected_reply},$result->{listening_query},$sent)
-                            if $saved && $owns->() && !$owner->{interrupted};
-                    };
+                        !$saved ? 'memory' : (!$owns->() || $owner->{interrupted}) ? 'interrupted'
+                            : $self->_offer_followup($key,$channel,$ticket,$signature,$depth,
+                                scalar($sent =~ /\?[^\p{L}\p{N}]*\z/),$result->{expected_reply},$result->{listening_query},$sent);
+                    } // 'error';
                 }
+                $record->($reason,$accepted,$next);
                 $release->();
                 # A recommendation must not hold the conversation slot while
                 # YouTube is running, or release a later request on completion.
@@ -1544,19 +1551,24 @@ sub _local {
     my $sender=$result->{private} ? sub {Mediabot::Helpers::botNotice($bot,$nick,$_[0]);1}:undef;
     $self->_emit($channel,$chunks,$cfg,$alive,sub {
         my ($sent,$reason,$accepted)=@_;
-        $record_delivery->($reason,$accepted) if $record_delivery;
-        return unless ($self->{jobs}{$key}//0)==$owner;
-        delete $self->{jobs}{$key};
-        # Protected results never enter shared memory, provider payloads or logs.
-        # These local exchanges never create a conversation memory record.
-        # Only another identity question may use this limited window.
-        if (defined($sent) && !$owner->{interrupted} && $plan->{kind} eq 'project_author') {
-            my $id=_identity($bot,$message,$nick);
-            $self->_offer_followup($key,$channel,{
-                author_only=>$plan->{intent},actor=>Mediabot::AI::MetaMemory->actor($id),
-                scope=>sha256_hex(encode('UTF-8',$self->_scope($channel))),metaai_policy_epoch=>$epoch,
-            },$signature,$depth) if defined($id);
+        my $owns=($self->{jobs}{$key}//0)==$owner;
+        delete $self->{jobs}{$key} if $owns;
+        # Only identity questions can open a local window, without shared memory.
+        my $next;
+        if (defined($sent) && $plan->{kind} eq 'project_author') {
+            $next='interrupted';
+            if ($owns && !$owner->{interrupted}) {
+                $next=eval {
+                    my $id=_identity($bot,$message,$nick);
+                    !defined($id) ? 'identity' : $self->_offer_followup($key,$channel,{
+                        author_only=>$plan->{intent},actor=>Mediabot::AI::MetaMemory->actor($id),
+                        scope=>sha256_hex(encode('UTF-8',$self->_scope($channel))),metaai_policy_epoch=>$epoch,
+                    },$signature,$depth);
+                } // 'error';
+            }
         }
+        $record_delivery->($reason,$accepted,$next) if $record_delivery;
+        return unless $owns;
         eval {$bot->{logger}->log(0,'META_AI local completed private='.($result->{private}?1:0))} if defined $sent;
     },$sender,'local');
     return 1;

@@ -1215,6 +1215,9 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             }
             final($client,$i*4+3,"Next step $i");
             is(scalar @sent,$i+1,"continuation $i delivered");
+            my $next=$i==1?'60s':'no_invite';
+            like($bot->{_meta_ai_runtime}{lastma}[0],qr/accepted=1 \| next=$next\z/,
+                "continuation $i reports the window at delivery");
         }
         ok(!$turn->($bot,'Reader','Et ensuite ?'),'third turn needs an explicit address');
         is(scalar @{$client->{calls}},12,'no provider work beyond the cap');
@@ -1254,7 +1257,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             return [map {$_->[1]} @notices];
         };
         my $first=$read->();
-        like($first->[0],qr/\| ok \| accepted=1\z/,'Owner sees the local count on success');
+        like($first->[0],qr/\| ok \| accepted=1 \| next=60s\z/,'Owner sees the local count and window on success');
         is(scalar @$first,1,'default lastma returns one decision per question');
         like($first->[0],qr/UTC #test .*chat .*web=no/,'chat route without prompt or speaker');
         is($notices[0][0],'Caller','notice goes only to caller');
@@ -1679,7 +1682,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 next;
             }
             is($rt->{lastma}[0],$before[0],'newer decision unchanged');
-            my $outcome=$mode eq 'stale'?'stale_context | accepted=1':'ok | accepted=2';
+            my $outcome=$mode eq 'stale'?'stale_context | accepted=1':'ok | accepted=2 | next=60s';
             like($rt->{lastma}[1],qr/\| \Q$outcome\E \| turn=REPLY\z/,'update the original entry only');
             is(scalar @{$rt->{lastma}},3,'no duplicate history row');
         }
@@ -1937,6 +1940,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $call->{done}->({ok=>1,answer=>encode_json({decision=>$mode eq 'ignore'?'IGNORE':'REACT',
                 reaction=>'Le panneau avait son propre slogan.',expected_reply=>'story'})});
             is(scalar @sent,$mode eq 'ignore'?4:5,'respect the semantic decision');
+            like($rt->{lastma}[0],qr/next=limit \| turn=REACT\z/,'story reaches hard limit') unless $mode eq 'ignore';
             ok(!$turn->($room,'Reader',$detail),'no fifth turn');
         }
         for my $mode (qw(offer choice digit ignored interrupted peer logout expired limited ordinary statement)) {
@@ -2719,6 +2723,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
         $accepted=0 if $mode eq 'send_refused';
         ask($room,'Reader','#test',$mode eq 'private'?'Quel est ton mot de passe ?':'Quel est mon nick ?');
         my $expected=$mode eq 'private'?'selected':"$mode | accepted=".scalar(@sent);
+        $expected.=' | next=120s' if $mode eq 'ok';
         like($rt->{lastma}[0],qr/\| local \| web=no \| \Q$expected\E\z/,
             "$mode counts only public local replies");
         is(scalar @{$ai->{calls}},0,'no model request for local delivery');
@@ -2731,6 +2736,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
     isnt($sent[-1][1],$sent[0][1],'follow-up avoids repeating the previous answer');
     ok($next->($bot,'OtherNick','Et qui t’a codé ?'),'second author continuation');
     like($sent[-1][1],qr/toi.*Christophe/,'developer recognized');
+    like($runtime->{lastma}[0],qr/next=limit\z/,'identity window closes at its own cap');
     ok(!$next->($bot,'OtherNick','Et mon prénom ?'),'same two-turn cap');
     is(scalar @{$client->{calls}},0,'no provider calls for identity');
     is_deeply(history($dir),[],'no shared memory for local identity');
