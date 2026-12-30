@@ -1781,6 +1781,39 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $call->{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'}) if $call->{done};
             is(scalar @sent,1,'no response on IGNORE');
         }
+        is((Mediabot::AI::MetaChat::_turn_result('{"decision":"NARRATE"}',0,0,0,0,0))[0],
+            'FAILED','narration cannot bypass normal admission');
+        for my $verify (0,1) {
+            my ($room,$ai,$rt)=$open->();
+            $now+=20;
+            $turn->($room,'Reader','En fait le nom venait de Radio404');
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REACT","reaction":"Quel genre de musique ?"}'});
+            $now+=20;
+            $turn->($room,'Reader','Des choses non commerciales');
+            $ai->{calls}[5]{done}->({ok=>1,answer=>'{"decision":"REACT","reaction":"Une radio hors des gros labels.","expected_reply":"story"}'});
+            $now+=20;
+            $turn->($room,'Reader',$verify?'Peux-tu vérifier le slogan de Radio404 ?':'Notre slogan : pas de soupe FM');
+            my $gate=$ai->{calls}[6];
+            like($gate->{request}{system},qr/NARRATE/,'marked story offers contextual narration');
+            is(scalar @{$gate->{request}{messages}},3,'only one pair for classification');
+            $gate->{done}->({ok=>1,answer=>encode_json({decision=>$verify?'REPLY':'NARRATE'})});
+            like($ai->{calls}[7]{request}{messages}[2]{content},qr/Radio404/,'draft sees earlier station name');
+            for my $i (7..9) {
+                my $web=$i!=9;
+                $ai->{calls}[$i]{done}->({ok=>1,answer=>encode_json({
+                    answer=>$web?'Unverified guess':'Une devise sans concession.',
+                    needs_web=>$web?1:0,task_type=>$web?'factual':'conversation',
+                    external_fact=>$web?'radio slogan':'',query=>$web?'radio slogan':''})});
+            }
+            is(scalar @queries,$verify,'only an information request may start a search');
+            next if $verify;
+            my $writer=$ai->{calls}[10];
+            unlike($writer->{request}{system},qr/Unverified guess/,'exclude unverified suggestions');
+            like($writer->{request}{messages}[2]{content},qr/Radio404/,'writer sees the same station');
+            final($ai,10,'Radio404 affichait la couleur avec ce slogan.');
+            like($rt->{lastma}[0],qr/chat .*web=no/,'record conversation without Web');
+            is_deeply([scalar @sent,scalar @{$ai->{calls}}],[4,11],'one answer with normal writing cost');
+        }
         for my $mode (qw(brief written quota finished unmarked logout peer expired ignore)) {
             my ($room,$ai,$rt)=$open->();
             $now+=20 unless $mode eq 'quota';

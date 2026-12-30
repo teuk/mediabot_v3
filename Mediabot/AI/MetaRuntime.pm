@@ -187,7 +187,7 @@ sub _decision {
         accepted_bare accepted_punctuated held_acknowledgement accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
         followup_expired followup_speaker followup_mention followup_channel
         followup_connection followup_policy followup_memory
-        held_fragment turn_joined turn_reopened turn_rate_limited turn_listen turn_music turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report turn_verify turn_feedback turn_unclear
+        held_fragment turn_joined turn_reopened turn_rate_limited turn_listen turn_narrate turn_music turn_reply turn_react turn_ignore turn_failed turn_explain turn_new turn_last turn_history turn_report turn_verify turn_feedback turn_unclear
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
         client_failed stale_context source_recall clarification local local_failed
@@ -1107,7 +1107,7 @@ sub _ask {
         && Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
     my $challenge=$direct && $ticket->{challenge} && @$messages>=3;
     my $music_context=$probe && !$offer && $window && $window->{music_pick};
-    my $after_listen=0;
+    my ($after_listen,$narrative)=(0,0);
     my $music_change=0;
     my ($explain,$correction)=(0,'');
     my $public=sub {
@@ -1121,7 +1121,7 @@ sub _ask {
             bot_nick=>scalar(eval {$bot->{irc}->nick}),
             casemapping=>scalar(eval {$bot->{wit_runtime_state}->casemapping}),
             recent_chat=>$ticket->{recent_chat},recent_reply=>$ticket->{recent_reply},
-            after_listen=>$after_listen,correction=>$correction,public_query=>$public,music_change=>$music_change,
+            after_listen=>$after_listen,narrative=>$narrative,correction=>$correction,public_query=>$public,music_change=>$music_change,
             language=>$lang,answering_bot=>$probe,accepted_offer=>$offer,explain_turn=>$explain,on_done=>$done,is_current=>$alive);1};
         $done->({ok=>0,error=>'failed'}) unless $ok;
     };
@@ -1165,6 +1165,10 @@ sub _ask {
             }
         }
         $self->_decision('turn_'.lc($action));
+        if ($action eq 'NARRATE') {
+            $narrative=1;
+            $action='REPLY';
+        }
         if ($music_context && $action eq 'MUSIC') {
             $music_change=1;
             $action='REPLY';
