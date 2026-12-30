@@ -773,6 +773,11 @@ sub handle_followup {
         my $binding=$pending->{binding};
         return 0 unless $binding && $binding->{irc} && $binding->{runtime}
             && delivery_context_current($bot,$binding);
+        # An off/on cycle revokes the old request even if settings match again.
+        return 0 unless defined($pending->{metaai_policy_epoch})
+            && $pending->{metaai_policy_epoch}==policy_epoch($bot,$channel);
+        my $cfg=settings($bot->{conf});
+        return 0 unless $self->_signature($cfg) eq $pending->{signature} && $self->_enabled($cfg,$channel);
         if (Mediabot::AI::MetaPolicy::elaboration_cue($line)) {
             return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$pending->{followup_actor});
         } else {
@@ -1010,6 +1015,8 @@ sub _ask {
     if ($depth && !$recall && $window) {
         $owner->{followup_actor}=$ticket->{actor};
         $owner->{binding}=$window->{binding};
+        $owner->{signature}=$signature;
+        $owner->{metaai_policy_epoch}=$ticket->{metaai_policy_epoch};
     }
     $self->{jobs}{$key}=$owner;
     $self->_cancel_preview($key);
