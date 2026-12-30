@@ -1580,6 +1580,23 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             like($room->{logger}{lines}[-1],qr/decision=channel_busy/,'same channel stays busy');
             ok(!$rt->{followups}{'#test'} && $rt->channel_inflight('#test'),'never reopen over a newer job');
         }
+        for my $line ('ok','mais','Je cherche une explication') {
+            my ($room,$ai,$rt)=$open->();
+            my $old=Mediabot::AI::MetaRuntime::take_followup($room,'Reader','#test',$line);
+            ask($room,'Reader','#test','Bonjour !');
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'}) if @{$ai->{calls}}==5;
+            $social->($ai,scalar(@{$ai->{calls}})-3,'Quel autre point veux-tu aborder ?');
+            my $count=scalar @{$ai->{calls}};
+            my $new=$rt->{followups}{'#test'};
+            ok($new && !$rt->channel_inflight('#test'),'newer reply has finished');
+            is(Mediabot::AI::MetaRuntime::handle_followup($room,$old,
+                ['Reader','ident','public.example.org'],'Reader','#TEST',$line),0,'discard late input');
+            is($rt->{followups}{'#test'},$new,'preserve the newer invitation across channel case');
+            is(scalar @{$ai->{calls}},$count,'late input starts no classification');
+            ok($turn->($room,'Reader','Je voudrais comprendre le problème'),'new invitation remains usable');
+            is(scalar @{$ai->{calls}},$count+1,'only the new follow-up is classified');
+            $ai->{calls}[$count]{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'}) if $ai->{calls}[$count];
+        }
         for my $ttl (60,120) {
             my ($room,$ai,$rt)=$open->();
             my $window=delete $rt->{followups}{'#test'};
