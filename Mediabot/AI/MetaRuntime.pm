@@ -1102,7 +1102,9 @@ sub _ask {
         # only acknowledged the speaker, even on their first turn.
         if ($action eq 'LISTEN' || $action eq 'REACT') {
             $reaction=Mediabot::AI::MetaChat::direct_chat_text($reaction);
-            if ($reaction !~ /\A\p{L}/ || ($action eq 'LISTEN' && $recent
+            my $previous=$recent ? $messages->[-2]{content} : undef;
+            if (Mediabot::AI::MetaChat::reaction_needs_writer($reaction,$prompt,$previous)
+                || ($action eq 'LISTEN' && $recent
                 && (($window && ($window->{expected_reply}//'') eq 'listen')
                     || Mediabot::AI::MetaChat::listening_invitation($messages->[-2]{content})))) {
                 $after_listen=1;

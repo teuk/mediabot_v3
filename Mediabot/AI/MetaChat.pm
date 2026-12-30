@@ -485,7 +485,10 @@ sub listening_invitation {
 sub direct_chat_text {
     my ($text)=@_;
     return '' unless defined $text;
-    $text =~ s/\A(?:\s*(?:(?:je suis l[aà][,\s]+)?je t['’][eé]coute|i(?: am|['’]m) listening)\s*[.!?,…:;–—-]+\s*)+//i;
+    # A comma followed by a lone name is a salutation, not an answer.
+    my $salutation=$text =~ /,\s*[\p{Lu}][\p{L}\p{M}-]*[.!…]*\s*\z/;
+    my $stripped=$text =~ s/\A(?:\s*(?:(?:je suis l[aà][,\s]+)?je t['’][eé]coute|i(?: am|['’]m) listening)\s*[.!?,…:;–—-]+\s*)+//i;
+    return '' if $stripped && $salutation && $text !~ /\s/;
     return listening_invitation($text) ? '' : $text;
 }
 
@@ -507,6 +510,16 @@ sub _stock_chat {
     )\z/x;
 }
 
+# Short reactions bypass the writer. Apply the same stock and repetition
+# checks before sending them, using only the current exchange.
+sub reaction_needs_writer {
+    my ($text,$prompt,$previous)=@_;
+    return 1 unless $text =~ /\A\p{L}/;
+    return 0 if _repeat_requested($prompt);
+    my $key=_chat_key($text);
+    return _stock_chat($key) || (defined($previous) && length($key)>=12 && $key eq _chat_key($previous));
+}
+
 sub _conversation_draft {
     my ($draft)=@_;
     return ($draft->{task_type}//'') eq 'conversation' && !$draft->{needs_web}
@@ -520,7 +533,8 @@ sub _fresh_chat_draft {
     return if _repeat_requested($prompt);
     my $cue=social_cue($args);
     return if $cue eq 'thanks' || $cue eq 'correction';
-    my $key=_chat_key($answer);
+    my $direct=direct_chat_text($answer);
+    my $key=_chat_key($direct);
     my %recent;
     my $count=0;
     for my $turn (reverse @{$args->{messages}||[]}) {
@@ -528,13 +542,13 @@ sub _fresh_chat_draft {
         $recent{_chat_key($turn->{content})}=1;
         last if ++$count>=3;
     }
-    return unless _stock_chat($key) || (length($key)>=12 && $recent{$key});
+    return unless !length($direct) || _stock_chat($key) || (length($key)>=12 && $recent{$key});
     for my $draft (@$drafts) {
         next unless _conversation_draft($draft);
         my $text=$draft->{answer};
         next if !length($text) || length($text)>650 || _dead_end($text) || _ack_only_reply($text);
         next unless length(_plain_reply({ok=>1,answer=>$text}));
-        my $other=_chat_key($text);
+        my $other=_chat_key(direct_chat_text($text));
         next if !$other || $other eq $key || $recent{$other} || _stock_chat($other);
         return $text;
     }
