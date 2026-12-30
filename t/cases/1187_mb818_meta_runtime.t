@@ -1669,7 +1669,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $ai->{calls}[8]{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'}) if $ai->{calls}[8];
             ok(!$rt->channel_inflight('#test') && @sent==1,'no delivery retry for an ordinary cue');
         }
-        for my $mode (qw(success stale timer evicted)) {
+        for my $mode (qw(success stale timer evicted interrupted detached expired)) {
             my ($room,$ai,$rt)=$open->();
             $turn->($room,'Reader','Je cherche une explication');
             $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
@@ -1684,13 +1684,21 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $rt->_remember_route("#room$_",'gate','channel_rate') for 1..($mode eq 'evicted'?10:1);
             my @before=@{$rt->{lastma}};
             $room->{wit_runtime_state}{generation}++ if $mode eq 'stale';
+            Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'interrupted';
+            my $successor={};
+            $rt->{jobs}{'#test'}=$successor if $mode eq 'detached';
+            my $before_timer=$now;
+            $now+=10000000 if $mode eq 'expired';
             $timers[-1][1]->() for 1..2;
+            $now=$before_timer;
+            is($rt->{jobs}{'#test'},$successor,'late timer preserves successor') if $mode eq 'detached';
             if ($mode eq 'evicted') {
                 is_deeply($rt->{lastma},\@before,'late completion cannot restore an evicted entry');
                 next;
             }
             is($rt->{lastma}[0],$before[0],'newer decision unchanged');
-            my $outcome=$mode eq 'stale'?'stale_context | accepted=1':'ok | accepted=2 | next=60s';
+            my $outcome=$mode eq 'success' ? 'ok | accepted=2 | next=60s'
+                : "stale_context | accepted=1 | stage=delivery | cause=$mode";
             like($rt->{lastma}[1],qr/\| \Q$outcome\E \| turn=REPLY\z/,'update the original entry only');
             is(scalar @{$rt->{lastma}},3,'no duplicate history row');
         }
