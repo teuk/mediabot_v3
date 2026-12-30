@@ -510,13 +510,13 @@ sub _log_event {
 
 use constant MAX_FOLLOWUPS => 4;
 
-# The third turn needs a question. Only an explicit invitation or a
-# marked story can use the fourth slot, always through classification.
+# A marked story can continue without a question in either classified
+# slot. A new delivered reply must qualify again for the next slot.
 sub _allows_followup {
     my ($depth,$asked,$local,$expected)=@_;
     return 1 if $depth<2;
     return 0 if $local || $depth>=MAX_FOLLOWUPS;
-    return 1 if $depth==3 && ($expected//'') eq 'story';
+    return 1 if ($expected//'') eq 'story';
     return 0 unless $asked;
     return 1 if $depth==2;
     return defined($expected) && ($expected eq 'choice' || $expected eq 'offer');
@@ -1256,7 +1256,9 @@ sub _ask {
         };
         my $started=eval {$engine->classify_turn($provider,\@exchange,$lang,$receive,
             $direct,$acknowledged,$probe && $depth>=3,$challenge,$offer,$music_context,
-            $probe && $depth==MAX_FOLLOWUPS && ($window->{expected_reply}//'') eq 'story')};
+            $probe && $depth>=3 && ($window->{expected_reply}//'') eq 'story'
+                && ($depth==MAX_FOLLOWUPS || !$window->{asked}),
+            $probe && $depth>=2 && $depth<MAX_FOLLOWUPS && !$offer && !$music_context)};
         $receive->('FAILED',undef,'launch_failed') unless $started;
     };
     # Only the first in-flight probe may collect a detail. No timer or

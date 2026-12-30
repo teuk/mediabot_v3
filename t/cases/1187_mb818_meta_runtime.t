@@ -1781,6 +1781,41 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $call->{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'}) if $call->{done};
             is(scalar @sent,1,'no response on IGNORE');
         }
+        for my $mode (qw(brief written quota finished unmarked logout peer expired ignore)) {
+            my ($room,$ai,$rt)=$open->();
+            $now+=20 unless $mode eq 'quota';
+            $turn->($room,'Reader','En fait le nom venait de Radio404');
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REACT","reaction":"Quel genre de musique ?"}'});
+            $now+=20 unless $mode eq 'quota';
+            $turn->($room,'Reader','Des choses non commerciales');
+            like($ai->{calls}[5]{request}{system},qr/expected_reply="story"/,'second reaction may mark an ongoing narrative');
+            my $reply='Une programmation loin des gros labels.';
+            my $idx=6;
+            if ($mode eq 'brief') {
+                $ai->{calls}[5]{done}->({ok=>1,answer=>encode_json({decision=>'REACT',reaction=>$reply,expected_reply=>'story'})});
+            } else {
+                $ai->{calls}[5]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
+                $social->($ai,6,$reply,$mode eq 'unmarked'?'other':'story');
+                $idx=10;
+            }
+            $now+=$mode eq 'expired'?61:5;
+            local $account->{authenticated}=$mode ne 'logout';
+            $turn->($room,$mode eq 'peer'?'Bob':'Reader','Notre slogan : pas de soupe FM');
+            unless ($mode =~ /^(brief|written|quota|finished|ignore)$/) {
+                is(scalar @{$ai->{calls}},$idx,"$mode blocks third story turn");
+                next;
+            }
+            is(scalar @{$ai->{calls}},$idx+1,"$mode classifies third story turn");
+            my $call=$ai->{calls}[$idx] or next;
+            like($call->{request}{system},qr/same story/,'require narrative continuity on third turn');
+            $call->{done}->({ok=>1,answer=>encode_json({decision=>$mode eq 'ignore'?'IGNORE':'REACT',
+                reaction=>'La devise colle au programme.',expected_reply=>$mode eq 'finished'?'other':'story'})});
+            is(scalar @sent,$mode eq 'ignore'?3:4,'one reaction or silence');
+            $now+=20 unless $mode eq 'quota';
+            $turn->($room,'Reader','Tu affichais le titre en cours');
+            like($rt->{lastma}[0],qr/channel_rate/,'story still consumes normal quota') if $mode eq 'quota';
+            is(scalar @{$ai->{calls}},$idx+($mode =~ /^(ignore|finished|quota)$/?1:2),'only a fresh marker permits a fourth check');
+        }
         for my $mode (qw(story brief ignore logout expired peer nick secret url unmarked)) {
             my ($room,$ai,$rt)=$open->();
             $now+=20;
