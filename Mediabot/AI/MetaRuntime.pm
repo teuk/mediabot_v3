@@ -472,14 +472,16 @@ sub _log_event {
 
 use constant MAX_FOLLOWUPS => 4;
 
-# Two ordinary follow-ups, then a direct question and finally only a
-# concrete invitation. Never keep extending a chain of offers.
+# The third turn needs a question. Only an explicit invitation or a
+# marked story can use the fourth slot, always through classification.
 sub _allows_followup {
     my ($depth,$asked,$local,$expected)=@_;
     return 1 if $depth<2;
-    return 0 if $local || !$asked;
+    return 0 if $local || $depth>=MAX_FOLLOWUPS;
+    return 1 if $depth==3 && ($expected//'') eq 'story';
+    return 0 unless $asked;
     return 1 if $depth==2;
-    return $depth<MAX_FOLLOWUPS && defined($expected) && ($expected eq 'choice' || $expected eq 'offer');
+    return defined($expected) && ($expected eq 'choice' || $expected eq 'offer');
 }
 
 # A delivered turn offers only the next public line a chance to continue.
@@ -506,7 +508,7 @@ sub _offer_followup {
     $windows->{$key}={at=>$now,depth=>$depth,asked=>$asked,signature=>$signature,binding=>$binding,
         (keys(%labels)>=2 ? (choice_labels=>\%labels) : ()),
         ($music ? (music_pick=>1) : ()),
-        ($asked && $expected ? (expected_reply=>$expected) : ()),
+        ($expected && ($asked || $expected eq 'story') ? (expected_reply=>$expected) : ()),
         map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch author_only context_pairs)};
 }
 
@@ -630,7 +632,12 @@ sub _safe_line {
 # Eligibility only. The model decides whether this answers the bot.
 sub _probe_candidate {
     my ($line)=@_;
-    return 0 unless _safe_line($line);
+    # Only the probe may contain a single spaced prose colon. Validate
+    # a copy and keep the original out of standalone and public lookup gates.
+    return 0 unless defined($line) && length($line)<=200;
+    my $check=$line;
+    $check =~ s/ : / / if $line =~ /\p{L}\s+\p{L}[^:]* : \p{L}/;
+    return 0 unless _safe_line($check);
     return 0 if standalone_request($line) || is_acknowledgement($line)
         || Mediabot::AI::MetaPolicy::disputes_answer($line);
     return 1;
@@ -1088,6 +1095,8 @@ sub _ask {
             && (!$public->($exchange[0]{content}) || !$public->($prompt))) {
             $action='UNCLEAR';
         }
+        my $story=$action eq 'STORY';
+        $action='REACT' if $story;
         $self->_decision('turn_'.lc($action));
         if ($music_context && $action eq 'MUSIC') {
             $music_change=1;
@@ -1142,7 +1151,7 @@ sub _ask {
             }
             $submit->();
         } elsif ($action eq 'REACT') {
-            $done->({ok=>1,answer=>$reaction,intent_route=>'chat'});
+            $done->({ok=>1,answer=>$reaction,intent_route=>'chat',($story ? (expected_reply=>'story') : ())});
         } else {
             $release->();
         }
@@ -1179,7 +1188,8 @@ sub _ask {
             $complete->($action,$reaction,$outcome);
         };
         my $started=eval {$engine->classify_turn($provider,\@exchange,$lang,$receive,
-            $direct,$acknowledged,$probe && $depth>=3,$challenge,$offer,$music_context)};
+            $direct,$acknowledged,$probe && $depth>=3,$challenge,$offer,$music_context,
+            $probe && $depth==MAX_FOLLOWUPS && ($window->{expected_reply}//'') eq 'story')};
         $receive->('FAILED',undef,'launch_failed') unless $started;
     };
     # Only the first in-flight probe may collect a detail. No timer or
