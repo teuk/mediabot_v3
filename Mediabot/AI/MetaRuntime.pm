@@ -40,7 +40,7 @@ my %followup_refusals=map {$_=>1} qw(
     followup_connection followup_policy followup_memory
 );
 sub _remember_route {
-    my ($self,$channel,$route,$status,$result,$action)=@_;
+    my ($self,$channel,$route,$status,$result,$action,$stage,$cause)=@_;
     $channel='?' unless defined($channel) && $channel =~ /\A[#&!+][^\s\p{C},:]{1,63}\z/;
     $route='unknown' unless defined($route) && $route =~ /\A(?:chat|task|research|local|youtube|sources|turn|gate)\z/;
     my $refused=$route eq 'gate' && defined($status)
@@ -58,6 +58,10 @@ sub _remember_route {
     my $prefix=sprintf('MetaAI %02d:%02d:%02d UTC %s | %s | web=%s | ',
         @utc[2,1,0],$channel,$route,$web);
     my $suffix=defined($action) && !ref($action) && $turn_actions{$action} ? " | turn=$action" : '';
+    if ($status eq 'cancelled' && ($stage//'') =~ /\A(?:turn|answer|sources)\z/
+        && ($cause//'') =~ /\A(?:interrupted|detached|stale|expired)\z/) {
+        $suffix=" | stage=$stage | cause=$cause".$suffix;
+    }
     my $history=$self->{lastma} ||= [];
     unshift @$history,$prefix.$status.$suffix;
     pop @$history if @$history>LASTMA_LIMIT;
@@ -245,13 +249,13 @@ sub _notice {
     Mediabot::Helpers::botNotice($self->{bot},$nick,$pair->[$lang eq 'fr'?0:1]);
 }
 sub _alive {
-    my ($self,$channel,$generation,$signature,$memory,$ticket)=@_;
+    my ($self,$channel,$generation,$signature,$memory,$ticket,$expired)=@_;
     my $bot=$self->{bot};my $cfg=settings($bot->{conf});
     return 0 unless $self->_signature($cfg) eq $signature && $self->_enabled($cfg,$channel);
     return 0 unless ($ticket->{metaai_policy_epoch}//0)==policy_epoch($bot,$channel);
     my $current=eval {$bot->{wit_runtime_state}->capture_generation($channel)};
     return 0 unless defined($current) && $current==$generation;
-    return eval {$memory->current($ticket)} ? 1:0;
+    return eval {$memory->current($ticket,$expired)} ? 1:0;
 }
 # Build retained callbacks outside the pump's lexical scope. A nested closure
 # can retain that outer activation (and its runtime) after $pump is cleared.
@@ -981,9 +985,11 @@ sub _ask {
     my $release=sub {delete $self->{jobs}{$key} if $owns->()};
     # A new IRC transport may reuse the same channel generation number.
     my $transport=capture_delivery_context($bot);
+    my $expired;
     my $current=sub {
+        $expired=0;
         delivery_context_current($bot,$transport)
-            && $self->_alive($channel,$generation,$signature,$memory,$ticket)
+            && $self->_alive($channel,$generation,$signature,$memory,$ticket,\$expired)
     };
     my $alive=sub {$owns->() && $current->()};
     # A detached request may already have a successor. Only an implicit
@@ -994,7 +1000,8 @@ sub _ask {
         my ($stage)=@_;
         my $reason=$owns->() ? 'stale'
             : $owner->{implicit} && $owner->{interrupted} ? 'interrupted' : 'detached';
-        $self->_remember_route($channel,'turn','cancelled',undef,$turn_action);
+        $self->_remember_route($channel,'turn','cancelled',undef,$turn_action,
+            $stage,$reason eq 'stale' && $expired ? 'expired' : $reason);
         $self->_decision($stage.'_cancel_'.$reason);
         $release->();
     };
