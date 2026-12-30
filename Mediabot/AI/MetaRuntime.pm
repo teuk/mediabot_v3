@@ -761,9 +761,12 @@ sub _reject_followup {
 sub handle_followup {
     my ($bot,$window,$message,$nick,$channel,$line)=@_;
     return 0 unless $window;
+    my $self=$bot->{_meta_ai_runtime} or return 0;
+    my $key=channel_key($bot,$channel);
+    # take_followup detached this turn. A window now in its slot belongs
+    # to a later delivery, even if that delivery has released its job.
+    return 0 if $self->{followups}{$key};
     if (my $pending=$window->{pending}) {
-        my $self=$bot->{_meta_ai_runtime} or return 0;
-        my $key=channel_key($bot,$channel);
         return 0 if $self->{jobs}{$key} || $key ne $pending->{room};
         if (Mediabot::AI::MetaPolicy::elaboration_cue($line)) {
             return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$pending->{followup_actor});
@@ -814,12 +817,11 @@ sub handle_followup {
     # identity answer. Never promote it, retain its text or reset the clock.
     return 0 unless $candidate || $probe || $ack || ($window->{author_only} && !$window->{aside}
         && length($line)<=120 && $line =~ /\A\p{L}/ && $line !~ m{[\x00-\x1f@#:/]});
-    my $self=$bot->{_meta_ai_runtime} or return 0;
     my $age=$self->{clock}->()-$window->{at};
     return $self->_reject_followup($channel,'followup_expired') if $age<0 || $age>($window->{author_only}?120:60);
     my $binding=$window->{binding};
     return $self->_reject_followup($channel,'followup_connection') unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
-    return $self->_reject_followup($channel,'followup_channel') unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
+    return $self->_reject_followup($channel,'followup_channel') unless $key eq channel_key($bot,$binding->{channel});
     # A short edit after a track may be a listening preference. Keep
     # ordinary editing unchanged for speakers outside the pilot.
     my $music_edit=$window->{music_pick} && $candidate && !$intent && _safe_line($line)
@@ -839,7 +841,7 @@ sub handle_followup {
     }
     unless ($candidate || $probe || $ack) {
         $window->{aside}=1;
-        $self->{followups}{channel_key($bot,$channel)}=$window;
+        $self->{followups}{$key}=$window;
         return 0;
     }
     my $cfg=settings($bot->{conf});
@@ -857,13 +859,13 @@ sub handle_followup {
         && index($line,' ')==-1 && index($line,'?')==-1 && index($line,'!')==-1
     ) {
         $self->_hold_fragment($window,$line,60-$age);
-        $self->{followups}{channel_key($bot,$channel)}=$window;
+        $self->{followups}{$key}=$window;
         $self->_decision('held_fragment');
         return 1;
     }
     if ($ack) {
         $window->{acknowledged}=1;
-        $self->{followups}{channel_key($bot,$channel)}=$window;
+        $self->{followups}{$key}=$window;
         $self->_decision('held_acknowledgement');
         return 1; # handled silently, including ambient responders
     }
