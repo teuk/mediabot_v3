@@ -1405,7 +1405,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             is(scalar @{$ai->{calls}},5,'no additional data sent');
             is(scalar @sent,1,'stale response suppressed');
         }
-        for my $mode (qw(disconnected transport rejoin runtime)) {
+        for my $mode (qw(disconnected transport rejoin runtime policy disabled config)) {
             my ($room,$ai,$rt)=$open->();
             $turn->($room,'Reader','Je voudrais te parler');
             my $old=$room->{wit_runtime_state};
@@ -1413,7 +1413,10 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $room->{irc}=bless({up=>1},'MB1797Transport') if $mode eq 'transport';
             $old->{generation}++ if $mode eq 'rejoin';
             $room->{wit_runtime_state}=bless({generation=>1},'MB818RuntimeGeneration') if $mode eq 'runtime';
-            my $line=$mode eq 'transport' || $mode eq 'runtime' ? 'Dis m’en plus' : 'sur le moteur';
+            Mediabot::AI::MetaActivation::note_policy_change($room,'#test') if $mode eq 'policy';
+            $room->{conf}{'meta_ai.ENABLED'}=0 if $mode eq 'disabled';
+            $room->{conf}{'meta_ai.RATE_MAX'}=10 if $mode eq 'config';
+            my $line=$mode =~ /^(transport|runtime|policy)$/ ? 'Dis m’en plus' : 'sur le moteur';
             ok(!$turn->($room,'Reader',$line) && !$rt->channel_inflight('#test'),
                 "$mode cannot restore a detached follow-up");
             $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
@@ -1423,7 +1426,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             my ($room,$ai,$rt)=$open->();
             $now+=58 if $mode eq 'deadline';
             $turn->($room,'Reader','Je voudrais te parler');
-            ok($turn->($room,'Reader','surtout les silences'),'accept within deadline');
+            Mediabot::AI::MetaActivation::note_policy_change($room,'#other');
+            ok($turn->($room,'Reader','surtout les silences'),'another channel policy leaves the detail eligible');
             $now+=3 if $mode eq 'deadline';
             $room->{irc}{up}=0 if $mode eq 'disconnected';
             $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
