@@ -840,6 +840,8 @@ sub handle_followup {
         return $self->_reject_followup($channel,'followup_pilot');
     }
     unless ($candidate || $probe || $ack) {
+        # A newer job can own this room before it offers its own window.
+        return 0 if exists $self->{jobs}{$key};
         $window->{aside}=1;
         $self->{followups}{$key}=$window;
         return 0;
@@ -858,12 +860,14 @@ sub handle_followup {
     } elsif ($probe && !$offer && !$window->{music_pick} && $expected ne 'choice' && !$window->{acknowledged} && $age<60 && length($line)<=4
         && index($line,' ')==-1 && index($line,'?')==-1 && index($line,'!')==-1
     ) {
+        return 1 if exists $self->{jobs}{$key}; # stay silent without arming a timer
         $self->_hold_fragment($window,$line,60-$age);
         $self->{followups}{$key}=$window;
         $self->_decision('held_fragment');
         return 1;
     }
     if ($ack) {
+        return 1 if exists $self->{jobs}{$key};
         $window->{acknowledged}=1;
         $self->{followups}{$key}=$window;
         $self->_decision('held_acknowledgement');
