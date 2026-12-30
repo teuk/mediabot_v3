@@ -2041,6 +2041,53 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             }
             ok(!$rt->channel_inflight('#test'),'channel released');
         }
+        for my $mode (qw(bare help repeat useful)) {
+            my ($room,$ai)=fixture();
+            my $prompt=$mode eq 'repeat'?'Répète mot pour mot ma phrase':'Mon projet prend du retard';
+            my $specific='Quelle partie du projet prend le plus de temps ?';
+            my $reply=$mode eq 'help'?'Merci, Reader ! Je suis prêt à aider si tu as une question ou un sujet en tête.'
+                :$mode eq 'useful'?'Je t’écoute. Quel délai as-tu annoncé ?':'Je t’écoute....';
+            ask($room,'Reader','#test',$prompt);
+            $social->($ai,0,$reply,undef,undef,$specific);
+            is($sent[-1][1],$mode =~ /^(repeat|useful)$/?$reply:$specific,"$mode selects a relevant answer");
+            is(scalar @{$ai->{calls}},4,'draft selection costs no additional requests');
+        }
+        for my $mode (qw(short custom all_stock ignore)) {
+            my ($room,$ai,$rt)=$open->();
+            $turn->($room,'Reader','Je voudrais te parler');
+            my $first=$mode eq 'custom'?'Prends ton temps.':'Je t’écoute....';
+            $ai->{calls}[4]{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({decision=>'LISTEN',reaction=>$first})});
+            is($sent[-1][1],$mode eq 'custom'?$first:'Je t’écoute.','keep the first invitation brief');
+            is(scalar @{$ai->{calls}},5,'no ensemble for the first invitation');
+            $turn->($room,'Reader','Mon projet prend du retard');
+            $ai->{calls}[5]{done}->({ok=>1,answer=>encode_json({decision=>$mode eq 'ignore'?'IGNORE':'LISTEN'})});
+            if ($mode eq 'ignore') {
+                ok(@sent==2 && @{$ai->{calls}}==6,'IGNORE stays silent');
+                next;
+            }
+            is(scalar @{$ai->{calls}},9,'repeated invitation goes to the contributors');
+            next unless $ai->{calls}[8];
+            my $specific='Quelle partie du projet prend le plus de temps ?';
+            for my $index (6..8) {
+                my $web=$index!=8;
+                $ai->{calls}[$index]{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({
+                    answer=>$web?'Unrelated draft':$mode eq 'all_stock'?'Je suis là, je t’écoute.':$specific,
+                    needs_web=>$web?1:0,task_type=>$web?'factual':'conversation',
+                    external_fact=>$web?'public date':'',query=>$web?'public date':''})});
+            }
+            is_deeply(\@queries,[],'no web search even with two factual votes');
+            my $writer=$ai->{calls}[9] or next;
+            unlike($writer->{request}{system},qr/Unrelated draft/,'exclude unverified suggestions');
+            like($writer->{request}{system},qr/already invited/,'writer handles the actual follow-up');
+            $writer->{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({answer=>"Je t'écoute...",source_ids=>[]})});
+            is(scalar @sent,3,'one response to the new detail');
+            if ($mode eq 'all_stock') {
+                unlike($sent[-1][1],qr/écoute|Unrelated/,'no repeated invitation or research draft');
+            } else {
+                is($sent[-1][1],$specific,'use the concrete conversational draft');
+            }
+            ok(!$rt->channel_inflight('#test'),'release after the answer');
+        }
         for my $prefix ('si','bon','mais') {
             my ($room,$ai)=fixture();
             $room->{irc}=bless({up=>1},'MB1797Transport');

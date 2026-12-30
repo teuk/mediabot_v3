@@ -508,7 +508,7 @@ sub _offer_followup {
     $windows->{$key}={at=>$now,depth=>$depth,asked=>$asked,signature=>$signature,binding=>$binding,
         (keys(%labels)>=2 ? (choice_labels=>\%labels) : ()),
         ($music ? (music_pick=>1) : ()),
-        ($expected && ($asked || $expected eq 'story') ? (expected_reply=>$expected) : ()),
+        ($expected && ($asked || $expected eq 'story' || $expected eq 'listen') ? (expected_reply=>$expected) : ()),
         map {$_=>$ticket->{$_}} qw(scope epoch incarnation actor metaai_policy_epoch author_only context_pairs)};
 }
 
@@ -1054,6 +1054,7 @@ sub _ask {
         && Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
     my $challenge=$direct && $ticket->{challenge} && @$messages>=3;
     my $music_context=$probe && !$offer && $window && $window->{music_pick};
+    my $after_listen=0;
     my $music_change=0;
     my ($explain,$correction)=(0,'');
     my $public=sub {
@@ -1067,7 +1068,7 @@ sub _ask {
             bot_nick=>scalar(eval {$bot->{irc}->nick}),
             casemapping=>scalar(eval {$bot->{wit_runtime_state}->casemapping}),
             recent_chat=>$ticket->{recent_chat},recent_reply=>$ticket->{recent_reply},
-            correction=>$correction,public_query=>$public,music_change=>$music_change,
+            after_listen=>$after_listen,correction=>$correction,public_query=>$public,music_change=>$music_change,
             language=>$lang,answering_bot=>$probe,accepted_offer=>$offer,explain_turn=>$explain,on_done=>$done,is_current=>$alive);1};
         $done->({ok=>0,error=>'failed'}) unless $ok;
     };
@@ -1094,6 +1095,13 @@ sub _ask {
         if ($challenge && $action eq 'VERIFY'
             && (!$public->($exchange[0]{content}) || !$public->($prompt))) {
             $action='UNCLEAR';
+        }
+        # The same speaker has already been given the floor. Keep the
+        # original ticket and let the writer address the new detail.
+        if ($action eq 'LISTEN' && $recent && (($window && ($window->{expected_reply}//'') eq 'listen')
+            || Mediabot::AI::MetaChat::listening_invitation($messages->[-2]{content}))) {
+            $after_listen=1;
+            $action='REPLY';
         }
         my $story=$action eq 'STORY';
         $action='REACT' if $story;
@@ -1135,8 +1143,9 @@ sub _ask {
             $ticket->{context_pairs}=$pairs>=3 ? 3 : $pairs+1;
         }
         if ($action eq 'LISTEN') {
-            my $reply=$reaction // ($lang eq 'fr' ? 'Je t’écoute.' : 'I’m listening.');
-            $done->({ok=>1,answer=>$reply,intent_route=>'chat'});
+            my $reply=defined($reaction) && !Mediabot::AI::MetaChat::listening_invitation($reaction)
+                ? $reaction : ($lang eq 'fr' ? 'Je t’écoute.' : 'I’m listening.');
+            $done->({ok=>1,answer=>$reply,intent_route=>'chat',expected_reply=>'listen'});
         } elsif ($direct && $action eq 'REPORT') {
             my $reply=$lang eq 'fr' ? 'Ah, tu me racontais juste la scène. Compris !' : 'Got it, you were telling me what happened.';
             $done->({ok=>1,answer=>$reply,intent_route=>'chat'});
