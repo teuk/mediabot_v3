@@ -24,7 +24,7 @@ my @PUBLIC_CATALOGUE = qw(
     del modinfo op deop invite voice devoice kick ban kickban kb unban bans
     showcommands chaninfo chanlist channels channellist whoami auth verify
     access addcmd remcmd modcmd mvcmd chowncmd showcmd testcmd cmdvars chanstatlines whotalk
-    whotalks countcmd topcmd popcmd searchcmd lastcmd owncmd holdcmd addcatcmd
+    whotalks countcmd topcmd popcmd searchcmd lastcmd lastma owncmd holdcmd addcatcmd
     chcatcmd topsay checkhostchan checkhost checknick greet nicklist rnick
     birthdate colors seen stats top calc convert 8ball remind remindlist tell
     calclast wordcount alias streak slap karma karmatop karmareset karmadiff
@@ -55,7 +55,7 @@ my @PRIVATE_CATALOGUE = qw(
     add del modinfo op deop invite voice devoice kick showcommands chaninfo
     chanlist channels channellist whoami auth verify access addcmd remcmd modcmd
     mvcmd chowncmd showcmd testcmd cmdvars chanstatlines whotalk whotalks countcmd topcmd popcmd
-    searchcmd lastcmd owncmd holdcmd addcatcmd chcatcmd topsay checkhostchan
+    searchcmd lastcmd lastma owncmd holdcmd addcatcmd chcatcmd topsay checkhostchan
     checkhost checknick greet nicklist rnick birthdate ignores ignore unignore
     lastcom moduser antifloodset rehash ai claude
 );
@@ -63,7 +63,7 @@ my @PRIVATE_CATALOGUE = qw(
 # The first four native handlers predated MB741. The new hailo operator
 # command and MB807 previews/variable guide have no legacy public handlers. All existing
 # migratable public built-ins retain their original migration eligibility.
-my %NO_MIGRATION_FALLBACK = map { $_ => 1 } qw(version uptime help commands hailo testcmd cmdvars randomquote xauth wikipedia ddg ping lumiere daylight previsions iss livre book);
+my %NO_MIGRATION_FALLBACK = map { $_ => 1 } qw(version uptime help commands lastma hailo testcmd cmdvars randomquote xauth wikipedia ddg ping lumiere daylight previsions iss livre book);
 
 sub public_command_names {
     return @PUBLIC_CATALOGUE;

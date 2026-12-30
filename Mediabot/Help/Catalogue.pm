@@ -68,6 +68,7 @@ kb|kb #channel <nick> [reason]|operator+|Alias for kickban.
 kick|kick #channel <nick> [reason]|operator+|Kick a user from a channel.
 kickban|kickban #channel <nick> [reason]|operator+|Kick and ban a user from a channel.
 lastcmd|lastcmd [limit]|authorized|Show recently used dynamic commands.
+lastma|lastma [1-10]|owner|Show recent MetaAI decisions on this instance by private NOTICE, newest first (default 1).
 lastcom|lastcom [nick]|public|Show recent command usage.
 leet|leet <text>|public|Convert text to leetspeak.
 listeners|listeners|public|Show Icecast listener counts.

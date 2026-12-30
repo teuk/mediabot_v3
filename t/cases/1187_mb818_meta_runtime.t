@@ -240,6 +240,7 @@ is(history($dir)->[0]{prompt},'mon mot repère : Bob','other participant history
 is(scalar(@{$client->{calls}}),8,'forget makes no provider call');
 
 ($bot,$client,$runtime,$dir)=fixture();$lang='en';ask($bot,'Alice','#test','latest update?');drafts($client,0,1);final($client,3,'Verified current update.',[1]);
+like($runtime->{lastma}[0],qr/research .*web=used/,'lastma records actual Web evidence');
 is(scalar(@sent),1,'web answer precedes its sources');
 $timers[0][1]->();like($sent[1][1],qr/^Sources: \x0314example\.org\x0f \x0312\x1fhttps:\/\/www\.example\.org\/news\x0f\z/,'the direct verified URL is blue and underlined in the delivered source line');
 ok(!grep($_->[1]=~/[\x00\r\n\x01]/,@sent),'answers contain no CTCP framing or embedded IRC line breaks');
@@ -1229,6 +1230,50 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
         $social->($ai,0,'Salut ! Quel est le problème ? 🙂');
         return ($room,$ai,$rt);
     };
+    {
+        require Mediabot::Context;
+        no warnings 'once';
+        my ($room,$ai,$rt)=$open->();
+        my $account=bless {auth=>1,level=>'Owner'},'MB2223Account';
+        local *MB2223Account::is_authenticated=sub {$_[0]{auth}};
+        local *MB2223Account::has_level=sub {$_[0]{level} eq $_[1]};
+        local *MB818RuntimeBot::get_user_from_message=sub {$account};
+        local *MB818RuntimeBot::botNotice=sub {push @notices,[$_[1],$_[2]]};
+        my $read=sub {
+            @notices=();
+            Mediabot::AI::MetaRuntime::lastma_ctx(Mediabot::Context->new(
+                bot=>$room,nick=>'Caller',command=>'lastma',args=>[@_]));
+            return [map {$_->[1]} @notices];
+        };
+        my $first=$read->();
+        is(scalar @$first,1,'default lastma returns one decision per question');
+        like($first->[0],qr/UTC #test .*chat .*web=no/,'chat route without prompt or speaker');
+        is($notices[0][0],'Caller','notice goes only to caller');
+        is(scalar @sent,1,'history does not send anything to channel');
+        {
+            local $account->{auth}=0;
+            unlike($read->(5)->[0],qr/UTC/,'unauthenticated owner cannot inspect history');
+        }
+        {
+            local $account->{level}='Master';
+            unlike($read->()->[0],qr/UTC/,'Master cannot inspect owner decisions');
+        }
+        for my $bad ([0],[11],['2x'],[1,2]) {
+            like($read->(@$bad)->[0],qr/Usage/,'reject invalid count');
+        }
+        {
+            local $room->{_meta_ai_runtime};
+            like($read->()->[0],qr/no recent decisions/,'no runtime or history yet');
+        }
+        $rt->_remember_route('#other','research','degraded',{web_attempted=>1,answer=>'SECRET'});
+        is(scalar @{$read->(5)},2,'limit to available decisions');
+        like($notices[0][1],qr/research .*web=attempted .*degraded/,'distinguish attempted and used web');
+        for (1..11) {$rt->_remember_route("#room$_",'research','ok',{web_used=>1,query=>'SECRET'})}
+        is_deeply([map { /#room([0-9]+)/ ? $1 : 0 } @{$read->(5)}],[11,10,9,8,7],'lastma 5 newest first');
+        is(scalar @{$rt->{lastma}},10,'bounded per runtime');
+        unlike(join(' ',@{$read->(10)}),qr/SECRET|Reader|Bonjour/,'no user or provider content');
+        is(scalar @{$ai->{calls}},4,'history never calls AI');
+    }
     {
         no warnings 'once';
         my $account=bless {registered=>'Teuk',authenticated=>1},'MB2177Account';
