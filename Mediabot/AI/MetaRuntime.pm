@@ -39,6 +39,12 @@ my %followup_refusals=map {$_=>1} qw(
     followup_expired followup_speaker followup_mention followup_channel
     followup_connection followup_policy followup_memory
 );
+sub _cancel_detail {
+    my ($stage,$cause)=@_;
+    return '' unless ($stage//'') =~ /\A(?:turn|answer|sources|delivery)\z/
+        && ($cause//'') =~ /\A(?:interrupted|detached|stale|expired)\z/;
+    return " | stage=$stage | cause=$cause";
+}
 sub _remember_route {
     my ($self,$channel,$route,$status,$result,$action,$stage,$cause)=@_;
     $channel='?' unless defined($channel) && $channel =~ /\A[#&!+][^\s\p{C},:]{1,63}\z/;
@@ -58,10 +64,7 @@ sub _remember_route {
     my $prefix=sprintf('MetaAI %02d:%02d:%02d UTC %s | %s | web=%s | ',
         @utc[2,1,0],$channel,$route,$web);
     my $suffix=defined($action) && !ref($action) && $turn_actions{$action} ? " | turn=$action" : '';
-    if ($status eq 'cancelled' && ($stage//'') =~ /\A(?:turn|answer|sources)\z/
-        && ($cause//'') =~ /\A(?:interrupted|detached|stale|expired)\z/) {
-        $suffix=" | stage=$stage | cause=$cause".$suffix;
-    }
+    $suffix=_cancel_detail($stage,$cause).$suffix if $status eq 'cancelled';
     my $history=$self->{lastma} ||= [];
     unshift @$history,$prefix.$status.$suffix;
     pop @$history if @$history>LASTMA_LIMIT;
@@ -72,7 +75,7 @@ sub _remember_route {
     my $entry=\$history->[0];
     my $success=$result && $result->{degraded} ? 'degraded' : 'ok';
     return sub {
-        my ($reason,$accepted,$next)=@_;
+        my ($reason,$accepted,$next,$aborted)=@_;
         my $outcome=$success;
         if (defined $reason) {
             $outcome=!ref($reason) && $reason =~ /\A(?:
@@ -84,7 +87,8 @@ sub _remember_route {
         # Snapshot at delivery. Later messages can consume the window.
         my $window=!defined($reason) && ($next//'') =~ /\A(?:60s|120s|limit|no_invite|capacity|connection|memory|interrupted|identity|error)\z/
             ? " | next=$next" : '';
-        $$entry=$prefix.$outcome." | accepted=$accepted".$window.$suffix;
+        my $detail=$outcome eq 'stale_context' ? _cancel_detail('delivery',$aborted) : '';
+        $$entry=$prefix.$outcome." | accepted=$accepted".$detail.$window.$suffix;
     };
 }
 
@@ -996,12 +1000,15 @@ sub _ask {
     # job removed by an intervening line counts as interrupted.
     # Keep the effective decision local to this job across async callbacks.
     my $turn_action;
+    my $cancel_cause=sub {
+        return $owns->() ? ($expired ? 'expired' : 'stale')
+            : $owner->{implicit} && $owner->{interrupted} ? 'interrupted' : 'detached';
+    };
     my $cancel=sub {
         my ($stage)=@_;
-        my $reason=$owns->() ? 'stale'
-            : $owner->{implicit} && $owner->{interrupted} ? 'interrupted' : 'detached';
-        $self->_remember_route($channel,'turn','cancelled',undef,$turn_action,
-            $stage,$reason eq 'stale' && $expired ? 'expired' : $reason);
+        my $cause=$cancel_cause->();
+        $self->_remember_route($channel,'turn','cancelled',undef,$turn_action,$stage,$cause);
+        my $reason=$cause eq 'expired' ? 'stale' : $cause;
         $self->_decision($stage.'_cancel_'.$reason);
         $release->();
     };
@@ -1075,7 +1082,8 @@ sub _ask {
                                 scalar($sent =~ /\?[^\p{L}\p{N}]*\z/),$result->{expected_reply},$result->{listening_query},$sent);
                     } // 'error';
                 }
-                $record->($reason,$accepted,$next);
+                my $aborted=($reason//'') eq 'stale_context' ? $cancel_cause->() : undef;
+                $record->($reason,$accepted,$next,$aborted);
                 $release->();
                 # A recommendation must not hold the conversation slot while
                 # YouTube is running, or release a later request on completion.
