@@ -1179,7 +1179,12 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             "$case closes the window");
         ok(!$turn->($bot,'Reader',$question),"$case cannot revive an earlier window");
         is(scalar @{$client->{calls}},4,"$case sends no text to providers");
+        is(scalar @{$bot->{_meta_ai_runtime}{lastma}},exists($rejected{$case})?2:1,
+            "$case records only a real refusal, once");
         if (exists $rejected{$case}) {
+            like($bot->{_meta_ai_runtime}{lastma}[0],
+                qr/UTC #TEST \| gate \| web=no \| followup_$rejected{$case}\z/,
+                "$case supersedes the earlier success without a turn decision");
             is($bot->{logger}{lines}[-1],"META_AI decision=followup_$rejected{$case}",
                 "$case has a fixed diagnostic without speaker or message data");
         }
@@ -1195,6 +1200,9 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
         is(scalar @{$ai->{calls}},4,"$case sends no text to providers");
         is(scalar @{$room->{logger}{lines}},$before+1,"$case logs once");
         is($room->{logger}{lines}[-1],"META_AI decision=followup_$case","$case fixed code");
+        like($room->{_meta_ai_runtime}{lastma}[0],
+            qr/UTC \Q$channel\E \| gate \| web=no \| followup_$case\z/,
+            "$case identifies the receiving channel");
     }
     {
         my ($bot,$client)=$start->();
@@ -1969,6 +1977,11 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             push @{$rt->{rate}{'#test'}},$now if $mode eq 'limited';
             my $ok=$turn->($room,$mode eq 'peer'?'Bob':'Reader',$line,
                 $mode eq 'host'?'changed.example.org':undef);
+            if ($mode eq 'unauthenticated' || $mode eq 'other_account') {
+                like($rt->{lastma}[0],qr/UTC #TEST \| gate \| web=no \| followup_pilot\z/,
+                    'pilot refusal has no identity or classification');
+                unlike(join(' ',@{$room->{logger}{lines}}),qr/followup_pilot/,'pilot status stays out of logs');
+            }
             if ($mode eq 'reply' || $mode eq 'react' || $mode eq 'ignore' || $mode eq 'interrupted') {
                 ok($ok,"$mode enters final classification");
                 is(scalar @{$ai->{calls}},10,'only classify before deciding to reply');
