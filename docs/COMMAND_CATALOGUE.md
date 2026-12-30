@@ -25,12 +25,22 @@ built-in catalogue lookup.
 | `private` | `registry` | Built-in handler stored in the registry |
 | `public` | `plugin-v3` | Mounted plugin handler stored in the registry |
 
-The catalogue currently contains 252 public and 99 private built-ins, all with
+The catalogue currently contains 253 public and 100 private built-ins, all with
 CODE handlers. The compatibility exports `legacy_public_adapter_names()` and
 `legacy_private_adapter_names()` remain for out-of-tree tooling but return
 empty lists.
 
 Public command guide: [Daylight comparisons](DAYLIGHT.md) [ISS position](ISS.md) and [book search](OPEN_LIBRARY.md).
+
+## MetaAI decisions
+
+An authenticated Owner can use `!lastma` in a channel or `/msg mediabot lastma 5`
+in private. The optional count is 1 through 10 and defaults to one. Each
+decision goes to the caller by private NOTICE, newest first across channels.
+The last ten entries live in process memory until restart. They contain UTC
+time, channel, route, web use and outcome, with no user identity, prompt,
+answer, query or URL. A research route can attempt a search without using
+its results. This reports routing decisions, not IRC delivery receipts.
 
 ## Adding a command
 

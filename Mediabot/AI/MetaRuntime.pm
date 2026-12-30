@@ -32,6 +32,44 @@ sub new {
         jobs=>{},previews=>{},rate=>{},memories=>{},client_factory=>$args{client_factory},
         web_start=>$args{web_start},schedule_cb=>$args{schedule_cb},shorten_start=>$args{shorten_start}},$class;
 }
+# Keep only bounded decision summaries. No prompt, actor or provider text.
+use constant LASTMA_LIMIT => 10;
+sub _remember_route {
+    my ($self,$channel,$route,$status,$result)=@_;
+    $channel='?' unless defined($channel) && $channel =~ /\A[#&!+][^\s\p{C},:]{1,63}\z/;
+    $route='unknown' unless defined($route) && $route =~ /\A(?:chat|task|research|local|youtube|sources|turn|gate)\z/;
+    $status='failed' unless defined($status) && $status =~ /\A(?:
+        ok|degraded|selected|ignored|failed|cancelled|channel_busy|global_busy
+        |channel_rate|global_rate|daily_limit|memory|not_enough_providers
+        |all_providers_failed|web_disabled_for_current_question|web_unavailable
+        |web_synthesis_failed|web_missing_citations|unsupported_web_answer
+        |web_missing_evidence|web_evidence_mismatch|synthesis_failed
+    )\z/x;
+    my $web=$result && $result->{web_used} ? 'used'
+        : $result && $result->{web_attempted} ? 'attempted' : 'no';
+    my @utc=gmtime($self->{clock}->());
+    my $line=sprintf('MetaAI %02d:%02d:%02d UTC %s | %s | web=%s | %s',
+        @utc[2,1,0],$channel,$route,$web,$status);
+    my $history=$self->{lastma} ||= [];
+    unshift @$history,$line;
+    pop @$history if @$history>LASTMA_LIMIT;
+}
+
+sub lastma_ctx {
+    my ($ctx)=@_;
+    return unless $ctx->require_level('Owner');
+    my @args=@{$ctx->args};
+    my $count=@args ? $args[0] : 1;
+    return $ctx->deny('Usage: lastma [1-10]') if @args>1 || !defined($count)
+        || ref($count) || $count !~ /\A(?:[1-9]|10)\z/;
+    my $runtime=$ctx->bot->{_meta_ai_runtime};
+    my $history=$runtime && $runtime->{lastma};
+    return $ctx->reply_private('MetaAI: no recent decisions.') unless $history && @$history;
+    $count=@$history if $count>@$history;
+    $ctx->reply_private($_) for @$history[0..$count-1];
+    return 1;
+}
+
 # Read the existing reservation without creating a runtime or querying SQL.
 # Both local answers and provider replies own it through final delivery.
 sub channel_inflight {
@@ -814,7 +852,7 @@ sub _ask {
     my $scope=$self->_scope($channel);my $key=channel_key($bot,$channel);
     delete $self->{followups}{$key};
     my $memory=eval {$self->_memory($cfg)};
-    unless ($memory) {$self->_notice($nick,$lang,'memory') unless $implicit;return 1}
+    unless ($memory) {$self->_remember_route($channel,'gate','memory');$self->_notice($nick,$lang,'memory') unless $implicit;return 1}
     my $actor=_identity($bot,$message,$nick);
     unless (defined $actor) {$self->_decision('missing_identity');$self->_notice($nick,$lang,'failed') unless $implicit;return 1}
     if ($prompt eq '/forget') {
@@ -838,6 +876,7 @@ sub _ask {
     unless (defined $generation) {$self->_decision('missing_generation');return 1}
     # A newer job in this channel takes precedence over the old exchange.
     if (exists($self->{jobs}{$key})) {
+        $self->_remember_route($channel,'gate','channel_busy');
         $self->_decision('channel_busy');
         $self->_notice($nick,$lang,'busy') unless $implicit;return 1;
     }
@@ -860,6 +899,7 @@ sub _ask {
     };
     if ($refusal) {
         $recover_refusal->($now);
+        $self->_remember_route($channel,'gate',$refusal);
         $self->_decision($refusal);
         $self->_notice($nick,$lang,$refusal eq 'global_busy'?'busy':'rate') unless $implicit;
         return 1;
@@ -868,10 +908,16 @@ sub _ask {
         (?:(?:quelles\s+sont\s+)?(?:tes|vos|les)\s+|(?:what\s+are\s+)?your\s+)? sources? \s*[?!.]* \z/ix;
     return 0 if $probe && $recall;
     my @providers=grep {provider_configured($bot->{conf},$_)} @{$cfg->{providers}};
-    if (!$recall && @providers<$cfg->{min_providers}) {$self->_notice($nick,$lang,'not_enough_providers') unless $implicit;return 1}
+    if (!$recall && @providers<$cfg->{min_providers}) {
+        $self->_remember_route($channel,'gate','not_enough_providers');
+        $self->_notice($nick,$lang,'not_enough_providers') unless $implicit;return 1}
     my $ticket=eval {$memory->begin_turn($scope,$actor,$prompt,$cfg->{daily_limit},$nick,$recall,$context_pairs)};
-    unless ($ticket) {$self->_notice($nick,$lang,'memory') unless $implicit;return 1}
-    if ($ticket->{error}) {$self->_notice($nick,$lang,$ticket->{error}) unless $implicit;return 1}
+    unless ($ticket) {
+        $self->_remember_route($channel,'gate','memory');
+        $self->_notice($nick,$lang,'memory') unless $implicit;return 1}
+    if ($ticket->{error}) {
+        $self->_remember_route($channel,'gate',$ticket->{error});
+        $self->_notice($nick,$lang,$ticket->{error}) unless $implicit;return 1}
     $ticket->{metaai_policy_epoch}=policy_epoch($bot,$channel);
     # Advance only the transient window. A failed delivery never offers it.
     if (defined $context_pairs) {
@@ -907,10 +953,12 @@ sub _ask {
         my ($stage)=@_;
         my $reason=$owns->() ? 'stale'
             : $owner->{implicit} && $owner->{interrupted} ? 'interrupted' : 'detached';
+        $self->_remember_route($channel,'turn','cancelled');
         $self->_decision($stage.'_cancel_'.$reason);
         $release->();
     };
     my $completed=0;
+    my $route_override;
     my $done=sub {
         my ($result)=@_;return if $completed++;
         unless ($alive->()) {$cancel->('answer');return}
@@ -920,6 +968,8 @@ sub _ask {
                 web_unavailable synthesis_failed web_synthesis_failed web_missing_citations unsupported_web_answer
                 web_missing_evidence web_evidence_mismatch);
             $error='failed' unless !ref($error) && $known{$error};
+            my $details=ref($result) eq 'HASH' ? $result : {};
+            $self->_remember_route($channel,$details->{intent_route}//'turn',$error,$details);
             my $contributors=ref($result) eq 'HASH' && ref($result->{contributors}) eq 'ARRAY'
                 ? scalar(grep {!ref($_) && /\A(?:openai|anthropic|gemini)\z/} @{$result->{contributors}}):0;
             # Only a classified pilot follow-up with no usable draft can
@@ -938,6 +988,7 @@ sub _ask {
         my $deliver=sub {
             my ($presentation)=@_;
             unless ($alive->()) {$cancel->('sources');return}
+            $self->_remember_route($channel,$route_override//$result->{intent_route},$result->{degraded}?'degraded':'ok',$result);
             my $base=eval {$bot->{conf}->get('shorturl.PUBLIC_BASE_URL')}//'';
             my $urls=display_urls($sources,$presentation,$base);
             my @displayed;
@@ -990,6 +1041,7 @@ sub _ask {
         my $answer=$lang eq 'fr'
             ? 'Quel point veux-tu que je vérifie ?'
             : 'Which bit would you like me to check?';
+        $route_override='sources';
         $done->({ok=>1,answer=>$answer,sources=>[map {{url=>$_}} @{$ticket->{source_urls}}]});
         return 1;
     }
@@ -1000,6 +1052,7 @@ sub _ask {
         my $reply=$close_turn
             ? ($lang eq 'fr' ? 'Je ne sais pas de qui il s’agit.' : 'I cannot tell who you mean.')
             : ($lang eq 'fr' ? 'Tu parles de qui ?' : 'Who do you mean?');
+        $route_override='chat';
         $done->({ok=>1,answer=>$reply});
         return 1;
     }
@@ -1166,6 +1219,7 @@ sub _ask {
         } elsif ($action eq 'REACT') {
             $done->({ok=>1,answer=>$reaction,intent_route=>'chat',($story ? (expected_reply=>'story') : ())});
         } else {
+            $self->_remember_route($channel,'turn',$action eq 'IGNORE'?'ignored':'failed');
             $release->();
         }
     };
@@ -1377,7 +1431,9 @@ sub _local {
     delete $self->{followups}{$key};
     my $lang=Mediabot::Helpers::channel_lang($bot,$channel);
     if (exists($self->{jobs}{$key}) || keys(%{$self->{jobs}})>=$cfg->{max_jobs}) {
-        $self->_decision(exists($self->{jobs}{$key})?'channel_busy':'global_busy');
+        my $reason=exists($self->{jobs}{$key})?'channel_busy':'global_busy';
+        $self->_remember_route($channel,'gate',$reason);
+        $self->_decision($reason);
         $self->_notice($nick,$lang,'busy') unless $implicit;return 1;
     }
     my $generation=eval {$bot->{wit_runtime_state}->capture_generation($channel)};
@@ -1387,7 +1443,9 @@ sub _local {
         $self->{rate}{$bucket}=[grep {$_<=$now && $now-$_<60} @{$self->{rate}{$bucket}||[]}];
     }
     if (@{$self->{rate}{$key}}>=$cfg->{rate_max} || @{$self->{rate}{__global__}}>=$cfg->{global_rate_max}) {
-        $self->_decision(@{$self->{rate}{$key}}>=$cfg->{rate_max}?'channel_rate':'global_rate');
+        my $reason=@{$self->{rate}{$key}}>=$cfg->{rate_max}?'channel_rate':'global_rate';
+        $self->_remember_route($channel,'gate',$reason);
+        $self->_decision($reason);
         $self->_notice($nick,$lang,'rate') unless $implicit;return 1;
     }
     push @{$self->{rate}{$key}},$now;push @{$self->{rate}{__global__}},$now;
@@ -1395,7 +1453,9 @@ sub _local {
     my $video=$plan->{kind} eq 'youtube_link';
     my $result=$video ? {} : eval {Mediabot::AI::MetaKnowledge::answer(bot=>$bot,plan=>$plan,channel=>$channel,
         message=>$message,nick=>$nick,language=>$lang,settings=>$cfg)};
-    unless ($video || (ref($result) eq 'HASH' && length($result->{text}//''))) {$self->_decision('local_failed');$self->_notice($nick,$lang,'failed') unless $implicit;return 1}
+    my $valid=$video || (ref($result) eq 'HASH' && length($result->{text}//''));
+    $self->_remember_route($channel,$video?'youtube':'local',$valid?'selected':'failed');
+    unless ($valid) {$self->_decision('local_failed');$self->_notice($nick,$lang,'failed') unless $implicit;return 1}
     my $signature=$self->_signature($cfg);
     my $epoch=policy_epoch($bot,$channel);
     my $owner={kind=>'local',implicit=>$implicit};

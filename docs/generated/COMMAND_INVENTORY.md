@@ -8,11 +8,11 @@ Source version line: `3.10dev`
 
 | Measure | Count |
 | --- | ---: |
-| Internal help entries | 259 |
-| Registered public built-ins | 252 |
-| Registered private built-ins | 99 |
-| Direct public registry handlers | 252 |
-| Direct private registry handlers | 99 |
+| Internal help entries | 260 |
+| Registered public built-ins | 253 |
+| Registered private built-ins | 100 |
+| Direct public registry handlers | 253 |
+| Direct private registry handlers | 100 |
 | Compatibility dispatch tables | 0 |
 | Help parser anomalies | 0 |
 | Help-only entries | 0 |
@@ -143,6 +143,7 @@ Source version line: `3.10dev`
 | `last` | public | registry-public | `last <nick>` | Show the last message posted by a nick on this channel. |  |
 | `lastcmd` | authorized | registry-public, registry-private | `lastcmd [limit]` | Show recently used dynamic commands. |  |
 | `lastcom` | public | registry-public, registry-private | `lastcom [nick]` | Show recent command usage. |  |
+| `lastma` | owner | registry-public, registry-private | `lastma [1-10]` | Show recent MetaAI decisions on this instance by private NOTICE, newest first (default 1). |  |
 | `lb` | public | registry-public | `lb [msgs\|karma\|trivia\|duels\|achievs] [24h\|7d\|30d] [full]` | Alias for leaderboard. Administrator+. |  |
 | `leaderboard` | public | registry-public | `leaderboard [msgs\|karma\|trivia\|duels\|achievs] [24h\|7d\|30d] [full]` | Show channel rankings, optionally limited to recent msgs/karma. Administrator+. |  |
 | `learn` | public | registry-public | `learn <keyword> = <value>` | Store a shared channel fact. Recall with whatis. |  |
