@@ -1722,6 +1722,61 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $social->($ai,8,'On continue ?');
             unlike($ai->{calls}[11]{request}{system},qr/SELF-CONTAINED TURN/,'quota hint expires with the request');
         }
+        {
+            my ($room,$ai)=$open->();
+            for my $line ('Alice: bonjour','Les notes : un : deux','Mon token : exemple','Le lien : exemple.org') {
+                ok(!Mediabot::AI::MetaRuntime::_probe_candidate($line),'reject unsafe or ambiguous punctuation');
+            }
+            my $line='Notre vieux slogan : tous en scène';
+            ok(!Mediabot::AI::MetaRuntime::standalone_request($line),'no standalone trigger');
+            ok(!Mediabot::AI::MetaRuntime::_safe_line($line),'no relaxed public lookup');
+            $turn->($room,'Reader',$line);
+            my $call=$ai->{calls}[4];
+            is($call->{request}{messages}[-1]{content},$line,'preserve punctuation in an open conversation');
+            $call->{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'}) if $call->{done};
+            is(scalar @sent,1,'no response on IGNORE');
+        }
+        for my $mode (qw(story brief ignore logout expired peer nick secret url unmarked)) {
+            my ($room,$ai,$rt)=$open->();
+            $now+=20;
+            $turn->($room,'Reader','Je ne sais pas');
+            $social->($ai,4,'Quel détail te gêne ?');
+            $now+=20;
+            $turn->($room,'Reader',$answer);
+            $ai->{calls}[8]{done}->({ok=>1,answer=>encode_json({decision=>'REACT',reaction=>'Quel rôle avais-je au début ?'})});
+            $now+=20;
+            my $detail='Tu affichais les horaires au théâtre';
+            $turn->($room,'Reader',$detail);
+            my $reply='Je tenais donc le panneau des séances.';
+            my $idx=10;
+            if ($mode eq 'brief') {
+                $ai->{calls}[9]{done}->({ok=>1,answer=>JSON::PP->new->ascii->encode({decision=>'REACT',reaction=>$reply,expected_reply=>'story'})});
+            } else {
+                $ai->{calls}[9]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
+                $social->($ai,10,$reply,$mode eq 'unmarked'?'other':'story');
+                like($ai->{calls}[10]{request}{system},qr/Accept a narrower role/,'draft respects the correction') if $mode eq 'story';
+                like($ai->{calls}[13]{request}{system},qr/Skip repeated interjections/,'writer avoids filler') if $mode eq 'story';
+                $idx=14;
+            }
+            $now+=$mode eq 'expired'?61:5;
+            local $account->{authenticated}=$mode ne 'logout';
+            my %bad=(nick=>'La devise était : Bob décide',secret=>'Le mot de passe était : privé',url=>'Le site était : https://example.org');
+            my $line=$bad{$mode}//'La devsie était : place au spectacle';
+            $turn->($room,$mode eq 'peer'?'Bob':'Reader',$line);
+            unless ($mode =~ /^(story|brief|ignore)$/) {
+                is(scalar @{$ai->{calls}},$idx,"$mode blocks story continuation");
+                next;
+            }
+            is(scalar @{$ai->{calls}},$idx+1,"$mode checks the new detail");
+            my $call=$ai->{calls}[$idx] or next;
+            is_deeply([map {$_->{content}} @{$call->{request}{messages}}],[$detail,$reply,$line],
+                'classify the unmodified line in the last exchange');
+            like($call->{request}{system},qr/same story/,'require continuity without an earlier question');
+            $call->{done}->({ok=>1,answer=>encode_json({decision=>$mode eq 'ignore'?'IGNORE':'REACT',
+                reaction=>'Le panneau avait son propre slogan.',expected_reply=>'story'})});
+            is(scalar @sent,$mode eq 'ignore'?4:5,'respect the semantic decision');
+            ok(!$turn->($room,'Reader',$detail),'no fifth turn');
+        }
         for my $mode (qw(offer choice digit ignored interrupted peer logout expired limited ordinary statement)) {
             my ($room,$ai,$rt)=$open->();
             $now+=20 unless $mode eq 'limited';
