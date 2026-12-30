@@ -87,6 +87,9 @@ sub _remember_route {
         # Snapshot at delivery. Later messages can consume the window.
         my $window=!defined($reason) && ($next//'') =~ /\A(?:60s|120s|limit|no_invite|capacity|connection|memory|interrupted|identity|error)\z/
             ? " | next=$next" : '';
+        # A restored window keeps its original deadline. No delivery retry.
+        $window=' | next=reopened' if $outcome eq 'send_refused' && $accepted==0
+            && ($next//'') eq 'reopened';
         my $detail=$outcome eq 'stale_context' ? _cancel_detail('delivery',$aborted) : '';
         $$entry=$prefix.$outcome." | accepted=$accepted".$detail.$window.$suffix;
     };
@@ -888,6 +891,7 @@ sub _reopen_followup {
     return unless $age>=0 && $age<=60 && keys(%{$self->{followups}})<128;
     $self->{followups}{$key}={%$window,reopened=>1};
     $self->_decision('turn_reopened');
+    return 'reopened';
 }
 
 sub _ask {
@@ -941,8 +945,9 @@ sub _ask {
         if ($window && !$window->{reopened} && ($probe ||
             (_same_speaker($bot,$message,$nick,$channel,$prompt,$window->{actor},1)
              && Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message)))) {
-            $self->_reopen_followup($key,$window,$at);
+            return $self->_reopen_followup($key,$window,$at);
         }
+        return;
     };
     if ($refusal) {
         $recover_refusal->($now);
@@ -1072,7 +1077,7 @@ sub _ask {
                 # line. Recheck ownership after the transport returns.
                 if (!defined($sent) && ($reason//'') eq 'send_refused' && $accepted==0
                     && $window && !$recall && !$owner->{interrupted}) {
-                    eval { $recover_refusal->($self->{clock}->()) if $alive->() };
+                    $next=eval { $alive->() ? $recover_refusal->($self->{clock}->()) : undef };
                 }
                 if (defined($sent) && !$recall) {
                     $next=eval {
