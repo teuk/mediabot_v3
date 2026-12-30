@@ -768,6 +768,11 @@ sub handle_followup {
     return 0 if $self->{followups}{$key};
     if (my $pending=$window->{pending}) {
         return 0 if $self->{jobs}{$key} || $key ne $pending->{room};
+        # The invitation holds weak references. A lost binding must not
+        # fall back to the offline delivery rules or a new IRC session.
+        my $binding=$pending->{binding};
+        return 0 unless $binding && $binding->{irc} && $binding->{runtime}
+            && delivery_context_current($bot,$binding);
         if (Mediabot::AI::MetaPolicy::elaboration_cue($line)) {
             return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$pending->{followup_actor});
         } else {
@@ -1002,7 +1007,10 @@ sub _ask {
         || @{$self->{rate}{__global__}}>=$cfg->{global_rate_max};
     my $signature=$self->_signature($cfg);
     my $owner={kind=>'conversation',implicit=>$implicit,room=>$key};
-    $owner->{followup_actor}=$ticket->{actor} if $depth && !$recall;
+    if ($depth && !$recall && $window) {
+        $owner->{followup_actor}=$ticket->{actor};
+        $owner->{binding}=$window->{binding};
+    }
     $self->{jobs}{$key}=$owner;
     $self->_cancel_preview($key);
     my $owns=sub {
