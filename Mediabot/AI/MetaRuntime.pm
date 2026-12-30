@@ -46,7 +46,7 @@ sub _remember_route {
     my $refused=$route eq 'gate' && defined($status)
         && ($followup_refusals{$status} || $status eq 'followup_pilot');
     $status='failed' unless $refused || defined($status) && $status =~ /\A(?:
-        ok|degraded|selected|ignored|failed|cancelled|channel_busy|global_busy
+        pending|ok|degraded|selected|ignored|failed|cancelled|channel_busy|global_busy
         |channel_rate|global_rate|daily_limit|memory|not_enough_providers
         |all_providers_failed|web_disabled_for_current_question|web_unavailable
         |web_synthesis_failed|web_missing_citations|unsupported_web_answer
@@ -55,12 +55,30 @@ sub _remember_route {
     my $web=$result && $result->{web_used} ? 'used'
         : $result && $result->{web_attempted} ? 'attempted' : 'no';
     my @utc=gmtime($self->{clock}->());
-    my $line=sprintf('MetaAI %02d:%02d:%02d UTC %s | %s | web=%s | %s',
-        @utc[2,1,0],$channel,$route,$web,$status);
-    $line.=" | turn=$action" if defined($action) && !ref($action) && $turn_actions{$action};
+    my $prefix=sprintf('MetaAI %02d:%02d:%02d UTC %s | %s | web=%s | ',
+        @utc[2,1,0],$channel,$route,$web);
+    my $suffix=defined($action) && !ref($action) && $turn_actions{$action} ? " | turn=$action" : '';
     my $history=$self->{lastma} ||= [];
-    unshift @$history,$line;
+    unshift @$history,$prefix.$status.$suffix;
     pop @$history if @$history>LASTMA_LIMIT;
+    return unless $status eq 'pending';
+
+    # The scalar follows this decision across unshift. Once evicted, a late
+    # completion can only update the detached scalar, never a newer entry.
+    my $entry=\$history->[0];
+    my $success=$result->{degraded} ? 'degraded' : 'ok';
+    return sub {
+        my ($reason,$accepted)=@_;
+        my $outcome=$success;
+        if (defined $reason) {
+            $outcome=!ref($reason) && $reason =~ /\A(?:
+                send_refused|send_error|context_error|stale_context|timer_failed
+                |empty|empty_answer|source_format_failed
+            )\z/x ? $reason : 'failed';
+        }
+        # Number of lines accepted locally, not server acknowledgements.
+        $$entry=$prefix.$outcome." | accepted=$accepted".$suffix;
+    };
 }
 
 sub lastma_ctx {
@@ -1005,17 +1023,31 @@ sub _ask {
         my $deliver=sub {
             my ($presentation)=@_;
             unless ($alive->()) {$cancel->('sources');return}
-            $self->_remember_route($channel,$route_override//$result->{intent_route},$result->{degraded}?'degraded':'ok',$result,$turn_action);
+            my $record=$self->_remember_route($channel,$route_override//$result->{intent_route},
+                'pending',$result,$turn_action);
             my $base=eval {$bot->{conf}->get('shorturl.PUBLIC_BASE_URL')}//'';
             my $urls=display_urls($sources,$presentation,$base);
             my @displayed;
             my $source_line=@$sources?_source_line($sources,$lang,$urls,\@displayed):undef;
-            if (@$sources && !defined($source_line)) {$self->_decision('source_format_failed');$release->();$self->_notice($nick,$lang,'web') unless $implicit;return}
+            if (@$sources && !defined($source_line)) {
+                $record->('source_format_failed',0);
+                $self->_decision('source_format_failed');
+                $release->();
+                $self->_notice($nick,$lang,'web') unless $implicit;
+                return;
+            }
             my $chunks=$recall && defined($source_line) ? [$source_line] : format_meta_reply($result->{answer});
-            unless (@$chunks) {$self->_decision('empty_answer');$release->();$self->_notice($nick,$lang,'failed') unless $implicit;return}
+            unless (@$chunks) {
+                $record->('empty_answer',0);
+                $self->_decision('empty_answer');
+                $release->();
+                $self->_notice($nick,$lang,'failed') unless $implicit;
+                return;
+            }
             push @$chunks,$source_line if defined($source_line) && !$recall;
             $self->_emit($channel,$chunks,$cfg,$alive,sub {
                 my ($sent,$reason,$accepted)=@_;
+                $record->($reason,$accepted);
                 # A refusal is unambiguous only before the first accepted
                 # line. Recheck ownership after the transport returns.
                 if (!defined($sent) && ($reason//'') eq 'send_refused' && $accepted==0

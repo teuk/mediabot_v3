@@ -1254,6 +1254,7 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             return [map {$_->[1]} @notices];
         };
         my $first=$read->();
+        like($first->[0],qr/\| ok \| accepted=1\z/,'Owner sees the local count on success');
         is(scalar @$first,1,'default lastma returns one decision per question');
         like($first->[0],qr/UTC #test .*chat .*web=no/,'chat route without prompt or speaker');
         is($notices[0][0],'Caller','notice goes only to caller');
@@ -1655,6 +1656,31 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             $ai->{calls}[8]{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'}) if $ai->{calls}[8];
             ok(!$rt->channel_inflight('#test') && @sent==1,'no delivery retry for an ordinary cue');
         }
+        for my $mode (qw(success stale timer evicted)) {
+            my ($room,$ai,$rt)=$open->();
+            $turn->($room,'Reader','Je cherche une explication');
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
+            $rt->{schedule_cb}=sub {die 'PRIVATE_TIMER'} if $mode eq 'timer';
+            $social->($ai,5,'Long response. 'x40);
+            if ($mode eq 'timer') {
+                like($rt->{lastma}[0],qr/\| timer_failed \| accepted=1 \| turn=REPLY\z/,
+                    'timer error contains only the fixed code and accepted count');
+                next;
+            }
+            like($rt->{lastma}[0],qr/\| pending \| turn=REPLY\z/,'paced reply is not complete');
+            $rt->_remember_route("#room$_",'gate','channel_rate') for 1..($mode eq 'evicted'?10:1);
+            my @before=@{$rt->{lastma}};
+            $room->{wit_runtime_state}{generation}++ if $mode eq 'stale';
+            $timers[-1][1]->() for 1..2;
+            if ($mode eq 'evicted') {
+                is_deeply($rt->{lastma},\@before,'late completion cannot restore an evicted entry');
+                next;
+            }
+            is($rt->{lastma}[0],$before[0],'newer decision unchanged');
+            my $outcome=$mode eq 'stale'?'stale_context | accepted=1':'ok | accepted=2';
+            like($rt->{lastma}[1],qr/\| \Q$outcome\E \| turn=REPLY\z/,'update the original entry only');
+            is(scalar @{$rt->{lastma}},3,'no duplicate history row');
+        }
         for my $mode (qw(recover repeated partial exception stale interrupted expired logout)) {
             my ($room,$ai,$rt)=$open->();
             my $dir=File::Basename::dirname($room->{config_file});
@@ -1673,6 +1699,10 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 $social->($ai,$index+1,$mode eq 'partial'?'Long response. 'x40:'Une piste pour commencer.');
                 $timers[-1][1]->() if $mode eq 'partial' && @timers;
                 is($attempts,$mode eq 'partial'?2:1,'never retry a refused send');
+                my $failure=$mode eq 'exception'?'send_error':'send_refused';
+                my $n=$mode eq 'partial'?1:0;
+                like($rt->{lastma}[0],qr/\| \Q$failure\E \| accepted=$n \| turn=REPLY\z/,
+                    'one fixed failure reason and local count with original classification');
             };
             $now+=10;
             $turn->($room,'Reader','Je cherche une explication');
