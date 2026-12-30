@@ -35,11 +35,17 @@ sub new {
 # Keep only bounded decision summaries. No prompt, actor or provider text.
 use constant LASTMA_LIMIT => 10;
 my %turn_actions=map {$_=>1} qw(LISTEN NARRATE MUSIC REPLY REACT IGNORE FAILED EXPLAIN NEW LAST HISTORY REPORT VERIFY FEEDBACK UNCLEAR);
+my %followup_refusals=map {$_=>1} qw(
+    followup_expired followup_speaker followup_mention followup_channel
+    followup_connection followup_policy followup_memory
+);
 sub _remember_route {
     my ($self,$channel,$route,$status,$result,$action)=@_;
     $channel='?' unless defined($channel) && $channel =~ /\A[#&!+][^\s\p{C},:]{1,63}\z/;
     $route='unknown' unless defined($route) && $route =~ /\A(?:chat|task|research|local|youtube|sources|turn|gate)\z/;
-    $status='failed' unless defined($status) && $status =~ /\A(?:
+    my $refused=$route eq 'gate' && defined($status)
+        && ($followup_refusals{$status} || $status eq 'followup_pilot');
+    $status='failed' unless $refused || defined($status) && $status =~ /\A(?:
         ok|degraded|selected|ignored|failed|cancelled|channel_busy|global_busy
         |channel_rate|global_rate|daily_limit|memory|not_enough_providers
         |all_providers_failed|web_disabled_for_current_question|web_unavailable
@@ -187,8 +193,6 @@ sub _decision {
     my ($self,$code)=@_;
     my %allowed=map {$_=>1} qw(
         accepted_bare accepted_punctuated held_acknowledgement accepted_followup accepted_unaddressed disabled unavailable legacy_fallback
-        followup_expired followup_speaker followup_mention followup_channel
-        followup_connection followup_policy followup_memory
         held_fragment turn_joined turn_reopened turn_rate_limited
         invalid_prompt missing_identity missing_generation memory daily_limit
         channel_busy global_busy channel_rate global_rate not_enough_providers
@@ -199,7 +203,7 @@ sub _decision {
         empty_answer source_format_failed web_attempt chat_quorum chat_continuation uncited_ack fact_scope
     );
     return unless defined($code) && !ref($code)
-        && ($allowed{$code} || ($code =~ /\Aturn_([a-z]+)\z/ && $turn_actions{uc $1}));
+        && ($allowed{$code} || $followup_refusals{$code} || ($code =~ /\Aturn_([a-z]+)\z/ && $turn_actions{uc $1}));
     eval {$self->{bot}{logger}->log(0,'META_AI decision='.$code)};
     return;
 }
@@ -706,8 +710,10 @@ sub _hold_fragment {
 # Only report fixed admission outcomes for an existing candidate window.
 # Keep the false return so normal IRC routing continues unchanged.
 sub _reject_followup {
-    my ($self,$code)=@_;
-    $self->_decision($code);
+    my ($self,$channel,$code)=@_;
+    $self->_remember_route($channel,'gate',$code);
+    # Keep pilot eligibility out of the service log.
+    $self->_decision($code) if $followup_refusals{$code};
     return 0;
 }
 
@@ -769,10 +775,10 @@ sub handle_followup {
         && length($line)<=120 && $line =~ /\A\p{L}/ && $line !~ m{[\x00-\x1f@#:/]});
     my $self=$bot->{_meta_ai_runtime} or return 0;
     my $age=$self->{clock}->()-$window->{at};
-    return $self->_reject_followup('followup_expired') if $age<0 || $age>($window->{author_only}?120:60);
+    return $self->_reject_followup($channel,'followup_expired') if $age<0 || $age>($window->{author_only}?120:60);
     my $binding=$window->{binding};
-    return $self->_reject_followup('followup_connection') unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
-    return $self->_reject_followup('followup_channel') unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
+    return $self->_reject_followup($channel,'followup_connection') unless $binding->{irc} && $binding->{runtime} && delivery_context_current($bot,$binding);
+    return $self->_reject_followup($channel,'followup_channel') unless channel_key($bot,$channel) eq channel_key($bot,$binding->{channel});
     # A short edit after a track may be a listening preference. Keep
     # ordinary editing unchanged for speakers outside the pilot.
     my $music_edit=$window->{music_pick} && $candidate && !$intent && _safe_line($line)
@@ -781,20 +787,26 @@ sub handle_followup {
     $probe=1 if $music_edit;
     my $pilot=$window->{reopened} || $probe || $ack || $window->{acknowledged} || defined($window->{fragment});
     my $reason=_speaker_rejection($bot,$message,$nick,$channel,$line,$window->{actor},$pilot);
-    return $self->_reject_followup($reason) if $reason;
+    return $self->_reject_followup($channel,$reason) if $reason;
     return 0 if $probe && Mediabot::AI::MetaKnowledge::plan($bot,$line,$self->{clock}->());
-    return 0 if $pilot && !$music_edit && !Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
+    if ($pilot && !$music_edit && !Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message)) {
+        # An arbitrary line after a closed statement can also pass the broad
+        # probe filter. Only report pilot refusal for a prompted or active turn.
+        return 0 unless $window->{asked} || $expected || $window->{depth}
+            || $window->{reopened} || $window->{acknowledged} || defined($window->{fragment});
+        return $self->_reject_followup($channel,'followup_pilot');
+    }
     unless ($candidate || $probe || $ack) {
         $window->{aside}=1;
         $self->{followups}{channel_key($bot,$channel)}=$window;
         return 0;
     }
     my $cfg=settings($bot->{conf});
-    return $self->_reject_followup('followup_policy') unless sha256_hex(encode('UTF-8',$self->_scope($channel))) eq $window->{scope}
+    return $self->_reject_followup($channel,'followup_policy') unless sha256_hex(encode('UTF-8',$self->_scope($channel))) eq $window->{scope}
         && $self->_signature($cfg) eq $window->{signature}
         && policy_epoch($bot,$channel)==$window->{metaai_policy_epoch}
         && $self->_enabled($cfg,$channel);
-    return $self->_reject_followup('followup_memory') unless $window->{author_only} || $self->_memory($cfg)->current($window);
+    return $self->_reject_followup($channel,'followup_memory') unless $window->{author_only} || $self->_memory($cfg)->current($window);
     if ($probe && defined($window->{fragment})) {
         my $joined=$window->{fragment}.' '.$line;
         return 0 unless _probe_candidate($joined)
