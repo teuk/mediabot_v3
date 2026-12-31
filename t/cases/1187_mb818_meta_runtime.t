@@ -1421,6 +1421,27 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 $now=$start;
             }
         }
+        for my $line ('Je voudrais te parler','mais') {
+            my ($room,$ai,$rt)=$open->();
+            my $take=sub {Mediabot::AI::MetaRuntime::take_followup($room,'Reader','#test',$_[0])};
+            my $resume=sub {
+                Mediabot::AI::MetaRuntime::handle_followup($room,$_[0],
+                    ['Reader','ident','public.example.org'],'Reader','#TEST',$_[1]);
+            };
+            my $old=$take->($line);
+            ok($resume->($old,$line),'accept original input');
+            my $fragment=$line eq 'mais';
+            my $extra='je voudrais te parler';
+            my $next=$fragment ? $take->($extra) : undef;
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'}) unless $fragment;
+            ok(!$resume->($old,$line),'reject repeated handling of the same input');
+            is(scalar @{$ai->{calls}},$fragment?4:5,'no classification on replay');
+            if ($fragment) {
+                ok($resume->($next,$extra),'accept the actual next line');
+                is($ai->{calls}[4]{request}{messages}[-1]{content},"mais $extra",'prefix appears once');
+                $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'});
+            }
+        }
         for my $mode (qw(interrupt next)) {
             my ($room,$ai,$rt)=$open->();
             $turn->($room,'Reader','Je voudrais te parler');

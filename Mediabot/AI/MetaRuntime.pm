@@ -760,12 +760,10 @@ sub _reject_followup {
 
 sub handle_followup {
     my ($bot,$window,$message,$nick,$channel,$line)=@_;
-    return 0 unless $window;
-    # Consume the handoff, not the job. A later line may detach it again.
-    if ($window->{pending}) {
-        return 0 if $window->{consumed};
-        $window->{consumed}=1;
-    }
+    return 0 unless $window && !$window->{consumed};
+    # A handoff is single-use. Keep the next line's window independent
+    # when holding a fragment, acknowledging, or reopening after failure.
+    $window->{consumed}=1;
     my $self=$bot->{_meta_ai_runtime} or return 0;
     my $key=channel_key($bot,$channel);
     # take_followup detached this turn. A window now in its slot belongs
@@ -808,6 +806,7 @@ sub handle_followup {
         $self->{jobs}{$key}=$pending;
         return 1;
     }
+    $window={%$window,consumed=>0};
     return 0 unless _allows_followup(@$window{qw(depth asked author_only expected_reply)});
     my $invited=$window->{depth}>=2;
     my $intent=Mediabot::AI::MetaKnowledge::author_intent($line);
