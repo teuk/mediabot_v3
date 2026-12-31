@@ -1421,6 +1421,21 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 $now=$start;
             }
         }
+        for my $mode (qw(cue detail replay)) {
+            my ($room,$ai,$rt)=$open->();
+            $turn->($room,'Reader','Je voudrais te parler');
+            my $line=$mode eq 'detail'?'sur le moteur':'Dis m’en plus';
+            my $held=Mediabot::AI::MetaRuntime::take_followup($room,'Reader','#test',$line);
+            my $resume=sub {
+                Mediabot::AI::MetaRuntime::handle_followup($room,$held,
+                    ['Reader','ident','public.example.org'],'Reader','#TEST',$line);
+            };
+            ok($resume->(),'restore a live request once') if $mode eq 'replay';
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'});
+            ok(!$resume->() && !$rt->channel_inflight('#test'),"$mode cannot revive a finished job");
+            ok(@{$ai->{calls}}==5 && @sent==1 && !defined($held->{pending}{detail}),
+                'no retained detail, extra classification or delivery');
+        }
         for my $mode (qw(logout changed_account departed)) {
             my ($room,$ai,$rt)=$open->();
             $turn->($room,'Reader','Je voudrais te parler');
