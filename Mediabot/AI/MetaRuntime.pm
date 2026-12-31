@@ -767,7 +767,7 @@ sub handle_followup {
     # to a later delivery, even if that delivery has released its job.
     return 0 if $self->{followups}{$key};
     if (my $pending=$window->{pending}) {
-        return 0 if $self->{jobs}{$key} || $key ne $pending->{room};
+        return 0 if $pending->{finished} || $self->{jobs}{$key} || $key ne $pending->{room};
         # A cue can resume the original request, never extend its invitation.
         my $now=$self->{clock}->();
         return 0 if $now<$pending->{started} || $now>$pending->{until};
@@ -1035,7 +1035,11 @@ sub _ask {
         my $current=$self->{jobs}{$key};
         return ref($current) eq 'HASH' && $current==$owner;
     };
-    my $release=sub {delete $self->{jobs}{$key} if $owns->()};
+    my $release=sub {
+        # A detached job can finish while its next line is still being routed.
+        $owner->{finished}=1;
+        delete $self->{jobs}{$key} if $owns->();
+    };
     # A new IRC transport may reuse the same channel generation number.
     my $transport=capture_delivery_context($bot);
     my $expired;
