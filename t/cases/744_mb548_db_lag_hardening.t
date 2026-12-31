@@ -141,6 +141,20 @@ return sub {
         $assert->ok(Mediabot::DB::_bounded_timeout('999', 5, 1, 60) == 60, 'timeout: plafonne');
         $assert->ok(Mediabot::DB::_bounded_timeout('abc', 5, 1, 60) == 5, 'timeout: garbage -> defaut');
 
+        # MB2252: only supervised startup transport failures use exit 69.
+        {
+            local $ENV{MEDIABOT_SYSTEMD_DB_RETRY};
+            $assert->ok(Mediabot::DB::_startup_connect_exit(2013) == 1,
+                'standalone startup preserves exit 1');
+            $ENV{MEDIABOT_SYSTEMD_DB_RETRY} = '1';
+            for my $code (2002, 2003, 2006, 2013, 2055) {
+                $assert->ok(Mediabot::DB::_startup_connect_exit($code) == 69,
+                    "startup transport error $code requests delayed restart");
+            }
+            $assert->ok(!grep({ Mediabot::DB::_startup_connect_exit($_) != 1 }
+                (undef, 0, 1045, 1049, 1146, '2013x')), 'other failures stay on the ordinary path');
+        }
+
         my $src = _slurp_744(File::Spec->catfile('Mediabot', 'DB.pm'));
         # mb560-B1: le contrat est « chaque DBI->connect est borné », pas un
         # nombre figé de sites — mb559 a légitimement ajouté la connexion

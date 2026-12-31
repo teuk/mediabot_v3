@@ -11,6 +11,15 @@ use Time::HiRes ();
 #   latin1           -> SET NAMES latin1 (compat héritage)
 #   off              -> ne touche pas au charset/collation de session
 
+# Only a supervised cold start can request the longer systemd retry.
+# Match client transport failures, never localized driver text.
+sub _startup_connect_exit {
+    my ($error) = @_;
+    return 1 unless ($ENV{MEDIABOT_SYSTEMD_DB_RETRY} // '') eq '1';
+    return 69 if defined($error) && $error =~ /\A(?:2002|2003|2006|2013|2055)\z/;
+    return 1;
+}
+
 sub new {
     my ($class, $conf, $logger) = @_;
     my $self = {
@@ -67,10 +76,16 @@ sub new {
 
     my $dbh = DBI->connect($dsn, $dbuser, $dbpass, \%attrs);
     if (!$dbh) {
- $logger->log(0, " DBI connect failed: " . $DBI::errstr);
-        $logger->log(0, "Check your credentials in mediabot.conf");
+        my ($error, $detail) = ($DBI::err, $DBI::errstr);
+        my $status = _startup_connect_exit($error);
+        $logger->log(0, "DBI connect failed: " . ($detail // 'unknown error'));
+        if ($status == 69) {
+            $logger->log(0, "Database unavailable at startup (DBI $error), deferring retry to systemd");
+        } else {
+            $logger->log(0, "Check your credentials in mediabot.conf");
+        }
         $logger->log(0, "Aborting startup.");
-        exit 1;
+        exit $status;
     }
 
     # Appliquer le charset/collation de session selon le mode choisi
