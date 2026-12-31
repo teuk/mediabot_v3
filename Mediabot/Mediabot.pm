@@ -1637,17 +1637,16 @@ sub pickServer {
             JOIN SERVERS ON SERVERS.id_network = NETWORK.id_network
             WHERE NETWORK.network_name = ?
         ";
-        my $sth_count = $dbh->prepare($count_query);
-
-        if ($sth_count && $sth_count->execute($network_name)) {
-            my $count_ref = $sth_count->fetchrow_hashref();
-            $sth_count->finish;
-
-            my $server_count = int($count_ref->{server_count} // 0);
-
-            if ($server_count > 0) {
-                my $offset = int(rand($server_count));
-
+        # COUNT always returns one row. Only a confirmed zero warrants
+        # configuration advice. Never fall back to a previous selection.
+        delete @{$self}{qw(server server_hostname server_port)};
+        my $stage = 'count';
+        my $ok = eval {
+            my ($count) = $dbh->selectrow_array($count_query, undef, $network_name);
+            die "missing count" unless defined($count) && $count =~ /\A[0-9]+\z/;
+            if ($count > 0) {
+                $stage = 'select';
+                my $offset = int(rand($count));
                 my $sQuery = "
                     SELECT SERVERS.server_hostname
                     FROM NETWORK
@@ -1656,21 +1655,17 @@ sub pickServer {
                     ORDER BY SERVERS.id_server
                     LIMIT 1 OFFSET $offset
                 ";
-                my $sth = $dbh->prepare($sQuery);
-
-                if ($sth && $sth->execute($network_name)) {
-                    if (my $ref = $sth->fetchrow_hashref()) {
-                        $self->{server} = $ref->{server_hostname};
-                        $self->{server_source} = 'network-db';
-                    }
-                    $sth->finish;
-                } else {
-                    $self->{logger}->log(0, "Startup select SERVER, SQL Error: " . $DBI::errstr . " Query: " . $sQuery);
-                }
+                my ($host) = $dbh->selectrow_array($sQuery, undef, $network_name);
+                die "missing server row" unless defined($host) && length($host);
+                $self->{server} = $host;
+                $self->{server_source} = 'network-db';
             }
-        }
-        else {
-            $self->{logger}->log(0, "Startup count SERVER, SQL Error: " . $DBI::errstr . " Query: " . $count_query);
+            1;
+        };
+        unless ($ok) {
+            $self->{logger}->log(0, "IRC server lookup failed at SQL $stage for network '$network_name'");
+            return if $self->{irc_reconnect_in_progress};
+            return clean_and_exit($self, 1);
         }
 
         unless ($self->{server}) {
