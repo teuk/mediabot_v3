@@ -163,12 +163,17 @@ sub mark_shutdown {
     return 1;
 }
 
-sub snapshot {
+sub _lookup_channel {
     my ($self, $channel) = @_;
     croak 'runtime state object is required' unless ref($self);
     my $key = $self->_channel_key($channel);
 
-    my $state = $self->{channels}{lc $key};
+    return $self->{channels}{lc $key};
+}
+
+sub snapshot {
+    my ($self, $channel) = @_;
+    my $state = $self->_lookup_channel($channel);
     return {
         runtime_active     => $self->{runtime_active} ? 1 : 0,
         irc_connected      => $self->{irc_connected} ? 1 : 0,
@@ -179,14 +184,12 @@ sub snapshot {
 
 sub capture_generation {
     my ($self, $channel) = @_;
-    my $state = $self->snapshot($channel);
-
-    return undef unless $state->{runtime_active}
-        && $state->{irc_connected}
-        && $state->{channel_joined}
-        && $state->{current_generation} > 0;
-
-    return $state->{current_generation};
+    # Delivery checks need one scalar, not a fresh snapshot hash per recipient.
+    my $state = $self->_lookup_channel($channel);
+    return undef unless $self->{runtime_active} && $self->{irc_connected}
+        && $state && $state->{joined};
+    my $generation = int($state->{generation} // 0);
+    return $generation > 0 ? $generation : undef;
 }
 
 1;

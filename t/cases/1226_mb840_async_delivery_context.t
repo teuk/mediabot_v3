@@ -1069,4 +1069,29 @@ for my $mode (qw(rejoin replace other rekey silent)) {
         'MB2267: recheck every unique channel and replace only the stale overflow entry');
     ok(!$q->{checked_objects} && @{$loop->{retry}}==1,'MB2267: admission resets the index with one timer');
 }
+# MB2268: direct generation reads follow the public snapshot throughout IRC changes.
+{
+    my $state=Mediabot::AI::ConversationRuntimeState->new;
+    my (@expected,@actual);
+    my $check=sub {
+        for my $name ('#Room[1]','#room{1}','#unknown') {
+            my $s=$state->snapshot($name);
+            push @expected,($s->{runtime_active} && $s->{irc_connected}
+                && $s->{channel_joined} && $s->{current_generation}>0)
+                ? $s->{current_generation} : undef;
+            push @actual,scalar $state->capture_generation($name);
+        }
+    };
+    $check->();
+    $state->mark_connected;
+    $state->mark_joined('#room[1]'); $check->();
+    $state->update_isupport('CASEMAPPING=rfc1459'); $check->();
+    $state->mark_left('#room{1}'); $check->();
+    $state->mark_joined('#room[1]'); $check->();
+    $state->mark_disconnected; $check->();
+    $state->mark_connected; $state->mark_joined('#room[1]'); $check->();
+    $state->mark_shutdown; $check->();
+    is_deeply(\@actual,\@expected,'MB2268: generation agrees with snapshots across lifecycle and case mapping');
+    ok(!eval { $state->capture_generation('invalid'); 1 },'MB2268: validate names even after shutdown');
+}
 done_testing;
