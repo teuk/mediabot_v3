@@ -59,13 +59,33 @@ sub _depth {
 # Both lists share the same deduplication index, timer and worker. Never
 # create another reader to absorb a burst or let new arrivals jump the line.
 sub _queue_key {
-    my ($bot, $queue, $key) = @_;
+    my ($bot, $queue, $key, $expires) = @_;
+    # Renewals and removals can leave an early lower bound. Only scan
+    # on saturation, then skip further scans until a slot can expire.
+    if (@{$queue->{overflow}} >= 256 && _now() >= ($queue->{earliest} // 0)) {
+        my $now = _now();
+        my @live;
+        delete $queue->{earliest};
+        for my $old (@{$queue->{order}}, @{$queue->{overflow}}) {
+            my $until = $queue->{waiting}{$old}{expires};
+            if ($until <= $now) {
+                delete $queue->{waiting}{$old};
+                $bot->{metrics}->inc('mediabot_reminder_expirations_total') if $bot->{metrics};
+                next;
+            }
+            push @live, $old;
+            $queue->{earliest} = $until unless defined $queue->{earliest} && $queue->{earliest} <= $until;
+        }
+        $queue->{order} = [splice @live, 0, 256];
+        $queue->{overflow} = \@live;
+    }
     my $list = @{$queue->{order}} < 256 ? $queue->{order} : $queue->{overflow};
     if (@$list >= 256) {
         $bot->{metrics}->inc('mediabot_reminder_rejections_total') if $bot->{metrics};
         $bot->{logger}->log(1, 'reminder lookup queue full') unless $queue->{warned}++;
         return;
     }
+    $queue->{earliest} = $expires unless defined $queue->{earliest} && $queue->{earliest} <= $expires;
     push @$list, $key;
     _depth($bot, $queue);
     return 1;
@@ -88,17 +108,18 @@ sub enqueue {
     if (($queue->{transport} // 0) != $transport) {
         # Keep the timer or reader in charge. Only the waiting lookups belong
         # to the retired connection here. In-flight results still check _current.
-        @$queue{qw(transport order overflow waiting warned)} = ($transport, [], [], {}, 0);
+        @$queue{qw(transport order overflow waiting warned earliest)} = ($transport, [], [], {}, 0, undef);
     }
+    my $expires = _now() + 30;
     unless (exists $queue->{waiting}{$key}) {
-        return unless _queue_key($bot, $queue, $key);
+        return unless _queue_key($bot, $queue, $key, $expires);
     } else {
         $fresh ||= $queue->{waiting}{$key}{fresh};
     }
     $queue->{waiting}{$key} = {
         fresh => $fresh, key => $key, nick => $nick, channel => $channel, binding => $binding,
         object => $bot->{channels}{lc $channel}, deliver => $deliver,
-        expires => _now() + 30,
+        expires => $expires,
     };
     _arm($bot, $queue) unless $queue->{busy};
     return;
@@ -283,7 +304,7 @@ sub _drain {
                 next if $item->{retried} || exists $queue->{waiting}{$key};
                 next unless _current($bot, $item);
                 # Count every eligible refusal, even when the first retry finds both tiers full.
-                next unless _queue_key($bot, $queue, $key);
+                next unless _queue_key($bot, $queue, $key, $item->{expires});
                 $bot->{metrics}->inc('mediabot_reminder_retries_total') if $bot->{metrics};
                 $item->{retried} = 1;
                 $queue->{waiting}{$key} = $item;
