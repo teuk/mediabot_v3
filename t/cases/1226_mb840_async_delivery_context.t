@@ -983,7 +983,17 @@ for my $mode (qw(rejoin replace other rekey silent)) {
     $bot->{channels}{'#test'}=Mediabot::Channel->new({id=>7}) if $mode ne 'rejoin';
     my $add=sub { Mediabot::Reminder::Dispatch::enqueue($bot,$_[0],$_[1],sub {},'join') };
     $add->("N$_", $_==2 || $_==500 ? '#other' : '#test') for 1..512;
-    $add->('TooEarly','#test');
+    # MB2266: one admission and one check per distinct queued context.
+    {
+        my $checks=0;
+        my $current=\&Mediabot::Reminder::Dispatch::delivery_context_current;
+        local *Mediabot::Reminder::Dispatch::delivery_context_current=sub {
+            ++$checks;
+            goto &$current;
+        };
+        $add->('TooEarly','#test');
+        is($checks,3,'MB2266: saturation checks two queued contexts once each') if $mode eq 'rejoin';
+    }
     my $q=$bot->{_reminder_reads};
     is(scalar keys %{$q->{waiting}},512,"$mode: live queue stays full");
     if ($mode eq 'rekey' || $mode eq 'silent') {

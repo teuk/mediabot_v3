@@ -86,7 +86,7 @@ sub _queue_key {
     if (@{$queue->{overflow}} >= 256 && ($changed || $check_objects || _now() >= ($queue->{earliest} // 0))) {
         my $now = _now();
         my @live;
-        my %objects;
+        my (%objects, %current);
         delete $queue->{earliest};
         for my $old (@{$queue->{order}}, @{$queue->{overflow}}) {
             my $item = $queue->{waiting}{$old};
@@ -98,8 +98,16 @@ sub _queue_key {
             }
             my $name = lc $item->{channel};
             my $identity = $objects{$name} //= _channel_identity($bot->{channels}{lc $name});
-            if ($identity ne _channel_identity($item->{object}, $item->{channel_id})
-                || ($changed && !delivery_context_current($bot, $item->{binding}))) {
+            my $valid = $identity eq _channel_identity($item->{object}, $item->{channel_id});
+            if ($valid && $changed) {
+                # Share checks only within this synchronous scan. A rejoined
+                # channel may have both retired and live generations queued.
+                my $b = $item->{binding};
+                my $context = join "\0", refaddr($b->{irc}), refaddr($b->{runtime}) // 0,
+                    $item->{channel}, $b->{generation} // '';
+                $valid = $current{$context} //= delivery_context_current($bot, $b);
+            }
+            unless ($valid) {
                 delete $queue->{waiting}{$old};
                 next;
             }
