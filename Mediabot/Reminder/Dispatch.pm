@@ -259,6 +259,10 @@ sub _deliver_batch {
         next unless _current($bot, $item);
         next if $item->{object} && $item->{object}->get_id ne $entry->{id};
         unless (@{$entry->{rows}}) {
+            # A newer JOIN revoked this miss. Do not rely on the next
+            # timer to clear it again: scheduling that read can fail.
+            my $waiting = $queue->{waiting}{$item->{key}};
+            next if $waiting && $waiting->{fresh};
             _remember_empty($cache, $item, $until);
             next;
         }
