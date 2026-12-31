@@ -733,6 +733,18 @@ for my $mode (qw(normal disconnect failed replay fallback fallback_disconnect fa
         $tick->();
         $jobs[-1]->($empty);
     }
+    # MB2263: the same channel object can acquire a different database ID.
+    $say->('Robin'); $tick->(); $jobs[-1]->($empty);
+    $bot->{channels}{'#test'}{id}=8;
+    $say->('Robin');
+    is(scalar @{$loop->{retry}},1,'MB2263: old channel ID cannot suppress speech');
+    if (@{$loop->{retry}}) {
+        $tick->();
+        $jobs[-1]->({ok=>1,value=>[{id=>8,rows=>[]}]});
+    }
+    $say->('ROBIN');
+    is(scalar @{$loop->{retry}},0,'MB2263: new ID can cache its own confirmed miss');
+    $bot->{channels}{'#test'}{id}=7;
     for my $i (1..260) {
         $say->("Guest$i"); $tick->(); $jobs[-1]->($empty);
     }
