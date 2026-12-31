@@ -277,4 +277,53 @@ is($bot->{joined},1,'Libera joins still follow its own service flow');
         'only the current reply closes the Partyline request');
     is_deeply($db->{writes}, [[42],[42]], 'late numerics do not restore authentication');
 }
+# MB2249: run the real reconnect gate through selection, stopping before IRC.
+{
+    package XH2249DB;
+    sub selectrow_array {
+        my ($self, $sql) = @_;
+        my $stage = $sql =~ /COUNT/ ? 'count' : 'select';
+        die "simulated outage" if $self->{mode} eq "throw-$stage";
+        return if $self->{mode} eq "missing-$stage";
+        return 0 if $self->{mode} eq 'empty';
+        return $stage eq 'count' ? 1 : 'new.example:7000';
+    }
+}
+{
+    my ($gate) = $source =~ /(^sub reconnect \{.*?)(?=    \$mediabot->\{logger\}->log\(0, "reconnect\(\): picked)/ms;
+    die 'missing transport boundary' unless $gate;
+    my $retry = eval 'package XH2249; our ($mediabot,$loop); ' . $gate
+        . 'return 1; } \&reconnect';
+    die $@ unless $retry;
+    local *Mediabot::clean_and_exit = sub { die "exit $_[1]\n" };
+    my $db = bless {}, 'XH2249DB';
+    my $log = bless {lines=>[]}, 'XH838Log';
+    local $XH2249::mediabot = my $b = bless {
+        dbh=>$db, logger=>$log, config_file=>'test.conf',
+        conf=>bless({'connection.CONN_SERVER_NETWORK'=>'Test'}, 'XH838Conf'),
+        server=>'old.example', server_hostname=>'old.example', server_port=>6667,
+        server_source=>'network-db',
+    }, 'Mediabot';
+    for my $mode (qw(missing-count throw-count missing-select throw-select)) {
+        $db->{mode} = $mode;
+        ok(!$retry->() && $b->{irc_reconnect_requested} && !$b->{irc_reconnect_in_progress}
+            && !$b->{server} && !$b->{server_hostname} && !$b->getServerSource,
+            "$mode defers transport and leaves the main tick free to retry");
+    }
+    unlike(join("\n", @{$log->{lines}}), qr/configure|No server found/, 'outage gives no configuration advice');
+    $db->{mode} = 'available';
+    ok($retry->() && $b->{server_hostname} eq 'new.example' && $b->{server_port} == 7000,
+        'recovered lookup reaches transport with fresh endpoint');
+    $db->{mode} = 'empty';
+    eval { $b->pickServer };
+    is($@, "exit 4\n", 'confirmed empty network still fails configuration');
+    like($log->{lines}[-1], qr/configure/, 'empty network retains setup advice');
+    $b->{irc_reconnect_in_progress} = 0;
+    $db->{mode} = 'throw-count';
+    eval { $b->pickServer };
+    is($@, "exit 1\n", 'cold startup reports database failure separately');
+    $b->{requested_server} = 'override.example';
+    $b->pickServer;
+    is($b->getServerSource, 'requested-server', 'explicit server bypasses unavailable DB');
+}
 done_testing;

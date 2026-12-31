@@ -5774,6 +5774,13 @@ sub reconnect {
 
     # Pick a (possibly different) IRC server
     $mediabot->pickServer();
+    unless ($mediabot->getServerSource()) {
+        # The main tick owns the countdown, including after a DB outage.
+        $mediabot->{irc_reconnect_in_progress} = 0;
+        $mediabot->{irc_reconnect_requested} = 1;
+        $mediabot->{logger}->log(1, 'reconnect(): server lookup unconfirmed, retry scheduled');
+        return;
+    }
 
     $mediabot->{logger}->log(0, "reconnect(): picked server " . $mediabot->getServerHostname() . ":" . $mediabot->getServerPort());
 
