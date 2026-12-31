@@ -1171,5 +1171,34 @@ for my $stage (qw(add start callback)) {
             "no pending work after duplicate completions ($mask)");
     }
 }
+# A direct exclusion lookup can finish while an earlier batch is in flight.
+{
+    no warnings qw(once redefine);
+    local *Mediabot::Hailo::ExclusionQueue::_arm = sub {};
+    my $done;
+    local *Mediabot::AsyncWorker::start = sub {
+        my ($class,%args) = @_;
+        $done = $args{on_done};
+        return 1;
+    };
+    local *Mediabot::Helpers::current_dbh = sub { return bless {}, 'MB2255::DB' };
+    local *Mediabot::Hailo::_hailo_statement = sub { return {row=>{present=>1}} };
+    my $b = fixture_1437();
+    my @seen;
+    my $submit = sub {
+        my ($nick) = @_;
+        my $turn = Mediabot::Hailo::ExclusionQueue::request($b, '#test', $nick);
+        Mediabot::Hailo::ExclusionQueue::when_allowed($b, $turn, sub { push @seen, $nick });
+    };
+    $submit->($_) for qw(Alice ALICE Bob);
+    Mediabot::Hailo::ExclusionQueue::_drain($b);
+    is(Mediabot::Hailo::is_hailo_excluded_nick($b,'alice'),1,'direct lookup confirms exclusion');
+    my $entry = $b->{_hailo_excl_cache}{alice};
+    $done->({ok=>1,value=>[0,0]}) for 1..2;
+    $submit->('Alice');
+    is_deeply(\@seen,['Bob'],'late allow cannot release either spelling or the next message');
+    is($b->{_hailo_excl_cache}{alice},$entry,'confirmed exclusion retains its original lifetime');
+    ok(!$b->{_hailo_excl_queue},'other turns finish without leaving queued work');
+}
 is_deeply(\@warnings,[],'native scheduling, cancellation and expiry remain warning-free');
 done_testing;
