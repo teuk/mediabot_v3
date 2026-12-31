@@ -75,7 +75,7 @@ sub _queue_key {
         $check_objects = !$seen;
         if ($seen && !$changed) {
             for my $name (keys %$seen) {
-                next if $seen->{$name} == (refaddr($bot->{channels}{lc $name}) // 0);
+                next if $seen->{$name} eq _channel_identity($bot->{channels}{lc $name});
                 $check_objects = 1;
                 last;
             }
@@ -97,13 +97,12 @@ sub _queue_key {
                 next;
             }
             my $name = lc $item->{channel};
-            my $address = refaddr($item->{object}) // 0;
-            if ($address != (refaddr($bot->{channels}{lc $item->{channel}}) // 0)
+            my $identity = $objects{$name} //= _channel_identity($bot->{channels}{lc $name});
+            if ($identity ne _channel_identity($item->{object}, $item->{channel_id})
                 || ($changed && !delivery_context_current($bot, $item->{binding}))) {
                 delete $queue->{waiting}{$old};
                 next;
             }
-            $objects{$name} = $address;
             push @live, $old;
             $queue->{earliest} = $until unless defined $queue->{earliest} && $queue->{earliest} <= $until;
         }
@@ -128,6 +127,14 @@ sub _queue_key {
 sub _channel_id {
     my ($object) = @_;
     return blessed($object) && $object->can('get_id') ? $object->get_id : undef;
+}
+
+# Store only scalar identities in the saturation index. A supplied ID is
+# the admission snapshot, including when it was undefined.
+sub _channel_identity {
+    my ($object, $id) = @_;
+    $id = _channel_id($object) if @_ == 1;
+    return (refaddr($object) // 0) . ':' . ($id // '');
 }
 
 # Coalesce bursts of JOIN and speech. Only read in the child. No claim
@@ -160,9 +167,15 @@ sub enqueue {
         $fresh ||= $queue->{waiting}{$key}{fresh};
     }
     my $object = $bot->{channels}{lc $channel};
+    my $id = _channel_id($object);
+    # Coalescing bypasses _queue_key. Retire a checked snapshot if a
+    # renewal changes identity, even if the channel later changes back.
+    my $seen = $queue->{checked_objects};
+    delete $queue->{checked_objects}
+        if $seen && ($seen->{lc $channel} // '') ne _channel_identity($object, $id);
     $queue->{waiting}{$key} = {
         fresh => $fresh, key => $key, nick => $nick, channel => $channel, binding => $binding,
-        object => $object, channel_id => scalar _channel_id($object), deliver => $deliver,
+        object => $object, channel_id => $id, deliver => $deliver,
         expires => $expires,
     };
     _arm($bot, $queue) unless $queue->{busy};
@@ -256,8 +269,7 @@ sub _current {
     }
     return unless delivery_context_current($bot, $item->{binding});
     my $live = $bot->{channels}{lc $item->{channel}};
-    return unless (refaddr($live) // 0) == (refaddr($item->{object}) // 0);
-    return (_channel_id($live) // '') eq ($item->{channel_id} // '');
+    return _channel_identity($live) eq _channel_identity($item->{object}, $item->{channel_id});
 }
 
 sub _deliver_batch {
