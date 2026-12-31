@@ -346,6 +346,58 @@ sub _bounded_timeout {
     return $v;
 }
 
+# Only the live IRC process opts in. A forked worker must never dispatch
+# more work through an inherited event loop.
+sub enable_reconnect_probe {
+    my ($self, $loop) = @_;
+    $self->{probe_loop} = $loop;
+    weaken($self->{probe_loop});
+    $self->{probe_pid} = $$;
+    delete $self->{pending_probe};
+}
+
+sub _start_reconnect_probe {
+    my ($self, $ping_s) = @_;
+    my $token = $self->{pending_probe} = {};
+    $self->_publish_health(0);
+    my $started = _monotonic();
+    my $done = sub {
+        my ($result) = @_;
+        return unless ($self->{pending_probe} // 0) == $token;
+        delete $self->{pending_probe};
+        my $bot = $self->{legacy_bot};
+        return if $self->{dbh} || !$self->{probe_loop} || $self->{probe_pid} != $$;
+        return if !$bot || !$bot->{db} || $bot->{db} != $self;
+        if ($result && $result->{ok} && ($result->{value} // '') eq 'ready') {
+            # DBI handles belong to their process. Open a new parent session
+            # only after the isolated connection and session setup succeeded.
+            $self->_reconnect_primary($ping_s, undef);
+            return;
+        }
+        my $now = _monotonic();
+        $self->{reconnect_after} = $now + 5;
+        $self->_record_check(0, $now - $started);
+        $self->{logger}->log(1, 'DB probe unavailable, reconnect deferred') if $self->{logger};
+    };
+    my $worker = eval {
+        require Mediabot::AsyncWorker;
+        my $timeout = _bounded_timeout($self->{conf}->get('mysql.CONNECT_TIMEOUT'), 5, 1, 60);
+        Mediabot::AsyncWorker->start(
+            loop => $self->{probe_loop}, label => 'db_reconnect_probe', timeout => $timeout + 1,
+            child => sub {
+                my ($dbh) = eval { $self->connect_isolated_handle };
+                return 'unavailable' unless $dbh;
+                eval { $dbh->disconnect };
+                return 'ready';
+            },
+            on_done => $done,
+        );
+    };
+    # Admission can fail inline, throw, or return nothing during shutdown.
+    $done->(undef) unless $worker;
+    return undef;
+}
+
 # ensure_connected() — verify DB handle is alive, reconnect if needed
 # Call this before any critical DB operation in long-running event loops
 # mb548-B1: every path is TIMED — a slow ping (dying socket) and a reconnect
@@ -360,6 +412,10 @@ sub ensure_connected {
     my $scope = $bot && $bot->{_privmsg_db};
     return undef if !$dbh && $scope && ($scope->{failed_owner} // 0) == $self;
 
+    if ($self->{pending_probe}) {
+        return undef unless $dbh;
+        delete $self->{pending_probe};
+    }
     my $t0 = _monotonic();
     # MB2250: consecutive events must not each pay a full connection
     # timeout. Skips neither extend the deadline nor count as attempts.
@@ -380,13 +436,17 @@ sub ensure_connected {
         return $dbh;
     }
 
+    $self->{dbh} = undef;
+    if (($self->{probe_pid} // 0) == $$ && $self->{probe_loop}) {
+        return $self->_start_reconnect_probe($ping_s);
+    }
+    return $self->_reconnect_primary($ping_s, $scope);
+}
+
+sub _reconnect_primary {
+    my ($self, $ping_s, $scope) = @_;
     $self->{logger}->log(1, 'DB connection lost, reconnecting...') if $self->{logger};
     my $t1 = _monotonic();
-
-    # mb549-B1: discard the known-dead handle before reconnecting. Otherwise a
-    # dying _connect can leave a truthy stale object behind and produce a false
-    # "DB reconnect ok" line while returning an unusable handle.
-    $self->{dbh} = undef;
     my $new_dbh;
     my $connect_eval_ok = eval {
         $new_dbh = $self->_connect;

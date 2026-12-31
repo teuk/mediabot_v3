@@ -5,6 +5,12 @@ on 2026-11-13. The [IRC contract assessment](IRC_CONTRACT_ROADMAP.md) retains it
 bounded verdicts. The bounded architecture chapter below remains the historical
 record; do not reopen broad extraction work by default.
 
+MB2251 (2026-12-31) adds a bounded MariaDB readiness probe in the
+existing worker pool before primary IRC runtime reconnects. Case 745
+covers admission, overlapping requests, late results and parent recovery.
+See the [MariaDB review](MARIADB_CONNECTION_REVIEW.md) for remaining
+synchronous operations. Live outage behavior remains unverified.
+
 MB1937 (2026-12-22) extends the public IGNORES timeout policy to a
 single missing scope under AutoCommit. A confirmed lock timeout drops
 that message and leaves the warm scope intact. The next message can

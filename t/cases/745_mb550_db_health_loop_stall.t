@@ -260,6 +260,88 @@ return sub {
             $owner->ensure_connected;
             $assert->ok($attempts == 6, 'fast failures remain immediately retryable');
         }
+        # MB2251: drive worker admission, isolated session and parent independently.
+        {
+            require Mediabot::AsyncWorker;
+            no warnings qw(once redefine);
+            my ($now, $opens, $closed, $mode) = (100, 0, 0, 'queue');
+            my @jobs;
+            local *Mediabot::DB::_monotonic = sub { $now };
+            local *Conf2251::get = sub { 5 };
+            local *Session2251::disconnect = sub { ++$closed };
+            local *Mediabot::DB::connect_isolated_handle = sub {
+                die "private driver detail" if $mode eq 'offline';
+                return bless {}, 'Session2251';
+            };
+            local *Mediabot::DB::_connect = sub {
+                ++$opens;
+                return if $mode eq 'lost';
+                return $_[0]{dbh} = DBH745->new(alive=>1);
+            };
+            local *Mediabot::AsyncWorker::start = sub {
+                my ($class, %args) = @_;
+                die "setup" if $mode eq 'throw';
+                return if $mode eq 'shutdown';
+                if ($mode eq 'busy') {
+                    $args{on_done}->({ok=>0,error=>'worker_busy'});
+                    return;
+                }
+                push @jobs, \%args;
+                return 1;
+            };
+            my $loop = bless {}, 'Loop2251';
+            my $owner = bless {conf=>bless({},'Conf2251'), dbh=>DBH745->new(alive=>0)}, 'Mediabot::DB';
+            my $bot = {db=>$owner,auth=>{}};
+            $owner->bind_legacy_bot($bot);
+            $owner->enable_reconnect_probe($loop);
+            my $metrics = M745->new;
+            $owner->set_metrics($metrics);
+            $owner->keepalive_tick;
+            my @answers = map { scalar $owner->ensure_connected } 1..3;
+            $assert->ok(@jobs == 1 && !$opens && !$owner->dbh && !$metrics->{sets}{mediabot_db_up}
+                && !grep({defined} @answers), 'one pending probe, no blocking fallback or stale result');
+            my $first = shift @jobs;
+            $mode = 'offline';
+            my $value = $first->{child}->();
+            $first->{on_done}->({ok=>1,value=>$value});
+            $assert->ok($value eq 'unavailable' && !$owner->ensure_connected && !@jobs && !$opens,
+                'failed child reports only availability and starts a pause');
+            $now += 5;
+            $mode = 'queue';
+            $owner->ensure_connected;
+            my $second = shift @jobs;
+            $first->{on_done}->({ok=>1,value=>'ready'});
+            $assert->ok(!$opens && $owner->{pending_probe}, 'old result cannot consume the new attempt');
+            my $ready = {ok=>1,value=>$second->{child}->()};
+            $second->{on_done}->($ready) for 1..2;
+            $assert->ok($closed == 1 && $opens == 1 && $owner->dbh && $bot->{dbh} == $owner->dbh
+                && $bot->{auth}{dbh} == $owner->dbh && $metrics->{sets}{mediabot_db_up},
+                'child closes its handle and parent publishes its own exactly once');
+            $owner->{dbh}{alive} = 0;
+            for my $failure (qw(busy throw shutdown)) {
+                $mode = $failure;
+                $owner->ensure_connected;
+                $assert->ok(!$owner->{pending_probe} && !$owner->dbh && $opens == 1
+                    && $owner->{reconnect_after} == $now + 5, "$mode defers without synchronous retry");
+                $now += 5;
+            }
+            $mode = 'queue';
+            $owner->ensure_connected;
+            (shift @jobs)->{on_done}->({ok=>0,error=>'worker_timeout'});
+            $assert->ok(!$owner->{pending_probe} && !$owner->ensure_connected && !@jobs && $opens == 1,
+                'timeout releases ownership and defers demand retries');
+            $now += 5;
+            $mode = 'lost';
+            $owner->ensure_connected;
+            (shift @jobs)->{on_done}->($ready);
+            $assert->ok($opens == 2 && !$owner->dbh && !$metrics->{sets}{mediabot_db_up},
+                'parent failure after probe leaves database down');
+            $owner->ensure_connected;
+            my $stale = shift @jobs;
+            $bot->{db} = bless {}, 'Mediabot::DB';
+            $stale->{on_done}->($ready);
+            $assert->ok(!$owner->{pending_probe} && $opens == 2, 'replaced owner ignores late success');
+        }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');
         $assert->like($main_src, qr/sub on_message_PRIVMSG \{[^}]*?local \$mediabot->\{_privmsg_db\} = \{\};/s,
