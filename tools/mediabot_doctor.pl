@@ -555,6 +555,67 @@ sub _status_has_75 {
     return 0;
 }
 
+# Reduce the command to a boolean before storing any probe data. Other
+# post-stop commands may contain credentials and must never reach reports.
+sub _db_retry_hook {
+    my ($line) = @_;
+    my $argv = q{/bin/sh -c test "$$EXIT_CODE:$$EXIT_STATUS" != exited:69 || exec /bin/sleep 65};
+    return $line =~ m{\A\{ path=/bin/sh ; argv\[\]=\Q$argv\E ; ignore_errors=no ; } ? 1 : 0;
+}
+
+sub _collect_systemd_policy {
+    my ($raw, $systemctl) = @_;
+    my @props = qw(Id LoadState ActiveState SubState Restart ExitType
+                   SuccessExitStatus RestartPreventExitStatus User Group FragmentPath
+                   MainPID RestartUSec TimeoutStopUSec StartLimitIntervalUSec StartLimitBurst ExecStopPost);
+    my $cmd = _capture_command_bounded(5,
+        $systemctl, 'show', '--no-pager', '--all',
+        '--property=' . join(',', @props), $raw->{unit});
+    $raw->{systemctl_rc} = $cmd->{rc};
+    $raw->{systemctl_error} = $cmd->{timeout} ? 'systemctl timed out' : 'systemctl failed' unless $cmd->{ok};
+    if ($cmd->{ok}) {
+        my %p;
+        my %wanted = map { $_ => 1 } @props;
+        for my $line (split /\n/, $cmd->{stdout}) {
+            next unless $line =~ /\A([^=]+)=(.*)\z/;
+            my ($key,$value) = ($1,$2);
+            next unless $wanted{$key};
+            if ($key eq 'ExecStopPost') {
+                $raw->{db_retry_hook} ||= _db_retry_hook($value);
+                next;
+            }
+            $p{$key} = $value;
+        }
+        $raw->{properties} = \%p;
+    }
+}
+
+sub _db_retry_fact {
+    my ($raw) = @_;
+    my $p = $raw->{properties} || {};
+    my %base = (domain => 'systemd', id => 'systemd.db_startup_retry',
+                source => 'process marker + systemctl show', data => {unit=>$raw->{unit}});
+    return _fact(%base, level=>'unknown', summary=>'Cannot verify MB2252 for this process')
+        unless $raw->{environ_readable} && defined($raw->{db_retry})
+            && ($p->{MainPID} // '') eq "$raw->{pid}" && ($p->{LoadState} // '') eq 'loaded'
+            && ($p->{ActiveState} // '') eq 'active'
+            && !grep { !defined $p->{$_} } qw(Restart RestartPreventExitStatus RestartUSec
+                TimeoutStopUSec StartLimitIntervalUSec StartLimitBurst);
+
+    my @issues;
+    push @issues, 'process marker absent or disabled' unless $raw->{db_retry};
+    push @issues, 'post-stop delay missing or changed' unless $raw->{db_retry_hook};
+    push @issues, 'restart policy differs' unless ($p->{Restart} // '') eq 'always'
+        && ($p->{RestartPreventExitStatus} // '') !~ /(?:^|\s)(?:69|UNAVAILABLE)(?:\s|$)/i;
+    push @issues, 'retry timing differs' unless ($p->{RestartUSec} // '') eq '10s'
+        && ($p->{TimeoutStopUSec} // '') =~ /\A(?:1min 30s|90s)\z/
+        && ($p->{StartLimitIntervalUSec} // '') =~ /\A(?:5min|300s)\z/
+        && ($p->{StartLimitBurst} // '') eq '5';
+    return _fact(%base, level=>'warn', summary=>'MariaDB startup retry differs from MB2252',
+                 detail=>join(', ', @issues)) if @issues;
+    return _fact(%base, level=>'ok', summary=>'Process and loaded unit match MB2252 startup retry');
+}
+
 sub _service_unit_from_cgroup_text {
     my ($text) = @_;
     return undef unless defined $text;
@@ -1504,11 +1565,12 @@ sub _conf_from_argv {
         else { $r{cgroup_readable} = 0 }
 
         # Never collect the complete environment: it can contain API keys and
-        # credentials. Read only the one non-secret contract marker we need.
+        # credentials. Read only the non-secret contract markers we need.
         my $env_path = "/proc/$r{pid}/environ";
         if (open my $fh, '<:raw', $env_path) {
             local $/; my $bytes = <$fh>; close $fh;
             $r{environ_readable} = 1;
+            $r{db_retry} = ($bytes // '') =~ /(?:\A|\0)MEDIABOT_SYSTEMD_DB_RETRY=1(?:\0|\z)/ ? 1 : 0;
             my ($marker) = grep { /\AMEDIABOT_SYSTEMD_UPDATE_SAFE=/ }
                            split /\0/, ($bytes // '');
             if (defined $marker) {
@@ -1527,21 +1589,7 @@ sub _conf_from_argv {
             my $systemctl = _find_executable('systemctl');
             $r{systemctl} = $systemctl;
             if (defined $systemctl) {
-                my @props = qw(Id LoadState ActiveState SubState Restart ExitType
-                               SuccessExitStatus RestartPreventExitStatus User Group FragmentPath);
-                my $cmd = _capture_command(
-                    $systemctl, 'show', '--no-pager',
-                    '--property=' . join(',', @props), $r{unit});
-                $r{systemctl_rc} = $cmd->{rc};
-                $r{systemctl_error} = $cmd->{stderr} unless $cmd->{ok};
-                if ($cmd->{ok}) {
-                    my %p;
-                    for my $line (split /\n/, $cmd->{stdout}) {
-                        next unless $line =~ /\A([^=]+)=(.*)\z/;
-                        $p{$1} = $2;
-                    }
-                    $r{properties} = \%p;
-                }
+                _collect_systemd_policy(\%r, $systemctl);
             }
         }
         return \%r;
@@ -1721,6 +1769,7 @@ sub _conf_from_argv {
             );
         }
 
+        push @out, _db_retry_fact($raw) if defined $raw->{unit};
         return @out;
     };
 
