@@ -1405,6 +1405,17 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             is(scalar @{$ai->{calls}},5,'no additional data sent');
             is(scalar @sent,1,'stale response suppressed');
         }
+        for my $mode (qw(logout changed_account departed)) {
+            my ($room,$ai,$rt)=$open->();
+            $turn->($room,'Reader','Je voudrais te parler');
+            local $account->{authenticated}=$mode ne 'logout';
+            local $account->{registered}=$mode eq 'changed_account'?'Other':'Teuk';
+            $room->{nicks}{'#test'}=['Bob'] if $mode eq 'departed';
+            ok(!$turn->($room,'Reader','Dis m’en plus') && !$rt->channel_inflight('#test'),
+                "$mode cannot resume a pilot request with an elaboration cue");
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
+            ok(@{$ai->{calls}}==5 && @sent==1,'revoked pilot completion stays silent');
+        }
         for my $mode (qw(forget expired unreadable other)) {
             my ($room,$ai,$rt)=$open->();
             my $start=$now;

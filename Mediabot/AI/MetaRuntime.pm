@@ -781,7 +781,9 @@ sub handle_followup {
         # A detached request can outlive /forget or room expiry.
         return 0 unless eval { $self->_memory($cfg)->current($pending->{memory_ticket}) };
         if (Mediabot::AI::MetaPolicy::elaboration_cue($line)) {
-            return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$pending->{followup_actor});
+            my $pilot=$pending->{pilot};
+            return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$pending->{followup_actor},$pilot);
+            return 0 if $pilot && !Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
         } else {
             my $join=delete $pending->{joining} or return 0;
             my $now=$self->{clock}->();
@@ -893,7 +895,7 @@ sub handle_followup {
     my $acknowledged=delete $window->{acknowledged};
     delete $window->{fragment};
     return $self->_ask($message,$nick,$channel,$line,$cfg,$window->{depth}+1,
-        $probe,$window->{context_pairs},$acknowledged,$window,$offer);
+        $probe,$window->{context_pairs},$acknowledged,$window,$offer,$pilot);
 }
 
 # Only turn classification changes priority. Keep the ensemble intact.
@@ -925,7 +927,7 @@ sub _reopen_followup {
 }
 
 sub _ask {
-    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe,$context_pairs,$acknowledged,$window,$offer)=@_;
+    my ($self,$message,$nick,$channel,$prompt,$cfg,$depth,$probe,$context_pairs,$acknowledged,$window,$offer,$pilot)=@_;
     # Explicit addresses omit depth. A standalone implicit turn starts at zero.
     my $implicit=defined $depth;
     $depth//=0;
@@ -1016,6 +1018,8 @@ sub _ask {
     my $owner={kind=>'conversation',implicit=>$implicit,room=>$key};
     if ($depth && !$recall && $window) {
         $owner->{followup_actor}=$ticket->{actor};
+        # Keep the original admission requirement even after consuming a fragment.
+        $owner->{pilot}=1 if $pilot;
         $owner->{binding}=$window->{binding};
         $owner->{signature}=$signature;
         $owner->{metaai_policy_epoch}=$ticket->{metaai_policy_epoch};
