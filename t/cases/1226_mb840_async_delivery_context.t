@@ -737,6 +737,19 @@ for my $mode (qw(normal disconnect failed replay fallback fallback_disconnect fa
         $say->("Guest$i"); $tick->(); $jobs[-1]->($empty);
     }
     is(scalar keys %{$bot->{_reminder_empty}},256,'bounded empty-result cache');
+    # MB2262: even a refused JOIN revokes a lookup already in flight.
+    Mediabot::Reminder::Dispatch::invalidate($bot);
+    $say->('Dana'); $say->('Eve'); $tick->();
+    $say->("Full$_",'join') for 1..512;
+    $say->('DANA','join');
+    my $q=$bot->{_reminder_reads};
+    is(scalar keys %{$q->{waiting}},512,'MB2262: JOIN cannot displace a live lookup');
+    $jobs[-1]->({ok=>1,value=>[map {+{id=>7,rows=>[]}} 1..2]});
+    $tick->();
+    $say->('Eve');
+    is(scalar keys %{$q->{waiting}},496,'MB2262: other miss in same batch still cached');
+    $say->('Dana');
+    is(scalar keys %{$q->{waiting}},497,'MB2262: speech retries once a slot opens');
 }
 # MB1810: the first 256 lookups and their overflow share one serial drain.
 {
