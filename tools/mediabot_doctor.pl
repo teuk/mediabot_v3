@@ -565,7 +565,7 @@ sub _db_retry_hook {
 
 sub _collect_systemd_policy {
     my ($raw, $systemctl) = @_;
-    my @props = qw(Id LoadState ActiveState SubState Restart ExitType
+    my @props = qw(Id LoadState ActiveState SubState Result NRestarts Restart ExitType
                    SuccessExitStatus RestartPreventExitStatus User Group FragmentPath
                    MainPID RestartUSec TimeoutStopUSec StartLimitIntervalUSec StartLimitBurst ExecStopPost);
     my $cmd = _capture_command_bounded(5,
@@ -588,6 +588,41 @@ sub _collect_systemd_policy {
         }
         $raw->{properties} = \%p;
     }
+}
+
+# A named unit can be inspected without relying on a PID file. Never
+# combine the policy of that unit with the environment of another bot.
+sub _instance_unit {
+    my ($name) = @_;
+    return unless defined $name && $name =~ /\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,237}\z/;
+    return 'mediabot@' . $name . '.service';
+}
+
+sub _named_unit_state {
+    my ($raw) = @_;
+    my $unit = $raw->{unit};
+    my $p = $raw->{properties} || {};
+    my %data = (unit=>$unit);
+    my %base = (domain=>'systemd', id=>'systemd.instance_state',
+                source=>'systemctl show', data=>\%data);
+    return _fact(%base, level=>'unknown', summary=>"Cannot verify loaded unit $unit")
+        unless ($p->{Id} // '') eq $unit && ($p->{LoadState} // '') eq 'loaded'
+            && ($p->{ActiveState} // '') =~ /\A[a-z-]+\z/;
+    my $state = $data{state} = $p->{ActiveState};
+    my $result = $data{result} = ($p->{Result} // '') =~ /\A[a-z0-9-]+\z/ ? $p->{Result} : 'unknown';
+    my $detail = "Result=$result";
+    if (($p->{NRestarts} // '') =~ /\A[0-9]+\z/) {
+        $data{restarts} = 0 + $p->{NRestarts};
+        $detail .= ", NRestarts=$data{restarts}";
+    }
+    if ($state eq 'failed') {
+        my $reason = $result eq 'start-limit-hit' ? 'hit the start limit' : 'failed';
+        return _fact(%base, level=>'fail', summary=>"$unit $reason", detail=>$detail);
+    }
+    return _fact(%base, level=>'info', summary=>"$unit is inactive", detail=>$detail)
+        if $state eq 'inactive';
+    return _fact(%base, level=>'unknown', summary=>"$unit is $state without a verified live match",
+                 detail=>$detail);
 }
 
 sub _db_retry_fact {
@@ -1554,13 +1589,28 @@ sub _conf_from_argv {
     my $collect = sub {
         my ($ctx) = @_;
         my %r = (pid => $ctx->{observed_pid});
+        if (defined $ctx->{instance_unit}) {
+            $r{unit} = $ctx->{instance_unit};
+            $r{systemctl} = _find_executable('systemctl');
+            _collect_systemd_policy(\%r, $r{systemctl}) if $r{systemctl};
+            my $p = $r{properties} || {};
+            $r{named_only} = 1;
+            return \%r unless defined($r{pid}) && ($p->{MainPID} // '') eq "$r{pid}"
+                && ($p->{Id} // '') eq $r{unit} && ($p->{LoadState} // '') eq 'loaded'
+                && ($p->{ActiveState} // '') eq 'active';
+        }
         return \%r unless defined $r{pid};
 
         my $cgroup_path = "/proc/$r{pid}/cgroup";
         if (open my $fh, '<:raw', $cgroup_path) {
             local $/; my $text = <$fh>; close $fh;
             $r{cgroup_readable} = 1;
-            $r{unit} = _service_unit_from_cgroup_text($text);
+            my $unit = _service_unit_from_cgroup_text($text);
+            if ($r{named_only}) {
+                return \%r unless defined($unit) && $unit eq $r{unit};
+                delete $r{named_only};
+            }
+            $r{unit} = $unit;
         }
         else { $r{cgroup_readable} = 0 }
 
@@ -1585,7 +1635,7 @@ sub _conf_from_argv {
         }
         else { $r{environ_readable} = 0 }
 
-        if (defined $r{unit}) {
+        if (defined $r{unit} && !defined $ctx->{instance_unit}) {
             my $systemctl = _find_executable('systemctl');
             $r{systemctl} = $systemctl;
             if (defined $systemctl) {
@@ -1599,6 +1649,12 @@ sub _conf_from_argv {
         my ($raw, $ctx) = @_;
         my @out;
 
+        if ($raw->{named_only}) {
+            return (_named_unit_state($raw), _fact(
+                domain=>'systemd', id=>'systemd.db_startup_retry', level=>'unknown',
+                summary=>'MB2252 requires a matching live process', source=>'runtime probe',
+                data=>{unit=>$raw->{unit}}));
+        }
         unless (defined $raw->{pid}) {
             return _fact(
                 domain => 'systemd', id => 'systemd.runtime_manager', level => 'info',
@@ -2854,6 +2910,7 @@ unless (caller) {
         'root=s'   => \$opt{root},
         'conf=s'   => \$opt{conf},
         'json'     => sub { $opt{format} = 'json' },
+        'instance=s@' => \$opt{instance},
         'domain=s@' => \$opt{domain},
         'strict'   => \$opt{strict},
         'help'     => \$opt{help},
@@ -2872,6 +2929,15 @@ unless (caller) {
             $only{$domain} = 1;
         }
     }
+    if (defined $opt{instance}) {
+        $ctx->{instance_unit} = _instance_unit($opt{instance}[0]);
+        unless (@{$opt{instance}} == 1 && !@ARGV && $ctx->{instance_unit} && !grep { $_ ne 'systemd' } keys %only) {
+            print STDERR "Expected a single instance name and only the systemd domain\n";
+            exit 2;
+        }
+        $opt{domain} = ['systemd'];
+        $only{systemd} = 1;
+    }
     my $facts  = run_probes($ctx, ($opt{domain} ? (only => \%only) : ()));
     my $report = build_report($ctx, $facts);
 
@@ -2885,13 +2951,14 @@ sub _usage {
 Mediabot Doctor $VERSION — read-only diagnosis of a Mediabot instance
 
   tools/mediabot_doctor.pl [--root DIR] [--conf FILE] [--json]
-                           [--domain NAME] [--strict]
+                           [--domain NAME] [--instance NAME] [--strict]
 
   --root DIR     project directory (default: the tree this script lives in)
   --conf FILE    configuration file (default: <root>/mediabot.conf)
   --json         machine-readable output (schema_version @{[SCHEMA_VERSION]})
   --domain NAME  restrict to one domain, repeatable
                  (@{[ join ', ', @DOMAINS ]})
+  --instance NAME  check a named systemd instance even without a PID (systemd only)
   --strict       exit 1 on warnings or unknowns too (default: only failures)
 
 This tool never writes persistent data or schema, never signals the bot, and never

@@ -104,6 +104,46 @@ return sub {
         $assert->ok(!main::_db_retry_hook($hook), 'shortened delay cannot pass');
     }
 
+    # MB2254: select a case-sensitive unit even when no bot PID is visible.
+    {
+        no warnings qw(once redefine);
+        my $unit = main::_instance_unit('MixedCase');
+        $assert->is($unit, 'mediabot@MixedCase.service', 'unit name preserves case');
+        $assert->ok(!grep({defined main::_instance_unit($_)}
+            ('', '*', '--all', 'a/b', 'name@dev', "a\nb", 'x' x 239)), 'reject non-instance targets');
+        my ($reply, @calls);
+        local *main::_find_executable = sub { '/fixture/systemctl' };
+        local *main::_capture_command_bounded = sub {
+            push @calls, [@_];
+            return {ok=>1,rc=>0,stdout=>$reply};
+        };
+        my $inspect = sub {
+            my ($state, $result, $id, $load) = @_;
+            $reply = "Id=$id\nLoadState=$load\nActiveState=$state\nResult=$result\nNRestarts=6\nMainPID=0\n";
+            my $context = {instance_unit=>$unit};
+            my $sample = $sprobe->{collect}->($context);
+            my @facts = $sprobe->{evaluate}->($sample,$context);
+            return map { $_->{id} => $_ } @facts;
+        };
+        my %failed = $inspect->('failed','exit-code',$unit,'loaded');
+        my $failure = $failed{'systemd.instance_state'};
+        $assert->is($failure->{level}, 'fail', 'failed bot is visible without a PID');
+        $assert->ok($failure->{data}{restarts} == 6 && $failure->{data}{result} eq 'exit-code'
+            && $failure->{summary} !~ /limit/, 'counter alone cannot diagnose a start limit');
+        $assert->is($failed{'systemd.db_startup_retry'}{level},'unknown','no live marker without PID');
+        $assert->ok(@calls == 1 && $calls[0][-1] eq $unit && $calls[0][2] eq 'show',
+            'one read-only query on the exact unit');
+        my %limit = $inspect->('failed','start-limit-hit',$unit,'loaded');
+        $assert->like($limit{'systemd.instance_state'}{summary},qr/start limit/,'explicit start limit');
+        my %off = $inspect->('inactive','success',$unit,'loaded');
+        $assert->is($off{'systemd.instance_state'}{level},'info','ordinary stop is not a failure');
+        for my $case (['active','success',$unit,'loaded'], ['failed','exit-code',lc($unit),'loaded'],
+                      ['inactive','success',$unit,'not-found'], ['activating','success',$unit,'loaded']) {
+            my %unknown = $inspect->(@$case);
+            $assert->is($unknown{'systemd.instance_state'}{level},'unknown','unconfirmed unit or transition');
+        }
+    }
+
     my @lying = $sprobe->{evaluate}->({
         pid => 1234,
         cgroup_readable => 1,
