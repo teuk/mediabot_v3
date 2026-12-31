@@ -2,7 +2,7 @@ package Mediabot::Reminder::Dispatch;
 
 use strict;
 use warnings;
-use Scalar::Util qw(weaken refaddr);
+use Scalar::Util qw(blessed weaken refaddr);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Mediabot::AsyncWorker ();
 use Mediabot::Helpers ();
@@ -41,8 +41,7 @@ sub _cached {
     my $hit = $cache->{$key} or return;
     return 1 if $hit->{object} && $hit->{binding}{irc}
         && (!$hit->{binding}{generation} || $hit->{binding}{runtime})
-        && _current($bot, $hit)
-        && ($hit->{object}->get_id // '') eq $hit->{channel_id};
+        && _current($bot, $hit);
     delete $cache->{$key};
     return;
 }
@@ -125,6 +124,12 @@ sub _queue_key {
     return 1;
 }
 
+# Snapshot the known ID without resolving an uncached channel in the parent.
+sub _channel_id {
+    my ($object) = @_;
+    return blessed($object) && $object->can('get_id') ? $object->get_id : undef;
+}
+
 # Coalesce bursts of JOIN and speech. Only read in the child. No claim
 # exists until the parent has validated both the snapshot and its destination.
 sub enqueue {
@@ -154,9 +159,10 @@ sub enqueue {
     } else {
         $fresh ||= $queue->{waiting}{$key}{fresh};
     }
+    my $object = $bot->{channels}{lc $channel};
     $queue->{waiting}{$key} = {
         fresh => $fresh, key => $key, nick => $nick, channel => $channel, binding => $binding,
-        object => $bot->{channels}{lc $channel}, deliver => $deliver,
+        object => $object, channel_id => scalar _channel_id($object), deliver => $deliver,
         expires => $expires,
     };
     _arm($bot, $queue) unless $queue->{busy};
@@ -250,7 +256,8 @@ sub _current {
     }
     return unless delivery_context_current($bot, $item->{binding});
     my $live = $bot->{channels}{lc $item->{channel}};
-    return (refaddr($live) // 0) == (refaddr($item->{object}) // 0);
+    return unless (refaddr($live) // 0) == (refaddr($item->{object}) // 0);
+    return (_channel_id($live) // '') eq ($item->{channel_id} // '');
 }
 
 sub _deliver_batch {
