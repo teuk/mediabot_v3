@@ -1209,8 +1209,9 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
         is(scalar @{$ai->{calls}},4,"$case sends no text to providers");
         is(scalar @{$room->{logger}{lines}},$before+1,"$case logs once");
         is($room->{logger}{lines}[-1],"META_AI decision=followup_$code","$case fixed code");
+        my $detail=$case eq 'invalid'?' | cause=error':$case eq 'memory'?' | cause=stale':'';
         like($room->{_meta_ai_runtime}{lastma}[0],
-            qr/UTC \Q$channel\E \| gate \| web=no \| followup_$code\z/,
+            qr/UTC \Q$channel\E \| gate \| web=no \| followup_$code\Q$detail\E\z/,
             "$case identifies the receiving channel");
         if ($case eq 'invalid') {
             open my $check,'<',$path or die $!;
@@ -1517,6 +1518,10 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             my $accepted=Mediabot::AI::MetaRuntime::handle_followup($room,$held,
                 ['Reader','ident','public.example.org'],'Reader','#TEST',$line);
             is(!!$accepted,!!($mode eq 'other'),"$mode checks detached memory before restoring the job");
+            if ($mode ne 'other') {
+                my $cause=$mode eq 'forget'?'stale':$mode eq 'unreadable'?'error':'expired';
+                like($rt->{lastma}[0],qr/followup_memory \| cause=$cause\z/,'fixed pending memory diagnostic');
+            }
             is(!!$held->{pending}{detail},!!($mode eq 'other'),'only valid context retains the detail');
             $now=$start;
             Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'other';

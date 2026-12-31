@@ -65,6 +65,9 @@ sub _remember_route {
         @utc[2,1,0],$channel,$route,$web);
     my $suffix=defined($action) && !ref($action) && $turn_actions{$action} ? " | turn=$action" : '';
     $suffix=_cancel_detail(@context{qw(stage cause)}).$suffix if $status eq 'cancelled';
+    if ($status eq 'followup_memory' && ($context{cause}//'') =~ /\A(?:stale|expired|error)\z/) {
+        $suffix=" | cause=$context{cause}";
+    }
     $suffix=' | next=reopened'.$suffix if ($context{next}//'') eq 'reopened';
     my $history=$self->{lastma} ||= [];
     unshift @$history,$prefix.$status.$suffix;
@@ -751,11 +754,20 @@ sub _hold_fragment {
 # Only report fixed admission outcomes for an existing candidate window.
 # Keep the false return so normal IRC routing continues unchanged.
 sub _reject_followup {
-    my ($self,$channel,$code)=@_;
-    $self->_remember_route($channel,'gate',$code);
+    my ($self,$channel,$code,$cause)=@_;
+    $self->_remember_route($channel,'gate',$code,undef,undef,cause=>$cause);
     # Keep pilot eligibility out of the service log.
     $self->_decision($code) if $followup_refusals{$code};
     return 0;
+}
+
+sub _followup_memory_failure {
+    my ($self,$cfg,$ticket)=@_;
+    my $expired;
+    my $valid=eval { $self->_memory($cfg)->current($ticket,\$expired) };
+    return 'error' if !defined $valid;
+    return undef if $valid;
+    return $expired ? 'expired' : 'stale';
 }
 
 sub handle_followup {
@@ -785,7 +797,11 @@ sub handle_followup {
         my $cfg=settings($bot->{conf});
         return 0 unless $self->_signature($cfg) eq $pending->{signature} && $self->_enabled($cfg,$channel);
         # A detached request can outlive /forget or room expiry.
-        return 0 unless eval { $self->_memory($cfg)->current($pending->{memory_ticket}) };
+        if (my $cause=$self->_followup_memory_failure($cfg,$pending->{memory_ticket})) {
+            # The eventual cancellation retains its existing service log.
+            $self->_remember_route($channel,'gate','followup_memory',undef,undef,cause=>$cause);
+            return 0;
+        }
         if (Mediabot::AI::MetaPolicy::elaboration_cue($line)) {
             my $pilot=$pending->{pilot};
             return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$pending->{followup_actor},$pilot);
@@ -871,8 +887,10 @@ sub handle_followup {
         && $self->_signature($cfg) eq $window->{signature}
         && policy_epoch($bot,$channel)==$window->{metaai_policy_epoch}
         && $self->_enabled($cfg,$channel);
-    return $self->_reject_followup($channel,'followup_memory') unless $window->{author_only}
-        || eval { $self->_memory($cfg)->current($window) };
+    unless ($window->{author_only}) {
+        my $cause=$self->_followup_memory_failure($cfg,$window);
+        return $self->_reject_followup($channel,'followup_memory',$cause) if $cause;
+    }
     if ($probe && defined($window->{fragment})) {
         my $joined=$window->{fragment}.' '.$line;
         return 0 unless _probe_candidate($joined)
