@@ -996,6 +996,19 @@ for my $mode (qw(rejoin replace other rekey silent)) {
     }
     my $q=$bot->{_reminder_reads};
     is(scalar keys %{$q->{waiting}},512,"$mode: live queue stays full");
+    if ($mode eq 'rejoin') {
+        # MB2269: a membership change elsewhere requires fresh validation,
+        # but the queued admission identities have not changed.
+        $state->mark_joined('#unrelated');
+        my $identities=0;
+        my $identity=\&Mediabot::Reminder::Dispatch::_channel_identity;
+        local *Mediabot::Reminder::Dispatch::_channel_identity=sub {
+            ++$identities;
+            goto &$identity;
+        };
+        $add->('StillFull','#test');
+        is($identities,2,'MB2269: refresh only the two live channel identities');
+    }
     if ($mode eq 'rekey' || $mode eq 'silent') {
         $bot->{channels}{'#test'}{id}=8;
     } elsif ($mode ne 'rejoin') {
