@@ -716,6 +716,23 @@ for my $mode (qw(normal disconnect failed replay fallback fallback_disconnect fa
     $jobs[-1]->($empty); $tick->();
     is(scalar @jobs,10,'queued JOIN stays fresh despite later speech');
     $jobs[-1]->($empty);
+    # MB2261: a delayed miss must not undo a JOIN if its timer fails.
+    $say->('Carol'); $tick->();
+    $say->('CAROL','join');
+    {
+        local *MB1806::Loop::watch_time=sub { die "timer unavailable" };
+        local *MB1806::Loop::later=sub { die "defer unavailable" };
+        $jobs[-1]->($empty);
+    }
+    ok(!$bot->{_reminder_reads},'MB2261: failed scheduling released the queue');
+    $say->('Bob');
+    is(scalar @{$loop->{retry}},0,'MB2261: unrelated confirmed miss survives');
+    $say->('Carol');
+    is(scalar @{$loop->{retry}},1,'MB2261: speech can recover the lost JOIN');
+    if (@{$loop->{retry}}) {
+        $tick->();
+        $jobs[-1]->($empty);
+    }
     for my $i (1..260) {
         $say->("Guest$i"); $tick->(); $jobs[-1]->($empty);
     }
