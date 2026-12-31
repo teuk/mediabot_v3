@@ -1,5 +1,22 @@
 # MariaDB connection review • MB1767
 
+## MB2251 • Check availability outside the IRC loop
+
+Before entering the main loop, the bot enables a single outstanding
+recovery probe per primary DB owner. A missing handle or failed ping
+starts an isolated session through AsyncWorker. The first caller and
+other callers during the probe receive unavailable. Commands are never
+queued for replay. The child closes its session and returns only a
+readiness signal. Its deadline is CONNECT_TIMEOUT plus one second.
+
+A failed probe, timeout or worker refusal delays demand retries by five
+seconds and advances the periodic backoff. Only a current positive result
+can start a primary reconnect. The DB gauges stay down until the parent
+has initialized its own session. Reconnect counters track parent attempts.
+The initial ping and the final parent connection can still block. A second
+outage during that connection is subject to MB2250. Startup and standalone
+DB owners retain synchronous recovery.
+
 ## MB2250 • Slow reconnect failures across events
 
 When a primary reconnect fails after at least one second, the same DB

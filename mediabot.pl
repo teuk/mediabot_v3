@@ -2909,6 +2909,7 @@ eval { $login->get }; if ($@) { my $err = $@; $err =~ s/\n/ /g; $mediabot->{logg
 
 # Start main loop
 $mediabot->{_start_time} = time();  # FF10: bot start time
+$mediabot->{db}->enable_reconnect_probe($loop);
 $loop->run;
 
 # +---------------------------------------------------------------------------+
