@@ -59,37 +59,50 @@ sub _depth {
 # Both lists share the same deduplication index, timer and worker. Never
 # create another reader to absorb a burst or let new arrivals jump the line.
 sub _queue_key {
-    my ($bot, $queue, $key, $expires) = @_;
+    my ($bot, $queue, $key, $expires, $channel) = @_;
     # Recheck channel generations once per membership change under pressure.
     # A PART/JOIN can invalidate work without changing the IRC transport.
-    my $changed;
+    my ($changed, $check_objects);
     if (@{$queue->{overflow}} >= 256) {
         my $state = $bot->{wit_runtime_state};
         my $revision = $state && $state->can('membership_revision')
             ? refaddr($state) . ':' . $state->membership_revision : '';
         $changed = ($queue->{checked_revision} // '') ne $revision;
         $queue->{checked_revision} = $revision;
+        # After a full scan, compare the triggering channel in constant time.
+        # Store addresses only, so the index cannot retain retired objects.
+        my $seen = $queue->{checked_objects};
+        my $name = lc $channel;
+        $check_objects = !$seen || (exists $seen->{$name}
+            && $seen->{$name} != (refaddr($bot->{channels}{$name}) // 0));
     }
     # Renewals and removals can leave an early lower bound. Only scan
     # on saturation, then skip further scans until a slot can expire.
-    if (@{$queue->{overflow}} >= 256 && ($changed || _now() >= ($queue->{earliest} // 0))) {
+    if (@{$queue->{overflow}} >= 256 && ($changed || $check_objects || _now() >= ($queue->{earliest} // 0))) {
         my $now = _now();
         my @live;
+        my %objects;
         delete $queue->{earliest};
         for my $old (@{$queue->{order}}, @{$queue->{overflow}}) {
-            my $until = $queue->{waiting}{$old}{expires};
+            my $item = $queue->{waiting}{$old};
+            my $until = $item->{expires};
             if ($until <= $now) {
                 delete $queue->{waiting}{$old};
                 $bot->{metrics}->inc('mediabot_reminder_expirations_total') if $bot->{metrics};
                 next;
             }
-            if ($changed && !delivery_context_current($bot, $queue->{waiting}{$old}{binding})) {
+            my $name = lc $item->{channel};
+            my $address = refaddr($item->{object}) // 0;
+            if ($address != (refaddr($bot->{channels}{$name}) // 0)
+                || ($changed && !delivery_context_current($bot, $item->{binding}))) {
                 delete $queue->{waiting}{$old};
                 next;
             }
+            $objects{$name} = $address;
             push @live, $old;
             $queue->{earliest} = $until unless defined $queue->{earliest} && $queue->{earliest} <= $until;
         }
+        $queue->{checked_objects} = \%objects;
         $queue->{order} = [splice @live, 0, 256];
         $queue->{overflow} = \@live;
     }
@@ -100,6 +113,7 @@ sub _queue_key {
         return;
     }
     $queue->{earliest} = $expires unless defined $queue->{earliest} && $queue->{earliest} <= $expires;
+    delete $queue->{checked_objects};
     push @$list, $key;
     _depth($bot, $queue);
     return 1;
@@ -127,7 +141,7 @@ sub enqueue {
     }
     my $expires = _now() + 30;
     unless (exists $queue->{waiting}{$key}) {
-        return unless _queue_key($bot, $queue, $key, $expires);
+        return unless _queue_key($bot, $queue, $key, $expires, $channel);
     } else {
         $fresh ||= $queue->{waiting}{$key}{fresh};
     }
@@ -319,7 +333,7 @@ sub _drain {
                 next if $item->{retried} || exists $queue->{waiting}{$key};
                 next unless _current($bot, $item);
                 # Count every eligible refusal, even when the first retry finds both tiers full.
-                next unless _queue_key($bot, $queue, $key, $item->{expires});
+                next unless _queue_key($bot, $queue, $key, $item->{expires}, $item->{channel});
                 $bot->{metrics}->inc('mediabot_reminder_retries_total') if $bot->{metrics};
                 $item->{retried} = 1;
                 $queue->{waiting}{$key} = $item;
