@@ -83,7 +83,13 @@ sub enqueue {
     my $fresh = ($trigger // '') eq 'join';
     return if !$fresh && _cached($bot, $key);
     delete $bot->{_reminder_empty}{$key} if $fresh && $bot->{_reminder_empty};
-    my $queue = $bot->{_reminder_reads} //= { order => [], overflow => [], waiting => {} };
+    my $transport = refaddr($binding->{irc});
+    my $queue = $bot->{_reminder_reads} //= {};
+    if (($queue->{transport} // 0) != $transport) {
+        # Keep the timer or reader in charge. Only the waiting lookups belong
+        # to the retired connection here. In-flight results still check _current.
+        @$queue{qw(transport order overflow waiting warned)} = ($transport, [], [], {}, 0);
+    }
     unless (exists $queue->{waiting}{$key}) {
         return unless _queue_key($bot, $queue, $key);
     } else {
