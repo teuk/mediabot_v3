@@ -152,6 +152,26 @@ Doctor reports configuration evidence only. It cannot prove a particular
 driver error or a successful restart. No post-stop command or environment
 value is included in this finding.
 
+### Check a stopped or failed instance
+
+Use the exact case-sensitive instance name from the service template.
+
+```bash
+perl tools/mediabot_doctor.pl --instance dev --json
+```
+
+This option selects only the systemd domain. Without a verified live match,
+`systemd.instance_state` reports the named unit's state, result and available
+restart count. A failed unit gives exit 1. Only a failed unit with
+`Result=start-limit-hit` confirms the start limit. For `exit-code`, inspect
+the unit journal before attributing the failure to rate limiting.
+
+An inactive unit is informational. A missing unit or an active unit without
+a matching observed process is unknown. The live MB2252 check also stays
+unknown without a verified process, so the overall result is degraded even
+for an ordinary stop and `--strict` returns 1. Doctor never resets failures
+or starts a unit.
+
 ## Supported installer
 
 The repository provides a fail-closed installer for the published template and
