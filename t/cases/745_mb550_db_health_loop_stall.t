@@ -212,6 +212,54 @@ return sub {
                 && $bot->{dbh} == $next && $bot->{auth}{dbh} == $next,
                 'next message recovers immediately and refreshes legacy handles');
         }
+        # MB2250: a timer and distinct messages share a slow failure deadline.
+        {
+            no warnings qw(once redefine);
+            my ($now, $wait, $attempts, $next) = (100, 5, 0, undef);
+            local *Mediabot::DB::_monotonic = sub { $now };
+            local *Mediabot::DB::_connect = sub {
+                ++$attempts;
+                $now += $wait;
+                die "timeout\n" if $wait == 1;
+                return $_[0]{dbh} = $next;
+            };
+            my $owner = bless {}, 'Mediabot::DB';
+            my $bot = {auth=>{}};
+            $owner->bind_legacy_bot($bot);
+            my $metrics = M745->new;
+            $owner->set_metrics($metrics);
+            $owner->keepalive_tick;
+            for (1..2) {
+                local $bot->{_privmsg_db} = {};
+                $assert->ok(!defined($owner->ensure_connected), "message $_ sees unavailable DB");
+            }
+            $assert->ok($attempts == 1 && $now == 105, 'one five-second wait across three events');
+            $now = 109.875;
+            $assert->ok(!defined($owner->ensure_connected) && $attempts == 1
+                && $metrics->{counts}{mediabot_db_reconnects_total}{'result=failed'} == 1
+                && !$metrics->{sets}{mediabot_db_up}, 'skips preserve counters and down state');
+            my $other = bless {}, 'Mediabot::DB';
+            $wait = 0;
+            $next = DBH745->new(alive=>1);
+            $assert->ok($other->ensure_connected == $next, 'another owner can reconnect');
+            $now = 110;
+            $assert->ok($owner->ensure_connected == $next && $attempts == 3
+                && $bot->{auth}{dbh} == $next && $metrics->{sets}{mediabot_db_up},
+                'foreground retry at deadline restores handles before next periodic probe');
+            $next->{alive} = 0;
+            $next = undef;
+            $wait = 1;
+            $owner->ensure_connected;
+            $assert->ok(!defined($owner->ensure_connected) && $attempts == 4,
+                'one-second exception also starts a pause');
+            $owner->{dbh} = DBH745->new(alive=>1);
+            $assert->ok($owner->ensure_connected && $attempts == 4, 'restored handle is checked immediately');
+            $owner->{dbh}{alive} = 0;
+            $wait = 0.875;
+            $owner->ensure_connected;
+            $owner->ensure_connected;
+            $assert->ok($attempts == 6, 'fast failures remain immediately retryable');
+        }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');
         $assert->like($main_src, qr/sub on_message_PRIVMSG \{[^}]*?local \$mediabot->\{_privmsg_db\} = \{\};/s,
