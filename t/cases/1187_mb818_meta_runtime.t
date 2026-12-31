@@ -1191,20 +1191,32 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 "$case has a fixed diagnostic without speaker or message data");
         }
     }
-    for my $case (qw(channel memory)) {
+    for my $case (qw(channel memory invalid)) {
         my ($room,$ai)=$start->();
         my $window=Mediabot::AI::MetaRuntime::take_followup($room,'Reader','#test',$question);
         $window->{epoch}++ if $case eq 'memory';
         my $channel=$case eq 'channel'?'#other':'#test';
+        my $code=$case eq 'invalid'?'memory':$case;
+        my $path=$room->{conf}{'meta_ai.STATE_FILE'};
+        if ($case eq 'invalid') {
+            open my $bad,'>',$path or die $!;
+            print $bad 'invalid';
+            close $bad;
+        }
         my $before=scalar @{$room->{logger}{lines}};
         is(Mediabot::AI::MetaRuntime::handle_followup($room,$window,
             ['Reader','ident','public.example.org'],'Reader',$channel,$question),0,"$case refused");
         is(scalar @{$ai->{calls}},4,"$case sends no text to providers");
         is(scalar @{$room->{logger}{lines}},$before+1,"$case logs once");
-        is($room->{logger}{lines}[-1],"META_AI decision=followup_$case","$case fixed code");
+        is($room->{logger}{lines}[-1],"META_AI decision=followup_$code","$case fixed code");
         like($room->{_meta_ai_runtime}{lastma}[0],
-            qr/UTC \Q$channel\E \| gate \| web=no \| followup_$case\z/,
+            qr/UTC \Q$channel\E \| gate \| web=no \| followup_$code\z/,
             "$case identifies the receiving channel");
+        if ($case eq 'invalid') {
+            open my $check,'<',$path or die $!;
+            local $/;
+            is(scalar <$check>,'invalid','failed memory check preserves the original file');
+        }
     }
     {
         my ($bot,$client)=$start->();
