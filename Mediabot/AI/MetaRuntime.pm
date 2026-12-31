@@ -871,7 +871,8 @@ sub handle_followup {
         && $self->_signature($cfg) eq $window->{signature}
         && policy_epoch($bot,$channel)==$window->{metaai_policy_epoch}
         && $self->_enabled($cfg,$channel);
-    return $self->_reject_followup($channel,'followup_memory') unless $window->{author_only} || $self->_memory($cfg)->current($window);
+    return $self->_reject_followup($channel,'followup_memory') unless $window->{author_only}
+        || eval { $self->_memory($cfg)->current($window) };
     if ($probe && defined($window->{fragment})) {
         my $joined=$window->{fragment}.' '.$line;
         return 0 unless _probe_candidate($joined)
