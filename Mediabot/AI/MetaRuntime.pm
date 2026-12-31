@@ -778,6 +778,8 @@ sub handle_followup {
             && $pending->{metaai_policy_epoch}==policy_epoch($bot,$channel);
         my $cfg=settings($bot->{conf});
         return 0 unless $self->_signature($cfg) eq $pending->{signature} && $self->_enabled($cfg,$channel);
+        # A detached request can outlive /forget or room expiry.
+        return 0 unless eval { $self->_memory($cfg)->current($pending->{memory_ticket}) };
         if (Mediabot::AI::MetaPolicy::elaboration_cue($line)) {
             return 0 unless _same_speaker($bot,$message,$nick,$channel,$line,$pending->{followup_actor});
         } else {
@@ -1017,6 +1019,7 @@ sub _ask {
         $owner->{binding}=$window->{binding};
         $owner->{signature}=$signature;
         $owner->{metaai_policy_epoch}=$ticket->{metaai_policy_epoch};
+        $owner->{memory_ticket}={map {$_=>$ticket->{$_}} qw(scope epoch incarnation)};
     }
     $self->{jobs}{$key}=$owner;
     $self->_cancel_preview($key);

@@ -1405,6 +1405,28 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             is(scalar @{$ai->{calls}},5,'no additional data sent');
             is(scalar @sent,1,'stale response suppressed');
         }
+        for my $mode (qw(forget expired unreadable other)) {
+            my ($room,$ai,$rt)=$open->();
+            my $start=$now;
+            $turn->($room,'Reader','Je voudrais te parler');
+            my $line=$mode eq 'expired'?'Dis m’en plus':'sur le moteur';
+            my $held=Mediabot::AI::MetaRuntime::take_followup($room,'Reader','#test',$line);
+            ask($room,'Reader',$mode eq 'other'?'#other':'#test','/forget') if $mode eq 'forget' || $mode eq 'other';
+            $now+=10000000 if $mode eq 'expired';
+            if ($mode eq 'unreadable') {
+                open my $bad,'>',$room->{conf}{'meta_ai.STATE_FILE'} or die $!;
+                print $bad 'invalid';
+                close $bad;
+            }
+            my $accepted=Mediabot::AI::MetaRuntime::handle_followup($room,$held,
+                ['Reader','ident','public.example.org'],'Reader','#TEST',$line);
+            is(!!$accepted,!!($mode eq 'other'),"$mode checks detached memory before restoring the job");
+            is(!!$held->{pending}{detail},!!($mode eq 'other'),'only valid context retains the detail');
+            $now=$start;
+            Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'other';
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
+            ok(!$rt->channel_inflight('#test') && @{$ai->{calls}}==5 && @sent==1,'late callback stays silent');
+        }
         for my $mode (qw(disconnected transport rejoin runtime policy disabled config)) {
             my ($room,$ai,$rt)=$open->();
             $turn->($room,'Reader','Je voudrais te parler');
