@@ -24,6 +24,7 @@ EnvironmentFile=/etc/default/mediabot-%i
 # `die` / `.die` only when this matching RestartPreventExitStatus policy is
 # actually installed.  Old templates therefore keep their historical exit 0.
 Environment=MEDIABOT_SYSTEMD_UPDATE_SAFE=1
+Environment=MEDIABOT_SYSTEMD_DB_RETRY=1
 
 WorkingDirectory=/
 SyslogIdentifier=mediabot-%i
@@ -43,7 +44,9 @@ SuccessExitStatus=75
 RestartPreventExitStatus=75
 RestartSec=10s
 
-TimeoutStopSec=30
+# Wait outside the running bot only on a temporary startup connection failure.
+ExecStopPost=/bin/sh -c 'test "$$EXIT_CODE:$$EXIT_STATUS" != exited:69 || exec /bin/sleep 65'
+TimeoutStopSec=90
 KillSignal=SIGTERM
 
 StandardOutput=journal

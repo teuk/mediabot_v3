@@ -85,6 +85,7 @@ Group=mediabot
 
 EnvironmentFile=/etc/default/mediabot-%i
 Environment=MEDIABOT_SYSTEMD_UPDATE_SAFE=1
+Environment=MEDIABOT_SYSTEMD_DB_RETRY=1
 
 WorkingDirectory=/
 SyslogIdentifier=mediabot-%i
@@ -96,7 +97,9 @@ SuccessExitStatus=75
 RestartPreventExitStatus=75
 RestartSec=10s
 
-TimeoutStopSec=30
+# Wait outside the running bot only on a temporary startup connection failure.
+ExecStopPost=/bin/sh -c 'test "$$EXIT_CODE:$$EXIT_STATUS" != exited:69 || exec /bin/sleep 65'
+TimeoutStopSec=90
 KillSignal=SIGTERM
 
 StandardOutput=journal
@@ -111,6 +114,24 @@ Reload systemd after installing or editing the unit:
 ```bash
 systemctl daemon-reload
 ```
+
+## MariaDB unavailable during startup
+
+With the matching bot and template, a startup connection error numbered
+2002, 2003, 2006, 2013 or 2055 exits with status 69. The post-stop hook
+waits 65 seconds before the usual 10-second restart delay. The bot is
+absent during the wait. Five consecutive retry intervals span 375 seconds,
+outside the 300-second start limit. Previous unrelated starts still count.
+A wrong port can also keep retries going. Check the journal if they persist.
+
+The 90-second stop timeout covers the hook and also increases the maximum
+wait for a stuck shutdown. An explicit stop during the hook may take time.
+Authentication errors and unknown failures retain the normal restart policy.
+Exit 75 still prevents a restart. Startup outside this template keeps exit 1.
+
+Updating the code alone leaves existing units unchanged. Review local
+customizations before replacing the shared template. Its settings apply
+to every instance using it. See the installer instructions below.
 
 ## Supported installer
 

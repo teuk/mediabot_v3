@@ -64,6 +64,18 @@ return sub {
     $assert->like($unit, qr/^RestartSec=10s$/m,
         'mb645-825: temporisation historique conservee');
 
+    # MB2252: include an ordinary first restart in the worst-case schedule.
+    $assert->like($unit, qr/^Environment=MEDIABOT_SYSTEMD_DB_RETRY=1$/m,
+        'template opts in to startup DB retry');
+    my ($delay) = $unit =~ m{^ExecStopPost=/bin/sh -c 'test "\$\$EXIT_CODE:\$\$EXIT_STATUS" != exited:69 \|\| exec /bin/sleep (\d+)'$}m;
+    my ($restart) = $unit =~ /^RestartSec=(\d+)s$/m;
+    my ($stop) = $unit =~ /^TimeoutStopSec=(\d+)$/m;
+    my ($burst) = $unit =~ /^StartLimitBurst=(\d+)$/m;
+    my ($window) = $unit =~ /^StartLimitIntervalSec=(\d+)$/m;
+    $assert->ok($delay && $stop > $delay && $burst == 5 && $window == 300
+        && $burst * $restart + ($burst - 1) * $delay > $window,
+        'DB retries outlast the start limit without extending every restart');
+
     $assert->like($readme, qr/systemd 250/,
         'mb645-825: prerequis ExitType=cgroup documente');
     $assert->like($readme, qr/SuccessExitStatus=/,
