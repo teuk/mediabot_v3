@@ -87,6 +87,10 @@ sub _queue_key {
         my $now = _now();
         my @live;
         my (%objects, %current);
+        # A previous scan with one distinct channel per slot cannot benefit
+        # from memoization. New admissions invalidate checked_objects.
+        my $seen = $queue->{checked_objects};
+        my $unique = $seen && keys(%$seen) == keys(%{$queue->{waiting}});
         delete $queue->{earliest};
         for my $old (@{$queue->{order}}, @{$queue->{overflow}}) {
             my $item = $queue->{waiting}{$old};
@@ -99,7 +103,9 @@ sub _queue_key {
             my $name = lc $item->{channel};
             my $identity = $objects{$name} //= _channel_identity($bot->{channels}{lc $name});
             my $valid = $identity eq _channel_identity($item->{object}, $item->{channel_id});
-            if ($valid && $changed) {
+            if ($valid && $changed && $unique) {
+                $valid = delivery_context_current($bot, $item->{binding});
+            } elsif ($valid && $changed) {
                 # Share checks only within this synchronous scan. A rejoined
                 # channel may have both retired and live generations queued.
                 my $b = $item->{binding};
