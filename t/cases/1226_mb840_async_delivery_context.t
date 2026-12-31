@@ -907,4 +907,26 @@ for my $mode (qw(recover persistent refused quit)) {
         && @$lines && !grep(/private|Alice|Bob|#test/,@$lines),
         "idle queue and sanitized warning: $mode");
 }
+# MB2257
+{
+    my ($bot)=fixture();
+    my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
+    my $now=100;
+    local *Mediabot::Reminder::Dispatch::_now=sub { $now };
+    my $add=sub { Mediabot::Reminder::Dispatch::enqueue($bot,$_[0],'#test',sub {},'join') };
+    $add->("Old$_") for 1..512;
+    my $q=$bot->{_reminder_reads};
+    $now=110;
+    $add->('Old2');
+    $add->('Old500');
+    $now=129;
+    $add->('Early');
+    is(scalar keys %{$q->{waiting}},512,'MB2257: live queue stays bounded');
+    $now=130;
+    $add->('New');
+    is_deeply([map {$q->{waiting}{$_}{nick}} (@{$q->{order}},@{$q->{overflow}})],
+        [qw(Old2 Old500 New)],'MB2257: expired lookups yield to JOIN behind renewed recipients');
+    is(scalar keys %{$q->{waiting}},3,'MB2257: index matches surviving lookups');
+    is(scalar @{$loop->{retry}},1,'MB2257: retain one timer');
+}
 done_testing;
