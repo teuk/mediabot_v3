@@ -64,10 +64,12 @@ sub _remember_route {
     my $prefix=sprintf('MetaAI %02d:%02d:%02d UTC %s | %s | web=%s | ',
         @utc[2,1,0],$channel,$route,$web);
     my $suffix=defined($action) && !ref($action) && $turn_actions{$action} ? " | turn=$action" : '';
-    $suffix=_cancel_detail(@context{qw(stage cause)}).$suffix if $status eq 'cancelled';
-    if ($status eq 'followup_memory' && ($context{cause}//'') =~ /\A(?:stale|expired|error)\z/) {
-        $suffix=" | cause=$context{cause}";
+    my $memory=$status eq 'followup_memory' ? $context{cause} : $context{memory};
+    if (($memory//'') =~ /\A(?:stale|expired|error)\z/) {
+        $suffix=" | cause=$memory" if $status eq 'followup_memory';
+        $suffix=" | memory=$memory".$suffix if $status eq 'cancelled';
     }
+    $suffix=_cancel_detail(@context{qw(stage cause)}).$suffix if $status eq 'cancelled';
     $suffix=' | next=reopened'.$suffix if ($context{next}//'') eq 'reopened';
     my $history=$self->{lastma} ||= [];
     unshift @$history,$prefix.$status.$suffix;
@@ -798,7 +800,8 @@ sub handle_followup {
         return 0 unless $self->_signature($cfg) eq $pending->{signature} && $self->_enabled($cfg,$channel);
         # A detached request can outlive /forget or room expiry.
         if (my $cause=$self->_followup_memory_failure($cfg,$pending->{memory_ticket})) {
-            # The eventual cancellation retains its existing service log.
+            # The late callback may run after unrelated history entries.
+            $pending->{memory_failure}=$cause;
             $self->_remember_route($channel,'gate','followup_memory',undef,undef,cause=>$cause);
             return 0;
         }
@@ -1083,7 +1086,8 @@ sub _ask {
     my $cancel=sub {
         my ($stage)=@_;
         my $cause=$cancel_cause->();
-        $self->_remember_route($channel,'turn','cancelled',undef,$turn_action,stage=>$stage,cause=>$cause);
+        $self->_remember_route($channel,'turn','cancelled',undef,$turn_action,
+            stage=>$stage,cause=>$cause,memory=>$owner->{memory_failure});
         my $reason=$cause eq 'expired' ? 'stale' : $cause;
         $self->_decision($stage.'_cancel_'.$reason);
         $release->();
