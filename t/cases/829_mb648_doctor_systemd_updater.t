@@ -61,6 +61,49 @@ return sub {
     $assert->is($safe{'systemd.contract_consistency'}{level}, 'ok',
         'mb648-829: three agreeing truths are OK');
 
+    # MB2253: the running process and the loaded policy must agree.
+    {
+        my $unit = 'mediabot@fixture.service';
+        my $hook = q{{ path=/bin/sh ; argv[]=/bin/sh -c test "$$EXIT_CODE:$$EXIT_STATUS" != exited:69 || exec /bin/sleep 65 ; ignore_errors=no ; pid=0 }};
+        my %props = (MainPID=>1234, LoadState=>'loaded', ActiveState=>'active',
+            Restart=>'always', RestartPreventExitStatus=>'75', RestartUSec=>'10s',
+            TimeoutStopUSec=>'1min 30s', StartLimitIntervalUSec=>'5min', StartLimitBurst=>5);
+        my %raw = (pid=>1234, unit=>$unit, cgroup_readable=>1, environ_readable=>1,
+            systemctl=>'systemctl', db_retry=>1, db_retry_hook=>main::_db_retry_hook($hook));
+        my $level = sub {
+            my ($process, $policy) = @_;
+            my @facts = $sprobe->{evaluate}->({%raw, %$process, properties=>{%props,%$policy}}, $ctx);
+            my ($retry) = grep { $_->{id} eq 'systemd.db_startup_retry' } @facts;
+            return $retry->{level};
+        };
+        $assert->is($level->({},{}), 'ok', 'matching MB2252 live marker and loaded policy');
+        $assert->is($level->({db_retry=>0},{}), 'warn', 'missing process marker');
+        $assert->is($level->({environ_readable=>0},{}), 'unknown', 'unreadable environment');
+        $assert->is($level->({},{MainPID=>1235}), 'unknown', 'changed PID');
+        $assert->is($level->({db_retry_hook=>0},{}), 'warn', 'missing post-stop hook');
+        for my $change ({Restart=>'no'}, {RestartUSec=>'1s'}, {TimeoutStopUSec=>'30s'},
+                        {StartLimitIntervalUSec=>'10min'}, {StartLimitBurst=>4},
+                        {RestartPreventExitStatus=>'69 75'}, {RestartPreventExitStatus=>'UNAVAILABLE'}) {
+            $assert->is($level->({},$change), 'warn', 'override changes MB2252 policy');
+        }
+        $assert->is($level->({},{RestartUSec=>undef}), 'unknown', 'incomplete timing data');
+        {
+            no warnings qw(once redefine);
+            local *main::_capture_command_bounded = sub {
+                return {ok=>1,rc=>0,stdout=>"ExecStopPost={ path=/private ; argv[]=hidden-fixture }\n"
+                    . "ExecStopPost=$hook\nRestart=always\nEnvironment=hidden-fixture\n"};
+            };
+            my $sample = {unit=>$unit};
+            main::_collect_systemd_policy($sample, '/fixture/systemctl');
+            require JSON::PP;
+            $assert->ok($sample->{db_retry_hook} && $sample->{properties}{Restart} eq 'always'
+                && JSON::PP::encode_json($sample) !~ /hidden-fixture|EXIT_CODE/,
+                'collector retains only the post-stop verdict and selected properties');
+        }
+        $hook =~ s/sleep 65/sleep 6/;
+        $assert->ok(!main::_db_retry_hook($hook), 'shortened delay cannot pass');
+    }
+
     my @lying = $sprobe->{evaluate}->({
         pid => 1234,
         cgroup_readable => 1,

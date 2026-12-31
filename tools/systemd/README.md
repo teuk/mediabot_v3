@@ -133,6 +133,25 @@ Updating the code alone leaves existing units unchanged. Review local
 customizations before replacing the shared template. Its settings apply
 to every instance using it. See the installer instructions below.
 
+### Check a running instance
+
+From the checkout for each running bot, use the account that owns its process.
+
+```bash
+perl tools/mediabot_doctor.pl --domain systemd --json
+```
+
+The independent `systemd.db_startup_retry` finding compares the live
+process marker and the loaded unit with the published MB2252 restart
+policy. A warning identifies a missing marker, a different post-stop
+command or a policy mismatch. Equivalent custom commands can also warn.
+An unreadable environment, incomplete policy or different main PID gives
+an unknown result. A stopped or unmanaged bot has no live retry finding.
+
+Doctor reports configuration evidence only. It cannot prove a particular
+driver error or a successful restart. No post-stop command or environment
+value is included in this finding.
+
 ## Supported installer
 
 The repository provides a fail-closed installer for the published template and
