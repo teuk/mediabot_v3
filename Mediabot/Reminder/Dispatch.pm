@@ -59,7 +59,7 @@ sub _depth {
 # Both lists share the same deduplication index, timer and worker. Never
 # create another reader to absorb a burst or let new arrivals jump the line.
 sub _queue_key {
-    my ($bot, $queue, $key, $expires, $channel) = @_;
+    my ($bot, $queue, $key, $expires) = @_;
     # Recheck channel generations once per membership change under pressure.
     # A PART/JOIN can invalidate work without changing the IRC transport.
     my ($changed, $check_objects);
@@ -69,12 +69,17 @@ sub _queue_key {
             ? refaddr($state) . ':' . $state->membership_revision : '';
         $changed = ($queue->{checked_revision} // '') ne $revision;
         $queue->{checked_revision} = $revision;
-        # After a full scan, compare the triggering channel in constant time.
-        # Store addresses only, so the index cannot retain retired objects.
+        # A replacement on any queued channel can free space for this JOIN.
+        # Compare distinct channels only and stop at the first mismatch.
         my $seen = $queue->{checked_objects};
-        my $name = lc $channel;
-        $check_objects = !$seen || (exists $seen->{$name}
-            && $seen->{$name} != (refaddr($bot->{channels}{lc $channel}) // 0));
+        $check_objects = !$seen;
+        if ($seen && !$changed) {
+            for my $name (keys %$seen) {
+                next if $seen->{$name} == (refaddr($bot->{channels}{lc $name}) // 0);
+                $check_objects = 1;
+                last;
+            }
+        }
     }
     # Renewals and removals can leave an early lower bound. Only scan
     # on saturation, then skip further scans until a slot can expire.
@@ -141,7 +146,7 @@ sub enqueue {
     }
     my $expires = _now() + 30;
     unless (exists $queue->{waiting}{$key}) {
-        return unless _queue_key($bot, $queue, $key, $expires, $channel);
+        return unless _queue_key($bot, $queue, $key, $expires);
     } else {
         $fresh ||= $queue->{waiting}{$key}{fresh};
     }
@@ -333,7 +338,7 @@ sub _drain {
                 next if $item->{retried} || exists $queue->{waiting}{$key};
                 next unless _current($bot, $item);
                 # Count every eligible refusal, even when the first retry finds both tiers full.
-                next unless _queue_key($bot, $queue, $key, $item->{expires}, $item->{channel});
+                next unless _queue_key($bot, $queue, $key, $item->{expires});
                 $bot->{metrics}->inc('mediabot_reminder_retries_total') if $bot->{metrics};
                 $item->{retried} = 1;
                 $queue->{waiting}{$key} = $item;

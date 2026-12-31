@@ -931,28 +931,30 @@ for my $mode (qw(recover persistent refused quit)) {
 }
 # MB2258: a channel can be rejoined without replacing the IRC transport.
 # MB2259: a channel object can also be replaced without a PART.
-for my $mode (qw(rejoin replace)) {
+# MB2260: the next JOIN may target a different channel.
+for my $mode (qw(rejoin replace other)) {
     my ($bot)=fixture();
     my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
     my $state=$bot->{wit_runtime_state};
     $state->mark_joined('#other');
-    $bot->{channels}{'#test'}={id=>7} if $mode eq 'replace';
+    $bot->{channels}{'#test'}={id=>7} if $mode ne 'rejoin';
     my $add=sub { Mediabot::Reminder::Dispatch::enqueue($bot,$_[0],$_[1],sub {},'join') };
     $add->("N$_", $_==2 || $_==500 ? '#other' : '#test') for 1..512;
     $add->('TooEarly','#test');
     my $q=$bot->{_reminder_reads};
     is(scalar keys %{$q->{waiting}},512,"$mode: live queue stays full");
-    if ($mode eq 'replace') {
+    if ($mode ne 'rejoin') {
         $bot->{channels}{'#test'}={id=>7};
     } else {
         $state->mark_left('#test');
         $state->mark_joined('#test');
     }
-    $add->('N3','#test');
-    $add->('New','#test');
+    $add->('N3','#test') unless $mode eq 'other';
+    $add->('New',$mode eq 'other' ? '#other' : '#test');
+    my $expected = $mode eq 'other' ? [qw(N2 N500 New)] : [qw(N2 N3 N500 New)];
     is_deeply([map {$q->{waiting}{$_}{nick}} (@{$q->{order}},@{$q->{overflow}})],
-        [qw(N2 N3 N500 New)],"$mode: preserve other channel and renewed JOIN in FIFO order");
-    is(scalar keys %{$q->{waiting}},4,"$mode: obsolete entries removed from both tiers");
+        $expected,"$mode: preserve live lookups in FIFO order");
+    is(scalar keys %{$q->{waiting}},scalar @$expected,"$mode: obsolete entries removed from both tiers");
     is(scalar @{$loop->{retry}},1,"$mode: one timer after change");
 }
 done_testing;
