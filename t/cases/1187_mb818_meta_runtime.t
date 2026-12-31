@@ -1421,6 +1421,24 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
                 $now=$start;
             }
         }
+        for my $mode (qw(interrupt next)) {
+            my ($room,$ai,$rt)=$open->();
+            $turn->($room,'Reader','Je voudrais te parler');
+            my $line='Dis m’en plus';
+            my $take=sub {Mediabot::AI::MetaRuntime::take_followup($room,'Reader','#test',$line)};
+            my $resume=sub {
+                Mediabot::AI::MetaRuntime::handle_followup($room,$_[0],
+                    ['Reader','ident','public.example.org'],'Reader','#TEST',$line);
+            };
+            my $old=$take->();
+            ok($resume->($old),'first handoff restores the request');
+            my $next=$mode eq 'next' ? $take->()
+                : Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test');
+            ok(!$resume->($old) && !$rt->channel_inflight('#test'),"$mode rejects a reused handoff");
+            ok($resume->($next),'identical fresh line remains eligible') if $mode eq 'next';
+            $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"IGNORE"}'});
+            ok(!$rt->channel_inflight('#test') && @{$ai->{calls}}==5 && @sent==1,'no extra work or reservation');
+        }
         for my $mode (qw(cue detail replay)) {
             my ($room,$ai,$rt)=$open->();
             $turn->($room,'Reader','Je voudrais te parler');

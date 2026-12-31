@@ -761,13 +761,18 @@ sub _reject_followup {
 sub handle_followup {
     my ($bot,$window,$message,$nick,$channel,$line)=@_;
     return 0 unless $window;
+    # Consume the handoff, not the job. A later line may detach it again.
+    if ($window->{pending}) {
+        return 0 if $window->{consumed};
+        $window->{consumed}=1;
+    }
     my $self=$bot->{_meta_ai_runtime} or return 0;
     my $key=channel_key($bot,$channel);
     # take_followup detached this turn. A window now in its slot belongs
     # to a later delivery, even if that delivery has released its job.
     return 0 if $self->{followups}{$key};
     if (my $pending=$window->{pending}) {
-        return 0 if $pending->{finished} || $self->{jobs}{$key} || $key ne $pending->{room};
+        return 0 if $pending->{finished} || $pending->{interrupted} || $self->{jobs}{$key} || $key ne $pending->{room};
         # A cue can resume the original request, never extend its invitation.
         my $now=$self->{clock}->();
         return 0 if $now<$pending->{started} || $now>$pending->{until};
