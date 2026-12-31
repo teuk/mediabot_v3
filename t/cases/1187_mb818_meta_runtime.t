@@ -1518,8 +1518,8 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             my $accepted=Mediabot::AI::MetaRuntime::handle_followup($room,$held,
                 ['Reader','ident','public.example.org'],'Reader','#TEST',$line);
             is(!!$accepted,!!($mode eq 'other'),"$mode checks detached memory before restoring the job");
+            my $cause=$mode eq 'forget'?'stale':$mode eq 'unreadable'?'error':'expired';
             if ($mode ne 'other') {
-                my $cause=$mode eq 'forget'?'stale':$mode eq 'unreadable'?'error':'expired';
                 like($rt->{lastma}[0],qr/followup_memory \| cause=$cause\z/,'fixed pending memory diagnostic');
             }
             is(!!$held->{pending}{detail},!!($mode eq 'other'),'only valid context retains the detail');
@@ -1527,6 +1527,12 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $mode eq 'other';
             $ai->{calls}[4]{done}->({ok=>1,answer=>'{"decision":"REPLY"}'});
             ok(!$rt->channel_inflight('#test') && @{$ai->{calls}}==5 && @sent==1,'late callback stays silent');
+            if ($mode eq 'other') {
+                unlike($rt->{lastma}[0],qr/memory=/,'ordinary interruption has no memory cause');
+            } else {
+                like($rt->{lastma}[0],qr/stage=turn \| cause=detached \| memory=$cause\z/,
+                    'late cancellation carries its own memory failure');
+            }
         }
         for my $mode (qw(disconnected transport rejoin runtime policy disabled config)) {
             my ($room,$ai,$rt)=$open->();
