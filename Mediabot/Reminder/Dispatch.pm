@@ -74,7 +74,7 @@ sub _queue_key {
         my $seen = $queue->{checked_objects};
         my $name = lc $channel;
         $check_objects = !$seen || (exists $seen->{$name}
-            && $seen->{$name} != (refaddr($bot->{channels}{$name}) // 0));
+            && $seen->{$name} != (refaddr($bot->{channels}{lc $channel}) // 0));
     }
     # Renewals and removals can leave an early lower bound. Only scan
     # on saturation, then skip further scans until a slot can expire.
@@ -93,7 +93,7 @@ sub _queue_key {
             }
             my $name = lc $item->{channel};
             my $address = refaddr($item->{object}) // 0;
-            if ($address != (refaddr($bot->{channels}{$name}) // 0)
+            if ($address != (refaddr($bot->{channels}{lc $item->{channel}}) // 0)
                 || ($changed && !delivery_context_current($bot, $item->{binding}))) {
                 delete $queue->{waiting}{$old};
                 next;
