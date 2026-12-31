@@ -102,14 +102,17 @@ sub _queue_key {
             }
             my $name = lc $item->{channel};
             my $identity = $objects{$name} //= _channel_identity($bot->{channels}{lc $name});
-            my $valid = $identity eq _channel_identity($item->{object}, $item->{channel_id});
+            # Only cache immutable admission data under pressure. A renewal
+            # replaces the item. Live identities and decisions stay scan-local.
+            my $admitted = $item->{admitted_identity} //= _channel_identity($item->{object}, $item->{channel_id});
+            my $valid = $identity eq $admitted;
             if ($valid && $changed && $unique) {
                 $valid = delivery_context_current($bot, $item->{binding});
             } elsif ($valid && $changed) {
                 # Share checks only within this synchronous scan. A rejoined
                 # channel may have both retired and live generations queued.
                 my $b = $item->{binding};
-                my $context = join "\0", refaddr($b->{irc}), refaddr($b->{runtime}) // 0,
+                my $context = $item->{context_key} //= join "\0", refaddr($b->{irc}), refaddr($b->{runtime}) // 0,
                     $item->{channel}, $b->{generation} // '';
                 $valid = $current{$context} //= delivery_context_current($bot, $b);
             }
