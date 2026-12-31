@@ -17,7 +17,7 @@ sub invalidate { delete $_[0]{_reminder_empty}; return }
 sub _now { clock_gettime(CLOCK_MONOTONIC) }
 
 sub _remember_empty {
-    my ($cache, $item, $until) = @_;
+    my ($cache, $item, $until, $id) = @_;
     return unless $item->{object} && _now() < $until;
     if (keys(%$cache) >= 256) {
         my $now = _now();
@@ -30,7 +30,7 @@ sub _remember_empty {
     weaken($binding->{runtime}) if $binding->{runtime};
     my $hit = $cache->{$item->{key}} = {
         expires => $until, binding => $binding, channel => $item->{channel},
-        object => $item->{object},
+        object => $item->{object}, channel_id => $id,
     };
     weaken($hit->{object});
 }
@@ -41,7 +41,8 @@ sub _cached {
     my $hit = $cache->{$key} or return;
     return 1 if $hit->{object} && $hit->{binding}{irc}
         && (!$hit->{binding}{generation} || $hit->{binding}{runtime})
-        && _current($bot, $hit);
+        && _current($bot, $hit)
+        && ($hit->{object}->get_id // '') eq $hit->{channel_id};
     delete $cache->{$key};
     return;
 }
@@ -263,7 +264,7 @@ sub _deliver_batch {
         next if $item->{object} && $item->{object}->get_id ne $entry->{id};
         unless (@{$entry->{rows}}) {
             next unless $queue->{cacheable}{$item->{key}};
-            _remember_empty($cache, $item, $until);
+            _remember_empty($cache, $item, $until, $entry->{id});
             next;
         }
         my $status = eval {
