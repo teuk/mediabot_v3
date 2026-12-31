@@ -999,4 +999,39 @@ for my $mode (qw(rejoin replace other)) {
     is(scalar keys %{$q->{waiting}},scalar @$expected,"$mode: obsolete entries removed from both tiers");
     is(scalar @{$loop->{retry}},1,"$mode: one timer after change");
 }
+# MB2264: a queued trigger belongs to the channel ID seen at admission.
+{
+    my ($bot)=fixture();
+    my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
+    my $channel=$bot->{channels}{'#test'}=Mediabot::Channel->new({id=>7});
+    my (@jobs,@offers);
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        push @jobs,$args{on_done};
+        return 1;
+    };
+    my $add=sub { Mediabot::Reminder::Dispatch::enqueue($bot,$_[0],'#test',
+        sub { push @offers,[$_[1],$_[3]] },'join') };
+    my $tick=sub { (shift @{$loop->{retry}})->() };
+    $add->('Old');
+    $channel->{id}=8;
+    $tick->();
+    is(scalar @jobs,0,'MB2264: old JOIN starts no read for a different ID');
+    my $rows={ok=>1,value=>[{id=>8,rows=>[{message=>'hello'}]}]};
+    (shift @jobs)->($rows) if @jobs;
+    is_deeply(\@offers,[],'MB2264: old JOIN cannot offer a reminder from ID 8');
+    @offers=();
+    $channel->{id}=7;
+    $add->('New');
+    $channel->{id}=8;
+    $add->('NEW');
+    $tick->();
+    (shift @jobs)->($rows) if @jobs;
+    is_deeply(\@offers,[['NEW',8]],'MB2264: renewed JOIN uses the current ID once');
+    $add->('Retry');
+    $tick->();
+    $channel->{id}=9;
+    (shift @jobs)->({ok=>0}) if @jobs;
+    ok(!$bot->{_reminder_reads},'MB2264: failed read cannot retry against a new ID');
+}
 done_testing;
