@@ -377,7 +377,14 @@ sub _start_reconnect_probe {
         my $now = _monotonic();
         $self->{reconnect_after} = $now + 5;
         $self->_record_check(0, $now - $started);
-        $self->{logger}->log(1, 'DB probe unavailable, reconnect deferred') if $self->{logger};
+        if ($self->{logger}) {
+            # Preserve the operational signal without forwarding driver details.
+            if ($result && $result->{ok} && ($result->{value} // '') eq 'unavailable') {
+                $self->{logger}->log(0, 'DBI connect failed: isolated session unavailable, reconnect deferred');
+            } else {
+                $self->{logger}->log(1, 'DB probe unavailable, reconnect deferred');
+            }
+        }
     };
     my $worker = eval {
         require Mediabot::AsyncWorker;

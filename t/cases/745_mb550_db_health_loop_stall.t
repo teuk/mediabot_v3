@@ -290,7 +290,7 @@ return sub {
                 return 1;
             };
             my $loop = bless {}, 'Loop2251';
-            my $owner = bless {conf=>bless({},'Conf2251'), dbh=>DBH745->new(alive=>0)}, 'Mediabot::DB';
+            my $owner = bless {logger=>L745->new, conf=>bless({},'Conf2251'), dbh=>DBH745->new(alive=>0)}, 'Mediabot::DB';
             my $bot = {db=>$owner,auth=>{}};
             $owner->bind_legacy_bot($bot);
             $owner->enable_reconnect_probe($loop);
@@ -306,6 +306,9 @@ return sub {
             $first->{on_done}->({ok=>1,value=>$value});
             $assert->ok($value eq 'unavailable' && !$owner->ensure_connected && !@jobs && !$opens,
                 'failed child reports only availability and starts a pause');
+            my @failure = $owner->{logger}->at_level(0);
+            $assert->ok(@failure == 1 && $failure[0][1] =~ /^DBI connect failed/
+                && $failure[0][1] !~ /private driver detail/, 'session outage keeps a sanitized DBI diagnostic');
             $now += 5;
             $mode = 'queue';
             $owner->ensure_connected;
@@ -331,6 +334,8 @@ return sub {
             $assert->ok(!$owner->{pending_probe} && !$owner->ensure_connected && !@jobs && $opens == 1,
                 'timeout releases ownership and defers demand retries');
             $now += 5;
+            $assert->ok(scalar($owner->{logger}->at_level(0)) == 1,
+                'worker refusal and timeout do not claim a DBI failure');
             $mode = 'lost';
             $owner->ensure_connected;
             (shift @jobs)->{on_done}->($ready);
