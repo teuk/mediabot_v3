@@ -820,6 +820,44 @@ for my $mode (qw(normal disconnect failed replay fallback fallback_disconnect fa
         $tick->(); $tick->();
     }
 }
+# MB2256: queued lookups must not crowd out the first JOIN after reconnect.
+for my $phase (qw(timer reading)) {
+    my ($bot)=fixture();
+    my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
+    my (@done,@offers);
+    local *Mediabot::AsyncWorker::start=sub {
+        my ($class,%args)=@_;
+        push @done,$args{on_done};
+        return 1;
+    };
+    my $add=sub {
+        Mediabot::Reminder::Dispatch::enqueue($bot,$_[0],'#test',
+            sub {push @offers,lc $_[1]},$_[1]);
+    };
+    my $finish=sub {
+        my $cb=shift @done or return;
+        my $result={ok=>1,value=>[{id=>7,rows=>[{message=>'hello'}]}]};
+        $cb->($result) for 1..2;
+    };
+    if ($phase eq 'reading') {
+        $add->('Reading','join');
+        (shift @{$loop->{retry}})->();
+    }
+    $add->("Old$_",'join') for 1..512;
+    $bot->{irc}=bless {connected=>1},'MB840AsyncFixture::IRC';
+    $add->('New','join');
+    $add->('NEW');
+    my $q=$bot->{_reminder_reads};
+    is_deeply([scalar @{$q->{order}},scalar @{$q->{overflow}},scalar keys %{$q->{waiting}},
+        scalar @{$loop->{retry}},scalar @done],
+        [1,0,1,$phase eq 'timer' ? (1,0) : (0,1)],"$phase: one fresh lookup, one scheduler");
+    $finish->() if $phase eq 'reading';
+    my $tick=shift @{$loop->{retry}};
+    $tick->() if $tick;
+    $finish->();
+    is_deeply([\@offers,scalar @done,scalar @{$loop->{retry}}],[['new'],0,0],
+        "$phase: only the new recipient is offered once");
+}
 # MB1925: a failed timer registration gets one deferred attempt, never a spin.
 for my $mode (qw(recover persistent refused quit)) {
     my ($bot)=fixture();
