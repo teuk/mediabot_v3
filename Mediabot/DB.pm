@@ -312,8 +312,8 @@ sub _publish_health {
 
 sub _monotonic { Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) }
 
-# Only the periodic check may be skipped. Never hand a cached connection to
-# callers asking for a live handle. Deadlines start after the blocking call.
+# Periodic probes have their own adaptive delay. A foreground caller
+# always validates an existing handle, even while probes are paused.
 sub keepalive_tick {
     my ($self) = @_;
     if (defined $self->{probe_after} && _monotonic() < $self->{probe_after}) {
@@ -361,6 +361,12 @@ sub ensure_connected {
     return undef if !$dbh && $scope && ($scope->{failed_owner} // 0) == $self;
 
     my $t0 = _monotonic();
+    # MB2250: consecutive events must not each pay a full connection
+    # timeout. Skips neither extend the deadline nor count as attempts.
+    return undef if !$dbh && defined($self->{reconnect_after})
+        && $t0 < $self->{reconnect_after};
+    delete $self->{reconnect_after};
+
     my $alive = $dbh && eval { $dbh->ping };
     my $ping_s = _monotonic() - $t0;
 
@@ -391,7 +397,9 @@ sub ensure_connected {
     $scope->{failed_owner} = $self if $scope && !$reconnect_ok;
     $self->_refresh_legacy_handles if $reconnect_ok;
 
-    my $reconnect_s = _monotonic() - $t1;
+    my $finished = _monotonic();
+    my $reconnect_s = $finished - $t1;
+    $self->{reconnect_after} = $finished + 5 if !$reconnect_ok && $reconnect_s >= 1;
     # mb550-B1: reconnects and availability become Prometheus series.
     $self->_health_metric('inc', 'mediabot_db_reconnects_total',
         { result => ($reconnect_ok ? 'ok' : 'failed') });

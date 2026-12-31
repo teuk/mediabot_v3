@@ -1,5 +1,17 @@
 # MariaDB connection review • MB1767
 
+## MB2250 • Slow reconnect failures across events
+
+When a primary reconnect fails after at least one second, the same DB
+owner returns unavailable for five seconds after completion while it has
+no handle. Requests during this interval do not extend it or increment
+reconnect counters. A new handle is always checked. Independent workers
+and the adaptive timer keep their existing schedules.
+
+A simulated five-second failure followed by two immediate messages now
+costs one wait instead of three. The first call can still block. Recovery
+may be detected up to five seconds later under continuous demand.
+
 ## MB2163 • Failed reconnects during PRIVMSG dispatch
 
 A failed foreground reconnect leaves the owner without a handle. Further
@@ -8,10 +20,10 @@ same connection attempt. Only real attempts increment the reconnect counter.
 A nested message has its own scope. If it restores a handle, the outer
 message validates that handle normally. The scope ends on return or exception.
 
-The next independent foreground call can reconnect immediately. Periodic
+After a fast failure the next foreground call can reconnect immediately. Periodic
 probe delays, isolated workers and healthy pings are unchanged. This limits
-repeated waits within one message. It does not shorten the first connection
-timeout or throttle separate messages during an outage.
+repeated waits within one message. MB2250 covers slow failures
+across messages.
 
 ## MB1933 • Recovery after failed session initialization
 
@@ -498,7 +510,7 @@ deadline checks again. Tick alignment and loop delays can extend the gap.
 A fast successful check restores the normal cadence. The six-hour report
 logs the last DB owner state without initiating another ping.
 
-Commands calling `ensure_connected` always check the primary connection
+Commands calling `ensure_connected` always check an existing handle
 immediately. Their results also update the timer policy. A ping or reconnect
 that runs can still block the IRC loop for the configured driver timeouts.
 During a pause, detecting loss or recovery on an idle bot can take longer.
