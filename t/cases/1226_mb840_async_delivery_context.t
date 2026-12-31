@@ -1048,4 +1048,25 @@ for my $mode (qw(rejoin replace other rekey silent)) {
     (shift @jobs)->({ok=>0}) if @jobs;
     ok(!$bot->{_reminder_reads},'MB2264: failed read cannot retry against a new ID');
 }
+# MB2267: a saturated queue can have one recipient per channel.
+{
+    my ($bot)=fixture();
+    my $loop=$bot->{loop}=bless {retry=>[]},'MB1806::Loop';
+    my $state=$bot->{wit_runtime_state};
+    my $add=sub { Mediabot::Reminder::Dispatch::enqueue($bot,'Guest',$_[0],sub {},'join') };
+    for my $i (1..512) {
+        $state->mark_joined("#room$i");
+        $add->("#room$i");
+    }
+    $add->('#test');
+    my $q=$bot->{_reminder_reads};
+    is(scalar keys %{$q->{checked_objects}},512,'MB2267: all queued channels distinct');
+    $state->mark_left('#room511');
+    $state->mark_joined('#room511');
+    $add->('#test');
+    is_deeply([map { $q->{waiting}{$_}{channel} } (@{$q->{order}},@{$q->{overflow}})],
+        [(map { "#room$_" } 1..510,512),'#test'],
+        'MB2267: recheck every unique channel and replace only the stale overflow entry');
+    ok(!$q->{checked_objects} && @{$loop->{retry}}==1,'MB2267: admission resets the index with one timer');
+}
 done_testing;
