@@ -218,12 +218,20 @@ sub _drain {
                 # A failed cache write invalidates only this shared decision.
                 # _remember_exclusion returns zero for an allowed nick.
                 unless (exists $published{$i}) {
-                    $published{$i} = eval {
-                        Mediabot::Hailo::_remember_exclusion($bot,
-                            Mediabot::Hailo::_hailo_sql_cache_key($turn->{nick}), $value, $start);
+                    my $blocked;
+                    my $ok = eval {
+                        my $key = Mediabot::Hailo::_hailo_sql_cache_key($turn->{nick});
+                        # A direct lookup can confirm an exclusion after dispatch,
+                        # even within the same second. Keep its original expiry.
+                        $blocked = !$value && $bot->{_hailo_excl_cache}{$key}
+                            && Mediabot::Hailo::is_hailo_excluded_nick(
+                                $bot, $turn->{nick}, cache_only => 1);
+                        Mediabot::Hailo::_remember_exclusion($bot, $key, $value, $start)
+                            unless $blocked;
                         1;
                     };
-                    _warn($bot, 'cache update failed') unless $published{$i};
+                    $published{$i} = $ok && !$blocked;
+                    _warn($bot, 'cache update failed') unless $ok;
                 }
                 next if !$published{$i} || $value;
             }
