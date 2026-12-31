@@ -1405,6 +1405,22 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             is(scalar @{$ai->{calls}},5,'no additional data sent');
             is(scalar @sent,1,'stale response suppressed');
         }
+        for my $pilot (0,1) {
+            for my $age (57,60,61) {
+                my ($room,$ai,$rt)=$open->();
+                my $start=$now;
+                $now=$start+58;
+                $turn->($room,'Reader',$pilot?'Je voudrais te parler':'Et pourquoi ?');
+                $now=$start+59;
+                ok($turn->($room,'Reader','Dis m’en plus'),'first cue within the window');
+                $now=$start+$age;
+                my $ok=$turn->($room,'Reader','Dis m’en plus');
+                is(!!$ok,!!($age==60),"pilot=$pilot cue at $age seconds keeps original deadline");
+                is(!!$rt->channel_inflight('#test'),!!($age==60),'only a timely cue restores the job');
+                Mediabot::AI::MetaRuntime::take_followup($room,'Bob','#test') if $ok;
+                $now=$start;
+            }
+        }
         for my $mode (qw(logout changed_account departed)) {
             my ($room,$ai,$rt)=$open->();
             $turn->($room,'Reader','Je voudrais te parler');
@@ -1423,7 +1439,10 @@ for my $case (qw(split reverse explicit distinct incomplete confirmed insufficie
             my $line=$mode eq 'expired'?'Dis m’en plus':'sur le moteur';
             my $held=Mediabot::AI::MetaRuntime::take_followup($room,'Reader','#test',$line);
             ask($room,'Reader',$mode eq 'other'?'#other':'#test','/forget') if $mode eq 'forget' || $mode eq 'other';
-            $now+=10000000 if $mode eq 'expired';
+            # Expire only memory so the invitation deadline cannot mask this check.
+            if ($mode eq 'expired') {
+                $_->{clock}=sub {$start+10000000} for values %{$rt->{memories}};
+            }
             if ($mode eq 'unreadable') {
                 open my $bad,'>',$room->{conf}{'meta_ai.STATE_FILE'} or die $!;
                 print $bad 'invalid';

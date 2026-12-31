@@ -768,6 +768,9 @@ sub handle_followup {
     return 0 if $self->{followups}{$key};
     if (my $pending=$window->{pending}) {
         return 0 if $self->{jobs}{$key} || $key ne $pending->{room};
+        # A cue can resume the original request, never extend its invitation.
+        my $now=$self->{clock}->();
+        return 0 if $now<$pending->{started} || $now>$pending->{until};
         # The invitation holds weak references. A lost binding must not
         # fall back to the offline delivery rules or a new IRC session.
         my $binding=$pending->{binding};
@@ -786,8 +789,7 @@ sub handle_followup {
             return 0 if $pilot && !Mediabot::AI::MetaKnowledge::authenticated_author($bot,$message);
         } else {
             my $join=delete $pending->{joining} or return 0;
-            my $now=$self->{clock}->();
-            return 0 if $now<$join->{start} || $now-$join->{start}>5 || $now>$join->{until};
+            return 0 if $now-$pending->{started}>5;
             my $full=$join->{prompt}.' '.$line;
             return 0 unless _probe_candidate($line) && _probe_candidate($full)
                 && !_continuation($line,0)
@@ -1018,6 +1020,8 @@ sub _ask {
     my $owner={kind=>'conversation',implicit=>$implicit,room=>$key};
     if ($depth && !$recall && $window) {
         $owner->{followup_actor}=$ticket->{actor};
+        $owner->{started}=$now;
+        $owner->{until}=$window->{at}+($window->{author_only}?120:60);
         # Keep the original admission requirement even after consuming a fragment.
         $owner->{pilot}=1 if $pilot;
         $owner->{binding}=$window->{binding};
@@ -1386,7 +1390,7 @@ sub _ask {
     };
     # Only the first in-flight probe may collect a detail. No timer or
     # parallel request. A cancelled job cannot reach this completion.
-    $owner->{joining}={start=>$now,until=>$window->{at}+60,prompt=>$prompt}
+    $owner->{joining}={prompt=>$prompt}
         if $probe && $window && $now<$window->{at}+60;
     $attempt->($primary,0,sub {
         my ($action,$reaction,$reason)=@_;
