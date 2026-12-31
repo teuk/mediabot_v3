@@ -60,9 +60,19 @@ sub _depth {
 # create another reader to absorb a burst or let new arrivals jump the line.
 sub _queue_key {
     my ($bot, $queue, $key, $expires) = @_;
+    # Recheck channel generations once per membership change under pressure.
+    # A PART/JOIN can invalidate work without changing the IRC transport.
+    my $changed;
+    if (@{$queue->{overflow}} >= 256) {
+        my $state = $bot->{wit_runtime_state};
+        my $revision = $state && $state->can('membership_revision')
+            ? refaddr($state) . ':' . $state->membership_revision : '';
+        $changed = ($queue->{checked_revision} // '') ne $revision;
+        $queue->{checked_revision} = $revision;
+    }
     # Renewals and removals can leave an early lower bound. Only scan
     # on saturation, then skip further scans until a slot can expire.
-    if (@{$queue->{overflow}} >= 256 && _now() >= ($queue->{earliest} // 0)) {
+    if (@{$queue->{overflow}} >= 256 && ($changed || _now() >= ($queue->{earliest} // 0))) {
         my $now = _now();
         my @live;
         delete $queue->{earliest};
@@ -71,6 +81,10 @@ sub _queue_key {
             if ($until <= $now) {
                 delete $queue->{waiting}{$old};
                 $bot->{metrics}->inc('mediabot_reminder_expirations_total') if $bot->{metrics};
+                next;
+            }
+            if ($changed && !delivery_context_current($bot, $queue->{waiting}{$old}{binding})) {
+                delete $queue->{waiting}{$old};
                 next;
             }
             push @live, $old;
@@ -108,6 +122,7 @@ sub enqueue {
     if (($queue->{transport} // 0) != $transport) {
         # Keep the timer or reader in charge. Only the waiting lookups belong
         # to the retired connection here. In-flight results still check _current.
+        delete $queue->{checked_revision};
         @$queue{qw(transport order overflow waiting warned earliest)} = ($transport, [], [], {}, 0, undef);
     }
     my $expires = _now() + 30;

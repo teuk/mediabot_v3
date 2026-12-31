@@ -25,6 +25,10 @@ sub new {
 # The current connection rule is also used by conversational bot exclusions.
 sub casemapping { return $_[0]{casemapping}; }
 
+# A cheap invalidation hint for queues spanning multiple channels.
+# Individual deliveries must still validate their own generation.
+sub membership_revision { return $_[0]{next_generation}; }
+
 sub _channel_key {
     my ($self, $channel) = @_;
     croak 'channel must be a public IRC channel'
