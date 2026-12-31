@@ -144,6 +144,9 @@ sub enqueue {
         delete $queue->{checked_revision};
         @$queue{qw(transport order overflow waiting warned earliest)} = ($transport, [], [], {}, 0, undef);
     }
+    # Revoke the earlier read before admission: even a refused JOIN
+    # must leave the next speech event free to retry.
+    delete $queue->{cacheable}{$key} if $fresh && $queue->{cacheable};
     my $expires = _now() + 30;
     unless (exists $queue->{waiting}{$key}) {
         return unless _queue_key($bot, $queue, $key, $expires);
@@ -259,10 +262,7 @@ sub _deliver_batch {
         next unless _current($bot, $item);
         next if $item->{object} && $item->{object}->get_id ne $entry->{id};
         unless (@{$entry->{rows}}) {
-            # A newer JOIN revoked this miss. Do not rely on the next
-            # timer to clear it again: scheduling that read can fail.
-            my $waiting = $queue->{waiting}{$item->{key}};
-            next if $waiting && $waiting->{fresh};
+            next unless $queue->{cacheable}{$item->{key}};
             _remember_empty($cache, $item, $until);
             next;
         }
@@ -321,6 +321,8 @@ sub _drain {
     }
     _depth($bot, $queue);
     return _arm($bot, $queue) unless @batch;
+    # Only the single active batch (at most 16 keys) may publish misses.
+    $queue->{cacheable} = { map { $_->{key} => 1 } @batch };
     my $cache = $bot->{_reminder_empty} //= {};
     my $started = _now();
     my $until = $started + 2;
