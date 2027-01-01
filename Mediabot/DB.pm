@@ -114,23 +114,42 @@ sub new {
         die "DB session initialization failed\n";
     }
 
-    # Log de vérif (collation de session)
-    eval {
-        my $sth = $dbh->prepare("SHOW VARIABLES LIKE 'collation_connection'");
-        if ($sth->execute) {
-            my (undef, $value) = $sth->fetchrow_array;
-            $logger->log(3, "  DB collation in use: $value");
-        }
-        $sth->finish;
-        1;
-    } or do {
-        $logger->log(1, "Warn: couldn't read collation_connection ($@)");
-    };
+    my $lost = _check_startup_collation($dbh, $logger);
+    if (defined $lost) {
+        eval { $dbh->disconnect };
+        my $status = _startup_connect_exit($lost);
+        $logger->log(0, "Database connection lost during collation check (DBI $lost)"
+            . ($status == 69 ? ", deferring retry to systemd" : ", aborting startup"));
+        exit $status;
+    }
 
     $self->{dbh} = $dbh;
     $logger->log(3, " DBI connection successful");
 
     return $self;
+}
+
+# SHOW is diagnostic only. A transport failure, however, invalidates the
+# handle before it can become the primary connection.
+sub _check_startup_collation {
+    my ($dbh, $logger) = @_;
+    my ($sth, $value, $code);
+    my $ok = eval {
+        $sth = $dbh->prepare("SHOW VARIABLES LIKE 'collation_connection'") or die "prepare failed\n";
+        $sth->execute or die "execute failed\n";
+        (undef, $value) = $sth->fetchrow_array;
+        $code = $sth->err;
+        !$code && defined $value;
+    };
+    $code //= eval { ($sth || $dbh)->err } unless $ok;
+    eval { $sth->finish } if $sth;
+    return $code if _startup_transport_error($code);
+    if ($ok) {
+        $logger->log(3, "  DB collation in use: $value");
+    } else {
+        $logger->log(1, "Warn: couldn't read collation_connection");
+    }
+    return undef;
 }
 
 # Pass mariadb_init_command as an attribute, never in the DSN: its UTC
