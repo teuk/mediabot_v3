@@ -380,6 +380,21 @@ return sub {
             $bot->{db} = bless {}, 'Mediabot::DB';
             $stale->{on_done}->($ready) if $stale;
             $assert->ok(!$owner->{pending_probe} && $opens == 3, 'replaced owner ignores late success');
+
+            # MB2276: old timers and consumers can still hold the retired owner.
+            my $live = $bot->{db};
+            $live->{dbh} = DBH745->new(alive=>1);
+            $live->bind_legacy_bot($bot);
+            $live->enable_reconnect_probe($loop);
+            $live->set_metrics($metrics);
+            $now += 60;
+            $owner->keepalive_tick;
+            $owner->ensure_connected;
+            $assert->ok(!@jobs && !$owner->{pending_probe} && $metrics->{sets}{mediabot_db_up}
+                && $metrics->{sets}{mediabot_db_connected}, 'retired owner cannot probe or mark live DB down');
+            $owner->{dbh} = DBH745->new(alive=>1);
+            $assert->ok(!$owner->ensure_connected && $live->ensure_connected == $bot->{auth}{dbh},
+                'only the active owner returns its handle');
         }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');
