@@ -342,10 +342,22 @@ return sub {
             $assert->ok($opens == 2 && !$owner->dbh && !$metrics->{sets}{mediabot_db_up},
                 'parent failure after probe leaves database down');
             $owner->ensure_connected;
+            # MB2273: an immediate failure still permits the next probe,
+            # but a slow probe followed by a fast parent failure must pause.
+            my $slow = shift @jobs;
+            $now += 2;
+            $slow->{on_done}->($ready) for 1..2;
+            $now += 4.875;
+            $owner->ensure_connected for 1..3;
+            $assert->ok(!@jobs && $opens == 3 && !$metrics->{sets}{mediabot_db_up},
+                'MB2273: slow probe and failed parent share one five-second pause');
+            $now += 0.125;
+            $owner->ensure_connected;
+            $assert->ok(@jobs == 1, 'MB2273: one probe admitted at the original deadline');
             my $stale = shift @jobs;
             $bot->{db} = bless {}, 'Mediabot::DB';
             $stale->{on_done}->($ready);
-            $assert->ok(!$owner->{pending_probe} && $opens == 2, 'replaced owner ignores late success');
+            $assert->ok(!$owner->{pending_probe} && $opens == 3, 'replaced owner ignores late success');
         }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');
