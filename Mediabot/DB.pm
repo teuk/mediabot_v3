@@ -369,11 +369,23 @@ sub _publish_health {
 
 sub _monotonic { Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) }
 
+# A timer or command may retain a DB owner after the bot replaces it.
+# Only enforce ownership in the IRC process that enabled async probes.
+sub _retired_probe_owner {
+    my ($self) = @_;
+    return 0 unless ($self->{probe_pid} // 0) == $$;
+    my $bot = $self->{legacy_bot};
+    return 0 if $bot && $bot->{db} && $bot->{db} == $self;
+    delete $self->{pending_probe};
+    return 1;
+}
+
 # Periodic probes have their own adaptive delay. A foreground caller
 # always validates an existing handle, even while probes are paused.
 sub keepalive_tick {
     my ($self) = @_;
     if (defined $self->{probe_after} && _monotonic() < $self->{probe_after}) {
+        return if $self->_retired_probe_owner;
         $self->_health_metric('inc', 'mediabot_db_keepalive_skips_total');
         return;
     }
@@ -485,6 +497,7 @@ sub _start_reconnect_probe {
 # its cause in the log instead of staying a mystery.
 sub ensure_connected {
     my ($self) = @_;
+    return undef if $self->_retired_probe_owner;
     my $dbh = $self->{dbh};
     # A failed reconnect leaves no handle. Do not repeat that wait in
     # later hooks of this message. Always validate a restored handle.
