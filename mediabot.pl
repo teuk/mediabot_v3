@@ -18,6 +18,7 @@ use File::Basename;
 use Mediabot::Mediabot;
 use Mediabot::IRC::JoinSchedule ();
 use Mediabot::Helpers ();
+use Mediabot::IRC::Text ();
 use Mediabot::Conf;
 use Mediabot::Log;
 use Mediabot::Metrics;
@@ -5463,7 +5464,7 @@ sub on_message_RPL_TOPIC {
     log_debug_args('on_message_RPL_TOPIC', $message);
     my @args = _irc_message_args($message);
     my $channel = $args[1] // '<unknown>';
-    my $topic   = $args[2] // '<none>';
+    my $topic = Mediabot::IRC::Text::decode_irc_text($args[2] // '<none>');
     $mediabot->{logger}->log(1, "Topic for $channel: $topic");
 }
 
@@ -5483,7 +5484,10 @@ sub on_message_RPL_LIST {
     my ($self, $message, $hints) = @_;
     log_debug_args('on_message_RPL_LIST', $message);
     my @list_args = _irc_message_args($message);
+    # RPL_LIST normally includes the recipient before the channel.
+    shift @list_args if @list_args >= 4;
     my ($chan, $users, $topic) = @list_args;
+    $topic = Mediabot::IRC::Text::decode_irc_text($topic // '');
     $mediabot->{logger}->log(2, "Channel $chan ($users users): $topic");
 }
 
