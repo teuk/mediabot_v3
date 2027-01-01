@@ -413,10 +413,21 @@ sub enable_reconnect_probe {
     delete $self->{pending_probe};
 }
 
+# Match the IRC disconnect handler: a requested reconnect is not a final QUIT.
+sub _probe_stopping {
+    my ($self) = @_;
+    my $bot = $self->{legacy_bot};
+    return $bot && $bot->{Quit} && !$bot->{irc_reconnect_requested};
+}
+
 sub _start_reconnect_probe {
     my ($self, $ping_s) = @_;
     my $token = $self->{pending_probe} = {};
     $self->_publish_health(0);
+    if ($self->_probe_stopping) {
+        delete $self->{pending_probe};
+        return undef;
+    }
     my $started = _monotonic();
     my $deadline;
     my $done = sub {
@@ -426,6 +437,7 @@ sub _start_reconnect_probe {
         my $bot = $self->{legacy_bot};
         return if $self->{dbh} || !$self->{probe_loop} || $self->{probe_pid} != $$;
         return if !$bot || !$bot->{db} || $bot->{db} != $self;
+        return if $self->_probe_stopping;
         # A stalled loop can dispatch completion before the timeout timer.
         my $now = _monotonic();
         if ($result && $result->{ok} && ($result->{value} // '') eq 'ready'
