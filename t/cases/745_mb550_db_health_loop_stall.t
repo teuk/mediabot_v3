@@ -428,6 +428,10 @@ return sub {
             $assert->ok($opens == 3 && !$new->{dbh} && $db->{pending_probe},
                 'previous bot cannot publish a connection or consume the new probe');
             $db->bind_legacy_bot($new);
+            # MB2280: repeating activation on this loop must keep the same worker.
+            $db->enable_reconnect_probe($loop);
+            $db->ensure_connected;
+            $assert->ok(@jobs == 1, 'same loop activation preserves one pending probe');
             my $current = shift @jobs;
             $current->{on_done}->($ready) if $current;
             $assert->ok($current && $opens == 4 && $db->dbh && $new->{dbh} == $db->dbh

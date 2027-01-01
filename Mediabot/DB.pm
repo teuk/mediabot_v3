@@ -431,6 +431,10 @@ sub _bounded_timeout {
 # more work through an inherited event loop.
 sub enable_reconnect_probe {
     my ($self, $loop) = @_;
+    # Repeated setup must not orphan the active worker. A fork or a new
+    # loop still needs its own token, even if the other identity matches.
+    return if ($self->{probe_pid} // 0) == $$ && ref($loop)
+        && (refaddr($self->{probe_loop}) // 0) == refaddr($loop);
     $self->{probe_loop} = $loop;
     weaken($self->{probe_loop});
     $self->{probe_pid} = $$;
