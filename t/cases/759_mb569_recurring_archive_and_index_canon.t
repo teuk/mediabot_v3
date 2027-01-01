@@ -92,6 +92,7 @@ sub _slurp_759 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!";
         return () if $self->{i} >= scalar @{ $self->{batch} };
         return ($self->{batch}[ $self->{i}++ ]);
     }
+    sub err { undef }
     sub finish { 1 }
 }
 

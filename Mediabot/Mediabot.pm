@@ -3923,8 +3923,18 @@ sub archive_channel_log {
             return undef;
         }
         my @ids;
-        while (my ($id) = $sel->fetchrow_array) { push @ids, $id }
-        $sel->finish;
+        # DBI returns an empty list for both EOF and failure. Check err
+        # before finish can clear it, even when some IDs were returned.
+        my $read_ok = eval {
+            while (my ($id) = $sel->fetchrow_array) { push @ids, $id }
+            !$sel->err;
+        };
+        my $finished = eval { $sel->finish };
+        unless ($read_ok && $finished) {
+            my $stage = $read_ok ? 'finish' : 'fetch';
+            $self->{logger}->log(1, "archive_channel_log: SELECT $stage failed") if $self->{logger};
+            return undef;
+        }
         last unless @ids;
 
         # mb571-B1: MAX_PER_RUN is a strict ceiling even when it is not a
