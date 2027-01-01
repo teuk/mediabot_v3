@@ -354,9 +354,20 @@ return sub {
             $now += 0.125;
             $owner->ensure_connected;
             $assert->ok(@jobs == 1, 'MB2273: one probe admitted at the original deadline');
+            # MB2274: after a loop stall, completion may beat the timeout callback.
+            my $late = shift @jobs;
+            $now += $late->{timeout};
+            $mode = 'queue';
+            $late->{on_done}->($ready) for 1..2;
+            $assert->ok(!$owner->{pending_probe} && !$owner->dbh && $opens == 3
+                && !$metrics->{sets}{mediabot_db_up} && $owner->{reconnect_after} == $now + 5,
+                'expired readiness never opens the parent session');
+            $now += 5;
+            $owner->ensure_connected;
+            $assert->ok(@jobs == 1, 'fresh probe admitted after expired readiness cooldown');
             my $stale = shift @jobs;
             $bot->{db} = bless {}, 'Mediabot::DB';
-            $stale->{on_done}->($ready);
+            $stale->{on_done}->($ready) if $stale;
             $assert->ok(!$owner->{pending_probe} && $opens == 3, 'replaced owner ignores late success');
         }
         # Injection cablee dans mediabot.pl.

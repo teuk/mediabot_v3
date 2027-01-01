@@ -418,6 +418,7 @@ sub _start_reconnect_probe {
     my $token = $self->{pending_probe} = {};
     $self->_publish_health(0);
     my $started = _monotonic();
+    my $deadline;
     my $done = sub {
         my ($result) = @_;
         return unless ($self->{pending_probe} // 0) == $token;
@@ -425,13 +426,15 @@ sub _start_reconnect_probe {
         my $bot = $self->{legacy_bot};
         return if $self->{dbh} || !$self->{probe_loop} || $self->{probe_pid} != $$;
         return if !$bot || !$bot->{db} || $bot->{db} != $self;
-        if ($result && $result->{ok} && ($result->{value} // '') eq 'ready') {
+        # A stalled loop can dispatch completion before the timeout timer.
+        my $now = _monotonic();
+        if ($result && $result->{ok} && ($result->{value} // '') eq 'ready'
+            && defined($deadline) && $now < $deadline) {
             # DBI handles belong to their process. Open a new parent session
             # only after the isolated connection and session setup succeeded.
             $self->_reconnect_primary($ping_s, undef, $started);
             return;
         }
-        my $now = _monotonic();
         $self->{reconnect_after} = $now + 5;
         $self->_record_check(0, $now - $started);
         if ($self->{logger}) {
@@ -445,9 +448,10 @@ sub _start_reconnect_probe {
     };
     my $worker = eval {
         require Mediabot::AsyncWorker;
-        my $timeout = _bounded_timeout($self->{conf}->get('mysql.CONNECT_TIMEOUT'), 5, 1, 60);
+        my $timeout = _bounded_timeout($self->{conf}->get('mysql.CONNECT_TIMEOUT'), 5, 1, 60) + 1;
+        $deadline = $started + $timeout;
         Mediabot::AsyncWorker->start(
-            loop => $self->{probe_loop}, label => 'db_reconnect_probe', timeout => $timeout + 1,
+            loop => $self->{probe_loop}, label => 'db_reconnect_probe', timeout => $timeout,
             child => sub {
                 my ($dbh) = eval { $self->connect_isolated_handle };
                 return 'unavailable' unless $dbh;
