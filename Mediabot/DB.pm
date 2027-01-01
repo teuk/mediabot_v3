@@ -80,10 +80,13 @@ sub new {
 
     # MB1653: DBD::MariaDB can segfault inside execute when an implicit
     # reconnect fails. Only ensure_connected may replace a lost session.
+    # A forked child can exit without ever calling ensure_connected.
+    # Let DBI skip implicit disconnects on handles from another PID.
     my %attrs = (
         RaiseError           => 0,
         PrintError           => 0,
         AutoCommit           => 1,
+        AutoInactiveDestroy    => 1,
         mariadb_auto_reconnect => 0,
         mariadb_init_command => _session_init_sql($mode),
     );
@@ -255,6 +258,7 @@ sub _connect {
         RaiseError           => 0,
         PrintError           => 0,
         AutoCommit           => 1,
+        AutoInactiveDestroy    => 1,
         mariadb_auto_reconnect => 0,
         mariadb_init_command => _session_init_sql($mode),
     );
@@ -310,6 +314,7 @@ sub connect_isolated_handle {
         RaiseError             => 0,
         PrintError             => 0,
         AutoCommit             => 1,
+        AutoInactiveDestroy    => 1,
         mariadb_auto_reconnect => 0,
         mariadb_init_command => _session_init_sql($mode),
     );
