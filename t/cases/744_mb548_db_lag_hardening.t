@@ -361,8 +361,9 @@ return sub {
             $owner->bind_legacy_bot($bot);
             my $metrics=bless {},'MB1092::Metrics';$owner->set_metrics($metrics);
             my $failed=$owner->ensure_connected;my $down=!defined($owner->dbh) && $metrics->{up}==0;
-            $assert->ok($bot->{dbh}==$dead && $bot->{auth}{dbh}==$dead,
-                'MB1653 a rejected session never replaces either legacy handle');
+            $assert->ok(!defined($bot->{dbh}) && !defined($bot->{auth}{dbh})
+                && @opened==1 && $opened[0]{disconnected}==1,
+                'MB1653/MB2278 a rejected session is closed and neither dead nor rejected handles remain published');
             my $fresh=$owner->ensure_connected;
             $assert->ok(!defined($failed) && $down && $fresh && @opened==2 && $opened[0]{disconnected}==1
                 && $fresh->{zone} eq '+00:00' && $fresh->{charset} eq 'utf8mb4' && $metrics->{up}==1

@@ -3,7 +3,7 @@ package Mediabot::DB;
 use strict;
 use warnings;
 use DBI;
-use Scalar::Util qw(weaken);
+use Scalar::Util qw(weaken refaddr);
 use Time::HiRes ();
 
 # CHARSET_MODE:
@@ -537,6 +537,15 @@ sub ensure_connected {
         return $dbh;
     }
 
+    # Drop only aliases of the failed session before dispatching a probe.
+    # A different handle may already be installed in either consumer.
+    if ($bot && ref($dbh) && $bot->{db} && $bot->{db} == $self) {
+        my $failed = refaddr($dbh);
+        for my $consumer ($bot, $bot->{auth}) {
+            next unless $consumer && ref($consumer->{dbh});
+            $consumer->{dbh} = undef if refaddr($consumer->{dbh}) == $failed;
+        }
+    }
     $self->{dbh} = undef;
     if (($self->{probe_pid} // 0) == $$ && $self->{probe_loop}) {
         return $self->_start_reconnect_probe($ping_s);

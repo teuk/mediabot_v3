@@ -1283,7 +1283,7 @@ print "MB1830_METRICS=OK batches=2 messages=5 queries=3 cache_hits=1 sql_errors=
     }
     die "rejected session published or left open" unless ($rejected // 0) == 1298 && @opened == 2
         && !$opened[1]{Active} && !$db->dbh
-        && $client->{dbh} == $old && $client->{auth}{dbh} == $old;
+        && !defined($client->{dbh}) && !defined($client->{auth}{dbh});
     for my $gauge (qw(mediabot_db_up mediabot_db_connected)) {
         die "missing down state" unless ($meter->get($gauge) // -1) == 0;
     }
