@@ -12,6 +12,30 @@ local *Mediabot::Helpers::botPrivmsg=\&record_output;
 local *Mediabot::Helpers::botNotice=\&record_output;
 local *Mediabot::Helpers::botAction=\&record_output;
 
+# MB2286: connector failures must stay in the worker protocol.
+for my $failure (qw(throw return)) {
+    my ($bot,$ctx,$loop)=fixture();
+    my $parent=$$;
+    local *MB840AsyncFixture::DB::connect_isolated_handle=sub {
+        die "private driver detail\n" if $failure eq 'throw';
+        return (undef, "private driver detail");
+    };
+    my $started=eval {
+        Mediabot::CommandAsync::run_ctx_async($bot,$ctx,'stats',sub {
+            die "unexpected command execution\n";
+        });
+    };
+    POSIX::_exit(91) if $$ != $parent; # Guard against unwinding into the caller.
+    ok($started && pump($loop,sub {!keys %{$bot->{_cmd_async_jobs}}}),
+        "MB2286 $failure releases the channel lock");
+    is_deeply($bot->{out},[['Caller','Database error.']],
+        "MB2286 $failure reports a single database failure");
+    my $log=join "\n", @{$bot->{logger}{lines}};
+    like($log,qr/failed: isolated DB connection failed/, "MB2286 $failure uses the worker protocol");
+    unlike($log,qr/private driver detail|unexpected command execution/,
+        "MB2286 $failure keeps driver details local and skips the command");
+}
+
 # MB1670: an inherited owner would otherwise take precedence over the
 # isolated handle, even after the child has replaced the bot's dbh.
 {

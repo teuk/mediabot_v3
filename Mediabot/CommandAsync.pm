@@ -494,12 +494,12 @@ sub run_ctx_async {
                 detail => 'database wrapper has no isolated connector' };
         }
         else {
-            my ($dbh, $db_error) = $db_obj->connect_isolated_handle;
+            # Keep connector exceptions inside the child and driver details
+            # out of the parent log. The connector returns a list.
+            my ($dbh) = eval { $db_obj->connect_isolated_handle };
             if (!$dbh) {
-                $db_error //= 'isolated DB connection failed';
-                $db_error =~ s/[\r\n\0]+/ /g;
                 $result = { ok => 0, stage => 'isolated_db',
-                    detail => substr($db_error, 0, 240) };
+                    detail => 'isolated DB connection failed' };
             }
             else {
                 # Borne dure cote serveur : jamais plus de $DB_MAX_STMT_S par
