@@ -479,6 +479,24 @@ return sub {
             $parent_job->{on_done}->($ready) if $parent_job;
             $assert->ok($opens == 7 && $db->dbh && $child->dbh && $db->dbh != $child->dbh,
                 'parent completion opens a separate session');
+
+            # MB2283: do not ping an inherited session, even if it looks alive.
+            my $inherited = DBH745->new(alive=>1);
+            my $copy = bless {dbh=>$inherited, dbh_pid=>$$ + 1, reconnect_after=>$now + 5}, 'Mediabot::DB';
+            my $consumer = {db=>$copy,auth=>{}};
+            $copy->bind_legacy_bot($consumer);
+            $assert->ok(!$copy->dbh && !$consumer->{dbh}, 'passive reads hide a foreign session');
+            $consumer->{dbh} = $consumer->{auth}{dbh} = $inherited;
+            my $pings = 0;
+            local *DBH745::ping = sub { ++$pings; 1 };
+            $assert->ok(!$copy->ensure_connected && !$pings && $inherited->{InactiveDestroy}
+                && !$consumer->{dbh} && !$consumer->{auth}{dbh} && $opens == 7,
+                'child detaches inherited aliases without pinging or bypassing cooldown');
+            $now += 5;
+            my $private = $copy->ensure_connected;
+            $assert->ok($private && $private != $inherited && $opens == 8 && !$pings
+                && $consumer->{dbh} == $private && $consumer->{auth}{dbh} == $private,
+                'child opens its own session at the retry deadline');
         }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');

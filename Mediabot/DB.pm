@@ -124,6 +124,7 @@ sub new {
     }
 
     $self->{dbh} = $dbh;
+    $self->{dbh_pid} = $$;
     $logger->log(3, " DBI connection successful");
 
     return $self;
@@ -274,6 +275,7 @@ sub _connect {
         return;
     }
     $self->{dbh} = $dbh;
+    $self->{dbh_pid} = $$;
     return $dbh;
 }
 
@@ -325,6 +327,7 @@ sub connect_isolated_handle {
 
 sub dbh {
     my ($self) = @_;
+    return undef if ($self->{dbh_pid} // $$) != $$;
     return undef if $self->_probe_owner_replaced;
     return $self->{dbh};
 }
@@ -506,6 +509,21 @@ sub _start_reconnect_probe {
     return undef;
 }
 
+sub _drop_session {
+    my ($self, $dbh, $bot) = @_;
+    # Drop only aliases of the failed session before dispatching a probe.
+    # A different handle may already be installed in either consumer.
+    if ($bot && ref($dbh) && $bot->{db} && $bot->{db} == $self) {
+        my $failed = refaddr($dbh);
+        for my $consumer ($bot, $bot->{auth}) {
+            next unless $consumer && ref($consumer->{dbh});
+            $consumer->{dbh} = undef if refaddr($consumer->{dbh}) == $failed;
+        }
+    }
+    $self->{dbh} = undef;
+    delete $self->{dbh_pid};
+}
+
 # ensure_connected() — verify DB handle is alive, reconnect if needed
 # Call this before any critical DB operation in long-running event loops
 # mb548-B1: every path is TIMED — a slow ping (dying socket) and a reconnect
@@ -518,6 +536,13 @@ sub ensure_connected {
     # A failed reconnect leaves no handle. Do not repeat that wait in
     # later hooks of this message. Always validate a restored handle.
     my $bot = $self->{legacy_bot};
+    # Never ping or disconnect a socket opened before fork. Detach the
+    # child copy before any early return, including a retry cooldown.
+    if ($dbh && ($self->{dbh_pid} // $$) != $$) {
+        $dbh->{InactiveDestroy} = 1;
+        $self->_drop_session($dbh, $bot);
+        $dbh = undef;
+    }
     my $scope = $bot && $bot->{_privmsg_db};
     return undef if !$dbh && $scope && ($scope->{failed_owner} // 0) == $self;
 
@@ -546,16 +571,7 @@ sub ensure_connected {
         return $dbh;
     }
 
-    # Drop only aliases of the failed session before dispatching a probe.
-    # A different handle may already be installed in either consumer.
-    if ($bot && ref($dbh) && $bot->{db} && $bot->{db} == $self) {
-        my $failed = refaddr($dbh);
-        for my $consumer ($bot, $bot->{auth}) {
-            next unless $consumer && ref($consumer->{dbh});
-            $consumer->{dbh} = undef if refaddr($consumer->{dbh}) == $failed;
-        }
-    }
-    $self->{dbh} = undef;
+    $self->_drop_session($dbh, $bot) if $dbh;
     if (($self->{probe_pid} // 0) == $$) {
         # The weak loop can disappear during teardown. Stay asynchronous
         # until a replacement loop is installed in this process.
