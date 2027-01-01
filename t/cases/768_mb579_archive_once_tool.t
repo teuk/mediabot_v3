@@ -154,6 +154,49 @@ return sub {
     $assert->like($tool, qr/id_channel mapping \(live -> archive\)/,
         'mb581-768: diagnose montre la distribution du mapping avec noms');
 
+    # MB2291: run the actual manual batch loop against an offline statement.
+    my ($batch) = $tool =~ /(POLICY: for my \$pol .*?)\n    \$grand_total \+=/s;
+    die 'manual archive loop missing' unless defined $batch;
+    my $run = eval 'sub { my ($dbh) = @_; my $total = 0; my $max_run = 5000;
+        my $atable = "fixture.archive"; my @policies = (["presence", 7, ["join"]]);
+        ' . $batch . ' return $total; }';
+    die $@ unless $run;
+    {
+        package MB2291::DB;
+        sub prepare { $_[0] }
+        sub execute { 1 }
+        sub fetchrow_array {
+            my ($self) = @_;
+            return if $self->{mode} eq 'clean';
+            return 7 if $self->{mode} ne 'early' && !$self->{seen}++;
+            die "private detail\n" if $self->{mode} eq 'throw';
+            $self->{error} = 2013 if $self->{mode} =~ /^(early|partial)$/;
+            return;
+        }
+        sub err { $_[0]{error} }
+        sub finish { ++$_[0]{closed}; $_[0]{error} = 0; $_[0]{mode} ne 'finish' }
+        sub selectrow_array { 1 }
+        sub do {
+            my ($self, $sql) = @_;
+            ++$self->{writes};
+            return 1 unless $sql =~ /^DELETE/;
+            return $self->{mode} eq 'zero' ? '0E0' : $self->{mode} eq 'unknown' ? -1 : 1;
+        }
+    }
+    for my $mode (qw(early partial throw finish clean zero unknown success)) {
+        my $db = bless {mode=>$mode, writes=>0, closed=>0}, 'MB2291::DB';
+        my $count = eval { $run->($db) };
+        my $error = $@;
+        my $writes = $mode =~ /^(zero|unknown|success)$/ ? 2 : 0;
+        $assert->ok($db->{closed} == 1 && $db->{writes} == $writes,
+            "MB2291 $mode: close cursor once and avoid unexpected writes");
+        my $expected = $mode eq 'clean' ? 0 : $mode eq 'success' ? 1 : undef;
+        my $stage = $writes ? 'delete count mismatch' : $mode eq 'finish' ? 'finish failed' : 'fetch failed';
+        $assert->ok(defined($expected) ? !$error && defined($count) && $count == $expected
+            : !defined($count) && $error =~ /\Q$stage\E/ && $error !~ /private detail/,
+            "MB2291 $mode: only report complete batches");
+    }
+
     # [3] moule conf
     $assert->like($tool, qr/MAIN_PROG_DDBNAME'\} \/\/ \$conf->\{'mysql\.MAIN_PROG_DBNAME/,
         'mb579-768: moule: DDBNAME double-D avec repli DBNAME');
