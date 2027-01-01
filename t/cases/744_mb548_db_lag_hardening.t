@@ -286,6 +286,8 @@ return sub {
         for my $entry (qw(startup reconnect isolated)) {
             for my $mode (qw(utf8mb4 latin1 off unknown)) {
                 my $x=connect1092($entry,$mode);my $h=$x->{opened}[0];
+                $assert->ok($h->{attrs}{AutoInactiveDestroy},
+                    "MB2284 $entry/$mode protects inherited sessions on destruction");
                 my @set=grep {/\ASET /} @{$h->{sql}};
                 my $wanted=$mode eq 'latin1'?'latin1':'utf8mb4';
                 my $parent_ok=$entry eq 'isolated'
