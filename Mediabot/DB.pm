@@ -333,6 +333,10 @@ sub dbh {
 # replacements, even when a command reconnects before the next timer tick.
 sub bind_legacy_bot {
     my ($self, $bot) = @_;
+    # A completion from an earlier binding must not act on the next bot.
+    # Preserve the pending probe when refreshing the same binding.
+    delete $self->{pending_probe}
+        if (refaddr($self->{legacy_bot}) // 0) != (refaddr($bot) // 0);
     $self->{legacy_bot} = $bot;
     weaken($self->{legacy_bot});
     $self->_refresh_legacy_handles;

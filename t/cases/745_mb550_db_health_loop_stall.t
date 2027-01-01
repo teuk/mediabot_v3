@@ -412,6 +412,27 @@ return sub {
             $owner->set_metrics($metrics);
             $assert->ok($metrics->{sets}{mediabot_db_up} && $metrics->{sets}{mediabot_db_connected},
                 'late metrics binding cannot publish a false outage');
+
+            # MB2279: a probe belongs to the bot that requested it.
+            my $db = bless {conf=>bless({},'Conf2251')}, 'Mediabot::DB';
+            my $old = {db=>$db,auth=>{}};
+            my $new = {db=>$db,auth=>{}};
+            $db->bind_legacy_bot($old);
+            $db->enable_reconnect_probe($loop);
+            $db->ensure_connected;
+            my $prior = shift @jobs;
+            $db->bind_legacy_bot($new);
+            $db->ensure_connected;
+            $assert->ok(@jobs == 1, 'replacement bot can start its own probe');
+            $prior->{on_done}->($ready) for 1..2;
+            $assert->ok($opens == 3 && !$new->{dbh} && $db->{pending_probe},
+                'previous bot cannot publish a connection or consume the new probe');
+            $db->bind_legacy_bot($new);
+            my $current = shift @jobs;
+            $current->{on_done}->($ready) if $current;
+            $assert->ok($current && $opens == 4 && $db->dbh && $new->{dbh} == $db->dbh
+                && $new->{auth}{dbh} == $db->dbh && !$old->{dbh},
+                'rebinding the same bot preserves its probe and refreshes only its handles');
         }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');
