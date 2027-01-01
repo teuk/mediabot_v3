@@ -555,8 +555,12 @@ sub ensure_connected {
         }
     }
     $self->{dbh} = undef;
-    if (($self->{probe_pid} // 0) == $$ && $self->{probe_loop}) {
-        return $self->_start_reconnect_probe($ping_s);
+    if (($self->{probe_pid} // 0) == $$) {
+        # The weak loop can disappear during teardown. Stay asynchronous
+        # until a replacement loop is installed in this process.
+        return $self->_start_reconnect_probe($ping_s) if $self->{probe_loop};
+        $self->_publish_health(0);
+        return undef;
     }
     return $self->_reconnect_primary($ping_s, $scope);
 }
