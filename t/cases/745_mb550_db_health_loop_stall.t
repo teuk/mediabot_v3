@@ -437,6 +437,31 @@ return sub {
             $assert->ok($current && $opens == 4 && $db->dbh && $new->{dbh} == $db->dbh
                 && $new->{auth}{dbh} == $db->dbh && !$old->{dbh},
                 'rebinding the same bot preserves its probe and refreshes only its handles');
+
+            # MB2281: losing the weak loop must not switch IRC to blocking DBI.
+            my $temporary = bless {}, 'Loop2251';
+            $db->enable_reconnect_probe($temporary);
+            my $health = M745->new;
+            $db->set_metrics($health);
+            undef $temporary;
+            $new->{Quit} = 1;
+            $assert->ok($db->ensure_connected && $opens == 4, 'live session still usable for final saves');
+            $db->dbh->{alive} = 0;
+            $db->ensure_connected;
+            $assert->ok(!$db->dbh && !$new->{dbh} && !$new->{auth}{dbh} && $opens == 4 && !@jobs,
+                'lost loop during QUIT cannot reopen the dead session');
+            $assert->ok(!$health->{sets}{mediabot_db_up} && !$health->{sets}{mediabot_db_connected},
+                'missing loop publishes the loss of the session');
+            $new->{Quit} = 0;
+            $db->keepalive_tick;
+            $assert->ok($opens == 4 && !@jobs && !$db->{pending_probe},
+                'missing IRC loop never falls back to a synchronous connect');
+            $db->enable_reconnect_probe($loop);
+            $db->ensure_connected;
+            my $resumed = shift @jobs;
+            $resumed->{on_done}->($ready) if $resumed;
+            $assert->ok($resumed && !@jobs && $opens == 5 && $db->dbh && $health->{sets}{mediabot_db_up},
+                'replacement loop restores asynchronous recovery');
         }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');
