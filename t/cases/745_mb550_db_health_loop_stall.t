@@ -462,6 +462,23 @@ return sub {
             $resumed->{on_done}->($ready) if $resumed;
             $assert->ok($resumed && !@jobs && $opens == 5 && $db->dbh && $health->{sets}{mediabot_db_up},
                 'replacement loop restores asynchronous recovery');
+
+            # MB2282: a child cannot receive the parent's pending completion.
+            $db->dbh->{alive} = 0;
+            $db->ensure_connected;
+            my $parent_job = shift @jobs;
+            my $pending = $db->{pending_probe};
+            my $child = bless { %$db, probe_pid => $$ + 1 }, 'Mediabot::DB';
+            my $child_bot = {auth=>{}};
+            $child->{legacy_bot} = $child_bot;
+            $assert->ok($child->ensure_connected && !$child->{pending_probe} && $opens == 6 && !@jobs,
+                'child reconnects without waiting for or dispatching an IRC probe');
+            $assert->ok($parent_job && $pending && !$db->ensure_connected && !@jobs
+                && $db->{pending_probe} == $pending && !$new->{dbh},
+                'parent continues waiting for its own probe');
+            $parent_job->{on_done}->($ready) if $parent_job;
+            $assert->ok($opens == 7 && $db->dbh && $child->dbh && $db->dbh != $child->dbh,
+                'parent completion opens a separate session');
         }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');

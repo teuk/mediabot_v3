@@ -522,7 +522,8 @@ sub ensure_connected {
     return undef if !$dbh && $scope && ($scope->{failed_owner} // 0) == $self;
 
     if ($self->{pending_probe}) {
-        return undef unless $dbh;
+        # A fork copies the token, but only the IRC parent receives its result.
+        return undef if !$dbh && ($self->{probe_pid} // 0) == $$;
         delete $self->{pending_probe};
     }
     my $t0 = _monotonic();
