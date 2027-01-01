@@ -106,8 +106,37 @@ return sub {
         $assert->ok($expected ? @{$bot->{loop}{removed}||[]}==1 : @{$bot->{logger}{rows}||[]}==1,
             "$name: confirmed watcher detached or uncertainty diagnosed");
     }
+    # MB2288: report the failed step without copying raw DBI diagnostics.
+    {
+        no warnings qw(once redefine);
+        eval "package MB1226::Archive; $arch\n1;" or die $@;
+        local *Mediabot::Helpers::current_dbh = sub { $_[0]{dbh} };
+        local *MB1226::Conf::get = sub { $_[1] =~ /DBNAME$/ ? 'fixture_archive' : undef };
+        local *MB1226::Session::errstr = sub { 'private driver detail' };
+        local *MB1226::Session::fetchrow_array = sub { return if $_[0]{seen}++; return 7 };
+        local *MB1226::Session::finish = sub { 1 };
+        for my $step (qw(create prepare execute insert verify delete)) {
+            local *MB1226::Session::prepare = sub { $step eq 'prepare' ? undef : $_[0] };
+            local *MB1226::Session::execute = sub { $step ne 'execute' };
+            local *MB1226::Session::selectrow_array = sub {
+                die "private driver detail\n" if $step eq 'verify';
+                return 1;
+            };
+            local *MB1226::Session::do = sub {
+                return undef if $_[1] =~ /^$step/i;
+                return 1;
+            };
+            my $log = bless {},'MB1226::Log';
+            my $job = bless {conf=>bless({},'MB1226::Conf'), logger=>$log,
+                dbh=>bless({},'MB1226::Session')},'MB1226::Archive';
+            my $result = $job->archive_channel_log;
+            my $lines = join ' ', @{$log->{rows} || []};
+            $assert->ok(!defined($result) && $lines =~ /$step|cannot ensure/i
+                && $lines !~ /private driver detail/, "MB2288 $step: safe failure diagnostic");
+        }
+    }
     # MB2287: a connector exception must never unwind into the scheduler.
-    for my $mode (qw(throw return missing success)) {
+    for my $mode (qw(throw return missing exception success)) {
         no warnings qw(once redefine);
         local *MB1226::Archive::fork = sub { CORE::fork() };
         local *MB1226::DB::connect_isolated_handle = sub {
@@ -117,6 +146,7 @@ return sub {
         };
         local *MB1226::Session::disconnect = sub { 1 };
         local *MB1226::Archive::archive_channel_log = sub {
+            die "private driver detail\n" if $mode eq 'exception';
             POSIX::_exit(93) unless $mode eq 'success' && !$_[0]{db}
                 && ref($_[0]{dbh}) eq 'MB1226::Session';
             return 0;
@@ -145,7 +175,7 @@ return sub {
             die "archive worker did not exit";
         }
         $job->{loop}{callback}->($seen,$status);
-        my $exit = $mode eq 'success' ? 0 : 2;
+        my $exit = $mode eq 'success' ? 0 : $mode eq 'exception' ? 3 : 2;
         $assert->ok($seen == $pid && $status == ($exit << 8), "MB2287 $mode: safe archive worker exit");
         $assert->ok(!$job->{_channel_log_archive_pid} && !$job->{_channel_log_archive_started}
             && $job->{_archive_last_run}{exit} == $exit, "MB2287 $mode: watcher records status and releases slot");

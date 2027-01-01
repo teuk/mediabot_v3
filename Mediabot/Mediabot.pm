@@ -3783,16 +3783,11 @@ sub start_channel_log_archive_async {
         $worker{loop} = undef;
         $worker{irc}  = undef;
         my $child = bless \%worker, ref($self) || 'Mediabot';
-        my $moved;
-        my $ok = eval {
-            $moved = $child->archive_channel_log;
-            die "archive routine reported a hard failure\n" unless defined $moved;
-            1;
-        };
+        my $moved = eval { $child->archive_channel_log };
+        my $ok = defined $moved;
         if (!$ok) {
-            my $err = $@ || 'archive worker exception';
-            $err =~ s/[\r\n\0]+/ /g;
-            eval { $self->{logger}->log(1, "channel_log_archive worker: $err") if $self->{logger} };
+            my $reason = $@ ? 'archive routine threw an exception' : 'archive routine reported a hard failure';
+            eval { $self->{logger}->log(1, "channel_log_archive worker: $reason") if $self->{logger} };
         }
         eval { $dbh->disconnect };
         POSIX::_exit($ok ? 0 : 3);
@@ -3841,7 +3836,7 @@ sub archive_channel_log {
     $adb = '' if ref $adb;
     return 0 unless length $adb;
     unless ($adb =~ /\A[A-Za-z0-9_]{1,64}\z/) {
-        $self->{logger}->log(1, "archive_channel_log: invalid ARCHIVE_DBNAME '$adb'");
+        $self->{logger}->log(1, "archive_channel_log: invalid ARCHIVE_DBNAME");
         return undef;
     }
 
@@ -3898,15 +3893,9 @@ sub archive_channel_log {
     my $atable = "$adb.CHANNEL_LOG_ARCHIVE";
 
     # Idempotent : meme schema que la table vivante.
-    my $created = eval {
-        my $rv = $dbh->do("CREATE TABLE IF NOT EXISTS $atable LIKE CHANNEL_LOG");
-        die "create failed: " . ($dbh->errstr // 'unknown') . "\n"
-            unless defined $rv;
-        1;
-    };
-    unless ($created) {
-        $self->{logger}->log(1, "archive_channel_log: cannot ensure $atable ("
-            . ($@ || $dbh->errstr || 'unknown') . ") — check GRANTs on $adb");
+    my $created = eval { $dbh->do("CREATE TABLE IF NOT EXISTS $atable LIKE CHANNEL_LOG") };
+    unless (defined $created) {
+        $self->{logger}->log(1, "archive_channel_log: cannot ensure $atable — check GRANTs on $adb");
         return undef;
     }
 
@@ -3924,15 +3913,13 @@ sub archive_channel_log {
         . " AND event_type IN ($in_events)"
         . " ORDER BY id_channel_log LIMIT 5000");
     unless ($sel) {
-        $self->{logger}->log(1, "archive_channel_log: SELECT prepare failed ("
-            . ($dbh->errstr // 'unknown') . ")") if $self->{logger};
+        $self->{logger}->log(1, "archive_channel_log: SELECT prepare failed") if $self->{logger};
         return undef;
     }
 
     while ($total < $max_run) {
         unless ($sel->execute($days, @events)) {
-            $self->{logger}->log(1, "archive_channel_log: SELECT execute failed ("
-                . ($dbh->errstr // 'unknown') . ")") if $self->{logger};
+            $self->{logger}->log(1, "archive_channel_log: SELECT execute failed") if $self->{logger};
             return undef;
         }
         my @ids;
@@ -3946,15 +3933,18 @@ sub archive_channel_log {
         splice(@ids, $remaining) if @ids > $remaining;
 
         my $in_ids = join(',', ('?') x @ids);
+        # Only fixed stage names may enter the log, never driver text.
+        my $stage = 'insert';
         my $moved = eval {
             my $inserted = $dbh->do(
                 "INSERT IGNORE INTO $atable SELECT * FROM CHANNEL_LOG"
               . " WHERE id_channel_log IN ($in_ids)", undef, @ids);
-            die "insert failed: " . ($dbh->errstr // 'unknown') . "\n"
+            die "archive step failed\n"
                 unless defined $inserted;
             # mb571-B1: existence of the same primary key is not enough. A
             # misconfigured shared archive database could already contain an unrelated
             # row with that id. Verify the copied row identity before deleting live data.
+            $stage = 'verify';
             my ($present) = $dbh->selectrow_array(
                 "SELECT COUNT(*) FROM $atable arch"
               . " JOIN CHANNEL_LOG live ON live.id_channel_log = arch.id_channel_log"
@@ -3966,18 +3956,18 @@ sub archive_channel_log {
               . " AND BINARY COALESCE(arch.userhost,'') = BINARY COALESCE(live.userhost,'')"
               . " AND BINARY COALESCE(arch.publictext,'') = BINARY COALESCE(live.publictext,'')",
                 undef, @ids);
-            die "verify failed: $present/" . scalar(@ids) . " exact row(s) in archive\n"
+            die "archive step failed\n"
                 unless defined $present && $present == scalar(@ids);
+            $stage = 'delete';
             my $deleted = $dbh->do(
                 "DELETE FROM CHANNEL_LOG WHERE id_channel_log IN ($in_ids)",
                 undef, @ids);
-            die "delete failed: " . ($dbh->errstr // 'unknown') . "\n"
+            die "archive step failed\n"
                 unless defined $deleted;
             1;
         };
         unless ($moved) {
-            (my $err = $@ || $dbh->errstr || 'unknown') =~ s/\s+/ /g;
-            $self->{logger}->log(1, "archive_channel_log: batch aborted ($err) — nothing lost, will retry next run");
+            $self->{logger}->log(1, "archive_channel_log: batch aborted ($stage failed) — nothing lost, will retry next run");
             return undef;
         }
         $total += scalar(@ids);
