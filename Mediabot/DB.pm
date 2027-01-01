@@ -11,13 +11,27 @@ use Time::HiRes ();
 #   latin1           -> SET NAMES latin1 (compat héritage)
 #   off              -> ne touche pas au charset/collation de session
 
-# Only a supervised cold start can request the longer systemd retry.
-# Match client transport failures, never localized driver text.
+# Classify transport errors independently of the supervisor policy.
+sub _startup_transport_error {
+    my ($error) = @_;
+    return defined($error) && $error =~ /\A(?:2002|2003|2006|2013|2055)\z/;
+}
+
 sub _startup_connect_exit {
     my ($error) = @_;
     return 1 unless ($ENV{MEDIABOT_SYSTEMD_DB_RETRY} // '') eq '1';
-    return 69 if defined($error) && $error =~ /\A(?:2002|2003|2006|2013|2055)\z/;
-    return 1;
+    return _startup_transport_error($error) ? 69 : 1;
+}
+
+sub _startup_connect_hint {
+    my ($error) = @_;
+    return "Database connection unavailable (DBI $error). Check MariaDB availability, host and port."
+        if _startup_transport_error($error);
+    return 'Access denied (DBI 1045). Check your credentials in mediabot.conf and MariaDB account permissions.'
+        if defined($error) && $error eq '1045';
+    return 'Unknown database (DBI 1049). Check MAIN_PROG_DDBNAME in mediabot.conf.'
+        if defined($error) && $error eq '1049';
+    return 'Check the DBI error above and the [mysql] settings in mediabot.conf.';
 }
 
 sub new {
@@ -82,7 +96,7 @@ sub new {
         if ($status == 69) {
             $logger->log(0, "Database unavailable at startup (DBI $error), deferring retry to systemd");
         } else {
-            $logger->log(0, "Check your credentials in mediabot.conf");
+            $logger->log(0, _startup_connect_hint($error));
         }
         $logger->log(0, "Aborting startup.");
         exit $status;
