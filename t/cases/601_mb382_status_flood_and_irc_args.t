@@ -82,6 +82,44 @@ return sub {
     my $args_eval = eval "package MB382::ArgsHarness; $args_sub; 1;";
     $assert->ok($args_eval, 'IRC message-args helper compiles in isolation');
 
+    # MB2292: feed wire bytes and Unicode through the real UTF-8 log sink.
+    {
+        require Mediabot::IRC::Text;
+        require Mediabot::Log;
+        require Encode;
+        my $topic_sub = _extract_sub_mb382($main, 'on_message_RPL_TOPIC');
+        my $list_sub = _extract_sub_mb382($main, 'on_message_RPL_LIST');
+        my $source = 'package MB2292::Topics; our $mediabot; sub log_debug_args {} '
+            . $args_sub . $topic_sub . $list_sub . ' 1;';
+        eval $source or die $@;
+        no warnings qw(once redefine);
+        local $MB2292::Topics::mediabot = { logger => Mediabot::Log->new(debug_level=>2) };
+        local *MB2292::Message::args = sub { @{$_[0]} };
+        my $text = "Joyeux No\x{eb}l";
+        utf8::upgrade($text);
+        for my $input (Encode::encode('UTF-8',$text), $text, "No\xebl", "0") {
+            my $expected = $input eq '0' ? '0' : $input eq "No\xebl" ? "No\xebl" : $text;
+            my $original = $input;
+            my $output = '';
+            my $msg = bless ['me','#radio',$input], 'MB2292::Message';
+            {
+                local *STDOUT;
+                open STDOUT, '>:encoding(UTF-8)', \$output or die $!;
+                MB2292::Topics::on_message_RPL_TOPIC(undef,$msg);
+                splice @$msg, 2, 0, '7';
+                MB2292::Topics::on_message_RPL_LIST(undef,$msg);
+                shift @$msg;
+                MB2292::Topics::on_message_RPL_LIST(undef,$msg);
+                close STDOUT;
+            }
+            $assert->is($msg->[-1], $original, 'MB2292: original topic unchanged');
+            my $bytes = Encode::encode('UTF-8',$expected);
+            $assert->like($output, qr/Topic for #radio: \Q$bytes\E\n/, 'MB2292: 332 logged once as UTF-8');
+            my @lists = $output =~ /Channel #radio \(7 users\): \Q$bytes\E\n/g;
+            $assert->is(scalar @lists, 2, 'MB2292: 322 with and without recipient');
+        }
+    }
+
     my @list_args = MB382::ArgsHarness::_irc_message_args(
         MB382::ListMessage->new
     );
