@@ -428,7 +428,7 @@ sub _start_reconnect_probe {
         if ($result && $result->{ok} && ($result->{value} // '') eq 'ready') {
             # DBI handles belong to their process. Open a new parent session
             # only after the isolated connection and session setup succeeded.
-            $self->_reconnect_primary($ping_s, undef);
+            $self->_reconnect_primary($ping_s, undef, $started);
             return;
         }
         my $now = _monotonic();
@@ -508,7 +508,7 @@ sub ensure_connected {
 }
 
 sub _reconnect_primary {
-    my ($self, $ping_s, $scope) = @_;
+    my ($self, $ping_s, $scope, $probe_started) = @_;
     $self->{logger}->log(1, 'DB connection lost, reconnecting...') if $self->{logger};
     my $t1 = _monotonic();
     my $new_dbh;
@@ -523,7 +523,10 @@ sub _reconnect_primary {
 
     my $finished = _monotonic();
     my $reconnect_s = $finished - $t1;
-    $self->{reconnect_after} = $finished + 5 if !$reconnect_ok && $reconnect_s >= 1;
+    # Count the isolated probe toward the failed attempt's retry budget.
+    # Keep parent-only timings for the event loop health signal and logs.
+    my $attempt_s = $finished - ($probe_started // $t1);
+    $self->{reconnect_after} = $finished + 5 if !$reconnect_ok && $attempt_s >= 1;
     # mb550-B1: reconnects and availability become Prometheus series.
     $self->_health_metric('inc', 'mediabot_db_reconnects_total',
         { result => ($reconnect_ok ? 'ok' : 'failed') });
