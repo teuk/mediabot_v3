@@ -114,6 +114,7 @@ return sub {
         local *MB1226::Conf::get = sub { $_[1] =~ /DBNAME$/ ? 'fixture_archive' : undef };
         local *MB1226::Session::errstr = sub { 'private driver detail' };
         local *MB1226::Session::fetchrow_array = sub { return if $_[0]{seen}++; return 7 };
+        local *MB1226::Session::err = sub { undef };
         local *MB1226::Session::finish = sub { 1 };
         for my $step (qw(create prepare execute insert verify delete)) {
             local *MB1226::Session::prepare = sub { $step eq 'prepare' ? undef : $_[0] };
@@ -133,6 +134,35 @@ return sub {
             my $lines = join ' ', @{$log->{rows} || []};
             $assert->ok(!defined($result) && $lines =~ /$step|cannot ensure/i
                 && $lines !~ /private driver detail/, "MB2288 $step: safe failure diagnostic");
+        }
+        # MB2289: finish can clear a fetch error. Never move a partial batch.
+        for my $mode (qw(empty partial throw finish clean)) {
+            my ($writes, $finished, $seen, $error) = (0, 0, 0, 0);
+            local *MB1226::Session::prepare = sub { $_[0] };
+            local *MB1226::Session::execute = sub { 1 };
+            local *MB1226::Session::fetchrow_array = sub {
+                return if $mode eq 'clean';
+                return 7 if $mode ne 'empty' && !$seen++;
+                die "private driver detail\n" if $mode eq 'throw';
+                return if $mode eq 'finish';
+                $error = 2013;
+                return;
+            };
+            local *MB1226::Session::err = sub { $error };
+            local *MB1226::Session::finish = sub { ++$finished; $error = 0; $mode ne 'finish' };
+            local *MB1226::Session::do = sub { ++$writes if $_[1] =~ /^(?:INSERT|DELETE)/; 1 };
+            local *MB1226::Session::selectrow_array = sub { 1 };
+            my $log = bless {},'MB1226::Log';
+            my $job = bless {conf=>bless({},'MB1226::Conf'), logger=>$log,
+                dbh=>bless({},'MB1226::Session')},'MB1226::Archive';
+            my $result = eval { $job->archive_channel_log };
+            my $lines = join ' ', @{$log->{rows} || []};
+            $assert->ok(!$@ && $finished == 1 && !$writes,
+                "MB2289 $mode: close cursor once without moving rows");
+            my $stage = $mode eq 'finish' ? 'finish' : 'fetch';
+            $assert->ok($mode eq 'clean' ? defined($result) && $result == 0
+                : !defined($result) && $lines =~ /SELECT $stage failed/ && $lines !~ /private driver detail/,
+                "MB2289 $mode: distinguish an empty result from a failed read");
         }
     }
     # MB2287: a connector exception must never unwind into the scheduler.

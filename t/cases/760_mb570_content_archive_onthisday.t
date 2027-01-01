@@ -111,6 +111,7 @@ $INC{'MB1362/DBI.pm'} = __FILE__;
         }
         return { nick => $r->[0], publictext => $r->[1] };
     }
+    sub err { undef }
     sub finish { 1 }
 }
 
