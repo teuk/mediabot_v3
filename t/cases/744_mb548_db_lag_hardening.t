@@ -146,6 +146,13 @@ return sub {
             local $ENV{MEDIABOT_SYSTEMD_DB_RETRY};
             $assert->ok(Mediabot::DB::_startup_connect_exit(2013) == 1,
                 'standalone startup preserves exit 1');
+            # MB2270: a manual start needs a useful hint even without delayed retry.
+            $assert->ok(!grep({ Mediabot::DB::_startup_connect_hint($_) !~ /MariaDB availability/ }
+                (2002, 2003, 2006, 2013, 2055)), 'transport errors point to connectivity');
+            $assert->like(Mediabot::DB::_startup_connect_hint(1045), qr/credentials/, 'access denied');
+            $assert->like(Mediabot::DB::_startup_connect_hint(1049), qr/MAIN_PROG_DDBNAME/, 'unknown database');
+            $assert->ok(!grep({ Mediabot::DB::_startup_connect_hint($_) =~ /credentials|availability|DDBNAME/ }
+                (undef, 0, '2013x', 1146)), 'unknown failures do not guess a cause');
             $ENV{MEDIABOT_SYSTEMD_DB_RETRY} = '1';
             for my $code (2002, 2003, 2006, 2013, 2055) {
                 $assert->ok(Mediabot::DB::_startup_connect_exit($code) == 69,
