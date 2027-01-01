@@ -141,6 +141,26 @@ return sub {
         $assert->ok(Mediabot::DB::_bounded_timeout('999', 5, 1, 60) == 60, 'timeout: plafonne');
         $assert->ok(Mediabot::DB::_bounded_timeout('abc', 5, 1, 60) == 5, 'timeout: garbage -> defaut');
 
+        # MB2272: a diagnostic SHOW must not publish a disconnected handle.
+        {
+            no warnings qw(once redefine);
+            local *Collation744::prepare = sub { $_[0]{phase} eq 'prepare' ? undef : $_[0] };
+            local *Collation744::execute = sub { $_[0]{phase} ne 'execute' };
+            local *Collation744::fetchrow_array = sub { return () };
+            local *Collation744::err = sub { $_[0]{code} };
+            local *Collation744::finish = sub { $_[0]{code}=0; 1 };
+            for my $phase (qw(prepare execute fetch)) {
+                my $dbh = bless {phase=>$phase, code=>2013}, 'Collation744';
+                my $lost = Mediabot::DB::_check_startup_collation($dbh, L744->new);
+                $assert->is($lost, 2013, "SHOW $phase preserves transport failure before cleanup");
+            }
+            my $log = L744->new;
+            my $dbh = bless {phase=>'execute', code=>1142}, 'Collation744';
+            my $lost = Mediabot::DB::_check_startup_collation($dbh, $log);
+            $assert->ok(!defined($lost) && grep(/couldn't read collation_connection/, $log->texts),
+                'SHOW permission failure remains advisory');
+        }
+
         # MB2271: session SET failures must retain the original handle error.
         {
             no warnings qw(once redefine);
