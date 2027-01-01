@@ -467,8 +467,14 @@ RUN: while (1) {
             $sel->execute($days, @events)
                 or die "SELECT execute failed (" . ($dbh->errstr // 'unknown') . ")\n";
             my @ids;
-            while (my ($id) = $sel->fetchrow_array) { push @ids, $id }
-            $sel->finish;
+            # Check DBI errors before finish can clear them. Never copy a partial read.
+            my $read_ok = eval {
+                while (my ($id) = $sel->fetchrow_array) { push @ids, $id }
+                !$sel->err;
+            };
+            my $finished = eval { $sel->finish };
+            die "SELECT fetch failed, current batch not copied.\n" unless $read_ok;
+            die "SELECT finish failed, current batch not copied.\n" unless $finished;
             last unless @ids;
 
             # plafond STRICT meme si MAX_PER_RUN n'est pas multiple de 5000
@@ -501,7 +507,9 @@ RUN: while (1) {
             die "delete failed: " . ($dbh->errstr // 'unknown') . "\n"
                 unless defined $deleted;
 
-            $total += scalar(@ids);
+            die sprintf("delete count mismatch (expected=%d reported=%d), stopping archive run.\n",
+                scalar(@ids), $deleted) unless $deleted == scalar(@ids);
+            $total += $deleted;
             last if scalar(@ids) < 5000;
         }
     }
