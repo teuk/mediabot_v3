@@ -364,7 +364,7 @@ sub set_metrics {
     my ($self, $metrics) = @_;
     return 0 if $self->_probe_owner_replaced;
     $self->{metrics} = $metrics;
-    $self->_publish_health($self->{dbh} ? 1 : 0);
+    $self->_publish_health($self->dbh ? 1 : 0);
     return 1;
 }
 

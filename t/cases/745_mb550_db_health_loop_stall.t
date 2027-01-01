@@ -486,6 +486,13 @@ return sub {
             my $consumer = {db=>$copy,auth=>{}};
             $copy->bind_legacy_bot($consumer);
             $assert->ok(!$copy->dbh && !$consumer->{dbh}, 'passive reads hide a foreign session');
+            # MB2285: attaching metrics must respect passive handle visibility.
+            my $child_metrics = M745->new;
+            $copy->set_metrics($child_metrics);
+            $assert->ok(($child_metrics->{sets}{mediabot_db_up} // -1) == 0
+                && ($child_metrics->{sets}{mediabot_db_connected} // -1) == 0
+                && !$inherited->{InactiveDestroy} && $opens == 7,
+                'inherited session is down for both gauges without starting recovery');
             $consumer->{dbh} = $consumer->{auth}{dbh} = $inherited;
             my $pings = 0;
             local *DBH745::ping = sub { ++$pings; 1 };
@@ -497,6 +504,9 @@ return sub {
             $assert->ok($private && $private != $inherited && $opens == 8 && !$pings
                 && $consumer->{dbh} == $private && $consumer->{auth}{dbh} == $private,
                 'child opens its own session at the retry deadline');
+            $assert->ok($child_metrics->{sets}{mediabot_db_up}
+                && $child_metrics->{sets}{mediabot_db_connected},
+                'both gauges recover with the child session');
         }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');
