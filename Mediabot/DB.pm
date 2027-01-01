@@ -104,8 +104,13 @@ sub new {
 
     # Appliquer le charset/collation de session selon le mode choisi
     # Only an explicitly initialized connection may become canonical.
-    unless (_initialize_session($dbh, $logger, $mode)) {
+    my $session_error;
+    unless (_initialize_session($dbh, $logger, $mode, \$session_error)) {
         eval { $dbh->disconnect };
+        if (_startup_connect_exit($session_error) == 69) {
+            $logger->log(0, "Database unavailable during session initialization (DBI $session_error), deferring retry to systemd");
+            exit 69;
+        }
         die "DB session initialization failed\n";
     }
 
@@ -145,15 +150,19 @@ sub _session_init_sql {
 
 # Check each session statement before publishing a new handle.
 sub _session_statement {
-    my ($dbh, $logger, $sql, $phase) = @_;
-    my $sth;
+    my ($dbh, $logger, $sql, $phase, $error) = @_;
+    my ($sth, $code);
     my $ok = eval {
         $sth = $dbh->prepare($sql) or die "session prepare failed\n";
         $sth->execute or die "session execute failed\n";
-        die "session statement failed\n" if $sth->err;
+        $code = $sth->err;
+        die "session statement failed\n" if $code;
         1;
     };
-    # Capture failure before finish(), whose error state is unrelated to SET.
+    # Read the failing handle before finish or disconnect replaces its error.
+    if (!$ok && $error) {
+        $$error = $code // eval { ($sth || $dbh)->err };
+    }
     eval { $sth->finish } if $sth;
     eval { $logger->log(1, "DB session $phase initialization failed") }
         if !$ok && $logger;
@@ -161,7 +170,7 @@ sub _session_statement {
 }
 
 sub _apply_session_charset {
-    my ($dbh, $logger, $mode) = @_;
+    my ($dbh, $logger, $mode, $error) = @_;
     return 1 if $mode eq 'off';
     my $charset = $mode eq 'latin1' ? 'latin1' : 'utf8mb4';
     if ($mode ne 'latin1' && $mode ne 'utf8mb4') {
@@ -175,7 +184,7 @@ sub _apply_session_charset {
         "SET COLLATION_CONNECTION = $collation",
     );
     for my $sql (@sql) {
-        return 0 unless _session_statement($dbh, $logger, $sql, 'charset');
+        return 0 unless _session_statement($dbh, $logger, $sql, 'charset', $error);
     }
     return 1;
 }
@@ -183,14 +192,14 @@ sub _apply_session_charset {
 # CHANNEL_LOG.ts is a TIMESTAMP. Require UTC for every application connection;
 # channel-specific civil-time conversion happens explicitly at the query layer.
 sub _apply_session_timezone {
-    my ($dbh, $logger) = @_;
-    return _session_statement($dbh, $logger, q{SET time_zone = '+00:00'}, 'timezone');
+    my ($dbh, $logger, $error) = @_;
+    return _session_statement($dbh, $logger, q{SET time_zone = '+00:00'}, 'timezone', $error);
 }
 
 sub _initialize_session {
-    my ($dbh, $logger, $mode) = @_;
-    return 0 unless _apply_session_charset($dbh, $logger, $mode);
-    return _apply_session_timezone($dbh, $logger);
+    my ($dbh, $logger, $mode, $error) = @_;
+    return 0 unless _apply_session_charset($dbh, $logger, $mode, $error);
+    return _apply_session_timezone($dbh, $logger, $error);
 }
 
 # Reconnexion (même signature que l'implémentation précédente si tu l'appelais)
