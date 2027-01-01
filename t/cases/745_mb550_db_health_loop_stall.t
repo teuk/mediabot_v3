@@ -196,6 +196,8 @@ return sub {
                 my @results = map { scalar $owner->ensure_connected } 1..3;
                 $assert->ok($attempts == 1 && !grep({ defined } @results),
                     'one failed reconnect per PRIVMSG, no stale handle');
+                $assert->ok(!defined($bot->{dbh}) && !defined($bot->{auth}{dbh}),
+                    'MB2278: synchronous failure retires both dead aliases');
                 {
                     local $bot->{_privmsg_db} = {};
                     $owner->ensure_connected;
@@ -300,6 +302,8 @@ return sub {
             my @answers = map { scalar $owner->ensure_connected } 1..3;
             $assert->ok(@jobs == 1 && !$opens && !$owner->dbh && !$metrics->{sets}{mediabot_db_up}
                 && !grep({defined} @answers), 'one pending probe, no blocking fallback or stale result');
+            $assert->ok(!defined($bot->{dbh}) && !defined($bot->{auth}{dbh}),
+                'MB2278: no dead aliases while the isolated probe is pending');
             my $first = shift @jobs;
             $mode = 'offline';
             my $value = $first->{child}->();
@@ -321,6 +325,7 @@ return sub {
                 && $bot->{auth}{dbh} == $owner->dbh && $metrics->{sets}{mediabot_db_up},
                 'child closes its handle and parent publishes its own exactly once');
             $owner->{dbh}{alive} = 0;
+            my $independent = $bot->{auth}{dbh} = DBH745->new(alive=>1);
             for my $failure (qw(busy throw shutdown)) {
                 $mode = $failure;
                 $owner->ensure_connected;
@@ -328,6 +333,8 @@ return sub {
                     && $owner->{reconnect_after} == $now + 5, "$mode defers without synchronous retry");
                 $now += 5;
             }
+            $assert->ok(!defined($bot->{dbh}) && $bot->{auth}{dbh} == $independent,
+                'MB2278: a different auth handle survives failed probe admission');
             $mode = 'queue';
             $owner->ensure_connected;
             (shift @jobs)->{on_done}->({ok=>0,error=>'worker_timeout'});
