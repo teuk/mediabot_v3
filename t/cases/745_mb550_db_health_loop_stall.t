@@ -365,6 +365,17 @@ return sub {
             $now += 5;
             $owner->ensure_connected;
             $assert->ok(@jobs == 1, 'fresh probe admitted after expired readiness cooldown');
+            # MB2275: an operator QUIT can precede final worker cleanup.
+            my $stopping = shift @jobs;
+            $bot->{Quit} = 1;
+            $stopping->{on_done}->($ready) for 1..2;
+            $assert->ok(!$owner->{pending_probe} && !$owner->dbh && $opens == 3
+                && !$metrics->{sets}{mediabot_db_up}, 'QUIT discards pending readiness');
+            $owner->ensure_connected;
+            $assert->ok(!@jobs && !$owner->{pending_probe}, 'QUIT admits no new probe');
+            $bot->{irc_reconnect_requested} = 1;
+            $owner->ensure_connected;
+            $assert->ok(@jobs == 1, 'explicit IRC reconnect still permits probing');
             my $stale = shift @jobs;
             $bot->{db} = bless {}, 'Mediabot::DB';
             $stale->{on_done}->($ready) if $stale;
