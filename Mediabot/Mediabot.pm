@@ -3766,13 +3766,14 @@ sub start_channel_log_archive_async {
         my $db_obj = $self->{db};
         eval { $db_obj->{dbh}{InactiveDestroy} = 1 if $db_obj && $db_obj->{dbh} };
 
-        my ($dbh, $db_error) = $db_obj && eval { $db_obj->can('connect_isolated_handle') }
-            ? $db_obj->connect_isolated_handle
-            : (undef, 'database wrapper has no isolated connector');
+        # A connector exception must not return the child to the scheduler.
+        # Keep driver diagnostics out of the archive log.
+        my $can_connect = $db_obj && eval { $db_obj->can('connect_isolated_handle') };
+        my ($dbh) = $can_connect ? eval { $db_obj->connect_isolated_handle } : ();
         unless ($dbh) {
-            $db_error = 'isolated DB connection failed' unless defined $db_error;
-            $db_error =~ s/[\r\n\0]+/ /g;
-            eval { $self->{logger}->log(1, "channel_log_archive worker: $db_error") if $self->{logger} };
+            my $reason = $can_connect ? 'isolated DB connection failed'
+                : 'database wrapper has no isolated connector';
+            eval { $self->{logger}->log(1, "channel_log_archive worker: $reason") if $self->{logger} };
             POSIX::_exit(2);
         }
 
