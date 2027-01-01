@@ -141,6 +141,25 @@ return sub {
         $assert->ok(Mediabot::DB::_bounded_timeout('999', 5, 1, 60) == 60, 'timeout: plafonne');
         $assert->ok(Mediabot::DB::_bounded_timeout('abc', 5, 1, 60) == 5, 'timeout: garbage -> defaut');
 
+        # MB2271: session SET failures must retain the original handle error.
+        {
+            no warnings qw(once redefine);
+            local $ENV{MEDIABOT_SYSTEMD_DB_RETRY} = '1';
+            local *Session744::prepare = sub { $_[0]{prepare_fail} ? undef : $_[0] };
+            local *Session744::execute = sub { 0 };
+            local *Session744::err = sub { $_[0]{code} };
+            local *Session744::finish = sub { $_[0]{code} = 2013; 1 };
+            for my $case ([1, 'utf8mb4', 2013, 69], [0, 'off', 2006, 69], [0, 'latin1', 1064, 1]) {
+                my ($prepare, $mode, $code, $status) = @$case;
+                my $dbh = bless {prepare_fail=>$prepare, code=>$code}, 'Session744';
+                my $error;
+                my $ok = Mediabot::DB::_initialize_session($dbh, undef, $mode, \$error);
+                $assert->ok(!$ok && defined($error) && $error == $code
+                    && Mediabot::DB::_startup_connect_exit($error) == $status,
+                    "session setup preserves $code before cleanup ($mode)");
+            }
+        }
+
         # MB2252: only supervised startup transport failures use exit 69.
         {
             local $ENV{MEDIABOT_SYSTEMD_DB_RETRY};
