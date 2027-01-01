@@ -3945,7 +3945,7 @@ sub archive_channel_log {
         my $in_ids = join(',', ('?') x @ids);
         # Only fixed stage names may enter the log, never driver text.
         my $stage = 'insert';
-        my $moved = eval {
+        my $removed = eval {
             my $inserted = $dbh->do(
                 "INSERT IGNORE INTO $atable SELECT * FROM CHANNEL_LOG"
               . " WHERE id_channel_log IN ($in_ids)", undef, @ids);
@@ -3974,13 +3974,20 @@ sub archive_channel_log {
                 undef, @ids);
             die "archive step failed\n"
                 unless defined $deleted;
-            1;
+            $deleted;
         };
-        unless ($moved) {
+        unless (defined $removed) {
             $self->{logger}->log(1, "archive_channel_log: batch aborted ($stage failed) — nothing lost, will retry next run");
             return undef;
         }
-        $total += scalar(@ids);
+        # A true zero or an unknown DBI count cannot confirm a full batch.
+        if ($removed != scalar(@ids)) {
+            $self->{logger}->log(1, sprintf(
+                'archive_channel_log: delete count mismatch (expected=%d reported=%d), stopping archive run',
+                scalar(@ids), $removed));
+            return undef;
+        }
+        $total += $removed;
         last if scalar(@ids) < 5000;
     }
     }

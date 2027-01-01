@@ -65,6 +65,7 @@ sub _slurp_759 { my ($p)=@_; open my $fh,'<:encoding(UTF-8)',$p or die "$p: $!";
             $self->{errstr} = $self->{fail_do}{$frag};
             die "do failed\n";
         }
+        return $self->{delete_count} // scalar(@bind) if $sql =~ /^DELETE/;
         return 1;
     }
     sub selectrow_array {
@@ -156,6 +157,21 @@ return sub {
             'ordre strict: CREATE -> SELECT -> INSERT -> VERIFY -> DELETE');
         $assert->like($sql[$i_sel], qr/ts < DATE_SUB\(NOW\(\), INTERVAL \? DAY\)/,
             'predicat en age (rattrapage offline par construction)');
+
+        # MB2290: a defined DBI return value can still mean zero or fewer rows.
+        for my $count ('0E0', 1, -1, 4, 3) {
+            my $db = DBH759->new(ids_batches => [[31,32,33]]);
+            $db->{delete_count} = $count;
+            my $log = L759->new;
+            my $job = _bot_759(dbh=>$db, logger=>$log,
+                conf=>Conf759->new('mysql.CHANNEL_LOG_ARCHIVE_DBNAME'=>'mediabot2'));
+            my $result = $job->archive_channel_log;
+            my @deletes = grep { $_->[0] =~ /^DELETE/ } @{$db->{done}};
+            $assert->ok(@deletes == 1, "MB2290 $count: no duplicate delete");
+            $assert->ok($count == 3 ? defined($result) && $result == 3
+                : !defined($result) && $log->grep_msg(qr/delete count mismatch/)
+                  && !$log->grep_msg(qr/moved \d+/), "MB2290 $count: only a complete delete counts");
+        }
 
         # Verification en echec -> rien supprime
         my $dbh2 = DBH759->new(ids_batches => [ [ 10, 11 ] ], verify_count => 1);

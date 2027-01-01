@@ -66,7 +66,11 @@ $INC{'MB1362/DBI.pm'} = __FILE__;
                        tables => $h{tables} // {} }, $class;
     }
     sub errstr { undef }
-    sub do { my ($self, $sql, undef, @bind) = @_; push @{ $self->{done} }, [ $sql, [ @bind ] ]; 1 }
+    sub do {
+        my ($self, $sql, undef, @bind) = @_;
+        push @{ $self->{done} }, [ $sql, [ @bind ] ];
+        return $sql =~ /^DELETE/ ? scalar(@bind) : 1;
+    }
     sub selectrow_array {
         my ($self, $sql, undef, @bind) = @_;
         push @{ $self->{done} }, [ $sql, [ @bind ] ];
