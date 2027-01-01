@@ -106,6 +106,50 @@ return sub {
         $assert->ok($expected ? @{$bot->{loop}{removed}||[]}==1 : @{$bot->{logger}{rows}||[]}==1,
             "$name: confirmed watcher detached or uncertainty diagnosed");
     }
+    # MB2287: a connector exception must never unwind into the scheduler.
+    for my $mode (qw(throw return missing success)) {
+        no warnings qw(once redefine);
+        local *MB1226::Archive::fork = sub { CORE::fork() };
+        local *MB1226::DB::connect_isolated_handle = sub {
+            die "private driver detail\n" if $mode eq 'throw';
+            return (undef, 'private driver detail') if $mode eq 'return';
+            return (bless({}, 'MB1226::Session'), undef);
+        };
+        local *MB1226::Session::disconnect = sub { 1 };
+        local *MB1226::Archive::archive_channel_log = sub {
+            POSIX::_exit(93) unless $mode eq 'success' && !$_[0]{db}
+                && ref($_[0]{dbh}) eq 'MB1226::Session';
+            return 0;
+        };
+        my $parent = $$;
+        local *MB1226::Log::log = sub {
+            POSIX::_exit(92) if $$ != $parent && $_[2] =~ /private driver detail/;
+        };
+        my $job = bless {conf=>bless({},'MB1226::Conf'), loop=>bless({},'MB1226::Loop'),
+            db=>bless({},'MB1226::DB'), logger=>bless({},'MB1226::Log')},'MB1226::Archive';
+        delete $job->{db} if $mode eq 'missing';
+        my $started = eval { $job->start_channel_log_archive_async };
+        POSIX::_exit(91) if $$ != $parent;
+        my $pid = $job->{_channel_log_archive_pid};
+        die "archive worker did not start" unless $started && $pid;
+        my ($seen, $status);
+        for (1..200) {
+            $seen = CORE::waitpid($pid, POSIX::WNOHANG());
+            $status = $?;
+            last if $seen == $pid || ($seen == -1 && !$!{EINTR});
+            Time::HiRes::usleep(10_000);
+        }
+        if ($seen == 0) {
+            CORE::kill('KILL', $pid);
+            CORE::waitpid($pid, 0);
+            die "archive worker did not exit";
+        }
+        $job->{loop}{callback}->($seen,$status);
+        my $exit = $mode eq 'success' ? 0 : 2;
+        $assert->ok($seen == $pid && $status == ($exit << 8), "MB2287 $mode: safe archive worker exit");
+        $assert->ok(!$job->{_channel_log_archive_pid} && !$job->{_channel_log_archive_started}
+            && $job->{_archive_last_run}{exit} == $exit, "MB2287 $mode: watcher records status and releases slot");
+    }
     # Real child behaviour, with readiness handshake and no event-loop progress.
     require IO::Select;
     for my $ignore (0,1) {
