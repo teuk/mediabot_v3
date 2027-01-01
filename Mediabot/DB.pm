@@ -325,6 +325,7 @@ sub connect_isolated_handle {
 
 sub dbh {
     my ($self) = @_;
+    return undef if $self->_probe_owner_replaced;
     return $self->{dbh};
 }
 
@@ -340,7 +341,7 @@ sub bind_legacy_bot {
 sub _refresh_legacy_handles {
     my ($self) = @_;
     my $bot = $self->{legacy_bot} or return;
-    my $dbh = $self->{dbh} or return;
+    my $dbh = $self->dbh or return;
     $bot->{dbh} = $dbh;
     $bot->{auth}{dbh} = $dbh if $bot->{auth};
 }
@@ -349,6 +350,7 @@ sub _refresh_legacy_handles {
 # Strictly best-effort: without it, health behavior is unchanged.
 sub set_metrics {
     my ($self, $metrics) = @_;
+    return 0 if $self->_probe_owner_replaced;
     $self->{metrics} = $metrics;
     $self->_publish_health($self->{dbh} ? 1 : 0);
     return 1;
@@ -371,11 +373,17 @@ sub _monotonic { Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) }
 
 # A timer or command may retain a DB owner after the bot replaces it.
 # Only enforce ownership in the IRC process that enabled async probes.
-sub _retired_probe_owner {
+sub _probe_owner_replaced {
     my ($self) = @_;
     return 0 unless ($self->{probe_pid} // 0) == $$;
     my $bot = $self->{legacy_bot};
-    return 0 if $bot && $bot->{db} && $bot->{db} == $self;
+    return !$bot || !$bot->{db} || $bot->{db} != $self;
+}
+
+# Passive handle reads must not cancel probes or start new work.
+sub _retired_probe_owner {
+    my ($self) = @_;
+    return 0 unless $self->_probe_owner_replaced;
     delete $self->{pending_probe};
     return 1;
 }

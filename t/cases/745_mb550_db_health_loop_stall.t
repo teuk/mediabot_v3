@@ -395,6 +395,16 @@ return sub {
             $owner->{dbh} = DBH745->new(alive=>1);
             $assert->ok(!$owner->ensure_connected && $live->ensure_connected == $bot->{auth}{dbh},
                 'only the active owner returns its handle');
+            # MB2277: passive reads and late bindings must respect the same owner.
+            $assert->ok(!defined($owner->dbh) && $live->dbh == $bot->{dbh},
+                'passive lookup hides the retired connection');
+            $owner->bind_legacy_bot($bot);
+            $assert->ok($bot->{dbh} == $live->dbh && $bot->{auth}{dbh} == $live->dbh,
+                'late binding preserves both live handles');
+            $owner->{dbh} = undef;
+            $owner->set_metrics($metrics);
+            $assert->ok($metrics->{sets}{mediabot_db_up} && $metrics->{sets}{mediabot_db_connected},
+                'late metrics binding cannot publish a false outage');
         }
         # Injection cablee dans mediabot.pl.
         my $main_src = _slurp_745('mediabot.pl');
