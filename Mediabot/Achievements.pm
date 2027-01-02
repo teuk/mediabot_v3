@@ -2752,10 +2752,24 @@ sub _next_ready_check {
     return;
 }
 
+# A rejected watcher cannot reap for us. Retry on the existing one-second
+# scheduler tick, even with no queued checks. Never poll a watched child.
+sub _collect_unwatched_worker {
+    my ($self) = @_;
+    my $pid = $self->{_unwatched_pid} or return 1;
+    my $seen = waitpid($pid, POSIX::WNOHANG());
+    return 0 unless $seen == $pid || ($seen == -1 && $!{ECHILD});
+    delete $self->{_unwatched_pid};
+    delete $self->{_worker_children}{$pid};
+    delete $self->{_worker_children} unless keys %{$self->{_worker_children}};
+    return 1;
+}
+
 sub start_next_check_async {
     my ($self) = @_;
     return 0 if $self->{_shutting_down} || $self->{_worker_inflight};
 
+    return 0 if $self->{_unwatched_pid} && !$self->_collect_unwatched_worker;
     my ($key, $entry) = $self->_next_ready_check;
     return 0 unless defined $key && ref($entry) eq 'HASH';
 
@@ -3142,25 +3156,15 @@ sub _spawn_check_worker {
         1;
     };
     unless ($watch_ok) {
-        # No watcher accepted ownership: retire callbacks and collect our child
-        # here, rather than leaving an unowned zombie after the setup failure.
         $state->{finalized} = 1;
         $finish = undef;
-        kill 'KILL', $pid;
         eval { close $pipe };
-        my $reaped = 0;
-        for (1 .. 20) {
-            my $seen = waitpid($pid, POSIX::WNOHANG());
-            if ($seen == $pid || ($seen == -1 && $!{ECHILD})) {
-                $reaped = 1;
-                last;
-            }
-            last if $seen == -1 && !$!{EINTR};
-            Time::HiRes::sleep(0.005);
+        unless ($state->{child_done}) {
+            kill 'KILL', $pid;
+            $self->{_worker_children}{$pid} = { pid => $pid };
+            $self->{_unwatched_pid} = $pid;
+            $self->_collect_unwatched_worker;
         }
-        eval { $self->_log(1,
-            'Achievements: worker watcher setup failed; child reap unconfirmed') }
-            unless $reaped;
         $done->({ ok => 0, error => 'worker_setup', stage => 'watch_process',
             detail => 'could not register child process watcher' });
         return 1;
@@ -3298,6 +3302,7 @@ sub shutdown_worker {
             my $seen = waitpid($pid, POSIX::WNOHANG());
             if ($seen == $pid || ($seen == -1 && $!{ECHILD})) {
                 my $proc = delete $children->{$pid};
+                delete $self->{_unwatched_pid} if ($self->{_unwatched_pid} // 0) == $pid;
                 eval { $proc->{loop}->unwatch_process($pid) } if $proc->{loop};
                 return 1;
             }

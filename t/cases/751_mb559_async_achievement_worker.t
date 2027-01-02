@@ -183,7 +183,10 @@ return sub {
         my $closed=close $probe;
         $assert->ok($closed,'native watcher-rejection probe exits successfully');
         my $r=JSON::PP::decode_json($json);
-        $assert->ok($r->{reaped},'rejected watcher leaves no unreaped child');
+        $assert->ok($r->{shutdown_reap},'shutdown collects rejected child before the next tick');
+        $assert->ok($r->{polls}==1,'watch rejection polls only once on the IRC loop');
+        $assert->ok($r->{owned},'unconfirmed child stays owned after watch rejection');
+        $assert->ok($r->{released} && $r->{reaped},'idle scheduler tick collects rejected child');
         $assert->ok($r->{returned}==1 && $r->{count}==1,
             'watch rejection preserves handled-launch return and one completion');
         $assert->ok(!$r->{result}{ok} && $r->{result}{error} eq 'worker_setup'
