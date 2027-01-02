@@ -3491,33 +3491,33 @@ sub check_msg {
     # configurable threshold.  This preserves mb450's "do not scan when an
     # unlock is impossible" rule while finally honouring [achievements]
     # overrides below the old hard-coded value of 50.
-    my $timezone = $self->_channel_timezone($channel);
-    my $sql_timezone = $timezone eq 'UTC' ? '+00:00' : $timezone;
-    my $event_epoch = $self->{_worker_event_epoch};
-    my $local_hour = $self->_channel_local_hour($timezone, $event_epoch);
-    my @hour_candidates = !defined($local_hour) ? ()
-        : $local_hour >= 0 && $local_hour <= 5
-            ? qw(night_owl midnight_regular creature_night witching_hour)
-        : $local_hour >= 6 && $local_hour <= 8
-            ? qw(early_bird)
-        : ();
+    # Check the cooldown before resolving the timezone or a missing profile.
+    my $hb_last = $self->{_hourband_check_ts}{$cache_key} // 0;
+    if ((time() - $hb_last) >= 3600) {
+        my $timezone = $self->_channel_timezone($channel);
+        my $sql_timezone = $timezone eq 'UTC' ? '+00:00' : $timezone;
+        my $event_epoch = $self->{_worker_event_epoch};
+        my $local_hour = $self->_channel_local_hour($timezone, $event_epoch);
+        my @hour_candidates = !defined($local_hour) ? ()
+            : $local_hour >= 0 && $local_hour <= 5
+                ? qw(night_owl midnight_regular creature_night witching_hour)
+            : $local_hour >= 6 && $local_hour <= 8
+                ? qw(early_bird)
+            : ();
 
-    my $hour_unlocked = $self->get_for_nick($nick, $channel);
-    my @hour_pending = grep { !exists $hour_unlocked->{$_} } @hour_candidates;
-    if (@hour_pending) {
-        my $hour_floor;
-        for my $id (@hour_pending) {
-            my $threshold = $self->threshold($id);
-            next unless defined($threshold) && $threshold > 0;
-            $hour_floor = $threshold
-                if !defined($hour_floor) || $threshold < $hour_floor;
-        }
+        my $hour_unlocked = @hour_candidates ? $self->get_for_nick($nick, $channel) : {};
+        my @hour_pending = grep { !exists $hour_unlocked->{$_} } @hour_candidates;
+        if (@hour_pending) {
+            my $hour_floor;
+            for my $id (@hour_pending) {
+                my $threshold = $self->threshold($id);
+                next unless defined($threshold) && $threshold > 0;
+                $hour_floor = $threshold
+                    if !defined($hour_floor) || $threshold < $hour_floor;
+            }
 
-        if (defined($hour_floor) && $n >= $hour_floor) {
-            my $hb_key  = lc($nick) . "\x00" . lc($channel // "");
-            my $hb_last = $self->{_hourband_check_ts}{$hb_key} // 0;
-            if ((time() - $hb_last) >= 3600) {
-                $self->{_hourband_check_ts}{$hb_key} = time();
+            if (defined($hour_floor) && $n >= $hour_floor) {
+                $self->{_hourband_check_ts}{$cache_key} = time();
                 my ($night, $morn) = $self->_timed_check('hour_band', $nick, $channel, sub {
                     my $sql_h = qq{
                         SELECT
@@ -3584,10 +3584,10 @@ sub check_msg {
     # mb118-IMP4: hook polyphony — check 1× / heure / nick. Compte les canaux
     # publics où le nick a parlé. Déplacé ici depuis mbMood_ctx pour ne plus
     # dépendre d'un trigger explicite.
-    if (!exists $self->get_for_nick($nick, $channel)->{polyphony}) {
-        my $now_p = time();
-        my $last_p = $self->{_polyphony_check_ts}{lc($nick)} // 0;
-        if (($now_p - $last_p) >= 3600) {
+    my $now_p = time();
+    my $last_p = $self->{_polyphony_check_ts}{lc($nick)} // 0;
+    if (($now_p - $last_p) >= 3600) {
+        if (!exists $self->get_for_nick($nick, $channel)->{polyphony}) {
             $self->{_polyphony_check_ts}{lc($nick)} = $now_p;
             my ($nchan) = $self->_timed_check('polyphony', $nick, $channel, sub {
                 my $sql_p = qq{
