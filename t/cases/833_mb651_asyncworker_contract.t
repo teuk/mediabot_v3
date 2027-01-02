@@ -533,6 +533,51 @@ return sub {
     $assert->is($watch_fail[0]{stage}, 'watch_process',
         'mb651-833: watch_process setup failure identifies ownership stage');
 
+    # MB2295: delay collection deterministically, without delaying the loop.
+    $assert->ok($loop_watch_fail->run_until(sub { !keys %Mediabot::AsyncWorker::CHILDREN }),
+        'rejected watcher eventually releases the child');
+    for my $mode (qw(timer retry shutdown)) {
+        no warnings qw(once redefine);
+        my $loop = AW651::Loop->new(fail_watch => 1);
+        local *AW651::Loop::unwatch_process = sub { 1 };
+        my ($pid, $calls, $sleeps) = (0, 0, 0);
+        my $parent = $$;
+        my $sleep = \&Time::HiRes::sleep;
+        {
+            my $add = AW651::Loop->can('add');
+            local *AW651::Loop::add = sub {
+                die "synthetic timer refusal\n" if $mode eq 'retry';
+                $add->(@_);
+            };
+            # Hold the child alive until the parent can check ownership.
+            local *Mediabot::AsyncWorker::_signal_child = sub { $pid = $_[0]{pid}; 1 };
+            local *Time::HiRes::sleep = sub {
+                ++$sleeps if $$ == $parent;
+                $sleep->($_[0]);
+            };
+            Mediabot::AsyncWorker->start(
+                loop => $loop, child => sub { $sleep->(5); return 1 },
+                on_done => sub { ++$calls },
+            );
+        }
+        $assert->is($sleeps, 0, 'MB2295: rejected watcher never sleeps in the parent');
+        $assert->ok($pid && $calls == 1 && Mediabot::AsyncWorker->capacity_snapshot->{occupied} == 1,
+            'MB2295: result delivered but physical slot retained');
+        if ($mode eq 'shutdown') {
+            my $report = Mediabot::AsyncWorker->shutdown_loop($loop);
+            $assert->ok($report->{ok} && !$report->{remaining}, 'MB2295: shutdown collects pending child');
+        } else {
+            kill 'KILL', $pid if $pid > 0;
+        }
+        Mediabot::AsyncWorker::_available_slots(0) if $mode eq 'retry';
+        my $gone = $loop->run_until(sub { !keys %Mediabot::AsyncWorker::CHILDREN }, 1);
+        $assert->ok($gone && $calls == 1, 'MB2295: deferred collection releases slot without redelivery');
+        if (!$gone && $pid > 0) {
+            kill 'KILL', $pid;
+            waitpid($pid, 0);
+        }
+    }
+
     # Invalid event-loop contract fails before fork and still reports once.
     {
         package AW651::BadLoop;

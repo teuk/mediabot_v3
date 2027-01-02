@@ -89,6 +89,11 @@ sub capacity_snapshot {
 
 sub _available_slots {
     my ($rss) = @_;
+    # If even timer registration failed, retry once on the next admission.
+    for my $worker (values %CHILDREN) {
+        next unless $worker && $worker->{reap_pending};
+        $worker->_reap_unwatched;
+    }
     return capacity_snapshot()->{$rss ? 'rss_poll' : 'ordinary'};
 }
 
@@ -265,20 +270,9 @@ sub start {
         eval { close $read_fh };
         delete $self->{read_fh};
 
-        # watch_process never accepted ownership of this PID, so there is no
-        # IO::Async reaping race on this exceptional setup path. Give SIGKILL
-        # a short bounded window to make the child collectable and reap it.
-        eval {
-            require POSIX;
-            for (1 .. 20) {
-                my $seen = waitpid($pid, POSIX::WNOHANG());
-                if ($seen == $pid || ($seen == -1 && $! == ECHILD)) {
-                    $self->{child_done} = 1; $self->_forget_child; last;
-                }
-                Time::HiRes::sleep(0.005);
-            }
-            1;
-        };
+        # watch_process never accepted ownership of this PID. Only this
+        # setup path reaps it manually, without sleeping in the event loop.
+        $self->_reap_unwatched;
 
         $self->_complete(_error_result(
             'worker_setup', 'watch_process', $error,
@@ -834,6 +828,33 @@ sub _complete {
     return 1;
 }
 
+# MB2295: only for children whose process watcher rejected registration.
+sub _reap_unwatched {
+    my ($self) = @_;
+    return if $self->{retired} || $self->{child_done} || $self->{owner_pid} != $$;
+    delete $self->{reap_pending};
+    my $seen = waitpid($self->{pid}, POSIX::WNOHANG());
+    if ($seen == $self->{pid} || ($seen == -1 && $! == ECHILD)) {
+        $self->{child_done} = 1;
+        $self->_forget_child;
+        return;
+    }
+
+    my $weak = $self;
+    weaken($weak);
+    my $fired;
+    my $timer = eval { $self->_new_timer(0.05, sub {
+        return if $fired++;
+        my $worker = $weak or return;
+        return if $worker->{owner_pid} != $$;
+        my $expired = delete $worker->{reap_timer} or return;
+        eval { $worker->{loop}->remove($expired) };
+        $worker->_reap_unwatched;
+    }) };
+    if ($timer) { $self->{reap_timer} = $timer }
+    else { $self->{reap_pending} = 1 unless $self->{retired} }
+}
+
 # Physical ownership is independent of ACTIVE's logical result lifetime.
 sub _forget_child {
     my ($self) = @_;
@@ -875,7 +896,7 @@ sub shutdown_loop {
         $w->{buffer} = '';
     }
     for my $w (@workers) {
-        for my $slot (qw(timeout_timer kill_timer force_timer)) {
+        for my $slot (qw(timeout_timer kill_timer force_timer reap_timer)) {
             my $timer = delete $w->{$slot} or next;
             $w->{shutdown_cleanup_errors}++ unless eval { $timer->stop; 1 };
             $w->{shutdown_cleanup_errors}++ unless eval { $loop->remove($timer); 1 };
