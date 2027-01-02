@@ -2420,7 +2420,15 @@ my $report_weekly_minute = eval {
     $mediabot->{conf}->get_int('main.REPORT_WEEKLY_MINUTE',
         default => 0, min => 0, max => 59)
 } // 0;
-my $report_timezone = strftime('%Z %z', localtime(time()));
+# MB2294: compare the service clock with UTC using a single instant.
+sub _report_clock {
+    my ($epoch) = @_;
+    my @local = localtime($epoch);
+    return strftime('%Z %z', @local)
+        . strftime(' local=%Y-%m-%dT%H:%M:%S', @local)
+        . strftime(' utc=%Y-%m-%dT%H:%M:%SZ', gmtime($epoch));
+}
+my $report_timezone = _report_clock(time());
 $mediabot->{logger}->log(2, sprintf(
     'Report schedule: daily=%02d:%02d weekly=wday%d %02d:%02d timezone=%s',
     $report_daily_hour, $report_daily_minute,

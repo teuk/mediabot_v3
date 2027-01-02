@@ -12,6 +12,7 @@ use strict;
 use warnings;
 use IO::Async::Timer::Periodic;
 use Time::HiRes ();
+use POSIX ();
 use IO::Async::Timer::Countdown;
 use Scalar::Util qw(weaken refaddr);
 
@@ -330,10 +331,13 @@ sub _arm_calendar {
         return 0;
     }
 
+    # Use the target offset, which can differ from the offset at startup.
     my @lt = localtime($next);
+    my $zone = POSIX::strftime('%Z %z', @lt);
+    my $utc = POSIX::strftime('%Y-%m-%dT%H:%M:%SZ', gmtime($next));
     my $when = sprintf('%04d-%02d-%02d %02d:%02d:%02d',
         $lt[5] + 1900, $lt[4] + 1, $lt[3], $lt[2], $lt[1], $lt[0]);
-    $self->_log(3, "Scheduler: armed '$name' for $when (in ${delay}s)");
+    $self->_log(3, "Scheduler: armed '$name' for $when (in ${delay}s) timezone=$zone utc=$utc");
     return 1;
 }
 
