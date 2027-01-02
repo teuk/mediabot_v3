@@ -3,6 +3,14 @@ use warnings;
 use JSON::PP;
 use Time::HiRes qw(time sleep);
 use POSIX qw(WNOHANG);
+# Keep the real child uncollected during watcher rejection, even on a fast host.
+our ($hold_wait, $polls);
+BEGIN {
+    *CORE::GLOBAL::waitpid = sub ($$) {
+        if ($hold_wait && $_[1] == WNOHANG) { ++$polls; return 0 }
+        return CORE::waitpid($_[0], $_[1]);
+    };
+}
 use Mediabot::Achievements;
 {
     package MB1220::RejectLoop;
@@ -17,15 +25,41 @@ my $loop=bless {},'MB1220::RejectLoop';
 my $log=bless {},'MB1220::Log';
 my $a=bless {bot=>{loop=>$loop},logger=>$log},'Mediabot::Achievements';
 my @results;
+$hold_wait=1;
 my $start=time;
 my $returned=$a->_spawn_check_worker({nick=>'Probe',channel=>'#offline'},sub {push @results,$_[0]});
 my $elapsed=time-$start;
 # Observe the postcondition before fixture cleanup: a successful reap means ECHILD.
 my $pid=$loop->{pid} or die 'worker was not forked';
+$hold_wait=0;
+my $owned=exists($a->{_worker_children}{$pid}) ? 1 : 0;
+my $deadline=time+2;
+while (exists($a->{_worker_children}{$pid}) && time<$deadline) {
+    $a->start_next_check_async;
+    sleep 0.005;
+}
+my $released=!exists($a->{_worker_children}{$pid}) ? 1 : 0;
 my $seen=waitpid($pid,WNOHANG);
 my $no_child=$seen==-1 && $!{ECHILD} ? 1:0;
 # The baseline leaks ownership; always clean our own child even on a failed test.
 if ($seen==0) {kill 'KILL',$pid;while(waitpid($pid,0)==-1 && $!{EINTR}) {}}
+# Final shutdown may precede the next tick.
+my $shutdown_reap;
+{
+    my $l=bless {},'MB1220::RejectLoop';
+    my $worker=bless {bot=>{loop=>$l},logger=>$log},'Mediabot::Achievements';
+    my $count=0;
+    local $polls=0;
+    $hold_wait=1;
+    $worker->_spawn_check_worker({},sub {++$count});
+    $hold_wait=0;
+    my $child=$l->{pid} or die 'shutdown probe did not fork';
+    my $closed=$worker->shutdown_worker;
+    my $status=waitpid($child,WNOHANG);
+    $shutdown_reap=($status==-1 && $!{ECHILD} && $closed && $count==1
+        && !$worker->{_unwatched_pid} && !$worker->{_worker_children}) ? 1:0;
+    if ($status==0) {kill 'KILL',$child;while(waitpid($child,0)==-1 && $!{EINTR}) {}}
+}
 my @setup;
 require IO::Async::Loop;
 require IO::Async::Stream;
@@ -282,4 +316,4 @@ for my $replacement (0,1) {
 }
 
 print encode_json({detached=>\@detached,shutdown=>\@shutdown,retired=>\@retired,timeout=>\@timeout,setup=>\@setup,returned=>$returned,count=>scalar(@results),result=>$results[0],
-    reaped=>$no_child,elapsed=>$elapsed,registered=>exists($a->{_worker_process})?1:0});
+    shutdown_reap=>$shutdown_reap,polls=>$polls,owned=>$owned,released=>$released,reaped=>$no_child,elapsed=>$elapsed,registered=>exists($a->{_worker_process})?1:0});
