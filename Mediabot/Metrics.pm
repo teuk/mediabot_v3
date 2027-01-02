@@ -26,6 +26,7 @@ sub new {
         loop      => $args{loop},
         logger    => $args{logger},
         started   => time(),
+        started_monotonic => Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()),
         listener  => undef,
         metrics   => {},
         radio_status_provider => undef,
@@ -583,6 +584,15 @@ sub set_channel_log_queue {
     $self->{channel_log_oldest} = $depth ? $oldest : undef;
 }
 
+# Keep started in Unix seconds for start_time_seconds and legacy callers.
+sub uptime_seconds {
+    my ($self) = @_;
+    my $elapsed = defined $self->{started_monotonic}
+        ? Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) - $self->{started_monotonic}
+        : time() - $self->{started};  # instance created before module reload
+    return $elapsed > 0 ? int($elapsed) : 0;
+}
+
 sub render_prometheus {
     my ($self) = @_;
 
@@ -611,7 +621,7 @@ sub render_prometheus {
         defined($oldest) && $now > $oldest ? $now - $oldest : 0);
 
     # dynamic values refreshed at render time
-    $self->set('mediabot_uptime_seconds', $now - $self->{started});
+    $self->set('mediabot_uptime_seconds', $self->uptime_seconds);
 
     my @out;
 

@@ -215,15 +215,27 @@ return sub {
     # 11. render_prometheus — uptime recalculé dynamiquement
     # -------------------------------------------------------------------------
     {
+        no warnings 'redefine';
+        my $tick = 100.25;
+        local *Time::HiRes::clock_gettime = sub { $tick };
         my $m = $make_metrics->();
-        my $out1 = $m->render_prometheus();
-        sleep(1);
-        my $out2 = $m->render_prometheus();
-
-        my ($u1) = $out1 =~ /mediabot_uptime_seconds (\d+)/;
-        my ($u2) = $out2 =~ /mediabot_uptime_seconds (\d+)/;
-        $assert->ok(defined $u1 && defined $u2 && $u2 >= $u1,
-            'uptime: croît entre deux appels à render_prometheus');
+        my $epoch = $m->{started};
+        for my $case ([0, 0], [3600, 6], [-3600, 12]) {
+            my ($shift, $elapsed) = @$case;
+            # Move the wall-clock origin relative to now, keeping the
+            # original exported start timestamp and monotonic origin.
+            $m->{started} = $epoch + $shift;
+            $tick = 100.25 + $elapsed;
+            delete $m->{_render_cache};
+            my $out = $m->render_prometheus();
+            my ($up) = $out =~ /^mediabot_uptime_seconds (\S+)$/m;
+            $assert->is($up, $elapsed, "uptime follows elapsed seconds with origin shift $shift");
+            $assert->is($m->get('mediabot_start_time_seconds'), $epoch,
+                "start timestamp remains Unix time with origin shift $shift");
+        }
+        delete $m->{started_monotonic};
+        $m->{started} = CORE::time() + 3600;
+        $assert->is($m->uptime_seconds, 0, 'pre-reload uptime cannot be negative');
     }
 
     # -------------------------------------------------------------------------
