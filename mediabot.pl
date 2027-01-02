@@ -4842,8 +4842,9 @@ sub on_message_TOPIC {
         channel => $target_name, nick => $sNick, ident => $sIdent,
         host    => $sHost, topic => $text,
         is_self => ($sNick eq $self->nick ? 1 : 0)); };
-        if (defined($mediabot->{conf}->get('main.MAIN_PROG_LIVE')) && ($mediabot->{conf}->get('main.MAIN_PROG_LIVE') == 1)) {
-        $mediabot->{logger}->log(0,"[LIVE] <$target_name> * $sNick changes topic to '$text'");
+    if (defined($mediabot->{conf}->get('main.MAIN_PROG_LIVE')) && ($mediabot->{conf}->get('main.MAIN_PROG_LIVE') == 1)) {
+        my $display_topic = Mediabot::IRC::Text::decode_irc_text($text);
+        $mediabot->{logger}->log(0,"[LIVE] <$target_name> * $sNick changes topic to '$display_topic'");
     }
     $mediabot->logBotAction($message,"topic",$sNick,$target_name,$text);
 }
