@@ -2541,7 +2541,8 @@ $scheduler->add(
     name      => 'health_check',
     interval  => 21600,  # W6: every 6 hours
     cb        => sub {
-        my $uptime = time() - (($mediabot->{metrics} ? $mediabot->{metrics}->{started} : undef) // time());  # mb384-B1: pas d'autoviv
+        my $metrics = $mediabot->{metrics};
+        my $uptime = eval { $metrics->uptime_seconds } // 0;
         my $d = int($uptime/86400); my $h = int(($uptime%86400)/3600);
         my $m = int(($uptime%3600)/60);
         my $uptime_str = "${d}d ${h}h ${m}m";
@@ -2549,12 +2550,7 @@ $scheduler->add(
         my $cd_count   = scalar keys %{ $mediabot->{_karma_cooldown}  // {} };
         # Report the last owner state without a second network round trip.
         my $db_ok = eval { $mediabot->{db}->dbh } ? 1 : 0;
-        # FF10: update uptime gauge outside the log string construction.
-        eval {
-            my $up = time() - ($mediabot->{_start_time} // time());
-            $mediabot->{metrics}->set('mediabot_uptime_seconds', $up)
-                if $mediabot->{metrics} && $mediabot->{metrics}->can('set');
-        };
+        eval { $metrics->set('mediabot_uptime_seconds', $uptime) } if $metrics;
 
         $mediabot->{logger}->log(3,
             "[health_check] uptime=$uptime_str last_db=" . ($db_ok ? 'ok' : 'FAIL')
