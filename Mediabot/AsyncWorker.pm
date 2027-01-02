@@ -270,8 +270,8 @@ sub start {
         eval { close $read_fh };
         delete $self->{read_fh};
 
-        # No watcher owns collection. Keep the physical slot until reaped,
-        # but never sleep in the caller's event loop.
+        # watch_process never accepted ownership of this PID. Only this
+        # setup path reaps it manually, without sleeping in the event loop.
         $self->_reap_unwatched;
 
         $self->_complete(_error_result(
