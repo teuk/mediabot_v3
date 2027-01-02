@@ -168,7 +168,7 @@ return sub {
     ) {
         my ($hour, $hold_hour, $hold_poly, $reads, $checks) = @$case;
         my $db = bless { reads => 0 }, 'MB2297ProfileDB';
-        my $now = time();
+        my $now = CORE::time();  # Match check_msg even if the runner imports high-resolution time.
         my $probe = bless {
             bot => {}, storage => 'db', _scoped_dbh => $db,
             _channel_ids => { '#test' => 7 },
