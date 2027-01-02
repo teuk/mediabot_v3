@@ -214,6 +214,30 @@ return sub {
         my $check = $render->();
         $assert->like($check, qr/VERIFIED.*checked:/s, 'MB1948: verification has its own timestamp');
         $assert->ok($check !~ /SUCCESS|started:|finished:|->/, 'MB1948: no synthetic deployment');
+        {
+            local $record->{phase} = 'completed';
+            local $record->{old_version} = $local;
+            my $same = $render->();
+            $assert->like($same, qr/last: UNCHANGED.*finished:/s,
+                'MB2299: same-version completion retains its timestamp');
+            $assert->unlike($same, qr/SUCCESS|->/,
+                'MB2299: no fictitious version change');
+
+            local $record->{target_version} = '3.10dev-20261224_074303';
+            my $miss = $render->();
+            $assert->like($miss, qr/last: TARGET MISMATCH.*target: 3\.10dev-20261224_074303/s,
+                'MB2299: missed target takes precedence over unchanged version');
+            $assert->unlike($miss, qr/SUCCESS|UNCHANGED|->/,
+                'MB2299: target is never presented as installed');
+            $record->{old_version} = '3.9';
+            $assert->like($render->(), qr/last: TARGET MISMATCH/,
+                'MB2299: a changed version can still miss the requested target');
+            delete $record->{target_version};
+            $assert->like($render->(), qr/last: SUCCESS/,
+                'MB2299: legacy completion without a target remains readable');
+            $assert->ok(!$network && !$spawned && !$eligibility,
+                'MB2299: diagnostics stay local and read-only');
+        }
         $local = undef;
         $assert->like($render->(), qr/local: unknown.*no matching update record/s,
             'MB1948: missing local version cannot corroborate success');
