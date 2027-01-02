@@ -7,7 +7,7 @@ use Test::More;
 use FindBin qw($Bin);
 use Scalar::Util qw(refaddr);
 use Time::Local qw(timelocal_posix);
-use POSIX qw(tzset mktime);
+use POSIX qw(tzset mktime strftime);
 
 BEGIN {
     unshift @INC, "$Bin/../..";
@@ -72,6 +72,10 @@ my $info = $sched->task_info('calendar_probe');
 is($info->{mode}, 'calendar', 'calendar mode registered');
 ok($info->{started}, 'calendar task autostarted');
 ok($info->{next_run} > time(), 'exact next_run epoch exposed');
+my $armed = (grep { /Scheduler: armed 'calendar_probe'/ } map { $_->[1] } @{$log->{lines}})[0];
+my $utc_target = strftime('%Y-%m-%dT%H:%M:%SZ', gmtime($info->{next_run}));
+like($armed, qr/timezone=.* utc=\Q$utc_target\E$/, 'calendar log identifies exact UTC target');
+
 is($schedule_calls, 1, 'next epoch calculated at start');
 is(scalar @IO::Async::Timer::Countdown::CREATED, 1, 'one countdown created initially');
 
@@ -164,6 +168,23 @@ sub extract_sub {
 }
 
 my $main = slurp('mediabot.pl');
+# MB2294: the local hour repeats at fall-back, but the UTC instants differ.
+my $clock = extract_sub($main, '_report_clock');
+eval "$clock\n1;" or die $@;
+{
+    local $ENV{TZ} = 'Europe/Paris';
+    tzset();
+    is(_report_clock(1798830927),
+        'CET +0100 local=2027-01-01T20:15:27 utc=2027-01-01T19:15:27Z',
+        'winter startup pairs service time and UTC');
+    is(_report_clock(1792888200),
+        'CEST +0200 local=2026-10-25T02:30:00 utc=2026-10-25T00:30:00Z',
+        'first occurrence of the repeated hour');
+    is(_report_clock(1792891800),
+        'CET +0100 local=2026-10-25T02:30:00 utc=2026-10-25T01:30:00Z',
+        'second occurrence of the repeated hour');
+}
+tzset();
 my $helpers = join "\n", map { extract_sub($main, $_) }
     qw(_local_epoch_for_day_offset _next_daily_epoch _next_weekly_epoch);
 my $compiled = eval "$helpers\n1;";
