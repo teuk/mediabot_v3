@@ -406,13 +406,21 @@ sub _show_update_status {
         failed      => 'FAILED',
         rolled_back => 'ROLLED BACK',
     );
-    _say($ctx, sprintf('  last: %s  |  phase: %s',
-        $label{ $data->{state} } // uc($data->{state}),
-        $data->{phase}));
-
     my $from = $data->{old_version};
-    my $to = $data->{installed_version} // $data->{target_version};
-    if (defined($from) || defined($to)) {
+    my $target = $data->{target_version};
+    my $to = $data->{installed_version} // $target;
+
+    # A successful run can reinstall the same VERSION or miss its target.
+    # Keep the durable state intact for other consumers.
+    my $success = $data->{state} eq 'success';
+    my $unchanged = $success && defined($from) && $from eq $local;
+    my $missed = $success && defined($target) && length($target) && $target ne $local;
+    my $result = $missed ? 'TARGET MISMATCH'
+        : $unchanged ? 'UNCHANGED' : $label{ $data->{state} };
+    _say($ctx, sprintf('  last: %s  |  phase: %s', $result, $data->{phase}));
+    _say($ctx, '  target: ' . $target) if $missed;
+
+    if (!$unchanged && (defined($from) || defined($to))) {
         _say($ctx, sprintf('  version: %s -> %s',
             defined($from) && length($from) ? $from : '?',
             defined($to)   && length($to)   ? $to   : '?'));
