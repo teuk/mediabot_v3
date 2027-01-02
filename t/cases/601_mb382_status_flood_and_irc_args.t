@@ -89,11 +89,25 @@ return sub {
         require Encode;
         my $topic_sub = _extract_sub_mb382($main, 'on_message_RPL_TOPIC');
         my $list_sub = _extract_sub_mb382($main, 'on_message_RPL_LIST');
+        require Scalar::Util;
+        my $live_sub = _extract_sub_mb382($main, 'on_message_TOPIC');
         my $source = 'package MB2292::Topics; our $mediabot; sub log_debug_args {} '
-            . $args_sub . $topic_sub . $list_sub . ' 1;';
+            . $args_sub . $topic_sub . $list_sub . $live_sub . ' 1;';
         eval $source or die $@;
         no warnings qw(once redefine);
-        local $MB2292::Topics::mediabot = { logger => Mediabot::Log->new(debug_level=>2) };
+        # MB2293: decode only the LIVE display copy, preserving event and history inputs.
+        my $irc = bless {}, 'MB2293::IRC';
+        local *MB2293::IRC::nick = sub { 'me' };
+        local *MB2293::Conf::get = sub { 1 };
+        local *MB2293::Bot::getMessageNickIdentHost = sub { ('Alice','ident','host') };
+        local *MB2293::Bot::observe_channel_event = sub {
+            my ($self, $event, %fields) = @_;
+            $self->{observed} = $fields{topic};
+        };
+        local *MB2293::Bot::logBotAction = sub { $_[0]{history} = $_[5] };
+        my $bot = bless { logger=>Mediabot::Log->new(debug_level=>2), irc=>$irc,
+            conf=>bless({},'MB2293::Conf') }, 'MB2293::Bot';
+        local $MB2292::Topics::mediabot = $bot;
         local *MB2292::Message::args = sub { @{$_[0]} };
         my $text = "Joyeux No\x{eb}l";
         utf8::upgrade($text);
@@ -110,11 +124,16 @@ return sub {
                 MB2292::Topics::on_message_RPL_LIST(undef,$msg);
                 shift @$msg;
                 MB2292::Topics::on_message_RPL_LIST(undef,$msg);
+                MB2292::Topics::on_message_TOPIC($irc,$msg,{target_name=>'#radio',text=>$input});
                 close STDOUT;
             }
             $assert->is($msg->[-1], $original, 'MB2292: original topic unchanged');
             my $bytes = Encode::encode('UTF-8',$expected);
             $assert->like($output, qr/Topic for #radio: \Q$bytes\E\n/, 'MB2292: 332 logged once as UTF-8');
+            $assert->like($output, qr/\[LIVE\] <#radio> \* Alice changes topic to '\Q$bytes\E'\n/,
+                'MB2293: LIVE topic logged once as UTF-8');
+            $assert->is($bot->{observed}, $original, 'MB2293: original event payload');
+            $assert->is($bot->{history}, $original, 'MB2293: original history payload');
             my @lists = $output =~ /Channel #radio \(7 users\): \Q$bytes\E\n/g;
             $assert->is(scalar @lists, 2, 'MB2292: 322 with and without recipient');
         }
