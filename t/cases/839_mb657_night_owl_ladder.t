@@ -46,6 +46,21 @@ sub slurp839 {
     }
 }
 
+{
+    package MB2297ProfileDB;
+    sub prepare {
+        my ($self, $sql) = @_;
+        die "unexpected SQL: $sql" unless $sql =~ /FROM ACHIEVEMENT_IDENTITY i/;
+        return $self;
+    }
+    sub execute { ++$_[0]{reads}; return 1 }
+    sub fetchrow_array { return () }
+    sub finish { 1 }
+    package MB2297Harness;
+    our @ISA = ('MB657Harness');
+    sub get_for_nick { goto &Mediabot::Achievements::get_for_nick }
+}
+
 return sub {
     my ($assert) = @_;
 
@@ -142,6 +157,31 @@ return sub {
     $assert->like($src,
         qr/qw\(msg_count channels_active night_messages morning_messages\)/,
         'mb657-839: async parent imports both new worker progress values');
+
+    # With no cached profile a miss costs one SQL read per lookup.
+    for my $case (
+        [2, 1, 1, 0, 'msg_count'],
+        [2, 0, 1, 1, 'msg_count hour_band'],
+        [2, 1, 0, 1, 'msg_count polyphony'],
+        [12, 0, 1, 0, 'msg_count'],
+        [6, 0, 0, 2, 'msg_count hour_band polyphony'],
+    ) {
+        my ($hour, $hold_hour, $hold_poly, $reads, $checks) = @$case;
+        my $db = bless { reads => 0 }, 'MB2297ProfileDB';
+        my $now = time();
+        my $probe = bless {
+            bot => {}, storage => 'db', _scoped_dbh => $db,
+            _channel_ids => { '#test' => 7 },
+            _worker_channel_timezone => 'UTC',
+            _worker_event_epoch => timegm(0, 0, $hour, 15, 0, 126),
+            _hourband_check_ts => { "teuk\x00#test" => $hold_hour ? $now : $now - 3600 },
+            _polyphony_check_ts => { teuk => $hold_poly ? $now : $now - 3600 },
+        }, 'MB2297Harness';
+        $probe->check_msg('Teuk', '#test');
+        my $label = "hour=$hour hold_hour=$hold_hour hold_poly=$hold_poly";
+        $assert->is($db->{reads}, $reads, "profile reads for $label");
+        $assert->is(join(' ', @{$probe->{checks}}), $checks, "checks for $label");
+    }
 
     # [4] The scan gate uses configurable thresholds, not a stale hard-coded
     # n >= 50 condition.
